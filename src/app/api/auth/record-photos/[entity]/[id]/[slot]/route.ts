@@ -9,6 +9,9 @@ import { objectVideoUrl } from '@/lib/server/cloudfly-videos';
 import { isBrowserVideoReceipt, verifyBrowserVideoReceipt, writeBrowserVideoPhoto } from '@/lib/server/browser-videos';
 import { failureResponse } from '@/lib/server/public-failure';
 import { objectMediaUrl, cloudflyPhotosEnabled, storeObjectPhoto, objectPhotoPreviewUrl, photoPreviewUrl, boundedObjectBytes, legacyMediaObject } from '@/lib/server/object-media';
+import { dataAccess } from '@/lib/server/access-context';
+import { isAdminAccount } from '@/lib/management/permissions';
+import { isVehicleDocumentSlot } from '@/lib/management/record-photos';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -18,6 +21,7 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
   let client;
   try {
     const raw = await params, target = parsePhotoTarget(raw.entity, raw.id, raw.slot);
+    if(target.entity==='vehicles' && isVehicleDocumentSlot(raw.slot) && !isAdminAccount(dataAccess.getStore())) throw new RecordPhotoError('Chỉ quản trị viên được xem giấy tờ xe.',403);
     let data: Buffer | undefined;
     let receiptBody: unknown;
     if (writing && request.headers.get('content-type') === 'application/json') {
@@ -94,6 +98,7 @@ async function DELETEHandler(request: NextRequest, { params }: Params) {
   let client;
   try {
     const raw = await params, target = parsePhotoTarget(raw.entity, raw.id, raw.slot);
+    if(target.entity==='vehicles' && isVehicleDocumentSlot(raw.slot) && !isAdminAccount(dataAccess.getStore())) throw new RecordPhotoError('Chỉ quản trị viên được sửa giấy tờ xe.',403);
     if (!target.slot) throw new RecordPhotoError('Loại ảnh không hợp lệ.');
     const user = await userFromSession(request.cookies.get(SESSION_COOKIE)?.value);
     if (!user) return NextResponse.json({ status: 'error', message: 'Phiên đăng nhập đã hết hạn.' }, { status: 401 });

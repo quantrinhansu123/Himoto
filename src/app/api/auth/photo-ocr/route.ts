@@ -5,6 +5,7 @@ import { readPhotoBody,readPhotoBatchBody } from '@/lib/server/photo-body';
 import { RecordPhotoError } from '@/lib/server/record-photos';
 import { PhotoOcrError, ocrKind, limitPhotoOcr, extractPhoto } from '@/lib/server/photo-ocr';
 import { failureResponse } from '@/lib/server/public-failure';
+import { isAdminAccount } from '@/lib/management/permissions';
 
 export const runtime = 'nodejs';
 export const maxDuration = 45;
@@ -14,6 +15,7 @@ async function POSTHandler(request: NextRequest) {
     const kind = ocrKind(request.headers.get('x-photo-kind'));
     const user = await userFromSession(request.cookies.get(SESSION_COOKIE)?.value);
     if (!user) return NextResponse.json({ status: 'error', message: 'Phiên đăng nhập đã hết hạn.' }, { status: 401 });
+    if (kind === 'vehicle_registration' && !isAdminAccount(user)) return NextResponse.json({status:'error',message:'Chỉ quản trị viên được đọc đăng ký xe.'},{status:403});
     limitPhotoOcr(user.id);
     const batch=request.headers.get('content-type')?.startsWith('multipart/form-data');
     if(batch&&kind!=='customer_documents')throw new PhotoOcrError('Bộ ảnh cần chọn chế độ đọc giấy tờ khách hàng.');

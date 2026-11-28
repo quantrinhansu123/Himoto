@@ -6,6 +6,8 @@ import { dataAccess } from '@/lib/server/access-context';
 import { copyContractCustomerPhotos } from '@/lib/server/contract-customer-photos';
 import { RecordPhotoError, parsePhotoTarget, readRecordPhotos } from '@/lib/server/record-photos';
 import { failureResponse } from '@/lib/server/public-failure';
+import { isAdminAccount } from '@/lib/management/permissions';
+import { isVehicleDocumentSlot } from '@/lib/management/record-photos';
 
 export const runtime = 'nodejs';
 async function GETHandler(request: NextRequest, { params }: { params: Promise<{ entity: string; id: string }> }) {
@@ -15,7 +17,8 @@ async function GETHandler(request: NextRequest, { params }: { params: Promise<{ 
     const raw = await params, target = parsePhotoTarget(raw.entity, raw.id);
     client = await himotoPool.connect();
     await client.query('BEGIN');
-    const data = await readRecordPhotos(client, target.entity, target.id);
+    let data = await readRecordPhotos(client, target.entity, target.id);
+    if(target.entity==='vehicles' && !isAdminAccount(dataAccess.getStore())) data=data.filter(row=>!isVehicleDocumentSlot(row.slot));
     await client.query('COMMIT');
     return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {

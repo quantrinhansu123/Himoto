@@ -29,6 +29,7 @@ export function parseMobileMediaTarget(raw:Params):MobileMediaIdentity {
   return target;
 }
 function requireMedia(user:SessionUser,target:MobileMediaIdentity) {
+  if(target.entity==='vehicles' && target.kind==='vehicle' && !isAdminAccount(user))throw new MobileError('Chỉ quản trị viên được xem giấy tờ xe.',403,'FORBIDDEN');
   // Web record-photos is available to every authenticated actor; customer row
   // visibility still comes from scopedConnect/RLS, not the profile editor grant.
   if(target.entity==='customers'||target.entity==='contracts')return;
@@ -91,7 +92,7 @@ export async function readMobileMediaTargets(user:SessionUser,raw:{entity:string
       "UNION ALL SELECT CASE WHEN event_type='manual_transfer' THEN 'transfer' ELSE 'receive' END AS kind,id AS reference_id,xmin::text AS reference_revision,0 AS sequence FROM himoto.vehicle_location_events "+
       "WHERE vehicle_id=$1 AND event_type IN('manual_transfer','manual_transfer_receive') ORDER BY sequence,reference_id DESC LIMIT 26 OFFSET $2";
     const rows=(await db.query(sql,[context.id,(Number(page)-1)*25])).rows;
-    const targets=rows.slice(0,25).map(row=>targetSnapshot({entity:context.entity,id:context.id,kind:row.kind,referenceId:Number(row.reference_id)},String(parent.revision),String(row.reference_revision),
+    const targets=rows.slice(0,25).filter(row=>context.entity!=='vehicles'||row.kind!=='vehicle'||isAdminAccount(user)).map(row=>targetSnapshot({entity:context.entity,id:context.id,kind:row.kind,referenceId:Number(row.reference_id)},String(parent.revision),String(row.reference_revision),
       row.kind==='rental'?'Ảnh lập hợp đồng / giao xe':row.kind==='plate'?'Biển số · '+(text(row.license)||text(row.name)||'#'+row.reference_id):row.kind==='return'?'Trả xe · '+(text(row.license)||text(row.name)||'#'+row.reference_id):row.kind==='swap'?'Đổi xe · '+(text(row.license)||'Xe cũ')+' → '+(text(row.to_license)||'Xe mới'):
       (row.kind==='vehicle'?'Giấy tờ xe · ':row.kind==='transfer'?'Chuyển xe · ':'Nhận xe · ')+(text(parent.license)||text(parent.name)||'#'+context.id)));
     const result:MobileMediaTargets={entity:context.entity,id:context.id,page:Number(page),hasMore:rows.length>25,rows:targets,observedAt:new Date().toISOString()};

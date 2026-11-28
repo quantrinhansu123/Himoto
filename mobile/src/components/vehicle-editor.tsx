@@ -13,6 +13,7 @@ import { Button, Card, InlineError, StateView } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
 import { ConfirmEdit } from "./editor-sheet";
 import { VehicleRegistrationOcr } from "./vehicle-registration-ocr";
+import { isAdminAccount } from '../../../shared/mobile-managed-accounts';
 type Form = { [K in keyof Omit<MobileVehicleInput, "revision">]-?: string };
 const fields = VEHICLE_PROFILE_FIELDS;
 function initialForm(profile: MobileVehicleProfile | null, store: string, options: MobileVehicleOptions): Form {
@@ -22,6 +23,7 @@ function initialForm(profile: MobileVehicleProfile | null, store: string, option
     status: row?.status || "ready", color: row?.color || "", chassis: row?.chassis || "", engine: row?.engine || "", odometer: row?.odometer == null ? "" : String(row.odometer), daily_price: row?.daily_price == null ? "" : String(row.daily_price), cost_price: row?.cost_price == null ? "" : String(row.cost_price), note: "" };
 }
 function VehicleForm({ profile, options, store }: { profile: MobileVehicleProfile | null; options: MobileVehicleOptions; store: string }) {
+  const {session} = useSession();
   const theme = useTheme(), insets = useSafeAreaInsets();
   const [initial] = useState(() => initialForm(profile, store, options)), [form, setForm] = useState(initial);
   const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({}), [confirm, setConfirm] = useState(false);
@@ -68,7 +70,7 @@ function VehicleForm({ profile, options, store }: { profile: MobileVehicleProfil
       {write.pending && <InlineError message="Xe còn thao tác chưa rõ kết quả. Mở Tài khoản → Thao tác cần đối chiếu trước khi lưu tiếp." />}
       {!!write.error && <InlineError message={write.error} />}
       {(write.pending || write.error) && <Button secondary label="Mở Tài khoản để đối chiếu" onPress={() => router.push("/(tabs)/account")} />}
-      <VehicleRegistrationOcr onBusyChange={setPhotosBusy} vehicleId={profile?.id} values={{ license: form.license, chassis: form.chassis, engine: form.engine, color: form.color, year: form.year }} disabled={write.busy||write.pending||write.checking} onApply={values => { setForm(current => ({ ...current, ...values })); setErrors({}); }} />
+      {isAdminAccount(session?.user) && <VehicleRegistrationOcr onBusyChange={setPhotosBusy} vehicleId={profile?.id} values={{ license: form.license, chassis: form.chassis, engine: form.engine, color: form.color, year: form.year }} disabled={write.busy||write.pending||write.checking} onApply={values => { setForm(current => ({ ...current, ...values })); setErrors({}); }} />}
       <Card style={{ gap: 16 }}>
         <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: "700" }}>Thông tin xe</Text>
         {fields.slice(0,4).map(renderField)}

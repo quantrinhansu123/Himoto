@@ -22,6 +22,7 @@ import {
   Truck,
 } from "lucide-react-native";
 import { VEHICLE_HISTORY_ACTIONS } from "../../../../shared/mobile-vehicles";
+import { isAdminAccount } from '../../../../shared/mobile-managed-accounts';
 import { useSession } from "@/providers/session";
 import { Button, Card, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { SectionTabs } from "@/components/section-tabs";
@@ -298,7 +299,7 @@ function VehicleProfile({ id }: { id: string }) {
                 </Pressable>
               )}
 
-              <Pressable
+              {isAdminAccount(session?.user) && <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Giấy tờ xe & Cà vẹt"
                 onPress={() =>
@@ -317,7 +318,7 @@ function VehicleProfile({ id }: { id: string }) {
                 <Text style={[styles.gridBtnText, { color: theme.text }]}>
                   Giấy tờ xe
                 </Text>
-              </Pressable>
+              </Pressable>}
 
               <Pressable
                 accessibilityRole="button"

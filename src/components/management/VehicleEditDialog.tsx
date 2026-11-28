@@ -12,6 +12,7 @@ import { type PendingPhotos, type VehicleDocumentSlot } from '@/lib/management/r
 import { usePhotoOcr } from './usePhotoOcr';
 import { mergeOcrVehicle, OCR_VEHICLE_KEYS, type OcrFields, type VehicleRegistrationValues } from '@/lib/management/photo-ocr';
 import { VEHICLE_PROFILE_FIELDS } from '../../../shared/vehicle-profile-fields';
+import { isAdminAccount } from '@/lib/management/permissions';
 
 const FIELDS = VEHICLE_PROFILE_FIELDS.map(field => ({...field, type: 'numeric' in field ? 'number' : undefined}));
 /** Amount inputs keep digits only in state and show "1.234.567" while typing. */
@@ -24,7 +25,7 @@ const displayValue = (key: keyof VehicleEdits, value: string) => {
 };
 
 export function VehicleEditDialog({ row, onClose }: { row: ManagementRow | null; onClose: () => void }) {
-  const { dataset, selectedStore, ensureData, notify } = useManagement();
+  const { dataset, selectedStore, ensureData, notify, accessUser } = useManagement();
   const stores = dataset?.stores || [];
   const value = (key: string) => row?.[key] == null ? '' : String(row[key]);
   const [draft, setDraft] = useState<VehicleEdits>({ name: value('name'), license: value('license'), brand: value('brand') || 'honda', color: value('color'),
@@ -97,9 +98,9 @@ export function VehicleEditDialog({ row, onClose }: { row: ManagementRow | null;
   const fieldError = (key: keyof VehicleEdits) => errors[key] && <p id={`vehicle-${key}-error`} className="mg-field-error">{errors[key]}</p>;
   return <Dialog title={row ? 'Chỉnh sửa xe' : 'Thêm xe'} subtitle={row ? `${row.code} · ${value('license')}` : 'Lưu trực tiếp vào Supabase'} dismissOnBackdrop={false} onClose={requestClose}>
     <form ref={form} noValidate onSubmit={submit}><div className="mg-dialog-body">
-      <VehicleDocumentFields id={row?.id} photos={photos} removed={removed} disabled={saving} ocr={ocr}
+      {isAdminAccount(accessUser) && <VehicleDocumentFields id={row?.id} photos={photos} removed={removed} disabled={saving} ocr={ocr}
         onChange={(next, deleted) => { setPhotos(next); setRemoved(deleted); setConfirmDiscard(false); }}
-        onBusyChange={(key, value) => setPreparingSlots(current => current[key] === value ? current : { ...current, [key]: value })}/>
+        onBusyChange={(key, value) => setPreparingSlots(current => current[key] === value ? current : { ...current, [key]: value })}/>}
       <div className="mg-form-grid">
       {FIELDS.slice(0, 4).map(field => <div key={field.key} className="mg-field"><label htmlFor={`vehicle-${field.key}`}>{field.label}{field.required && <span aria-hidden="true"> *</span>}</label>
         <input id={`vehicle-${field.key}`} value={draft[field.key]} maxLength={field.max} disabled={saving} aria-invalid={Boolean(errors[field.key])} aria-describedby={describedBy(field.key)} onChange={event => change(field.key, event.target.value)} />{fieldError(field.key)}</div>)}

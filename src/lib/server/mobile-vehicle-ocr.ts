@@ -1,7 +1,7 @@
 import "server-only";
 import type { NextRequest } from "next/server";
 import type { SessionUser } from "./management-session";
-import { hasPermission } from "@/lib/management/permissions";
+import { hasPermission, isAdminAccount } from "@/lib/management/permissions";
 import { MobileError } from "./mobile-session";
 import { readPhotoBody } from "./photo-body";
 import { RecordPhotoError } from "./record-photos";
@@ -9,7 +9,7 @@ import { PhotoOcrError, limitPhotoOcr, extractPhoto } from "./photo-ocr";
 import { isOcrRequestId } from "../../../shared/mobile-customer-ocr";
 import { isVehicleOcr, type MobileVehicleOcr } from "../../../shared/mobile-vehicle-ocr";
 export async function readMobileVehicleOcr(user: SessionUser, request: NextRequest): Promise<MobileVehicleOcr> {
-  if (!hasPermission(user, "vehicles.write")) throw new MobileError("Tài khoản không có quyền đọc đăng ký xe để nhập hồ sơ.", 403, "FORBIDDEN");
+  if (!isAdminAccount(user) || !hasPermission(user, "vehicles.write")) throw new MobileError("Chỉ quản trị viên được đọc đăng ký xe.", 403, "FORBIDDEN");
   const requestId = request.headers.get("x-ocr-request");
   if (request.nextUrl.search || request.headers.has("idempotency-key") || request.headers.has("x-expected-identity") || !isOcrRequestId(requestId)) throw new MobileError("Yêu cầu đọc đăng ký xe không hợp lệ.", 400, "INVALID_OCR_REQUEST");
   try {
