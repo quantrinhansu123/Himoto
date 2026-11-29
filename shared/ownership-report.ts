@@ -24,10 +24,11 @@ export function parseOwnershipReport(raw:unknown):OwnershipReport {
   return {values:Object.fromEntries(ownershipKeys.map(k=>[k,b.values[k]])) as OwnershipValues,app:Object.fromEntries(ownershipKeys.map(k=>[k,b.app[k]])) as OwnershipValues,manual:[...new Set(b.manual)],thu_balance:b.thu_balance,company_balance:b.company_balance,read_at:b.read_at,sources:[...b.sources]};
 }
 export const reconciliation=(actual:number|null,app:number|null)=>actual===null||app===null?'Chưa đối chiếu':actual===app?'Khớp':`Lệch ${(actual-app).toLocaleString('vi-VN')}`;
-export function ownershipReportText(date:string,report:OwnershipReport) {
+export function ownershipReportText(date:string,report:OwnershipReport,transfers?:number) {
   const v=report.values,m=(key:OwnershipReportKey)=>v[key]===null?'Chưa nhập / chưa có nguồn':v[key]!.toLocaleString('vi-VN'),month=Number(date.slice(5,7));
   return [`Em gửi a/c báo cáo ngày ${date.split('-').reverse().join('/')}`,
     `1. Xe thuê sở hữu đang chạy: ${m('running')} xe - Kho xe sở hữu ${m('stock')}`,
+    ...(Number.isInteger(transfers)?[`- Xe điều chuyển: ${transfers}`]:[]),
     ...(['24','18','12','6'] as const).map(term=>`+ Thuê ${term} tháng: ${m(`term_${term}`)}`),
     ...(v.term_other?[`+ Kỳ hạn khác: ${m('term_other')}`]:[]),...(v.term_unknown?[`+ Chưa xác định kỳ hạn: ${m('term_unknown')}`]:[]),
     `- Bảo lưu hợp đồng: ${m('reserved')}`,`- Nợ xấu: ${m('bad_debt')}`,`- Khách trả xe T${month}: ${m('returned_month')}`,`- Khách mua xe T${month}: ${m('bought_month')}`,
