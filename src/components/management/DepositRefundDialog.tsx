@@ -48,7 +48,7 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
   const original = state?.vouchers.find(voucher => String(voucher.id) === replaceId);
   const pending = state?.requests.find(row => row.status === 'pending');
   const accounts = state?.accounts.filter(account => account.method === method) ?? [];
-  const selectedAccount = accountId || (accounts.length === 1 ? String(accounts[0].id) : '');
+  const selectedAccount = accountId || (!original && accounts.length === 1 ? String(accounts[0].id) : '');
   const max = (state?.held ?? 0) + (original?.amount ?? 0);
   const suggestedAmount = amount ?? (max > 0 ? String(max) : '');
   const sameDay = paidAt.slice(0, 10) === vietnamPaymentTime().slice(0, 10);
@@ -57,6 +57,11 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
   const block = state?.blocked_reason || (pending ? 'Hợp đồng đang có yêu cầu chờ kế toán duyệt.' :
     !state?.can_submit ? 'Tài khoản chưa có quyền bổ sung hoàn cọc cho cơ sở này.' :
     !accounts.length ? 'Chưa có két hoặc tài khoản chi đang hoạt động cho hình thức đã chọn.' : '');
+  function selectVoucher(id: string) {
+    const voucher=state?.vouchers.find(row=>String(row.id)===id);
+    setReplaceId(id); setAmount(voucher?String(voucher.amount):undefined); setAccountId('');
+    if(voucher){setMethod(voucher.method==='Tiền mặt'?'cash':voucher.method==='CK tài khoản công ty'?'company_transfer':'transfer'); setPaidAt(vietnamPaymentTime(new Date(voucher.paid_at)));}
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,7 +113,7 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
       {state && <>
         <p><strong>Cọc còn giữ {formatMoney(state.held)}</strong></p>
         {state.vouchers.length > 0 && <ul className="mg-operation-picks">{state.vouchers.map(row =>
-          <li key={row.id}><span>Phiếu #{row.id} · {formatMoney(row.amount)} · {row.method} · {row.account} · {formatDateTime(row.paid_at)}</span></li>)}</ul>}
+          <li key={row.id}><span>Phiếu #{row.id} · {formatMoney(row.amount)} · {row.method} · {row.account} · {formatDateTime(row.paid_at)}</span>{state.can_submit && !state.blocked_reason && !pending && <button type="button" className="mg-button" disabled={busy||loading} onClick={()=>selectVoucher(String(row.id))}>Sửa phiếu</button>}</li>)}</ul>}
         {state.requests.length > 0 && <details open={pending ? true : undefined}>
           <summary>Yêu cầu hoàn cọc ({state.requests.length})</summary>
           <ul className="mg-operation-picks">{state.requests.map(row => <li key={row.id}>
@@ -122,7 +127,7 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
         {state.can_submit && !state.blocked_reason && !pending && <form onSubmit={save}>
           <fieldset disabled={loading || busy} className="mg-form-grid mg-contract-grid-two">
             {state.vouchers.length > 0 && <label className="mg-field mg-field-wide">Thao tác
-              <select aria-label="Thao tác" value={replaceId} onChange={event => { setReplaceId(event.target.value); setAmount(undefined); }}>
+              <select aria-label="Thao tác" value={replaceId} onChange={event => selectVoucher(event.target.value)}>
                 <option value="">{state.held > 0 ? 'Bổ sung phần cọc còn giữ' : 'Chọn phiếu chi cần sửa'}</option>
                 {state.vouchers.map(row => <option key={row.id} value={row.id}>Sửa phiếu #{row.id} · {formatMoney(row.amount)}</option>)}
               </select>
@@ -149,6 +154,10 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
             <label className="mg-field mg-field-wide">Lý do<textarea value={reason} onChange={event => setReason(event.target.value)} required maxLength={500} /></label>
             <label className="mg-field mg-field-wide">Ảnh chứng từ<input name="evidence" type="file" accept="image/*" required /></label>
           </fieldset>
+          {original && <section aria-label="Đối chiếu trước và sau khi sửa"><h3>Đối chiếu trước và sau khi sửa</h3>
+            <p><strong>Trước:</strong> {formatMoney(original.amount)} · {original.method} · {original.account} · {formatDateTime(original.paid_at)}</p>
+            <p><strong>Sau:</strong> {suggestedAmount ? formatMoney(Number(suggestedAmount)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row=>row.value===method)?.label} · {accounts.find(row=>String(row.id)===selectedAccount)?.label || 'Chưa chọn tài khoản'} · {paidAt ? formatDateTime(paidAt) : 'Chưa chọn ngày giờ'}</p>
+            <p>Phiếu hiện tại chỉ thay đổi sau khi kế toán duyệt.</p></section>}
           {noAmount ? <p role="status">Cọc đã hoàn hết. Chọn phiếu chi cần sửa.</p> : review && <p role="status">{state.review_reason || 'Khoản này sẽ chuyển đến kế toán để duyệt.'}</p>}
           <button type="submit" className="mg-button mg-button-primary" disabled={loading || busy || Boolean(block) || Boolean(noAmount)}
             title={block || (noAmount ? 'Chọn phiếu chi cần sửa.' : undefined)}>
