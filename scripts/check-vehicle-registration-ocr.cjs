@@ -24,7 +24,9 @@ async function main(){
   assert.deepEqual(shared.mergeOcrVehicle({...fields,chassis:'MANUAL-NEW'},{chassis:'LATE-RESULT'},fields,fields).values,{...fields,chassis:'MANUAL-NEW'});
   checks.push('Blank fields and previous AI values can fill; values entered before or during OCR stay unchanged and missing results never erase a field');
   const original={key:process.env.GEMINI_API_KEY,google:process.env.GOOGLE_API_KEY,model:process.env.GEMINI_OCR_MODEL,fetch:global.fetch,user:session.userFromSession,protect:session.protectDatabaseRequest};
-  let calls=0,user={id:987654,access_role:'branch_staff',store_id:32,scope_all:false,permissions:['vehicles.write']};
+  const staff={id:987654,access_role:'branch_staff',store_id:32,scope_all:false,permissions:['vehicles.write']};
+  const admin={...staff,access_role:'admin',store_id:null,scope_all:true};
+  let calls=0,user=admin;
   try{
     process.env.GEMINI_API_KEY='qa-unit-key';delete process.env.GOOGLE_API_KEY;delete process.env.GEMINI_OCR_MODEL;
     global.fetch=async(url,init)=>{
@@ -45,16 +47,19 @@ async function main(){
     assert.equal(requestPermission('/api/auth/photo-ocr','POST','cccd_front'),'customers.write');
     let response=await request();assert.equal(response.status,200);assert.deepEqual((await response.json()).data.fields,fields);
     assert.match(response.headers.get('cache-control'),/no-store/);const before=calls;
+    user=staff;
+    const denied=await request();assert.equal(denied.status,403);
+    assert.match((await denied.json()).message,/Chỉ quản trị viên/);
     assert.equal((await request('cccd_front')).status,403);
     user={...user,permissions:['customers.write']};assert.equal((await request()).status,403);
     user={...user,permissions:['vehicles.read']};assert.equal((await request()).status,403);
     user=null;assert.equal((await request()).status,401);
     assert.equal((await request(kind,'http://foreign.test')).status,403);assert.equal(calls,before);
-    user={id:987654,access_role:'branch_staff',store_id:32,scope_all:false,permissions:['vehicles.write']};
+    user=admin;
     assert.equal((await request(kind,'http://localhost',Buffer.from('bad image'))).status,400);assert.equal(calls,before);
     global.fetch=async()=>Response.json({message:'private provider detail'},{status:429});
     response=await request();assert.equal(response.status,503);assert(!JSON.stringify(await response.json()).includes('private provider detail'));
-    checks.push('Actual API wrapper permits vehicle writers without customer rights; denies customer-only/read-only/anonymous/cross-origin requests before AI; validates bytes and handles provider errors without business writes');
+    checks.push('Registration OCR permits administrators, rejects branch vehicle writers, and blocks unauthorized requests before AI; validates bytes and handles provider errors without business writes');
   }finally{
     global.fetch=original.fetch;session.userFromSession=original.user;session.protectDatabaseRequest=original.protect;
     for(const [name,value] of [['GEMINI_API_KEY',original.key],['GOOGLE_API_KEY',original.google],['GEMINI_OCR_MODEL',original.model]]){if(value===undefined)delete process.env[name];else process.env[name]=value;}

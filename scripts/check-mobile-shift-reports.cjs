@@ -180,6 +180,8 @@ async function main(){
     assert(dto.isShiftReport(checked));assert.equal(checked.payload.vehicles,1);assert.equal(checked.stock_captures.length,1);
     assert.equal(checked.media.length,0);assert.equal(checked.payload.stock_captures,undefined);
     assert.equal((await query('SELECT count(*)::int AS n FROM himoto.management_shift_media WHERE report_id=$1',[reportId])).rows[0].n,2);
+    const endDelivery=(await query('SELECT attachments FROM himoto.management_report_deliveries WHERE delivery_key=$1',[closed.deliveryKey])).rows[0];
+    assert.deepEqual(endDelivery.attachments.map(attachment=>attachment.slot),[`shift-pgd-${captured.capture.plate_photo_id}`]);
     await assert.rejects(upload(6,randomUUID(),1),error=>error.status===409);
     checks.push('Stock capture uses actual scoped inventory SQL, GPS and two-photo OCR inputs; rejects stale location, ambiguous/unmatched plates, duplicate photos and stale writes; web edits preserve evidence and web/app share final stock validation');
     checks.push('Web stock writes enforce session, grants and same origin; web capture replays from mobile with the same receipt and web removal deletes the same capture pair');
@@ -198,6 +200,15 @@ async function main(){
     const delivery=await api.readMobileShiftTelegram(actor,reopenId);
     assert.equal(delivery.suppressed,true);assert.equal(delivery.message_id,12345);
     checks.push('Mobile reopen binds branch and write permissions, reserves manual retraction for finance, reuses a queued request and suppresses Telegram delivery');
+    const midPayload={...base,date:'2026-11-04',report_type:'mid_shift',electricity_off:true};
+    const mid=await webSave({payload:midPayload,status:'draft'});
+    const midPhoto=await evidence(mid.id,'pgd',mid.revision);
+    assert.equal(midPhoto.response.status,200);
+    const midRevision=(await midPhoto.response.json()).data.revision;
+    await webSave({id:mid.id,revision:midRevision,payload:midPayload,status:'submitted'});
+    const midDelivery=(await query('SELECT attachments FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift:${mid.id}`])).rows[0];
+    assert.deepEqual(midDelivery.attachments.map(attachment=>attachment.slot),[`shift-pgd-${midPhoto.file}`]);
+    checks.push('Mid-shift submission queues saved PGD evidence and end-shift submission queues one verified plate photo per captured vehicle, including old paired captures');
     const out=process.argv.indexOf('--fixture-output');if(out>=0){const file=path.resolve(process.argv[out+1]);assert(file.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(file));const seeded=await save({payload:{...base,date:'2026-11-01'},status:'draft'});const record=await api.readMobileShift(actor,String(seeded.receipt.id));const options=await api.readMobileShiftOptions(actor);options.canReview=false;fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({fixtureOnly:true,source:'Actual shared SQL report domain with deterministic analytics source; no operational data or messaging',options,record,auditReport:confirmedReport,exported,snapshot:snapshot(),stock:{record:{...record,payload:currentPayload},inventory:initialStock}},null,2));}
     console.log(JSON.stringify({passed:checks.length,checks,operationalWrites:0,realMessagesSent:0,snapshotSource:'Deterministic QA adapter; real analytics/RLS/multi-session acceptance remains separate'},null,2));
   }finally{snap.readShiftSnapshot=originalSnapshot;ownership.readOwnershipReport=originalOwnership;ocr.extractPhoto=originalOcr;sessions.userFromSession=originalSession;for(const[k,d]of Object.entries(descriptors)){if(d)Object.defineProperty(db.himotoPool,k,d);else delete db.himotoPool[k];}await sql.close();}

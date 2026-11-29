@@ -13,12 +13,16 @@ export async function queueReportTelegram(db:Database,key:string,store:number,te
   await db.query(`INSERT INTO himoto.management_report_deliveries(delivery_key,store_id,route,text,attachments)
     VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(delivery_key) DO NOTHING`,[key,store,route,text,JSON.stringify(attachments)]);
 }
-export async function shiftTelegramAttachments(db:Database,id:number,stage:'pgd'|'audit'):Promise<Attachment[]>{
+export async function shiftTelegramAttachments(
+  db:Database,id:number,stage:'pgd'|'audit',stockPlatePhotoIds:string[] = [],
+):Promise<Attachment[]>{
   return(await db.query(`SELECT 'shift-'||stage||'-'||id::text AS slot,mime_type,encode(data,'base64') AS bytes,
     cloudinary_public_id,cloudinary_cloud_name,cloudinary_version,object_bucket,object_key,object_etag
-    FROM himoto.management_shift_media WHERE report_id=$1 AND stage=$2 AND category<>'${SHIFT_STOCK_CATEGORY}'
+    FROM himoto.management_shift_media WHERE report_id=$1 AND stage=$2
+      AND (category<>$3 OR ($2='pgd' AND id=ANY($4::uuid[])))
     UNION ALL SELECT 'shift-legacy-'||slot,mime_type,encode(data,'base64'),NULL::text,NULL::text,NULL::integer,object_bucket,object_key,object_etag
-    FROM himoto.management_shift_photos WHERE report_id=$1 AND $2='pgd' ORDER BY slot`,[id,stage])).rows;
+    FROM himoto.management_shift_photos WHERE report_id=$1 AND $2='pgd' ORDER BY slot`,
+    [id,stage,SHIFT_STOCK_CATEGORY,stockPlatePhotoIds])).rows;
 }
 export async function reportTelegramSettings(db:Database,route:string,store:number) {
   const settings=(await db.query('SELECT bot_cipher,updated_at FROM himoto.management_telegram_settings WHERE singleton=true')).rows[0];
