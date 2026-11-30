@@ -20,6 +20,7 @@ function db(){return{query:async(sql,values)=>{
   if(sql.includes('FROM himoto.management_contract_battery_swaps'))return{rows:[{id:1,vehicle_id:1,transaction_id:112,battery_percent:10,fee:100000,license:'QA-1',vehicle_name:'Xe QA'}]};
   if(sql.includes('AS return_covers_order'))return{rows:[structuredClone(fixture)]};
   if(sql.startsWith('SELECT o.store_id,o.order_status'))return{rows:[structuredClone(fixture)]};
+  if(sql.startsWith('SELECT id FROM himoto.orders')&&sql.endsWith('FOR UPDATE'))return{rowCount:1,rows:[{id:1}]};
   if(sql.includes('FROM himoto.transactions t')){assert.match(sql,/t\.status='approved'/);assert.deepEqual(values,[1]);return{rows:transactions.filter(t=>t.status==='approved')};}
   if(sql.includes('SELECT id,event_key'))return{rows:notices};
   if(sql.includes('SELECT transaction_id,renewal_payload'))return{rows:[]};

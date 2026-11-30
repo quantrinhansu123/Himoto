@@ -1,5 +1,5 @@
 // Actual scoped SQL/domain; no dispatcher or external messaging is invoked.
-const assert=require('node:assert/strict'),path=require('node:path'),{randomUUID}=require('node:crypto'),{NextRequest}=require('next/server');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto'),{NextRequest}=require('next/server');
 module.exports=async function({pg,raw,load,root,user,admin,setFailReceipt}){
   const api=load(path.join(root,'lib/server/mobile-telegram')),dto=load(path.resolve('shared/mobile-telegram')),recovery=load(path.join(root,'lib/server/mobile-write-recovery'));
   const actor={...user,permissions:['contracts.read','contracts.draft','contracts.renew','contracts.return','contracts.finalize','vehicles.read','vehicles.transfer','vehicles.receive']},checks=[];
@@ -16,7 +16,9 @@ module.exports=async function({pg,raw,load,root,user,admin,setFailReceipt}){
       CREATE TABLE himoto.management_contract_vehicle_swaps(id bigint,order_id bigint,from_vehicle_id bigint,to_vehicle_id bigint,created_at timestamptz,actor_id bigint);
       CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version bigint,object_bucket text,object_key text,object_etag text);
       GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA himoto TO himoto_scoped;
-      ALTER TABLE himoto.management_contract_notifications ENABLE ROW LEVEL SECURITY;CREATE POLICY branch_notices ON himoto.management_contract_notifications TO himoto_scoped USING(himoto.access_store(store_id)) WITH CHECK(himoto.access_store(store_id));
+      ALTER TABLE himoto.management_contract_notifications ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY contract_notification_gate ON himoto.management_contract_notifications TO himoto_scoped USING(true) WITH CHECK(true);
+      CREATE POLICY contract_notification_scope ON himoto.management_contract_notifications AS RESTRICTIVE TO himoto_scoped USING(himoto.access_store(store_id)) WITH CHECK(himoto.access_store(store_id));
       UPDATE himoto.orders SET draft_payload=jsonb_set(draft_payload,'{management_composer,versions}','[]') WHERE id=9301;
       DELETE FROM himoto.management_contract_payments WHERE order_id=9301;
       INSERT INTO himoto.management_record_photos(entity_type,entity_id,slot,mime_type,data) VALUES('contracts',9301,'rental-1','image/jpeg',decode('ffd8ffe0','hex')),('contracts',9301,'rental-video-1','video/mp4',decode('0000001866747970','hex'));
@@ -53,7 +55,44 @@ module.exports=async function({pg,raw,load,root,user,admin,setFailReceipt}){
     assert.equal((await resolution(transferKey,'telegram.transfer:501')).status,'committed');assert.equal((await api.readMobileTelegramResult(foreign,transferKey)).result,null);await assert.rejects(()=>api.readMobileTelegramResult({...actor,store_id:99,id:7},transferKey),e=>e.status===403);
     checks.push('Transfer adapter reuses web owner-domain source/destination/actor checks and both route queues, binds reviewed payload to event, enforces UUID replay without resending or changing stock');
     assert.equal(await business(),before);
-    const out=process.argv.indexOf('--telegram-fixture-output');if(out>=0){const fs=require('node:fs'),file=path.resolve(process.argv[out+1]);assert(file.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(file));fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({fixtureOnly:true,initial,unknown,partial,sent,pending,transfer:view,proof},null,2));}
+    await pg.exec(`
+      ALTER TABLE himoto.users ADD COLUMN status text DEFAULT 'active';
+      CREATE TABLE himoto.management_account_access(user_id bigint PRIMARY KEY,store_id bigint,access_role text,enabled boolean,scope_all boolean,scope_all_operations boolean);
+      INSERT INTO himoto.management_account_access VALUES(7,24,'ownership_manager',true,false,true);
+      UPDATE himoto.stores SET kind='lease_to_own' WHERE id=24;
+      ALTER POLICY branch_orders ON himoto.orders
+        USING(himoto.access_store(store_id) OR (himoto.access_actor()=7 AND current_setting('himoto.store_id',true)='24'));
+      INSERT INTO himoto.management_contract_notifications(id,order_id,store_id,event_key,status)
+        VALUES('2c83b870-69ab-4de6-ba6e-6a8da193e915',9305,23,'qa-other-order','sent');
+    `);
+    await pg.exec(fs.readFileSync(path.resolve('docs/sql/2026-11-30-contract-telegram-scope.sql'),'utf8'));
+    const manager={...actor,access_role:'ownership_manager',store_id:24,store_kind:'lease_to_own',scope_all_operations:true};
+    const ordinaryEvent=(await read(manager)).events[0];
+    assert.equal(ordinaryEvent.can_send,false);
+    await assert.rejects(()=>save({action:'send',event_key:ordinaryEvent.key,hash:ordinaryEvent.hash},randomUUID(),manager),e=>e.status===403);
+    await pg.exec("UPDATE himoto.orders SET order_type='ownership' WHERE id IN(9301,9305)");
+    assert.equal((await read({...manager,scope_all_operations:false})).events[0].can_send,false);
+    await pg.exec('UPDATE himoto.management_account_access SET scope_all_operations=false WHERE user_id=7');
+    assert.equal((await read(manager)).events[0].can_send,false);
+    await pg.exec('UPDATE himoto.management_account_access SET scope_all_operations=true WHERE user_id=7');
+    const owned=(await read(manager)).events[0];
+    assert.equal(owned.can_send,true);
+    assert.match(owned.destination_label,/Thuê sở hữu/);
+    const crossSend=await save({action:'send',event_key:owned.key,hash:owned.hash},randomUUID(),manager);
+    assert.equal(crossSend.contract.events[0].status,'pending');
+    assert.equal((await read(manager)).events[0].can_send,false);
+    const crossNoticeId=crossSend.contract.events[0].notice_id;
+    await pg.query("UPDATE himoto.management_contract_notifications SET status='sent',sent_at=now(),message_ids='[900]',delivery_target=$2 WHERE id=$1",[crossNoticeId,destination]);
+    const crossRetract={action:'retract',event_key:owned.key,notice_id:crossNoticeId,confirmed:true,reason:'QA thu hồi'};
+    assert.equal((await read(manager)).events[0].deliveries[0].can_retract,true);
+    await assert.rejects(()=>save(crossRetract,randomUUID(),{...manager,scope_all_operations:false}),e=>e.status===403);
+    assert.equal((await save(crossRetract,randomUUID(),manager)).action,'retract');
+    await pg.exec("BEGIN; SET LOCAL himoto.actor_id='7'; SET LOCAL himoto.store_id='24'; SET LOCAL himoto.scope_all='false'; SET LOCAL himoto.telegram_order_id='9301'; SET LOCAL ROLE himoto_scoped;");
+    const visible=(await pg.query('SELECT order_id::int AS id FROM himoto.management_contract_notifications WHERE order_id IS NOT NULL')).rows;
+    assert.deepEqual(visible,[{id:9301}]);
+    await pg.exec('ROLLBACK');
+    checks.push('Persisted cross-store grant enables Telegram for the reviewed ownership contract only; ordinary contracts, revoked grants and other contract outbox rows remain protected by PostgreSQL RLS');
+    const out=process.argv.indexOf('--telegram-fixture-output');if(out>=0){const file=path.resolve(process.argv[out+1]);assert(file.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(file));fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({fixtureOnly:true,initial,unknown,partial,sent,pending,transfer:view,proof},null,2));}
     console.log(JSON.stringify({passed:checks.length,checks,realTelegramRequests:0,dispatchInvoked:false,operationalWrites:0,database:'disposable PGlite; actual web readers/writers; no production/staging'},null,2));return{passed:checks.length};
   }finally{raw.query=oldQuery;}
 };

@@ -3,7 +3,7 @@ import { nextContractRenewalVersion } from './contract-renewal-version';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { canSendContractEvent,CONTRACT_EVENT_LABELS, type ContractEventType, type ContractTelegramState } from '@/lib/management/contract-telegram';
-import { hasPermission, type PermissionAccount } from '@/lib/management/permissions';
+import { hasPermission, isAdminAccount, isOwnershipManager, type PermissionAccount } from '@/lib/management/permissions';
 import { contractNotificationText, notificationContentMatches, notificationHash, notificationPayload, sameRenewalPeriod, type NotificationPayload, type NotificationReadCache, type RenewalNotice } from './contract-notification-content';
 import { contractPhotoLabel } from '@/lib/management/contract-photos';
 import { OWNERSHIP_ORDER_SQL,contractTelegramDestination } from './contract-telegram-routing';
@@ -30,15 +30,32 @@ function canResumeNotice(notice:ResumableNotice) {
 }
 export class ContractTelegramError extends Error {constructor(message:string,public status=400){super(message);}}
 export { canSendContractEvent };
+const telegramBranchError = 'Hợp đồng nằm ngoài phạm vi cơ sở được cấp quyền gửi Telegram.';
+function inTelegramBranch(user:PermissionAccount, storeId:unknown) {
+  return isAdminAccount(user)||user.scope_all===true||user.store_id!=null&&Number(storeId)===user.store_id;
+}
+async function readTelegramOrder(db:Database,id:number) {
+  const order=(await db.query(`SELECT o.store_id,o.order_status,o.contract_number,o.draft_payload,s.store_name,${OWNERSHIP_ORDER_SQL} AS ownership
+    FROM himoto.orders o LEFT JOIN himoto.stores s ON s.id=o.store_id WHERE o.id=$1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`,[id])).rows[0];
+  if(!order)throw new ContractTelegramError('Không tìm thấy hợp đồng.',404);
+  return order;
+}
+async function canWriteTelegram(db:Database,id:number,user:PermissionAccount,order:{store_id:unknown;ownership:unknown}) {
+  if(inTelegramBranch(user,order.store_id))return true;
+  if(!isOwnershipManager(user)||user.scope_all_operations!==true||order.ownership!==true)return false;
+  // The database rechecks the persisted grant for this exact contract. Keep the normal branch scope for every other table.
+  await db.query("SELECT set_config('himoto.telegram_order_id',$1,true)",[String(id)]);
+  const result=await db.query('SELECT himoto.contract_telegram_cross_store($1,$2) AS allowed',[id,order.store_id]);
+  return result.rows[0]?.allowed===true;
+}
 const dateLabel=(value:string|null|undefined)=>value?new Date(requireTelegramTimestamp(value)).toLocaleDateString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):'Chưa đối chiếu';
 function historyText(notice:{event_type:ContractEventType;payload:NotificationPayload;sent_at?:unknown}) {
   try{return contractNotificationText(notice.event_type,notice.payload,telegramTimestamp(notice.sent_at));}
   catch(error){if(!(error instanceof TelegramPreparationError))throw error;return 'Nội dung lịch sử có ngày giờ hoặc số tiền cần kiểm tra. Các mã tin đã gửi vẫn được giữ nguyên.';}
 }
 export async function readContractTelegram(db:Database,id:number,actorId:number,user:PermissionAccount,eventKey?:string) {
-  const o=(await db.query(`SELECT o.store_id,o.order_status,o.contract_number,o.draft_payload,s.store_name,${OWNERSHIP_ORDER_SQL} AS ownership
-    FROM himoto.orders o LEFT JOIN himoto.stores s ON s.id=o.store_id WHERE o.id=$1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`,[id])).rows[0];
-  if(!o)throw new ContractTelegramError('Không tìm thấy hợp đồng.',404);
+  const o=await readTelegramOrder(db,id);
+  const writable=await canWriteTelegram(db,id,user,{store_id:o.store_id,ownership:o.ownership});
   const notices=(await db.query(`SELECT id,event_key,root_event_key,event_type,photo_phases,photo_slots,payload,content_hash,status,sent_at,delivery_mode
     ,error_code,message_ids,delivery_target,delivery_review,retraction FROM himoto.management_contract_notifications WHERE order_id=$1 ORDER BY created_at DESC,id`,[id])).rows;
   const composer=o.draft_payload?.management_composer||{};
@@ -132,17 +149,19 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
         const blocked_reason=video?(bytes!==null&&(bytes===0||bytes>45*1024*1024)?'Video vượt giới hạn xem hoặc không có dữ liệu.':!meta.has_source?'Chưa đọc được nguồn video này.':null):!image?'Định dạng chưa hỗ trợ xem trong ứng dụng.':bytes!==null&&(bytes===0||bytes>2*1024*1024)?'Ảnh vượt giới hạn xem hoặc không có dữ liệu.':!meta.has_source?'Chưa đọc được nguồn ảnh này.':null;
         return {...base,revision:meta.revision,bytes,readable:blocked_reason===null,blocked_reason};
       }),
-      can_send:!['draft','cancelled'].includes(o.order_status)&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&!same&&!unresolved,unchanged:Boolean(same),notice_id:latest?.id,delivery_error:latest?.error_code||null,delivery_message_count:latest?.message_ids?.length||0,
+      can_send:writable&&!['draft','cancelled'].includes(o.order_status)&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&!same&&!unresolved,unchanged:Boolean(same),notice_id:latest?.id,delivery_error:latest?.error_code||null,delivery_message_count:latest?.message_ids?.length||0,
+      ...(!writable?{permission_error:telegramBranchError}:{}),
       delivery_contract_code:latest?.payload?.code,
       delivery_started_at:latest?.delivery_target?.started_at||null,delivery_updated_at:progress?.at||latest?.delivery_target?.started_at||null,
       delivery_retry_at:latest?.status==='pending'&&progress?.outcome==='delivery_retry_scheduled'?progress.retry_at:null,
-      can_resume:!cancelledReceipts&&canSendContractEvent(user,event.kind)&&Boolean(latest&&canResumeNotice(latest)),
+      can_resume:writable&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&Boolean(latest&&canResumeNotice(latest)),
       delivery_attachment_count:latest?.payload?.photos?.length||0,
       delivery_error_description:telegramErrorDescription(failure?.description),
       deliveries:related.filter(n=>n.message_ids?.length).map(n=>({id:n.id,sent_at:telegramTimestamp(n.sent_at),message_count:n.message_ids.length,text:historyText(n),
         ...retractionEligibility(n,user),retraction_state:n.retraction?.state||null,retraction_reason:n.retraction?.reason,retracted_at:n.retraction?.state==='done'?n.retraction.finished_at:undefined,
-        ...(n.retraction?.state==='failed'?{blocked_reason:retractionErrorText(n.retraction.error)}:{})})),
-      can_retry_confirmed_absent:!cancelledReceipts&&canSendContractEvent(user,event.kind)&&latest?.status==='unknown'&&!latest?.message_ids?.length});
+        ...(n.retraction?.state==='failed'?{blocked_reason:retractionErrorText(n.retraction.error)}:{}),
+        ...(!writable?{can_retract:false,blocked_reason:telegramBranchError}:{})})),
+      can_retry_confirmed_absent:writable&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&latest?.status==='unknown'&&!latest?.message_ids?.length});
     } catch(error) {
       if(!(error instanceof TelegramPreparationError))throw error;
       payloads.delete(event.key);
@@ -153,23 +172,30 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
         notice_id:latest?.id,delivery_message_count:latest?.message_ids?.length||0,delivery_attachment_count:latest?.payload?.photos?.length||0,
         destination_label:contractTelegramDestination(event.kind,o.ownership===true,o.store_name),attachments:[],
         deliveries:related.filter(n=>n.message_ids?.length).map(n=>({id:n.id,sent_at:telegramTimestamp(n.sent_at),message_count:n.message_ids.length,text:historyText(n),
-          ...retractionEligibility(n,user),retraction_state:n.retraction?.state||null,retraction_reason:n.retraction?.reason,
+          ...retractionEligibility(n,user),...(!writable?{can_retract:false,blocked_reason:telegramBranchError}:{}),
+          retraction_state:n.retraction?.state||null,retraction_reason:n.retraction?.reason,
           retracted_at:n.retraction?.state==='done'?n.retraction.finished_at:undefined}))});
     }
   }
   result.events.sort((a,b)=>Number(Boolean(payloads.get(b.key)?.contract_edit))-Number(Boolean(payloads.get(a.key)?.contract_edit)));
-  return {state:result,payloads,store_id:Number(o.store_id)};
+  return {state:result,payloads,store_id:Number(o.store_id),writable};
 }
 export async function saveContractTelegram(db:Database,id:number,actorId:number,user:PermissionAccount,input:unknown):Promise<'retract'|void> {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new ContractTelegramError('Yêu cầu Telegram không hợp lệ.');
   const body=input as Record<string,unknown>;
-  if(body.action==='retract'){await queueTelegramRetraction(db,id,actorId,user,body);return;}
+  if(body.action==='retract'){
+    const order=await readTelegramOrder(db,id);
+    if(!await canWriteTelegram(db,id,user,{store_id:order.store_id,ownership:order.ownership}))throw new ContractTelegramError(telegramBranchError,403);
+    await queueTelegramRetraction(db,id,actorId,user,body);
+    return 'retract';
+  }
   if(body.action==='auto') {
     if(Object.keys(body).some(k=>!['action','enabled'].includes(k))||typeof body.enabled!=='boolean')throw new ContractTelegramError('Chọn chế độ tự gửi hợp lệ.');
     if(!hasPermission(user,'contracts.finalize'))throw new ContractTelegramError('Tài khoản chưa được phép đổi chế độ tự gửi.',403);
     if(body.enabled)throw new ContractTelegramError('Đã tắt gửi tự động. Kiểm tra toàn bộ ảnh rồi bấm Gửi toàn bộ ở bước cuối.');
     const order=(await db.query('SELECT id,store_id FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id])).rows[0];
     if(!order)throw new ContractTelegramError('Không tìm thấy hợp đồng.',404);
+    if(!inTelegramBranch(user,order.store_id))throw new ContractTelegramError(telegramBranchError,403);
     await db.query(`INSERT INTO himoto.management_contract_telegram_preferences(order_id,store_id,auto_enabled,updated_by) VALUES($1,$2,$3,$4)
       ON CONFLICT(order_id) DO UPDATE SET auto_enabled=EXCLUDED.auto_enabled,updated_by=EXCLUDED.updated_by,updated_at=now()`,[id,order.store_id,body.enabled,actorId]);
     return;
@@ -183,8 +209,10 @@ export async function saveContractTelegram(db:Database,id:number,actorId:number,
     ||typeof body.request_id!=='string'||!requestIdPattern.test(body.request_id)
     ||(retry||resume)&&(typeof body.notice_id!=='string'||!noticeIdPattern.test(body.notice_id))||retry&&body.confirmed_absent!==true)throw new ContractTelegramError('Yêu cầu gửi không hợp lệ.');
   // Serialize Send and automatic completion on the same contract. The outbox is committed before delivery.
-  await db.query('SELECT id FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id]);
+  const locked=await db.query('SELECT id FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id]);
+  if(!locked.rowCount)throw new ContractTelegramError('Không tìm thấy hợp đồng.',404);
   const read=await readContractTelegram(db,id,actorId,user,body.event_key);
+  if(!read.writable)throw new ContractTelegramError(telegramBranchError,403);
   const event=read.state.events.find(e=>e.key===body.event_key);
   if(!event)throw new ContractTelegramError('Không tìm thấy giao dịch đã hoàn tất.',404);
   if(!canSendContractEvent(user,event.kind))throw new ContractTelegramError('Tài khoản chưa được phép gửi giao dịch này.',403);
