@@ -38,12 +38,17 @@ import { Image } from 'expo-image';
 installDraftWorkLedgerGuard(pendingWrites);
 
 interface SessionContextValue {
+  origin: string;
   session: MobileSession | null;
   api: MobileApi | null;
   restoring: boolean;
   restoreError: string;
   restore: (quiet?: boolean) => Promise<void>;
-  login: (email: string, password: string) => Promise<void>;
+  login: (
+    email: string,
+    password: string,
+    options?: { saveQuickLogin?: boolean },
+  ) => Promise<void>;
   logout: () => Promise<void>;
 }
 const Context = createContext<SessionContextValue | null>(null);
@@ -299,7 +304,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
     [api, expire, session?.token],
   );
   const login = useCallback(
-    async (email: string, password: string) => {
+    async (
+      email: string,
+      password: string,
+      options?: { saveQuickLogin?: boolean },
+    ) => {
       if (origin.error) throw new Error(origin.error);
       const current = ++generation.current;
       const next = await createApi(origin.value).login(
@@ -324,6 +333,37 @@ export function SessionProvider({ children }: PropsWithChildren) {
       currentSession.current = next;
       lastVerified.current = Date.now();
       biometricLock.notePasswordLogin(origin.value, sessionFamily(next));
+      if (Platform.OS !== "web") {
+        try {
+          const normalized = email.trim();
+          const saved = await biometricLock.quickLoginInfo(origin.value);
+          if (options?.saveQuickLogin === true) {
+            await biometricLock.saveQuickLogin(
+              origin.value,
+              normalized,
+              password,
+              next.user.name,
+            );
+          } else if (
+            options?.saveQuickLogin === false &&
+            saved?.login.toLowerCase() === normalized.toLowerCase()
+          ) {
+            await biometricLock.clearQuickLogin(origin.value);
+          } else if (
+            options?.saveQuickLogin === undefined &&
+            saved?.login.toLowerCase() === normalized.toLowerCase()
+          ) {
+            await biometricLock.saveQuickLogin(
+              origin.value,
+              normalized,
+              password,
+              next.user.name,
+            );
+          }
+        } catch {
+          // Quick-login persistence is optional and must never block sign-in.
+        }
+      }
       const local = Platform.OS === 'web' ? null : await openOfflineStore().catch(() => null);
       if (current !== generation.current) return;
       if (local) { setOfflineStore(prev => prev === local ? prev : local); await activateLookups(next.user, local, () => current === generation.current); }
@@ -347,6 +387,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, [api, expire, session?.token]);
   const contextValue = useMemo(
     () => ({
+      origin: origin.value,
       session,
       api,
       restoring,
@@ -355,7 +396,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       login,
       logout,
     }),
-    [session, api, restoring, restoreError, restore, login, logout],
+    [origin.value, session, api, restoring, restoreError, restore, login, logout],
   );
   return (
     <QueryClientProvider client={queryClient}>

@@ -1,6 +1,9 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -48,7 +52,7 @@ export function RecordActionsModal({
   visible,
   onClose,
   kind,
-  record,
+  record: incomingRecord,
   permissions,
   onToggleBlacklist,
 }: {
@@ -61,8 +65,122 @@ export function RecordActionsModal({
 }) {
   const theme = useTheme();
   const { session } = useSession();
+  const reduced = useReducedMotion();
+  const [mounted, setMounted] = useState(visible);
+  const lastRecord = useRef<MobileRecord | null>(incomingRecord);
+  if (incomingRecord) lastRecord.current = incomingRecord;
+  const record = incomingRecord ?? (mounted ? lastRecord.current : null);
+  const translateY = useRef(new Animated.Value(visible ? 0 : 420)).current;
+  const backdropOpacity = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
-  if (!record) return null;
+  useEffect(() => {
+    if (visible && incomingRecord) {
+      setMounted(true);
+      if (reduced) {
+        translateY.setValue(0);
+        backdropOpacity.setValue(1);
+      } else {
+        translateY.stopAnimation();
+        backdropOpacity.stopAnimation();
+        translateY.setValue(360);
+        backdropOpacity.setValue(0);
+        Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: 185,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.spring(translateY, {
+            toValue: 0,
+            damping: 24,
+            stiffness: 260,
+            mass: 0.9,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
+    } else if (mounted) {
+      if (reduced) {
+        translateY.setValue(420);
+        backdropOpacity.setValue(0);
+        lastRecord.current = null;
+        setMounted(false);
+      } else {
+        translateY.stopAnimation();
+        backdropOpacity.stopAnimation();
+        Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 0,
+            duration: 145,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(translateY, {
+            toValue: 420,
+            duration: 165,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]).start(({ finished }) => {
+          if (finished) {
+            lastRecord.current = null;
+            setMounted(false);
+          }
+        });
+      }
+    }
+  }, [visible, incomingRecord, mounted, reduced, translateY, backdropOpacity]);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) =>
+        gesture.dy > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.1,
+      onPanResponderMove: (_event, gesture) => {
+        const dy = Math.max(0, gesture.dy);
+        translateY.setValue(dy);
+        backdropOpacity.setValue(Math.max(0.2, 1 - dy / 360));
+      },
+      onPanResponderRelease: (_event, gesture) => {
+        if (gesture.dy > 88 || gesture.vy > 0.55) {
+          closeRef.current();
+        } else {
+          Animated.parallel([
+            Animated.spring(translateY, {
+              toValue: 0,
+              damping: 24,
+              stiffness: 260,
+              useNativeDriver: true,
+            }),
+            Animated.timing(backdropOpacity, {
+              toValue: 1,
+              duration: 140,
+              useNativeDriver: true,
+            }),
+          ]).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.parallel([
+          Animated.spring(translateY, {
+            toValue: 0,
+            damping: 24,
+            stiffness: 260,
+            useNativeDriver: true,
+          }),
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: 140,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      },
+    }),
+  ).current;
+
+  if (!record || (!visible && !mounted)) return null;
 
   const handleAction = (callback: () => void) => {
     onClose();
@@ -639,21 +757,34 @@ export function RecordActionsModal({
 
   return (
     <Modal
-      visible={visible}
+      visible={visible || mounted}
       transparent
-      animationType="fade"
+      animationType="none"
+      statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
+      <View style={styles.overlay}>
+        <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        </Animated.View>
+        <Animated.View
           style={[
             styles.sheet,
-            { backgroundColor: theme.surface, borderColor: theme.border },
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.border,
+              transform: [{ translateY }],
+            },
           ]}
         >
-          {/* Sheet Header */}
-          <View style={[styles.header, { borderBottomColor: theme.border }]}>
+          {/* Swipe Handle & Sheet Header */}
+          <View {...panResponder.panHandlers}>
+            <View style={styles.handleWrap}>
+              <View
+                style={[styles.handleBar, { backgroundColor: theme.border }]}
+              />
+            </View>
+            <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={{ flex: 1, gap: 3 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text
@@ -679,6 +810,7 @@ export function RecordActionsModal({
             <Pressable accessibilityRole="button" accessibilityLabel="Đóng menu thao tác" onPress={onClose} hitSlop={8} style={styles.closeBtn}>
               <X size={20} color={theme.muted} />
             </Pressable>
+          </View>
           </View>
 
           {/* Action List */}
@@ -778,25 +910,38 @@ export function RecordActionsModal({
               );
             })}
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
+  overlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.48)",
     justifyContent: "flex-end",
+  },
+  backdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "rgba(0,0,0,0.48)",
   },
   sheet: {
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderTopWidth: 1,
-    paddingTop: 16,
+    paddingTop: 6,
     paddingBottom: 28,
-    maxHeight: "80%",
+    maxHeight: "82%",
+  },
+  handleWrap: {
+    alignItems: "center",
+    paddingTop: 4,
+    paddingBottom: 10,
+  },
+  handleBar: {
+    width: 40,
+    height: 4.5,
+    borderRadius: 3,
   },
   header: {
     paddingHorizontal: 20,

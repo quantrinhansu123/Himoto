@@ -429,9 +429,10 @@ export default function Overview() {
                         styles.gridItem,
                         fullRow && styles.gridItemFull,
                         {
-                          borderColor: theme.border,
+                          borderColor: pressed ? theme.primary : theme.border,
                           backgroundColor: theme.surface,
-                          opacity: pressed ? 0.72 : 1,
+                          opacity: pressed ? 0.88 : 1,
+                          transform: [{ scale: pressed ? 0.975 : 1 }],
                         },
                       ]}
                     >

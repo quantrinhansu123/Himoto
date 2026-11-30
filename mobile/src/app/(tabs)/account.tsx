@@ -99,7 +99,13 @@ export default function Account() {
     : workspace.data?.stores.find((item) => item.id === session?.user.storeId)
         ?.name || "Cơ sở được phân công";
   const roleLabel = roles[session?.user.role || ""] || "Nhân viên";
-  const versionText = `v${Constants.expoConfig?.version || Updates.runtimeVersion || "1.0"}`;
+  const baseVersion = Constants.expoConfig?.version || Updates.runtimeVersion || "1.0";
+  const otaShortId = Updates.updateId ? Updates.updateId.slice(0, 8) : null;
+  const otaCreatedAt = Updates.createdAt ? dateTime(Updates.createdAt.toISOString()) : null;
+  const versionText = otaShortId ? `v${baseVersion} · ${otaShortId}` : `v${baseVersion}`;
+  const updateSubtitle = otaShortId
+    ? `Bản OTA ${otaShortId}${otaCreatedAt ? ` · ${otaCreatedAt}` : ""} (cập nhật không cần cài lại APK)`
+    : "Cập nhật tính năng mới trực tiếp (không cần cài lại APK)";
   const initials = (session?.user.name || "HM")
     .trim()
     .split(/\s+/)
@@ -247,7 +253,7 @@ export default function Account() {
                 ? "Áp dụng bản cập nhật mới"
                 : "Kiểm tra bản cập nhật mới"
             }
-            subtitle="Cập nhật tính năng mới trực tiếp (không cần cài lại APK)"
+            subtitle={updateSubtitle}
             rightText={versionText}
             icon={<RefreshCw size={18} color={theme.accent} accessible={false} />}
             iconBg={theme.accentBackground}

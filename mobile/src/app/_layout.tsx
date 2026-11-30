@@ -1,11 +1,13 @@
 import { Stack, type ErrorBoundaryProps } from "expo-router";
 import { useEffect } from "react";
+import { Platform } from "react-native";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { SessionProvider, useSession } from "@/providers/session";
 import { BranchProvider } from "@/providers/branch";
 import { StateView } from "@/components/ui";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useTheme } from "@/theme";
 import { EnvironmentBanner } from "@/components/environment-banner";
 import { NotificationBridge } from "@/components/notification-bridge";
@@ -29,6 +31,7 @@ export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
 function Navigator() {
   const { session, restoring, restoreError, restore } = useSession();
   const theme = useTheme();
+  const reduced = useReducedMotion();
   if (restoring || restoreError)
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
@@ -64,6 +67,14 @@ function Navigator() {
           headerTitleStyle: { fontWeight: "700", fontSize: 17 },
           contentStyle: { backgroundColor: theme.background },
           headerBackButtonDisplayMode: "minimal",
+          animation: reduced
+            ? "none"
+            : Platform.OS === "android"
+              ? "slide_from_right"
+              : "default",
+          animationDuration: 220,
+          gestureEnabled: true,
+          fullScreenGestureEnabled: true,
         }}
       >
         <Stack.Protected guard={!session}>

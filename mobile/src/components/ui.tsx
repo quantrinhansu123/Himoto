@@ -81,7 +81,8 @@ export function Button({
         {
           backgroundColor: bg,
           borderColor: border,
-          opacity: disabled ? 0.52 : pressed ? 0.78 : 1,
+          opacity: disabled ? 0.52 : pressed ? 0.86 : 1,
+          transform: [{ scale: !disabled && pressed ? 0.975 : 1 }],
         },
       ]}
     >
@@ -184,7 +185,8 @@ export function Chip({
         {
           borderColor: selected ? theme.primary : theme.border,
           backgroundColor: selected ? theme.tint : theme.surface,
-          opacity: disabled ? 0.5 : pressed ? 0.76 : 1,
+          opacity: disabled ? 0.5 : pressed ? 0.84 : 1,
+          transform: [{ scale: !disabled && pressed ? 0.97 : 1 }],
         },
       ]}
     >

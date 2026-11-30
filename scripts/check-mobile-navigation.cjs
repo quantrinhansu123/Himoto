@@ -11,7 +11,17 @@ let user, pathname, params, hookIndex, hookValues, infiniteOptions, statisticsOp
 const theme = new Proxy({}, { get: (_o, key) => key });
 const components = Object.fromEntries(['Button','Card','Chip','InlineError','KeyValueRow','ListActionRow','PaginationBar','SegmentedBar','SkeletonCard','SkeletonList','StateView','StatusBadge','Brand'].map(name => [name, name]));
 const native = Object.fromEntries(['Modal','Pressable','ScrollView','Text','View','FlatList','ActivityIndicator','RefreshControl','TextInput'].map(name => [name, name]));
-Object.assign(native, { StyleSheet: { create: value => value }, Platform: { OS: 'android' }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 375, height: 812 }) });
+class AnimatedValue { constructor(v) { this.v = v; } setValue(v) { this.v = v; } stopAnimation() {} interpolate() { return this.v; } }
+const animOp = () => ({ start(cb) { if (cb) cb({ finished: true }); } });
+Object.assign(native, {
+  StyleSheet: { create: value => value, absoluteFill: {} },
+  Platform: { OS: 'android' },
+  Keyboard: { dismiss() {} },
+  useWindowDimensions: () => ({ width: 375, height: 812 }),
+  Animated: { Value: AnimatedValue, View: 'AnimatedView', timing: animOp, spring: animOp, parallel: animOp },
+  Easing: { out: fn => fn, in: fn => fn, cubic: x => x, quad: x => x },
+  PanResponder: { create: () => ({ panHandlers: {} }) },
+});
 const hooks = { ...React, useMemo: fn => fn(), useCallback: fn => fn, useEffect() {}, useRef: value => ({ current: value }),
   useState(value) { const position = hookIndex++, current = Object.hasOwn(hookValues, position) ? hookValues[position] : typeof value === 'function' ? value() : value; return [current, next => { hookValues[position] = typeof next === 'function' ? next(Object.hasOwn(hookValues, position) ? hookValues[position] : current) : next; }]; } };
 const queryClient = { invalidateQueries: async () => {}, prefetchQuery: async () => {} };
@@ -31,6 +41,7 @@ const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, '
   '../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),
   '../../../../shared/mobile-contract-workspaces': workspaces,
   '@/providers/session': { useSession: () => ({ session: { user }, api, logout: async () => {}, restore: async () => {} }) },
+  '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
   '@/hooks/use-workspace': { useWorkspace: () => ({ data: { stores: [{ id: 23, name: 'Branch A' }, { id: 24, name: 'Branch B' }] } }) },
   '@tanstack/react-query': { useQueryClient: () => queryClient,
     useInfiniteQuery: options => { infiniteOptions = options; return { data: { pages: [listPage] }, isSuccess: true, fetchNextPage: async () => { nextCalls++; }, ...infiniteState }; },

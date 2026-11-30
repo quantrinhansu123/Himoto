@@ -1,6 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { usePathname, useRouter, type Href } from "expo-router";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import {
   AlarmClock,
   AlertTriangle,
@@ -197,32 +201,117 @@ export function ManagementDrawer({
     ? roles[session.user.role] || session.user.role
     : "Nhân viên";
 
-  if (!visible) return null;
+  const reduced = useReducedMotion();
+  const [mounted, setMounted] = useState(visible);
+  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const widthRef = useRef(drawerWidth);
+  widthRef.current = drawerWidth;
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      if (reduced) {
+        progress.setValue(1);
+      } else {
+        progress.stopAnimation();
+        Animated.timing(progress, {
+          toValue: 1,
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start();
+      }
+    } else if (mounted) {
+      if (reduced) {
+        progress.setValue(0);
+        setMounted(false);
+      } else {
+        progress.stopAnimation();
+        Animated.timing(progress, {
+          toValue: 0,
+          duration: 175,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }).start(({ finished }) => {
+          if (finished) setMounted(false);
+        });
+      }
+    }
+  }, [visible, mounted, reduced, progress]);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) =>
+        gesture.dx < -8 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+      onPanResponderMove: (_event, gesture) => {
+        const w = Math.max(1, widthRef.current);
+        progress.setValue(Math.max(0, Math.min(1, 1 + gesture.dx / w)));
+      },
+      onPanResponderRelease: (_event, gesture) => {
+        const w = Math.max(1, widthRef.current);
+        if (gesture.dx < -w * 0.28 || gesture.vx < -0.45) {
+          closeRef.current();
+        } else {
+          Animated.spring(progress, {
+            toValue: 1,
+            damping: 24,
+            stiffness: 280,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(progress, {
+          toValue: 1,
+          damping: 24,
+          stiffness: 280,
+          useNativeDriver: true,
+        }).start();
+      },
+    }),
+  ).current;
+
+  if (!visible && !mounted) return null;
+
+  const translateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-drawerWidth, 0],
+  });
 
   return (
     <Modal
-      visible={visible}
+      visible={visible || mounted}
       transparent
       animationType="none"
+      statusBarTranslucent
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <Pressable
-          style={styles.backdrop}
-          onPress={onClose}
-          accessibilityLabel="Đóng menu điều hướng"
-        />
+        <Animated.View style={[styles.backdrop, { opacity: progress }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={onClose}
+            accessibilityLabel="Đóng menu điều hướng"
+          />
+        </Animated.View>
 
-        <SafeAreaView
-          edges={["top", "bottom", "left"]}
+        <Animated.View
+          {...panResponder.panHandlers}
           style={[
             styles.drawer,
             {
               width: drawerWidth,
               backgroundColor: theme.surface,
               borderRightColor: theme.border,
+              transform: [{ translateX }],
             },
           ]}
+        >
+        <SafeAreaView
+          edges={["top", "bottom", "left"]}
+          style={{ flex: 1 }}
         >
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={{ flex: 1, gap: 2 }}>
@@ -417,6 +506,7 @@ export function ManagementDrawer({
             </Pressable>
           </View>
         </SafeAreaView>
+        </Animated.View>
       </View>
     </Modal>
   );
