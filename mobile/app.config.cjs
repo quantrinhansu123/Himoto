@@ -4,6 +4,6 @@ module.exports = ({config}) => {
   const googleServicesFile = process.env.HIMOTO_ANDROID_GOOGLE_SERVICES_FILE;
   return {...config,
     android: {...config.android, ...(googleServicesFile ? {googleServicesFile} : {})},
-    extra: {...config.extra, androidPushConfigured: !!googleServicesFile},
+    extra: {...config.extra, androidPushConfigured: !!googleServicesFile, iosPushConfigured: true},
   };
 };

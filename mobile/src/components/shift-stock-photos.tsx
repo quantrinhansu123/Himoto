@@ -5,6 +5,7 @@ import {usePreventRemove} from 'expo-router';
 import {uuid} from 'expo';
 import {Linking, Platform, Text, View} from 'react-native';
 import {locateAttendanceSilent} from '@/lib/attendance-capture';
+import {haptics} from '@/lib/haptics';
 import {ApiError} from '@/lib/api';
 import {prepareRecordMediaAsset, type RecordMediaPhoto} from '@/lib/record-media-photo';
 import {useSession} from '@/providers/session';
@@ -58,6 +59,7 @@ export function ShiftStockPhotos({ report, writable }: { report: ShiftReport; wr
     try {
       await task(active.signal);
     } catch (cause) {
+      haptics.error();
       if (!active.signal.aborted) setError((cause as Error).message);
     } finally {
       controller.current = null;
@@ -100,6 +102,7 @@ export function ShiftStockPhotos({ report, writable }: { report: ShiftReport; wr
       file.current = null;
       setPlatePhoto(null);
       attempt.current = null;
+      haptics.success();
       setNotice(`Đã khớp ${saved.capture.vehicle.license} · ${saved.capture.vehicle.name}.`);
       await query.refetch();
       await refreshReport();

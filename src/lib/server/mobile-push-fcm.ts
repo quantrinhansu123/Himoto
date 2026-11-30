@@ -39,24 +39,73 @@ export async function federatedFcmToken(c: FcmFederation, subjectToken: () => Pr
   return access.accessToken;
 }
 export type PushOutcome = 'sent' | 'invalid' | 'unknown' | 'failed';
+export const isExpoPushToken = (token: string) =>
+  /^ExponentPushToken\[[A-Za-z0-9_:-]{10,512}\]$/.test(token);
+
+function pushCopy(kind: MobileNotificationKind | 'activity' | 'test') {
+  // Generic notification only: current actor/permissions are checked again on open.
+  const title = kind === 'gps_alert' ? 'Himoto · Cảnh báo GPS' : 'Himoto';
+  const body = kind === 'test'
+    ? 'Thông báo thử từ Himoto. Thiết bị đã kết nối dịch vụ thông báo.'
+    : kind === 'activity'
+      ? 'Có sự kiện mới. Mở Himoto để xem.'
+      : kind === 'gps_alert'
+        ? 'Phát hiện chấm công hoặc kiểm kê ca lệch phạm vi cơ sở. Mở Himoto để kiểm tra.'
+        : kind === 'due'
+          ? 'Có hợp đồng sắp đến hạn trong 24 giờ. Mở Himoto để xem.'
+          : kind === 'overdue'
+            ? 'Có hợp đồng quá hạn cần xử lý. Mở Himoto để xem.'
+            : 'Có công việc cần nhận hoặc duyệt. Mở Himoto để xem.';
+  return { title, body };
+}
+
+async function sendExpoApnsPush(
+  token: string,
+  kind: MobileNotificationKind | 'activity' | 'test',
+): Promise<PushOutcome> {
+  if (process.env.HIMOTO_MOBILE_ENABLED !== 'true' || process.env.HIMOTO_MOBILE_PUSH_ENABLED !== 'true') {
+    return 'failed';
+  }
+  const { title, body } = pushCopy(kind);
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  const expoAccessToken = process.env.EXPO_ACCESS_TOKEN?.trim();
+  if (expoAccessToken) headers.Authorization = `Bearer ${expoAccessToken}`;
+  try {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      headers,
+      body: JSON.stringify({
+        to: token,
+        title,
+        body,
+        sound: 'default',
+        priority: kind === 'test' || kind === 'activity' || kind === 'gps_alert' ? 'high' : 'default',
+        ttl: 300,
+        data: { screen: 'notifications', kind },
+        categoryId: 'himoto-work',
+      }),
+    });
+    const payload = await response.json().catch(() => null);
+    const ticket = Array.isArray(payload?.data) ? payload.data[0] : payload?.data;
+    if (response.ok && ticket?.status === 'ok') return 'sent';
+    if (ticket?.details?.error === 'DeviceNotRegistered') return 'invalid';
+    return response.status >= 500 || response.status === 429 ? 'unknown' : 'failed';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export async function sendMobilePush(token: string, kind: MobileNotificationKind|'activity'|'test'): Promise<PushOutcome> {
+  if (isExpoPushToken(token)) return sendExpoApnsPush(token, kind);
   const c = configuration(); if (!c) return 'failed';
   let auth: string;
   try { auth = await federatedFcmToken(c); } catch { return 'failed'; }
   try {
-    // Generic notification only: current actor/permissions are checked again on open.
-    const title = kind === 'gps_alert' ? 'Himoto · Cảnh báo GPS' : 'Himoto';
-    const body = kind === 'test'
-      ? 'Thông báo thử từ Himoto. Thiết bị đã kết nối dịch vụ thông báo.'
-      : kind === 'activity'
-        ? 'Có sự kiện mới. Mở Himoto để xem.'
-        : kind === 'gps_alert'
-          ? 'Phát hiện chấm công hoặc kiểm kê ca lệch phạm vi cơ sở. Mở Himoto để kiểm tra.'
-          : kind === 'due'
-            ? 'Có hợp đồng sắp đến hạn trong 24 giờ. Mở Himoto để xem.'
-            : kind === 'overdue'
-              ? 'Có hợp đồng quá hạn cần xử lý. Mở Himoto để xem.'
-              : 'Có công việc cần nhận hoặc duyệt. Mở Himoto để xem.';
+    const { title, body } = pushCopy(kind);
     const response = await fetch(`https://fcm.googleapis.com/v1/projects/${c.projectId}/messages:send`, {
       method: 'POST', signal: AbortSignal.timeout(10000), headers: {'Authorization': `Bearer ${auth}`, 'Content-Type': 'application/json'},
       body: JSON.stringify({message: {token, notification: {title, body},

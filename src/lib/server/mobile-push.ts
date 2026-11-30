@@ -35,10 +35,14 @@ export async function readMobilePushStatus(sessionId: string): Promise<MobilePus
   const result = await ownerDatabase.query('SELECT 1 FROM himoto.management_mobile_push_devices WHERE session_id=$1 AND enabled LIMIT 1', [sessionId]);
   return {configured: true, enabled: result.rowCount === 1};
 }
+const isValidPushToken = (token: string) =>
+  /^[A-Za-z0-9_:-]{20,4096}$/.test(token) ||
+  /^ExponentPushToken\[[A-Za-z0-9_:-]{10,512}\]$/.test(token);
+
 export async function registerMobilePush(request: NextRequest, userId: number, sessionId: string) {
   if (!mobilePushConfigured()) throw new MobileError('Thông báo chưa được cấu hình. Vui lòng thử lại sau.', 503, 'PUSH_UNAVAILABLE');
   const body = await mobileBody(request, 8192);
-  if (Object.keys(body).some(key=>!['token','activity'].includes(key)) || typeof body.token !== 'string' || !/^[A-Za-z0-9_:-]{20,4096}$/.test(body.token) || (body.activity!==undefined&&typeof body.activity!=='boolean'))
+  if (Object.keys(body).some(key=>!['token','activity'].includes(key)) || typeof body.token !== 'string' || !isValidPushToken(body.token) || (body.activity!==undefined&&typeof body.activity!=='boolean'))
     throw new MobileError('Đăng ký thông báo không hợp lệ.', 400, 'INVALID_PUSH_TOKEN');
   const hash = createHash('sha256').update(body.token).digest('hex');
   await ownerDatabase.query(`INSERT INTO himoto.management_mobile_push_devices AS d(token_hash,token,user_id,session_id,activity_enabled_at)

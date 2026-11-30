@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
+import { haptics } from "@/lib/haptics";
 import { useTheme } from "@/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { Button } from "./ui";
@@ -140,7 +141,13 @@ export function ConfirmEdit({
             onPress={onCancel}
           />
           {!busy && onConfirm && (
-            <Button label={confirmLabel} onPress={onConfirm} />
+            <Button
+              label={confirmLabel}
+              onPress={() => {
+                haptics.medium();
+                onConfirm();
+              }}
+            />
           )}
         </ScrollView>
       </SafeAreaView>

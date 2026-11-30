@@ -14,6 +14,7 @@ import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 import { AlertTriangle, Download, RefreshCw, X } from "lucide-react-native";
 import { apiOrigin } from "@/lib/api";
+import { haptics } from "@/lib/haptics";
 import { useTheme } from "@/theme";
 import {
   isMobileAppVersionPolicy,
@@ -123,6 +124,7 @@ export function AppUpdateBridge() {
 
   async function applyNow() {
     if (applying) return;
+    haptics.medium();
     setApplying(true);
     setApplyError("");
     try {

@@ -1,5 +1,6 @@
 import { Tabs } from "expo-router";
 import { useQueryClient } from '@tanstack/react-query';
+import { haptics } from '@/lib/haptics';
 import { notifyTabPress, refreshTabLookups } from '@/lib/query-persistence';
 import {
   CarFront,
@@ -23,6 +24,7 @@ export default function TabLayout() {
     <Tabs
       screenListeners={({ route }) => ({
         tabPress: () => {
+          haptics.selection();
           notifyTabPress(route.name);
           requestAnimationFrame(() => {
             setTimeout(() => {

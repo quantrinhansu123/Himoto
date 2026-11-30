@@ -22,6 +22,7 @@ import {
 } from "lucide-react-native";
 import { Brand, Button, InlineError } from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { haptics } from "@/lib/haptics";
 import {
   biometricLabel,
   biometricLock,
@@ -88,8 +89,10 @@ export default function Login() {
         password,
         biometricAvailable ? { saveQuickLogin } : undefined,
       );
+      haptics.success();
       setPassword("");
     } catch (failure) {
+      haptics.error();
       setError((failure as Error).message);
     } finally {
       setBusy(false);
@@ -104,6 +107,7 @@ export default function Login() {
       const cred = await biometricLock.authenticateQuickLogin(origin);
       try {
         await login(cred.login, cred.password, { saveQuickLogin: true });
+        haptics.success();
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 401) {
           await biometricLock.clearQuickLogin(origin).catch(() => {});
@@ -116,6 +120,7 @@ export default function Login() {
         throw cause;
       }
     } catch (failure) {
+      haptics.error();
       setError((failure as Error).message);
     } finally {
       setBiometricBusy(false);

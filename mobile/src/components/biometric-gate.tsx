@@ -3,6 +3,7 @@ import { AppState, Modal, Platform, ScrollView, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Fingerprint, ScanFace, ShieldCheck } from 'lucide-react-native';
 import { biometricLabel, biometricLock, type BiometricKind } from '@/lib/biometric-lock';
+import { haptics } from '@/lib/haptics';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { useSession } from '@/providers/session';
 import { useTheme } from '@/theme';
@@ -37,8 +38,8 @@ export function BiometricGate({ children }: PropsWithChildren) {
   const unlock = useCallback(async () => {
     if (authenticating.current) return;
     authenticating.current = true; setBusy(true); setError(''); const at = latestActor.current;
-    try { await biometricLock.authenticate(); if (at === latestActor.current) setGate(old => ({ ...old, locked: false })); }
-    catch (cause) { if (at === latestActor.current) setError((cause as Error).message); }
+    try { await biometricLock.authenticate(); haptics.success(); if (at === latestActor.current) setGate(old => ({ ...old, locked: false })); }
+    catch (cause) { haptics.error(); if (at === latestActor.current) setError((cause as Error).message); }
     finally { authenticating.current = false; setBusy(false); }
   }, []);
   useEffect(() => {

@@ -11,6 +11,7 @@ import {
 import { Image } from "expo-image";
 import { AlertCircle, Check, ChevronLeft, ChevronRight, Info } from "lucide-react-native";
 import type { PropsWithChildren, ReactNode } from "react";
+import { haptics } from "@/lib/haptics";
 import { cardShadow, statuses, useTheme } from "@/theme";
 
 export function Brand({ small = false }: { small?: boolean }) {
@@ -73,7 +74,11 @@ export function Button({
       aria-disabled={disabled || loading}
       aria-busy={loading}
       disabled={disabled || loading}
-      onPress={onPress}
+      onPress={() => {
+        if (danger) haptics.warning();
+        else if (!secondary) haptics.light();
+        onPress();
+      }}
       style={({ pressed }) => [
         styles.button,
         compact && styles.buttonSmall,
@@ -179,7 +184,10 @@ export function Chip({
       accessibilityLabel={count !== undefined ? `${label} (${count})` : label}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={() => {
+        haptics.selection();
+        onPress();
+      }}
       style={({ pressed }) => [
         styles.chip,
         {
@@ -570,7 +578,10 @@ export function ListActionRow({
       accessibilityRole="button"
       accessibilityLabel={title}
       disabled={disabled || loading}
-      onPress={onPress}
+      onPress={() => {
+        haptics.selection();
+        onPress();
+      }}
       style={({ pressed }) => [
         styles.actionRow,
         divider && { borderBottomWidth: 1, borderBottomColor: theme.border },
