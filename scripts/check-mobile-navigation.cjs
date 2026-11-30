@@ -83,6 +83,12 @@ async function main() {
   assert.deepEqual(actionKeys('vehicles'), ['view','history']);
   assert(actionKeys('vehicles', record, ['vehicles.read','vehicles.transfer']).includes('transfer'));
   assert(actionKeys('vehicles', record, ['vehicles.read','vehicles.write']).includes('status'));
+  actions('vehicles', record, ['vehicles.read','vehicles.write']).find(n => n.key === 'media').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname: '/record-media/[entity]/[id]', params: { entity: 'vehicles', id: '101' } });
+  user.role = 'admin';
+  actions('vehicles', record, ['vehicles.read','vehicles.write']).find(n => n.key === 'media').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname: '/record-media/[entity]/[id]', params: { entity: 'vehicles', id: '101', kind: 'vehicle', referenceId: '101' } });
+  user.role = 'staff';
   assert.deepEqual(actionKeys('customers', record, ['customers.read']), ['view']);
   checks.push('Row menus match web DataTable actions and require each projected write grant; read-only accounts keep only readable actions, draft/reminder/bad-debt/ownership eligibility is preserved');
 

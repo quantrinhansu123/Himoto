@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { router, usePreventRemove } from "expo-router";
 import { uuid } from "expo";
 import { Pressable, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
-import { SHIFT_SUMMARY_FIELDS, shiftReportTypeLabel, emptyShiftSummary, parseShiftInput, shiftVehicleTotal, OWNERSHIP_REPORT_GROUPS, blankOwnershipReport, validateOwnershipSubmission, reconciliation, type ShiftInput, type ShiftReport, type ShiftReportType, type MobileShiftOptions, type ShiftAutofillResult, type ShiftAutofillSection, type ShiftTransfer } from "../../../shared/mobile-shift-reports";
+import { SHIFT_SUMMARY_FIELDS, shiftReportTypeLabel, emptyShiftSummary, parseShiftInput, shiftVehicleTotal, OWNERSHIP_REPORT_GROUPS, blankOwnershipReport, validateOwnershipSubmission, reconciliation, ownershipReportText, type ShiftInput, type ShiftReport, type ShiftReportType, type MobileShiftOptions, type ShiftAutofillResult, type ShiftAutofillSection, type ShiftTransfer } from "../../../shared/mobile-shift-reports";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
 import { requireShiftPhotosSaved } from '@/lib/shift-photo-work';
@@ -275,7 +275,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
 
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
     <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>{`BÁO CÁO ${typeLabel.toUpperCase()}${input.date ? " - NGÀY " + input.date.split("-").reverse().join("/") : ""}`}</Text>
-    <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>Loại báo cáo: {typeLabel} · Bản nháp · {stockPhotosRequired ? "Cần ảnh cận biển số từng xe Lưu kho để chốt" : "Ảnh đính kèm không bắt buộc"}</Text>
+    <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>Loại báo cáo: {typeLabel} · Bản nháp · {stockPhotosRequired ? "Xe thiếu ảnh cần ghi biển số và lý do ở mục xe giữ bên ngoài" : "Ảnh đính kèm không bắt buộc"}</Text>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{tabs.map(item => <Pressable key={item.value} accessibilityRole="tab" accessibilityLabel={item.label} accessibilityState={{ selected: tab === item.value, disabled: busy || pending }} disabled={busy || pending} onPress={() => setTab(item.value)} style={{ minHeight: 48, paddingHorizontal: 14, justifyContent: "center", borderWidth: 1, borderRadius: 10, borderColor: tab === item.value ? theme.primary : theme.controlBorder, backgroundColor: tab === item.value ? theme.tint : theme.surface }}><Text style={{ color: tab === item.value ? theme.primary : theme.text, fontWeight: "600" }}>{item.label}</Text></Pressable>)}</ScrollView>
     {tab === "information" && <Card style={{ gap: 16 }}>
       <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>Thông tin chung</Text>
@@ -406,6 +406,11 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
           {input.ownership_report.sources.map((src, idx) => <Text key={idx} style={{ color: theme.muted, fontSize: 12.5 }}>{src}</Text>)}
         </Card>
         {OWNERSHIP_REPORT_GROUPS.map(group => <Card key={group.title} style={{ gap: 15 }}><Text style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>{group.title}</Text>{group.fields.map(([key, label]) => <View key={key} style={{ gap: 5 }}><ShiftNumberField label={label} nullable signed={['rental_day', 'revenue_month', 'battery_rental_day', 'battery_revenue_month'].includes(key)} value={input.ownership_report!.values[key]} disabled={busy || pending} onChange={v => update("ownership_report", { ...input.ownership_report!, values: { ...input.ownership_report!.values, [key]: v }, manual: [...new Set([...input.ownership_report!.manual, key])] })} /><Text style={{ color: theme.muted }}>App: {input.ownership_report!.app[key] === null ? "Chưa có nguồn" : input.ownership_report!.app[key]?.toLocaleString("vi-VN")}{input.ownership_report!.manual.includes(key) ? " · Đã nhập tay" : ""}</Text></View>)}</Card>)}
+        <Card style={{ gap: 8 }}>
+          <Text style={{ color: theme.text, fontWeight: "700", fontSize: 16 }}>Xem trước tin báo cáo Telegram</Text>
+          <Text selectable style={{ color: theme.text, fontSize: 13.5, lineHeight: 21 }}>{ownershipReportText(input.date, input.ownership_report, input.transfers)}</Text>
+          <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 19 }}>Chốt báo cáo sẽ tự gửi một lần vào nhóm Thuê sở hữu · Ký mới, trả xe &amp; điều chuyển đang cấu hình. Kiểm tra nội dung trước khi chốt.</Text>
+        </Card>
       </>}
       <Text style={{ color: theme.muted, lineHeight: 24 }}>Khi chốt kèm báo cáo thuê sở hữu, hệ thống lấy lại số liệu app và tạo báo cáo gửi Telegram theo cấu hình server. Giữ nguyên số kiểm kê thực tế đã nhập.</Text>
     </>}

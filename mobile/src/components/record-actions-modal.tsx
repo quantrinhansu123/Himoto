@@ -28,6 +28,8 @@ import {
   X,
 } from "lucide-react-native";
 import type { CatalogueKind, MobileRecord } from "@himoto/mobile-contract";
+import { isAdminAccount } from "../../../shared/mobile-managed-accounts";
+import { useSession } from "@/providers/session";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { StatusBadge } from "@/components/ui";
 import { statuses, useTheme } from "@/theme";
@@ -58,6 +60,7 @@ export function RecordActionsModal({
   onToggleBlacklist?: (record: MobileRecord) => void;
 }) {
   const theme = useTheme();
+  const { session } = useSession();
 
   if (!record) return null;
 
@@ -500,16 +503,21 @@ export function RecordActionsModal({
             params: { id },
           }),
       });
+      const isAdmin = isAdminAccount(session?.user);
       actions.push({
         id: "media",
-        label: "Ảnh & giấy tờ xe",
-        description: "Ảnh đại diện xe và đăng ký xe",
+        label: isAdmin ? "Ảnh & giấy tờ xe" : "Ảnh nghiệp vụ xe",
+        description: isAdmin
+          ? "Ảnh đại diện xe và đăng ký xe"
+          : "Ảnh chuyển xe, nhận xe",
         icon: Files,
         color: "#0284C7",
         onPress: () =>
           router.push({
             pathname: "/record-media/[entity]/[id]",
-            params: { entity: "vehicles", id, kind: "vehicle", referenceId: id },
+            params: isAdmin
+              ? { entity: "vehicles", id, kind: "vehicle", referenceId: id }
+              : { entity: "vehicles", id },
           }),
       });
     }

@@ -3,7 +3,7 @@ import { parseAuditInput,type ShiftSnapshot,type AuditInput } from "./shift-audi
 import { isShiftGpsAlertSummary, isShiftStockCapture } from './shift-stock-check';
 export { SHIFT_PHOTOS,SHIFT_SUMMARY_FIELDS,SHIFT_REPORT_TYPE_LABELS,shiftReportTypeLabel,emptyShiftSummary,parseShiftInput,shiftVehicleTotal } from "./shift-reports";
 export { AUDIT_FIELDS,emptyAuditInput,parseAuditInput,auditComparisons,validateAuditConfirmation } from "./shift-audits";
-export { OWNERSHIP_REPORT_GROUPS,blankOwnershipReport,ownershipKeys,validateOwnershipSubmission,reconciliation } from "./ownership-report";
+export { OWNERSHIP_REPORT_GROUPS,blankOwnershipReport,ownershipKeys,validateOwnershipSubmission,reconciliation,ownershipReportText } from "./ownership-report";
 export { SHIFT_AUTOFILL_SECTIONS } from "./shift-autofill";
 export type { ShiftReport,ShiftInput,ShiftReportType,ShiftSnapshot,AuditInput };
 export interface ShiftTelegramState {status:string;message_id:number|null;error_code:string|null;attachment_count?:number;media_count?:number;suppressed?:boolean}

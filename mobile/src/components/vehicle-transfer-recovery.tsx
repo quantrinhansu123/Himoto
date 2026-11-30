@@ -4,6 +4,7 @@ import {router,useFocusEffect} from 'expo-router';
 import {useQueryClient} from '@tanstack/react-query';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {vehicleTransferActions,type MobileVehicleTransferAction,type MobileVehicleTransferReceipt} from '../../../shared/mobile-vehicle-transfers';
+import {isAdminAccount} from '../../../shared/mobile-managed-accounts';
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
 import {dateTime,statuses,useTheme} from '@/theme';
@@ -57,6 +58,8 @@ function Recovery({id,action}:{id:string;action:MobileVehicleTransferAction}) {
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}
     finally{running.current=false;if(alive.current&&epoch.current===current)setBusy(false);}
   }
+  const mediaEvent=receipt?.events.find(event=>receipt.action==='transfer'?event.type==='manual_transfer':receipt.action==='receive'?event.type==='manual_transfer_receive':false);
+  const mediaLabel=mediaEvent?(receipt?.action==='receive'?'Ảnh nhận xe':'Ảnh chuyển xe'):isAdminAccount(session?.user)?'Ảnh & giấy tờ xe':'Ảnh nghiệp vụ xe';
   const openVehicle=()=>router.dismissTo({pathname:'/vehicle/[id]',params:{id}});
   async function acknowledge(next?:'media'|'telegram'){
     if(!key||!receipt||receipt.requestId!==key||running.current)return;
@@ -64,7 +67,7 @@ function Recovery({id,action}:{id:string;action:MobileVehicleTransferAction}) {
     try{
       await pendingWrites.complete(scope,operation,key);if(!alive.current||epoch.current!==current)return;
       for(const queryKey of [['record'],['catalogue'],['overview'],['vehicle-transfer-preparation'],['vehicle-profile'],['vehicle-history'],['fleet-inventory'],['transfer-history']])void cache.invalidateQueries({queryKey});
-      if(next==='media')router.replace({pathname:'/record-media/[entity]/[id]',params:{entity:'vehicles',id,kind:'vehicle',referenceId:id}});
+      if(next==='media')router.replace({pathname:'/record-media/[entity]/[id]',params:mediaEvent?{entity:'vehicles',id,kind:receipt.action as 'transfer'|'receive',referenceId:String(mediaEvent.id)}:{entity:'vehicles',id}});
       else if(next==='telegram'&&receipt.events[0])router.replace({pathname:'/transfer-telegram/[id]/[eventId]',params:{id,eventId:String(receipt.events[0].id)}});
       else openVehicle();
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}
@@ -110,7 +113,7 @@ function Recovery({id,action}:{id:string;action:MobileVehicleTransferAction}) {
         </Card>
         <Button label="Xác nhận đã kiểm tra phiếu kho" loading={busy} onPress={()=>{void acknowledge();}}/>
         <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-          <Button size="sm" equalWidth label="Ảnh & giấy tờ xe" secondary disabled={busy} onPress={()=>{void acknowledge('media');}}/>
+          <Button size="sm" equalWidth label={mediaLabel} secondary disabled={busy} onPress={()=>{void acknowledge('media');}}/>
           {!!receipt.events[0]&&(receipt.action==='transfer'||receipt.action==='receive')&&<Button size="sm" equalWidth label="Gửi Telegram điều chuyển" secondary disabled={busy} onPress={()=>{void acknowledge('telegram');}}/>}
         </View>
         <Button label="Tải lại phiếu kho" secondary loading={busy} onPress={()=>{void load();}}/>
