@@ -17,7 +17,7 @@ import {
   changeManagedAccountRole,
   parseAccountValues,
   ACCESS_ROLES,
-  ADMIN_PERMISSIONS,
+  BASE_WORKSPACE_PERMISSIONS,
   ACCESS_PERMISSION_LABELS,
   ACCOUNT_PERMISSION_GROUPS,
   isOwnershipManager,
@@ -205,11 +205,9 @@ export function ManagedAccountForm({
     }
   }
 
-  const maxPerms = form.access_role === 'admin' ? ADMIN_PERMISSIONS.length : ADMIN_PERMISSIONS.length - 1;
-  const selectedPermCount =
-    form.access_role === 'admin'
-      ? ADMIN_PERMISSIONS.length
-      : form.permissions.filter((p) => p !== 'accounts.manage').length;
+  const displayedPermissions = ACCOUNT_PERMISSION_GROUPS.flatMap(group => [...group.permissions]);
+  const enabledPermissions = new Set([...form.permissions, ...BASE_WORKSPACE_PERMISSIONS]);
+  const selectedPermCount = displayedPermissions.filter(permission => enabledPermissions.has(permission)).length;
 
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -301,21 +299,22 @@ export function ManagedAccountForm({
           {part === 'permissions' && (
             <>
               <Text style={{ color: theme.text, fontWeight: '600' }}>
-                {selectedPermCount}/{maxPerms} quyền đã chọn
+                {selectedPermCount}/{displayedPermissions.length} quyền
               </Text>
               {ACCOUNT_PERMISSION_GROUPS.map((g) => (
                 <Card key={g.title} style={{ gap: 6 }}>
                   <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{g.title}</Text>
                   {g.permissions.map((p) => {
-                    const checked = form.permissions.includes(p);
+                    const isBase = BASE_WORKSPACE_PERMISSIONS.includes(p);
+                    const checked = enabledPermissions.has(p);
                     const restrictedDelete = p === 'contracts.delete' && !['admin', 'accounting'].includes(form.access_role);
                     const actorMissing = !isAdminActor && !session!.user.permissions.includes(p);
-                    const permDisabled = busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
+                    const permDisabled = isBase || busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
                     return (
                       <Pressable
                         key={p}
                         accessibilityRole="checkbox"
-                        accessibilityLabel={ACCESS_PERMISSION_LABELS[p]}
+                        accessibilityLabel={ACCESS_PERMISSION_LABELS[p] + (isBase ? ' (mặc định)' : '')}
                         accessibilityState={{ checked, disabled: permDisabled }}
                         disabled={permDisabled}
                         onPress={() => update('permissions', checked ? form.permissions.filter((x) => x !== p) : [...form.permissions, p])}
@@ -336,7 +335,7 @@ export function ManagedAccountForm({
                           {checked ? <Check size={16} color="white" /> : <Square size={15} color={theme.muted} />}
                         </View>
                         <Text style={{ color: theme.text, flex: 1, fontSize: 14, lineHeight: 20 }}>
-                          {ACCESS_PERMISSION_LABELS[p]}
+                          {ACCESS_PERMISSION_LABELS[p]}{isBase ? ' (mặc định)' : ''}
                         </Text>
                       </Pressable>
                     );
@@ -344,7 +343,7 @@ export function ManagedAccountForm({
                 </Card>
               ))}
               <Text style={{ color: theme.muted, fontSize: 13 }}>
-                Quản lý tài khoản và phân quyền chỉ dành cho quản trị viên. Quyền xóa hợp đồng chỉ áp dụng cho Quản trị viên hoặc Kế toán.
+                Quản lý Thuê sở hữu được quản lý tài khoản và hợp đồng trong phạm vi cơ sở được giao.
               </Text>
             </>
           )}

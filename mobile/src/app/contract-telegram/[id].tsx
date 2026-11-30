@@ -54,6 +54,7 @@ function Event({id,event:e,locked,onReview}:{id:string;event:ContractTelegramEve
       <KeyValueRow label="Tệp đính kèm" value={`${e.photo_count} ảnh · ${e.video_count||0} video${(e.delivery_attachment_count||0)>0?` (Đã gửi ${e.delivery_message_count||0}/${e.delivery_attachment_count})`:''}`}/>
       {!!e.sent_at&&<KeyValueRow label="Thời điểm gửi" value={dateTime(e.sent_at)}/>}
       {!!e.preparation_error&&<InlineError message={e.preparation_error}/>}
+      {!!e.permission_error&&<InlineError message={e.permission_error}/>}
       {e.renewal_receipts_cancelled&&<InlineError message="Phiếu thu kỳ này đã hủy. Chọn kỳ có phiếu thu đang có hiệu lực."/>}
       {!!e.delivery_contract_code&&<Text style={muted}>Mã hợp đồng ở lần gửi trước: {e.delivery_contract_code}</Text>}
       <Text selectable style={text}>{e.text}</Text>

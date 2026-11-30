@@ -19,8 +19,10 @@ export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts
 // another administrator must not copy that entitlement.
 export const ADMIN_PERMISSIONS = ACCESS_PERMISSIONS.filter(permission => permission !== 'contracts.settle');
 export type AccessPermission = typeof ACCESS_PERMISSIONS[number];
+// These actions are available to every authenticated workspace account.
+export const BASE_WORKSPACE_PERMISSIONS: readonly AccessPermission[] = ['customers.read','vehicles.read','vehicles.transfer','vehicles.receive'];
 export const ACCESS_PERMISSION_LABELS:Record<AccessPermission,string>={
-  'contracts.delete':'Xóa / ẩn hợp đồng (Admin, kế toán)',
+  'contracts.delete':'Xóa / ẩn hợp đồng',
   'contracts.settle':'Thanh toán và đóng hợp đồng',
   'contracts.read':'Xem hợp đồng','contracts.draft':'Lập / sửa hợp đồng','contracts.finalize':'Duyệt và phát hành hợp đồng','contracts.renew':'Gia hạn hợp đồng','contracts.return':'Trả / đổi xe',
   'customers.read':'Xem khách hàng','customers.write':'Thêm / sửa khách hàng','vehicles.read':'Xem xe và lịch sử','vehicles.transfer':'Chuyển xe','vehicles.receive':'Nhận xe','vehicles.write':'Thêm / sửa thông tin xe',
@@ -65,11 +67,7 @@ export function hasPermission(account:PermissionAccount|null|undefined,permissio
   if(permission==='contracts.settle')return canSettleContract(account);
   if(isOwnershipManager(account))return true;
   if(permission==='contracts.delete')return isAdminAccount(account)||account.access_role==='accounting'&&Boolean(account.permissions?.includes(permission));
-  // The customer directory is shared across all authenticated workspaces.
-  if(permission==='customers.read')return true;
-  // Fleet dispatch and receipt are available to every authenticated workspace
-  // account. Profile edits, contracts and money retain their existing grants.
-  if(['vehicles.read','vehicles.transfer','vehicles.receive'].includes(permission))return true;
+  if(BASE_WORKSPACE_PERMISSIONS.includes(permission))return true;
   if(isAdminAccount(account))return true;
   if(account.permissions)return account.permissions.includes(permission);
   return (account.role==='ke-toan'||account.role_slug==='ke-toan')&&['contracts.read','finance.read','finance.write'].includes(permission);

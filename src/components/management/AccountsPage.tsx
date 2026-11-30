@@ -1,7 +1,7 @@
 'use client';
 import { FormEvent,useCallback,useEffect,useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { ADMIN_PERMISSIONS,ACCESS_PERMISSIONS,ACCESS_PERMISSION_LABELS,ACCESS_ROLES,canManageAccounts,canRecoverAccountPasswords,isAdminAccount,type AccessRole,type AccessPermission } from '@/lib/management/permissions';
+import { ADMIN_PERMISSIONS,ACCESS_PERMISSION_LABELS,ACCESS_ROLES,BASE_WORKSPACE_PERMISSIONS,canManageAccounts,canRecoverAccountPasswords,isAdminAccount,type AccessRole,type AccessPermission } from '@/lib/management/permissions';
 import { formatDateTime } from '@/lib/formatters';
 import type { IssuedAccountCredentials } from '@/lib/management/accounts';
 import { AccountCredentialsDialog } from './AccountCredentialsDialog';
@@ -20,6 +20,7 @@ const permissionGroups = [
   {title:'Tài chính & đối soát',permissions:['finance.read','finance.write','shift.review']},
   {title:'Hệ thống',permissions:['settings.write']},
 ] as const;
+const displayedPermissions: AccessPermission[] = permissionGroups.flatMap(group=>[...group.permissions]);
 function accountMatchesSearch(row:AccountRow,search:string){
   const q=search.trim().toLowerCase();
   if(!q)return true;
@@ -48,6 +49,7 @@ export function AccountsPage(){
   useEffect(()=>{if(!Object.keys(revealed).length)return;const hide=()=>setRevealed({}),timer=setTimeout(hide,60000);window.addEventListener('blur',hide);return()=>{clearTimeout(timer);window.removeEventListener('blur',hide);};},[revealed]);
   const scopedRows=selectedStore==='all'?rows:rows.filter(row=>!row.scope_all&&Number(row.store_id)===Number(selectedStore));
   const visibleRows=scopedRows.filter(row=>accountMatchesSearch(row,search));
+  const enabledPermissions=new Set([...form.permissions,...BASE_WORKSPACE_PERMISSIONS]);
   function edit(row:AccountRow|null){setEditing(row);setForm(row?{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:String(row.store_id||''),scope_all:row.scope_all??true,permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'}:{...empty(),store_id:admin?(selectedStore==='all'?'':selectedStore):String(accessUser?.store_id||'')});setFormError('');setOpen(true);}
   function role(value:AccessRole){setForm(current=>{
     const next=value==='branch_manager'&&dataset?.stores.some(store=>String(store.id)===current.store_id&&store.kind==='lease_to_own')?'ownership_manager':value;
@@ -91,9 +93,12 @@ export function AccountsPage(){
           <label className="mg-account-toggle"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/><span><strong>Cho phép đăng nhập</strong><small>Bật để tài khoản được truy cập.</small></span></label>
         </div>
       </div></section>
-      <section className="mg-account-section" aria-labelledby="account-permissions-title"><div className="mg-account-section-heading"><h3 id="account-permissions-title">Quyền thao tác</h3><span>{form.access_role==='admin'?ACCESS_PERMISSIONS.length:form.permissions.filter(permission=>permission!=='accounts.manage').length}/{form.access_role==='admin'?ACCESS_PERMISSIONS.length:ACCESS_PERMISSIONS.length-1} quyền đã chọn</span></div>
+      <section className="mg-account-section" aria-labelledby="account-permissions-title"><div className="mg-account-section-heading"><h3 id="account-permissions-title">Quyền thao tác</h3><span>{displayedPermissions.filter(permission=>enabledPermissions.has(permission)).length}/{displayedPermissions.length} quyền</span></div>
         <p className="mg-reminder-help">Quản lý Thuê sở hữu có toàn quyền tại cơ sở của mình. Quyền thanh toán/đóng hợp đồng không được sao chép khi tạo Admin mới.</p>
-        <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.map(permission=><label key={permission}><input type="checkbox" checked={form.permissions.includes(permission)} disabled={form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,permission]:form.permissions.filter(item=>item!==permission)})}/><span>{ACCESS_PERMISSION_LABELS[permission as AccessPermission]}</span></label>)}</div></fieldset>)}</div>
+        <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.map(permission=>{
+          const isBase=BASE_WORKSPACE_PERMISSIONS.includes(permission);
+          return <label key={permission}><input type="checkbox" checked={enabledPermissions.has(permission)} disabled={isBase||form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,permission]:form.permissions.filter(item=>item!==permission)})}/><span>{ACCESS_PERMISSION_LABELS[permission]}{isBase?' (mặc định)':''}</span></label>;
+        })}</div></fieldset>)}</div>
       </section>
       {formError&&<p role="alert" className="mg-field-error">{formError}</p>}
     </div><div className="mg-dialog-footer"><button className="mg-button" type="button" disabled={saving} onClick={()=>setOpen(false)}>Hủy</button><button className="mg-button mg-button-primary" disabled={saving}>{saving?'Đang lưu…':'Lưu tài khoản'}</button></div></form></Dialog>}
