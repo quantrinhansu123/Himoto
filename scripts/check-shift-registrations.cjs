@@ -46,6 +46,8 @@ async function main() {
   let failHistory = false;
   const db = {query: async (sql,args) => {
     if (failHistory && sql.startsWith('INSERT INTO himoto.staff_shift_registration_history')) throw new Error('simulated audit failure');
+    // Scoped HR can read active stores but row locks are filtered by the store UPDATE policy.
+    if (sql.includes('FROM himoto.stores') && sql.includes('FOR SHARE')) return {rows:[],rowCount:0};
     for (const table of tables) sql = sql.replaceAll('himoto.'+table, 'pg_temp.qa_registration_'+table);
     assert(!sql.includes('himoto.')); return c.query(sql,args);
   }};
@@ -58,7 +60,7 @@ async function main() {
   try {
     await c.query('BEGIN');
     await c.query(`CREATE TEMP TABLE qa_registration_staff_profiles(id bigint,full_name text,position text,store_id bigint,status text) ON COMMIT DROP;
-      INSERT INTO qa_registration_staff_profiles VALUES(1,'QA Active','PT',23,'active'),(2,'QA Inactive','PT',23,'inactive'),(3,'QA No store','PT',null,'active');
+      INSERT INTO qa_registration_staff_profiles VALUES(1,'QA Active','PT',23,'active'),(2,'QA Inactive','PT',23,'inactive'),(3,'QA No store','PT',null,'active'),(4,'QA Closed','PT',24,'active');
       CREATE TEMP TABLE qa_registration_stores(id bigint,store_name text,status text) ON COMMIT DROP;
       INSERT INTO qa_registration_stores VALUES(23,'QA Store','opening'),(24,'QA Closed','inactive');
       CREATE TEMP TABLE qa_registration_staff_shift_registrations(staff_id bigint,work_date date,store_id bigint,shift_code text,revision bigint DEFAULT 1,created_by bigint,updated_by bigint,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),PRIMARY KEY(staff_id,work_date)) ON COMMIT DROP;
@@ -71,8 +73,9 @@ async function main() {
     const cleared = await save({revision:rest.revision,shift_code:null}); assert.equal(cleared.revision,'4');
     await assert.rejects(save(), e=>e.status===409); // Tombstone prevents an old empty-cell edit.
     for (const patch of [{staff_id:2},{staff_id:99},{store_id:24}]) await assert.rejects(save(patch),e=>e.status===409);
+    await assert.rejects(save({staff_id:4,store_id:24}),e=>e.status===409&&e.message.includes('Cơ sở'));
     let result = await server.readRegistrationMonth(db,'2026-11');
-    assert.equal(result.registrations.length,1); assert.equal(result.staff.length,2); assert.equal(result.stores.length,2);
+    assert.equal(result.registrations.length,1); assert.equal(result.staff.length,3); assert.equal(result.stores.length,2);
     assert.equal((await server.readRegistrationMonth(db,'2026-12')).registrations.length,0);
     const filteredRange=await server.readRegistrationRange(db,'2026-10-31','2026-11-02');
     assert.equal(filteredRange.from,'2026-10-31');assert.equal(filteredRange.to,'2026-11-02');assert.equal(filteredRange.registrations.length,1);
