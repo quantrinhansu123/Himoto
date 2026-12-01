@@ -205,8 +205,9 @@ export function ManagedAccountForm({
     }
   }
 
+  const restrictedCallRole = form.access_role === 'telesale_queue';
   const displayedPermissions = ACCOUNT_PERMISSION_GROUPS.flatMap(group => [...group.permissions]);
-  const enabledPermissions = new Set([...form.permissions, ...BASE_WORKSPACE_PERMISSIONS]);
+  const enabledPermissions = restrictedCallRole ? new Set<string>(['calls.work']) : new Set([...form.permissions, ...BASE_WORKSPACE_PERMISSIONS]);
   const selectedPermCount = displayedPermissions.filter(permission => enabledPermissions.has(permission)).length;
 
   return (
@@ -305,11 +306,11 @@ export function ManagedAccountForm({
                 <Card key={g.title} style={{ gap: 6 }}>
                   <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{g.title}</Text>
                   {g.permissions.map((p) => {
-                    const isBase = BASE_WORKSPACE_PERMISSIONS.includes(p);
+                    const isBase = !restrictedCallRole && BASE_WORKSPACE_PERMISSIONS.includes(p);
                     const checked = enabledPermissions.has(p);
                     const restrictedDelete = p === 'contracts.delete' && !['admin', 'accounting'].includes(form.access_role);
                     const actorMissing = !isAdminActor && !session!.user.permissions.includes(p);
-                    const permDisabled = isBase || busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
+                    const permDisabled = restrictedCallRole || isBase || busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
                     return (
                       <Pressable
                         key={p}

@@ -72,6 +72,7 @@ export const roles: Record<string, string> = {
   accounting: "Kế toán",
   hr: "Hành chính nhân sự",
   internal_control: "Kiểm toán nội bộ",
+  telesale_queue: "Telesale (Chỉ gọi DS)",
   headquarters_sales: "Kinh doanh trụ sở",
   headquarters_debt: "Quản lý công nợ",
 };

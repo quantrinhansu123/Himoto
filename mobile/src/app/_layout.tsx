@@ -81,6 +81,7 @@ function Navigator() {
           <Stack.Screen name="login" options={{ headerShown: false }} />
         </Stack.Protected>
         <Stack.Protected guard={!!session}>
+          <Stack.Screen name="call-queue" options={{ title: 'Gọi khách hàng' }} />
           <Stack.Screen name="attendance" options={{title:'Chấm công'}}/>
           <Stack.Screen name="attendance-history" options={{title:'Lịch sử chấm công'}}/>
           <Stack.Screen name="attendance-locations" options={{title:'Cài đặt GPS chấm công'}}/>

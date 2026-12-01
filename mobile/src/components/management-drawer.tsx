@@ -33,6 +33,7 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
+  PhoneCall,
   ReceiptText,
   Settings,
   UsersRound,
@@ -43,7 +44,7 @@ import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { roles, useTheme } from "@/theme";
 import { canManageAccounts } from "../../../shared/mobile-managed-accounts";
-import { isAdminAccount } from "../../../shared/access-permissions";
+import { canWorkCallQueue, isAdminAccount } from "../../../shared/access-permissions";
 import { Brand } from "./ui";
 
 interface DrawerItem {
@@ -93,6 +94,7 @@ export function ManagementDrawer({
         title: "TỔNG QUAN & CHẤM CÔNG",
         items: [
           { id: "operations", label: "Thao tác nhanh", route: "/(tabs)", icon: House, permission: null },
+          { id: "call-queue", label: "Gọi khách hàng", route: "/call-queue", icon: PhoneCall, permission: "calls.work" },
           { id: "attendance", label: "Chấm công", route: "/attendance", icon: AlarmClock, permission: null },
           { id: "attendance-history", label: "Lịch sử chấm công", route: "/attendance-history", icon: History, permission: null },
           { id: "dashboard", label: "Dashboard · Tổng quan", route: "/dashboard", icon: LayoutDashboard, permission: "contracts.read" },
@@ -162,6 +164,7 @@ export function ManagementDrawer({
 
   const hasAccess = (item: DrawerItem) => {
     if (item.id === "integrations") return isAdminAccount(session?.user);
+    if (item.id === "call-queue") return canWorkCallQueue(session?.user);
     if (item.permission === null) return true;
     if (item.id === "accounts") return canManageAccounts(session?.user);
     if (!item.permission) return true;

@@ -30,7 +30,7 @@ export function LoginForm({ connected }: { connected: boolean }) {
       if (!response.ok || !result?.user) throw new Error(result?.message || 'Không đăng nhập được. Vui lòng thử lại.');
       setPassword('');
       const role=result.user.access_role;
-      router.replace(role==='hr'?'/staff':role==='accounting'?'/cashbook':role?.startsWith('ownership_')?'/contracts/ownership':window.matchMedia('(max-width: 767px)').matches?'/operations':'/vehicles'); router.refresh();
+      router.replace(role==='telesale_queue'?'/call-queue':role==='hr'?'/staff':role==='accounting'?'/cashbook':role?.startsWith('ownership_')?'/contracts/ownership':window.matchMedia('(max-width: 767px)').matches?'/operations':'/vehicles'); router.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không kết nối được hệ thống. Vui lòng thử lại.'); }
     finally { pending.current = false; setBusy(false); }
   }

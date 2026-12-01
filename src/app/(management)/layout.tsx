@@ -7,6 +7,7 @@ import '@/styles/management-tables.css';
 import '@/styles/management-photos.css';
 import '@/styles/management-feedback.css';
 import '@/styles/contract-print.css';
+import '@/styles/call-queue.css';
 
 export const dynamic = 'force-dynamic';
 

@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
     assertMobileRequest(request);
     const policy: MobileAppVersionPolicy = {
       minVersion: cleanVersion(process.env.HIMOTO_MOBILE_MIN_VERSION, ""),
-      latestVersion: cleanVersion(process.env.HIMOTO_MOBILE_LATEST_VERSION, "1.0.12"),
+      latestVersion: cleanVersion(process.env.HIMOTO_MOBILE_LATEST_VERSION, "1.0.13"),
       androidDownloadUrl: cleanUrl(process.env.HIMOTO_MOBILE_ANDROID_DOWNLOAD_URL),
       iosDownloadUrl: cleanUrl(process.env.HIMOTO_MOBILE_IOS_DOWNLOAD_URL),
       message: (

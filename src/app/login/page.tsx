@@ -12,7 +12,7 @@ export default async function LoginPage() {
   if (connected) {
     // A database outage must leave the login form available for retry.
     const user = await currentSessionUser().catch(() => null);
-    if (user) return <ManagementLanding />;
+    if (user) return <ManagementLanding defaultHref={user.access_role === 'telesale_queue' ? '/call-queue' : undefined} />;
   }
   return <LoginForm connected={connected} />;
 }

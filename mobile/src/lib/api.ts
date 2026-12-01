@@ -27,6 +27,22 @@ import { isMobileReturnCorrectionOptions, isMobileReturnCorrectionProfile, isMob
 import { isDepositRefundRequest, isDepositRefundQueuePage, isDepositRefundState, type DepositRefundDecision, type DepositRefundRequest, type DepositRefundState } from '../../../shared/deposit-refunds';
 import { isContractOperationContext, type ContractOperation, type ContractOperationContext, type ContractOperationInput } from '../../../shared/mobile-contract-operations';
 import { isCollectionReport, isCollectionFollowupView, type CollectionFollowup, type CollectionFollowupView } from '../../../shared/collection-report';
+import {
+  isCallQueueWorkspace,
+  isCallDialResult,
+  isCallSaveResult,
+  isCallVoiceNoteDraft,
+  isCallManagerDashboard,
+  isWinbackPreviewResult,
+  type CallQueueTab,
+  type CallQueueWorkspace,
+  type CallDialResult,
+  type CallSaveInput,
+  type CallSaveResult,
+  type CallVoiceNoteDraft,
+  type CallManagerDashboard,
+  type WinbackPreviewResult,
+} from '../../../shared/call-queue';
 import { isSePayReceiptEvents } from '../../../shared/sepay-events';
 import { isMobileLifecycleContext, isMobileLifecyclePreview, isMobileLifecycleInventory, isMobileLifecycleResult, type MobileLifecycleContext, type MobileLifecycleInput, type MobileLifecyclePreview, type MobileLifecycleInventory, type MobileLifecycleResult } from '../../../shared/mobile-contract-lifecycle';
 import { isMobileReceiptCorrections, isMobileRenewalCorrections, isMobileContractCorrectionResult, type MobileCorrectionKind, type MobileReceiptCorrections, type MobileRenewalCorrections, type MobileReceiptCorrectionInput, type MobileRenewalCorrectionInput, type MobileContractCorrectionResult } from '../../../shared/mobile-contract-corrections';
@@ -957,6 +973,48 @@ export function createApi(
         `/catalogue/${kind}/${encodeURIComponent(id)}`,
         isRecord,
         { signal },
+      ),
+    callQueueWorkspace: (params?: { tab?: CallQueueTab; store?: string }, signal?: AbortSignal) => {
+      const qs = new URLSearchParams();
+      if (params?.tab) qs.set('tab', params.tab);
+      if (params?.store && params.store !== 'all') qs.set('store', params.store);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return request<CallQueueWorkspace>(`/call-queue${suffix}`, isCallQueueWorkspace, { signal });
+    },
+    dialCallTarget: (input: { target_kind: CallQueueTab; target_id: number; device_info?: string }) =>
+      request<CallDialResult>('/call-queue/dial', isCallDialResult, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    saveCallResult: (input: CallSaveInput) =>
+      request<CallSaveResult>('/call-queue/result', isCallSaveResult, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    callVoiceNote: (body: FormData, signal?: AbortSignal) =>
+      request<CallVoiceNoteDraft>(
+        '/call-queue/voice-note',
+        isCallVoiceNoteDraft,
+        { method: 'POST', body, signal },
+        45000,
+      ),
+    callManagerDashboard: (params?: { store?: string; staff_id?: number }, signal?: AbortSignal) => {
+      const qs = new URLSearchParams();
+      if (params?.store && params.store !== 'all') qs.set('store', params.store);
+      if (params?.staff_id) qs.set('staff_id', String(params.staff_id));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return request<CallManagerDashboard>(`/call-queue/manage${suffix}`, isCallManagerDashboard, { signal });
+    },
+    previewWinbackCandidates: (input: Record<string, unknown>) =>
+      request<WinbackPreviewResult>('/call-queue/manage', isWinbackPreviewResult, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'preview_winback', ...input }),
+      }),
+    callManagerAction: (input: Record<string, unknown>) =>
+      request<Record<string, unknown>>(
+        '/call-queue/manage',
+        (v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v),
+        { method: 'POST', body: JSON.stringify(input) },
       ),
   };
 }

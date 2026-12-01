@@ -2,14 +2,14 @@
   "expo": {
     "name": "Himoto",
     "slug": "himoto-staff",
-    "version": "1.0.12",
+    "version": "1.0.13",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "scheme": "himoto",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "vn.himoto.staff",
-      "buildNumber": "13",
+      "buildNumber": "14",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
@@ -24,7 +24,7 @@
         "foregroundImage": "./assets/adaptive-icon.png"
       },
       "package": "vn.himoto.staff",
-      "versionCode": 13,
+      "versionCode": 14,
       "allowBackup": false
     },
     "runtimeVersion": {
@@ -96,11 +96,20 @@
         {
           "photosPermission": "Himoto truy cập ảnh bạn chọn để đính kèm bill và hồ sơ công việc.",
           "cameraPermission": "Himoto dùng camera để chụp bill và hồ sơ công việc.",
-          "microphonePermission": false
+          "microphonePermission": "Himoto dùng micro để ghi chú nhanh kết quả cuộc gọi bằng giọng nói."
         }
       ],
       "expo-sharing",
-      "expo-video"
+      "expo-video",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Himoto dùng micro để ghi chú nhanh kết quả cuộc gọi bằng giọng nói.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

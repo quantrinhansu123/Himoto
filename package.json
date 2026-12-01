@@ -56,6 +56,7 @@
     "test:scoped-performance": "node scripts/check-scoped-read-performance-postgres.cjs && node scripts/check-customer-pagination-postgres.cjs",
     "test:sepay": "node scripts/check-sepay.cjs",
     "test:debt-reminders": "node scripts/check-debt-reminders.cjs",
+    "test:call-queue": "node scripts/check-call-queue.cjs",
     "test:gps-contract-integrations": "node scripts/check-gps-contract-integrations.cjs",
     "test:gps-events": "node scripts/check-gps-events.cjs",
     "test:cloud-integration-sync": "node scripts/check-cloud-integration-sync.cjs",

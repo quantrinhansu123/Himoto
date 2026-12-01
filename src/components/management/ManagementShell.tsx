@@ -3,11 +3,11 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { AlarmClock, ArrowLeft, BookOpen, BatteryCharging, Bike, Building2, CalendarDays, ChevronDown, ChevronRight, ContactRound, FilePenLine, Files, History, House, KeyRound, LayoutDashboard, LogOut, MapPin,Menu, MessageCircle, PanelLeftClose, ReceiptText, RotateCcw,Settings, UsersRound, Wallet, X, type LucideIcon } from 'lucide-react';
+import { AlarmClock, ArrowLeft, BookOpen, BatteryCharging, Bike, Building2, CalendarDays, ChevronDown, ChevronRight, ContactRound, FilePenLine, Files, History, House, KeyRound, LayoutDashboard, LogOut, MapPin,Menu, MessageCircle, PanelLeftClose, PhoneCall, ReceiptText, RotateCcw,Settings, UsersRound, Wallet, X, type LucideIcon } from 'lucide-react';
 import { ManagementProvider, useManagement } from './ManagementProvider';
 import { ReloadButton, requestReload } from './ReloadButton';
 import { lockBodyScroll, trapFocusWithin } from './Dialog';
-import { canRecordContractPayment,hasPermission,isAdminAccount,type AccessPermission } from '@/lib/management/permissions';
+import { canRecordContractPayment,canWorkCallQueue,hasPermission,isAdminAccount,isRestrictedCallRole,type AccessPermission } from '@/lib/management/permissions';
 import { ContractTypesProvider } from '@/components/contracts/ContractTypesProvider';
 import type { SessionUser } from '@/lib/server/management-session';
 import { SePayNotifications } from './SePayNotifications';
@@ -19,6 +19,7 @@ type NavLink = { href: string; label: string; kind: string; icon: LucideIcon };
 type NavGroup = { id: string; label: string; icon: LucideIcon; links: NavLink[] };
 const navigation: (NavLink | NavGroup)[] = [
   { href: '/operations', label: 'Thao tác nhanh', kind: 'operations', icon: House },
+  { href: '/call-queue', label: 'Gọi khách hàng', kind: 'call-queue', icon: PhoneCall },
   { id: 'attendance', label: 'Chấm công', icon: AlarmClock, links: [
     { href: '/attendance', label: 'Chấm công', kind: 'attendance', icon: AlarmClock },
     { href: '/attendance/history', label: 'Lịch sử chấm công', kind: 'attendance', icon: History },
@@ -63,19 +64,23 @@ const navigation: (NavLink | NavGroup)[] = [
 ];
 const navLinks = navigation.flatMap(item => 'links' in item ? item.links : [item]);
 // Store reads follow contract access; store mutations still require settings.write.
-const navigationPermission=(kind:string):AccessPermission|null=>(kind==='attendance'||kind==='help')?null:kind==='accounts'?'accounts.manage':kind==='staff'||kind==='duty-roster'||kind==='shift-registration'?'hr.read':kind==='cashbook'?'finance.read':kind==='customers'?'customers.read':kind==='contract-types'||kind==='integrations'?'settings.write':kind==='vehicles'||kind==='vehicle-transfers'||kind==='gps'?'vehicles.read':'contracts.read';
+const navigationPermission=(kind:string):AccessPermission|null=>(kind==='attendance'||kind==='help')?null:kind==='call-queue'?'calls.work':kind==='accounts'?'accounts.manage':kind==='staff'||kind==='duty-roster'||kind==='shift-registration'?'hr.read':kind==='cashbook'?'finance.read':kind==='customers'?'customers.read':kind==='contract-types'||kind==='integrations'?'settings.write':kind==='vehicles'||kind==='vehicle-transfers'||kind==='gps'?'vehicles.read':'contracts.read';
 
 function Shell({ children, user }: { children: ReactNode; user: SessionUser | null }) {
   const { dataset, selectedStore, selectStore, source, canSaveContractDrafts, reload, refreshing,notify } = useManagement();
   const pathname = usePathname();
   const router = useRouter();
   const currentLink = navLinks.find(item => pathname === item.href);
-  const active = currentLink ?? navLinks.find(item => item.kind === 'vehicles')!;
+  const active = currentLink ?? navLinks.find(item => item.kind === (isRestrictedCallRole(user) ? 'call-queue' : 'vehicles'))!;
   const activeGroup = navigation.find((item): item is NavGroup =>
     'links' in item && item.links.includes(active));
-  const canNavigate=(kind:string)=>kind==='integrations'?isAdminAccount(user):navigationPermission(kind)===null||hasPermission(user,navigationPermission(kind)!);
+  const canNavigate=(kind:string)=>{
+    if(kind==='call-queue')return canWorkCallQueue(user);
+    if(isRestrictedCallRole(user))return kind==='attendance'||kind==='help';
+    return kind==='integrations'?isAdminAccount(user):navigationPermission(kind)===null||hasPermission(user,navigationPermission(kind)!);
+  };
   const visibleNavigation = navLinks.filter(item => canNavigate(item.kind));
-  const homeHref=visibleNavigation.find(item=>item.href==='/operations')?.href||visibleNavigation[0]?.href||'/login';
+  const homeHref=isRestrictedCallRole(user)?'/call-queue':visibleNavigation.find(item=>item.href==='/operations')?.href||visibleNavigation[0]?.href||'/login';
   const pageAllowed=canNavigate(active.kind);
   const writableCustomers = source === 'api' && active.kind === 'customers';
   const writableStores = source === 'api' && active.kind === 'stores' && hasPermission(user,'settings.write');

@@ -30,6 +30,7 @@ import {
   History,
   MapPin,
   Menu,
+  PhoneCall,
   ReceiptText,
   RotateCcw,
   Search,
@@ -310,6 +311,19 @@ export default function Overview() {
           </Text>
           {(() => {
             const quickActions = [
+              ...(grants.includes("calls.work") || grants.includes("contracts.read")
+                ? [
+                    {
+                      key: "call-queue",
+                      a11y: "Gọi khách hàng chăm khách cũ và nhắc đến hạn",
+                      title: "Gọi khách hàng",
+                      desc: "Chăm khách cũ & gọi đến hạn",
+                      bg: "#FEE2E2",
+                      icon: <PhoneCall size={22} color="#B91C1C" />,
+                      onPress: () => router.push("/call-queue"),
+                    },
+                  ]
+                : []),
               {
                 key: "attendance",
                 a11y: "Chấm công vào ra ca",

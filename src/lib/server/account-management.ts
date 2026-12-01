@@ -63,7 +63,7 @@ export async function saveManagedAccount(client:Pick<PoolClient,'query'>,actorId
     }
   }
   if(input.access_role==='branch_manager'&&input.permissions.includes('contracts.delete'))throw new AccountAccessError('Quản lý cơ sở thường không được cấp quyền xóa hợp đồng.');
-  const slug=({branch_staff:'nhan-vien',branch_manager:'quan-ly-cua-hang',ownership_staff:'thue-so-huu-hop-dong',ownership_manager:'thue-so-huu-truong-phong',hr:'nhan-su',headquarters_sales:'telesale',headquarters_debt:'thue-so-huu-thu-hoi-no',accounting:'ke-toan',internal_control:'ke-toan',admin:'quan-tri-vien'})[input.access_role];
+  const slug=({branch_staff:'nhan-vien',branch_manager:'quan-ly-cua-hang',ownership_staff:'thue-so-huu-hop-dong',ownership_manager:'thue-so-huu-truong-phong',hr:'nhan-su',telesale_queue:'telesale',headquarters_sales:'telesale',headquarters_debt:'thue-so-huu-thu-hoi-no',accounting:'ke-toan',internal_control:'ke-toan',admin:'quan-tri-vien'})[input.access_role];
   const role=(await client.query('SELECT id FROM himoto.roles WHERE slug=$1',[slug])).rows[0];if(!role)throw new AccountAccessError('Vai trò chưa được cấu hình.');
   const password=input.password?await hash(input.password,12):null;
   if(!id){const created=await client.query(`INSERT INTO himoto.users(name,email,password,role,role_id,status,store_id,created_at,updated_at)
