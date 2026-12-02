@@ -612,7 +612,8 @@ export function CallQueuePage() {
   const isTabTransitioning = !workspace && !error;
   const isBusyTop = mode === 'manage' ? managerLoading : loading;
   const actionPending = dialBusy || saveBusy || recording || voiceBusy || voiceStarting;
-  const availableTabs = workspace?.available_tabs ?? (canWorkDueCallQueue(accessUser) ? ['winback','due'] as const : ['winback'] as const);
+  const scopedWorkspace = workspaceState?.key.startsWith(`${workspaceScope}:`) ? workspaceState.data : null;
+  const availableTabs = scopedWorkspace?.available_tabs ?? (canWorkDueCallQueue(accessUser) ? ['winback','due'] as const : ['winback'] as const);
   const selectedDue=managerData?.due_assignments?.find(row=>String(row.id)===dueOrder);
 
   return (
@@ -640,7 +641,7 @@ export function CallQueuePage() {
           >
             <PhoneCall size={15} /> Màn hình Sale
           </button>
-          {(workspace?.can_manage || canManageCallQueue(accessUser)) && (
+          {(scopedWorkspace?.can_manage || canManageCallQueue(accessUser)) && (
             <button
               type="button"
               className={`cq-pill ${mode === 'manage' ? 'is-active' : ''}`}
@@ -702,7 +703,7 @@ export function CallQueuePage() {
               <LoaderCircle size={32} className="cq-spin" />
               <span>Đang tải danh sách {CALL_QUEUE_TABS[activeTab]}…</span>
             </div>
-          ) : (
+          ) : workspace ? (
             <>
               {workspace && (
                 <div className="cq-stats-grid">
@@ -1032,7 +1033,7 @@ export function CallQueuePage() {
             </div>
           )}
             </>
-          )}
+          ) : null}
         </>
       ) : (
         /* Manager View */
