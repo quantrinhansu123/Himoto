@@ -14,7 +14,7 @@ export type PermissionAccount = {
   scope_all_operations?: boolean;
 };
 
-export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','shift.review','calls.work','calls.manage','settings.write','accounts.manage'] as const;
+export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','shift.review','calls.work','calls.due','calls.manage','settings.write','accounts.manage'] as const;
 // Settlement is an individual grant for the designated administrator. Creating
 // another administrator must not copy that entitlement.
 export const ADMIN_PERMISSIONS = ACCESS_PERMISSIONS.filter(permission => permission !== 'contracts.settle');
@@ -30,6 +30,7 @@ export const ACCESS_PERMISSION_LABELS:Record<AccessPermission,string>={
   'hr.read':'Xem nhân sự và lịch trực','hr.write':'Quản lý nhân sự và lịch trực','finance.read':'Xem sổ quỹ','finance.write':'Thu / chi và quản lý TK ngân hàng, két','settings.write':'Quản lý cấu hình và nhập dữ liệu','accounts.manage':'Quản lý tài khoản và phân quyền',
   'shift.review':'KTNB đối soát và xác nhận báo cáo cuối ca',
   'calls.work':'Gọi khách hàng theo danh sách',
+  'calls.due':'Gọi hợp đồng đến hạn được giao',
   'calls.manage':'Quản lý chia danh sách gọi và kiểm soát mở số',
 };
 export const ACCESS_ROLES = {
@@ -38,7 +39,7 @@ export const ACCESS_ROLES = {
   ownership_staff: {label:'Nhân viên thuê sở hữu',permissions:['contracts.read','contracts.draft','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','calls.work']},
   ownership_manager: {label:'Quản lý thuê sở hữu',permissions:[...ACCESS_PERMISSIONS]},
   hr: {label:'HCNS',permissions:['hr.read','hr.write']},
-  telesale_queue: {label:'Telesale (Chỉ gọi theo danh sách)',permissions:['calls.work']},
+  telesale_queue: {label:'Telesale (Chỉ gọi theo danh sách)',permissions:['calls.work','calls.due']},
   headquarters_sales: {label:'Kinh doanh / Telesale · Trụ sở',permissions:['contracts.read','customers.read','vehicles.read','calls.work']},
   headquarters_debt: {label:'Quản lý công nợ · Trụ sở',permissions:['contracts.read','customers.read','vehicles.read','calls.work']},
   accounting: {label:'Kế toán',permissions:['contracts.read','finance.read','finance.write']},
@@ -48,6 +49,9 @@ export const ACCESS_ROLES = {
 export type AccessRole = keyof typeof ACCESS_ROLES;
 export function isRestrictedCallRole(account:PermissionAccount|null|undefined) {
   return Boolean(account && (account.access_role==='telesale_queue' || account.role==='telesale_queue'));
+}
+export function restrictedCallPermissions(permissions: readonly unknown[] = []): AccessPermission[] {
+  return permissions.includes('calls.due') ? ['calls.work', 'calls.due'] : ['calls.work'];
 }
 export function canManageAccounts(account:PermissionAccount|null|undefined) {
   return isAdminAccount(account) || isOwnershipManager(account);
@@ -71,7 +75,7 @@ export function hasPermission(account:PermissionAccount|null|undefined,permissio
   if(!account)return false;
   // Restricted telesale_queue accounts are strictly isolated to assigned call queues
   // and never inherit directory reads (customers.read, vehicles.read, contracts.read).
-  if(isRestrictedCallRole(account))return permission==='calls.work';
+  if(isRestrictedCallRole(account))return restrictedCallPermissions(account.permissions).includes(permission);
   // Account administration and settlement are derived from the verified identity/scope.
   if(permission==='accounts.manage')return canManageAccounts(account);
   if(permission==='contracts.settle')return canSettleContract(account);
@@ -85,11 +89,10 @@ export function hasPermission(account:PermissionAccount|null|undefined,permissio
 
 export function canWorkCallQueue(account:PermissionAccount|null|undefined) {
   if(!account)return false;
-  return hasPermission(account,'calls.work')||hasPermission(account,'contracts.read');
+  return hasPermission(account,'calls.work')||canWorkDueCallQueue(account);
 }
 export function canWorkDueCallQueue(account:PermissionAccount|null|undefined) {
-  if(!account||isRestrictedCallRole(account))return false;
-  return hasPermission(account,'contracts.read');
+  return hasPermission(account,'calls.due')||hasPermission(account,'contracts.read');
 }
 export function canManageCallQueue(account:PermissionAccount|null|undefined) {
   if(!account||isRestrictedCallRole(account))return false;

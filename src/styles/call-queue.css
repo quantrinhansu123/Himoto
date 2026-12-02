@@ -101,6 +101,7 @@
 }
 
 .cq-tab-btn {
+  min-height: 44px;
   border: 1px solid #e2e8f0;
   background: #fff;
   color: #334155;

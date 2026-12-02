@@ -11,6 +11,7 @@ import {
 import {
   hasPermission,
   ACCESS_PERMISSIONS,
+  isRestrictedCallRole,
 } from "@/lib/management/permissions";
 import type {
   MobileUser,
@@ -160,6 +161,14 @@ export async function requireMobileSession(
       401,
       "SESSION_EXPIRED",
     );
+  const endpoint = request.nextUrl.pathname;
+  if (isRestrictedCallRole(user) &&
+      !/^\/api\/mobile\/v1\/call-queue(?:\/|$)/.test(endpoint) &&
+      !/^\/api\/mobile\/v1\/session(?:\/(?:refresh|password))?$/.test(endpoint) &&
+      endpoint !== '/api/mobile/v1/notifications/device' &&
+      !(request.method === 'GET' && ['/api/mobile/v1/workspace', '/api/mobile/v1/notifications'].includes(endpoint))) {
+    throw new MobileError('Tài khoản chỉ có quyền làm việc trong hàng đợi gọi khách.', 403, 'FORBIDDEN');
+  }
   return {
     user,
     sessionId: String(session.id),

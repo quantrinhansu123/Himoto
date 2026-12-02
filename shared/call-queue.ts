@@ -7,6 +7,17 @@ export const CALL_QUEUE_TABS: Record<CallQueueTab, string> = {
   due: 'Call đến hạn',
 };
 
+export const MAX_CALL_RECORDING_BYTES = 4 * 1024 * 1024;
+export const CALL_RECORDING_TYPES = {
+  m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg',
+  aac: 'audio/aac', amr: 'audio/amr', '3gp': 'audio/3gpp',
+} as const;
+
+export function callRecordingExtension(name: string): keyof typeof CALL_RECORDING_TYPES | null {
+  const extension = name.split('.').pop()?.toLowerCase() || '';
+  return Object.hasOwn(CALL_RECORDING_TYPES,extension) ? extension as keyof typeof CALL_RECORDING_TYPES : null;
+}
+
 export const WINBACK_OUTCOMES = {
   agreed: 'Đồng ý thuê lại',
   callback: 'Quan tâm · Hẹn gọi lại',
@@ -111,6 +122,7 @@ export interface CallQueueWorkspace {
   available_tabs: CallQueueTab[];
   can_manage: boolean;
   restricted_role: boolean;
+  can_attach_recording?: boolean;
   stats: CallQueueStats;
   current: CallQueueItem | null;
   queue: CallQueueItem[];
@@ -133,6 +145,7 @@ export interface CallSaveInput {
   target_kind: CallQueueTab;
   target_id: number;
   dial_id?: number | null;
+  request_id?: string;
   outcome_status: string;
   handling_status?: DueHandlingStatus;
   customer_condition?: string;
@@ -219,6 +232,7 @@ export interface CallRecentLog {
   customer_name: string;
   contract_code: string;
   phone_masked: string;
+  has_recording?: boolean;
   staff_id: number;
   staff_name: string;
   store_name: string;
@@ -239,6 +253,8 @@ export interface CallStaffOption {
   access_role: string;
   store_id: number | null;
   store_name: string;
+  can_call_due?: boolean;
+  all_stores?: boolean;
 }
 
 export interface CallManagerDashboard {
@@ -247,6 +263,7 @@ export interface CallManagerDashboard {
   staff_options: CallStaffOption[];
   recent_logs: CallRecentLog[];
   audit_alerts: CallAuditAlert[];
+  due_assignments?: { id: number; code: string; customer_name: string; store_id: number; assigned_staff_id: number | null; assigned_staff_name: string }[];
   due_summary: {
     total_due: number;
     called_today: number;
@@ -384,6 +401,7 @@ export function isCallManagerDashboard(v: unknown): v is CallManagerDashboard {
     Array.isArray(v.recent_logs) &&
     v.recent_logs.every((item) => isObj(item) && !('phone' in item) && isStr(item.phone_masked)) &&
     Array.isArray(v.audit_alerts) &&
+    (v.due_assignments===undefined || Array.isArray(v.due_assignments) && v.due_assignments.every(row=>isObj(row)&&isNum(row.id)&&isStr(row.code)&&isStr(row.customer_name)&&isNum(row.store_id)&&isNullableNum(row.assigned_staff_id)&&isStr(row.assigned_staff_name))) &&
     isObj(v.due_summary) &&
     isStr(v.read_at)
   );

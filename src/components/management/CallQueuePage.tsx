@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 import {
   CALL_QUEUE_TABS,
+  MAX_CALL_RECORDING_BYTES,
   DUE_CALL_OUTCOMES,
   HANDLING_STATUSES,
   WINBACK_OUTCOMES,
   WINBACK_RENTAL_TYPES,
+  callRecordingExtension,
   formatOutcomeLabel,
   type CallManagerDashboard,
   type CallQueueItem,
@@ -34,6 +36,7 @@ import {
 import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
 import { formatDateTime } from '@/lib/formatters';
+import { canManageCallQueue, canWorkDueCallQueue, isRestrictedCallRole } from '@/lib/management/permissions';
 
 function plusHoursLocal(hours: number): string {
   const target = new Date(Date.now() + hours * 60 * 60 * 1000);
@@ -60,10 +63,15 @@ function formatShortMonth(iso: string | null): string {
 }
 
 export function CallQueuePage() {
-  const { dataset, selectedStore, notify } = useManagement();
+  const { accessUser, dataset, selectedStore, notify } = useManagement();
   const [mode, setMode] = useState<'sale' | 'manage'>('sale');
   const [tab, setTab] = useState<CallQueueTab | ''>('');
-  const [workspace, setWorkspace] = useState<CallQueueWorkspace | null>(null);
+  const [workspaceState, setWorkspace] = useState<{key:string;data:CallQueueWorkspace}|null>(null);
+  const workspaceCacheRef = useRef(new Map<string,{data:CallQueueWorkspace;loadedAt:number}>());
+  const workspaceScope = JSON.stringify([accessUser?.id,accessUser?.access_role,accessUser?.scope_all,accessUser?.scope_all_read,
+    accessUser?.scope_all_contracts_read,accessUser?.store_id,accessUser?.permissions,selectedStore]);
+  const workspaceKey = `${workspaceScope}:${tab||'auto'}`;
+  const workspace = workspaceState?.key===workspaceKey ? workspaceState.data : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -79,17 +87,25 @@ export function CallQueuePage() {
   const [note, setNote] = useState('');
   const [aiDraft, setAiDraft] = useState<CallVoiceNoteDraft | null>(null);
   const [saveBusy, setSaveBusy] = useState(false);
+  const [recordingFile,setRecordingFile]=useState<File|null>(null);
+  const [recordingConsent,setRecordingConsent]=useState(false);
+  const [savedLogId,setSavedLogId]=useState<number|null>(null);
+  const requestIdRef=useRef<string|null>(null);
   const [formError, setFormError] = useState('');
   const [formNotice, setFormNotice] = useState('');
 
   // Voice recording state (Web MediaRecorder -> Gemini 3.5 Flash-Lite)
   const [recording, setRecording] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceStarting, setVoiceStarting] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream|null>(null);
+  const voiceAbortRef = useRef<AbortController|null>(null);
+  const activeTargetRef = useRef('');
 
   // Manager dashboard state
-  const [managerData, setManagerData] = useState<CallManagerDashboard | null>(null);
+  const [managerState, setManagerState] = useState<{scope: string; data: CallManagerDashboard} | null>(null);
+  const managerData = managerState?.scope === workspaceScope ? managerState.data : null;
   const [managerLoading, setManagerLoading] = useState(false);
   const [managerError, setManagerError] = useState('');
   const [campName, setCampName] = useState('');
@@ -105,6 +121,9 @@ export function CallQueuePage() {
   const [reclaimTo, setReclaimTo] = useState('');
   const [reclaimBusy, setReclaimBusy] = useState(false);
   const [logStaffFilter, setLogStaffFilter] = useState('');
+  const [dueOrder,setDueOrder]=useState('');
+  const [dueStaff,setDueStaff]=useState('');
+  const [assignBusy,setAssignBusy]=useState(false);
 
   const workspaceAbortRef = useRef<AbortController | null>(null);
   const workspaceReqIdRef = useRef(0);
@@ -112,17 +131,22 @@ export function CallQueuePage() {
   const managerReqIdRef = useRef(0);
 
   const loadWorkspace = useCallback(
-    async (explicitTab?: CallQueueTab) => {
+    async (force = false) => {
       workspaceAbortRef.current?.abort();
       const controller = new AbortController();
       workspaceAbortRef.current = controller;
       const reqId = ++workspaceReqIdRef.current;
-      setLoading(true);
       setError('');
+      const cached = workspaceCacheRef.current.get(workspaceKey);
+      if (cached) setWorkspace({key:workspaceKey,data:cached.data});
+      if (!force && cached && Date.now()-cached.loadedAt<20_000) {
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
       try {
         const params = new URLSearchParams();
-        const targetTab = explicitTab || tab;
-        if (targetTab) params.set('tab', targetTab);
+        if (tab) params.set('tab', tab);
         if (selectedStore && selectedStore !== 'all') params.set('store', selectedStore);
         const res = await fetch(`/api/auth/call-queue?${params.toString()}`, {
           cache: 'no-store',
@@ -130,12 +154,21 @@ export function CallQueuePage() {
         });
         const body = await res.json().catch(() => null);
         if (!res.ok || body?.status !== 'success') {
+          if (reqId===workspaceReqIdRef.current && [401,403].includes(res.status)) {
+            workspaceCacheRef.current.clear();
+            setWorkspace(null);
+          }
           throw new Error(body?.message || 'Không tải được hàng đợi gọi khách.');
         }
         if (reqId !== workspaceReqIdRef.current) return;
         const data = body.data as CallQueueWorkspace;
-        setWorkspace(data);
-        if (!tab) setTab(data.tab);
+        if (tab && data.tab!==tab) throw new Error('Tài khoản không còn quyền mở danh sách này.');
+        const saved = {data,loadedAt:Date.now()};
+        const entries = workspaceCacheRef.current;
+        entries.set(workspaceKey,saved);
+        entries.set(`${workspaceScope}:${data.tab}`,saved);
+        while (entries.size>12) entries.delete(entries.keys().next().value!);
+        setWorkspace({key:workspaceKey,data});
         setSelectedId((prev) => {
           if (prev && data.queue.some((item) => item.id === prev)) return prev;
           return data.current?.id ?? data.queue[0]?.id ?? null;
@@ -147,7 +180,7 @@ export function CallQueuePage() {
         if (reqId === workspaceReqIdRef.current) setLoading(false);
       }
     },
-    [selectedStore, tab],
+    [selectedStore, tab, workspaceKey, workspaceScope],
   );
 
   const loadManager = useCallback(async () => {
@@ -167,17 +200,18 @@ export function CallQueuePage() {
       });
       const body = await res.json().catch(() => null);
       if (!res.ok || body?.status !== 'success') {
+        if (reqId === managerReqIdRef.current && [401, 403].includes(res.status)) setManagerState(null);
         throw new Error(body?.message || 'Không tải được màn hình quản lý gọi khách.');
       }
       if (reqId !== managerReqIdRef.current) return;
-      setManagerData(body.data as CallManagerDashboard);
+      setManagerState({scope: workspaceScope, data: body.data as CallManagerDashboard});
     } catch (cause) {
       if ((cause as Error)?.name === 'AbortError' || reqId !== managerReqIdRef.current) return;
       setManagerError(cause instanceof Error ? cause.message : 'Không tải được dữ liệu quản lý.');
     } finally {
       if (reqId === managerReqIdRef.current) setManagerLoading(false);
     }
-  }, [selectedStore, logStaffFilter]);
+  }, [selectedStore, logStaffFilter, workspaceScope]);
 
   useEffect(() => {
     return () => {
@@ -197,7 +231,7 @@ export function CallQueuePage() {
   useReloadAction(
     useCallback(() => {
       if (mode === 'manage') void loadManager();
-      else void loadWorkspace();
+      else void loadWorkspace(true);
     }, [mode, loadManager, loadWorkspace]),
   );
 
@@ -211,6 +245,20 @@ export function CallQueuePage() {
   }, [workspace, selectedId]);
 
   const lastResetKeyRef = useRef('');
+  const currentKey = currentItem ? `${workspaceScope}:${currentItem.target_kind}:${currentItem.id}` : '';
+  useLayoutEffect(() => {
+    activeTargetRef.current = currentKey;
+    return () => {
+      activeTargetRef.current = '';
+      voiceAbortRef.current?.abort();
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state!=='inactive') {
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      streamRef.current?.getTracks().forEach(track=>track.stop());
+    };
+  },[currentKey]);
 
   // Reset form only when focus customer changes
   useEffect(() => {
@@ -218,9 +266,13 @@ export function CallQueuePage() {
       lastResetKeyRef.current = '';
       return;
     }
-    const key = `${currentItem.target_kind}:${currentItem.id}`;
-    if (lastResetKeyRef.current === key) return;
-    lastResetKeyRef.current = key;
+    if (lastResetKeyRef.current === currentKey) return;
+    lastResetKeyRef.current = currentKey;
+    setRecording(false);
+    setRecordingFile(null);
+    setRecordingConsent(false);
+    setSavedLogId(null);
+    requestIdRef.current=null;
     setActiveDialId(null);
     setAiDraft(null);
     setFormError('');
@@ -229,7 +281,7 @@ export function CallQueuePage() {
     setNextCallLocal('');
     setNote('');
     if (currentItem.target_kind === 'due') {
-      setOutcome(currentItem.contact_status === 'uncontacted' ? 'promised' : currentItem.contact_status);
+      setOutcome('');
       setHandlingStatus(currentItem.handling_status);
       setCustomerCondition(currentItem.customer_condition || '');
     } else {
@@ -237,10 +289,11 @@ export function CallQueuePage() {
       setHandlingStatus('branch');
       setCustomerCondition('');
     }
-  }, [currentItem]);
+  }, [currentKey,currentItem]);
 
   async function handleDial(item: CallQueueItem) {
-    if (dialBusy) return;
+    if (dialBusy || saveBusy || recording || voiceStarting || voiceBusy) return;
+    const dialTarget = currentKey;
     setDialBusy(true);
     setFormError('');
     setFormNotice('');
@@ -255,19 +308,20 @@ export function CallQueuePage() {
         throw new Error(body?.message || 'Không mở được cuộc gọi.');
       }
       const dial = body.data as { dial_id: number; phone: string; remaining_burst: number };
+      if (activeTargetRef.current!==dialTarget) return;
       setActiveDialId(dial.dial_id);
       setFormNotice('Đã ghi nhận lượt gọi. Sau khi nói chuyện xong hãy chọn kết quả hoặc bấm micro để AI điền nhanh.');
       // Launch phone dialer without keeping raw phone in React state
       window.location.href = `tel:${dial.phone}`;
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : 'Không mở được cuộc gọi.');
+      if (activeTargetRef.current===dialTarget) setFormError(cause instanceof Error ? cause.message : 'Không mở được cuộc gọi.');
     } finally {
       setDialBusy(false);
     }
   }
 
   async function toggleVoiceRecording() {
-    if (!currentItem || voiceBusy) return;
+    if (!currentItem || voiceBusy || voiceStarting || dialBusy || saveBusy) return;
     if (recording) {
       recorderRef.current?.stop();
       setRecording(false);
@@ -278,22 +332,30 @@ export function CallQueuePage() {
       setFormError('Trình duyệt này chưa hỗ trợ ghi âm. Bạn có thể bấm nút micro trên bàn phím hoặc nhập tay.');
       return;
     }
+    const voiceTarget = currentKey;
+    const controller = new AbortController();
+    voiceAbortRef.current = controller;
+    let stream:MediaStream|undefined;
+    setVoiceStarting(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (controller.signal.aborted || activeTargetRef.current!==voiceTarget) {stream.getTracks().forEach(track=>track.stop());return;}
+      const recordingStream = stream;
+      streamRef.current = recordingStream;
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/mp4')
           ? 'audio/mp4'
           : '';
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      chunksRef.current = [];
+      const chunks:Blob[] = [];
       recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
+        if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-        if (!blob.size) return;
+        recordingStream.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (!blob.size || controller.signal.aborted || activeTargetRef.current!==voiceTarget) return;
         setVoiceBusy(true);
         try {
           const fd = new FormData();
@@ -302,12 +364,13 @@ export function CallQueuePage() {
           fd.append('customer_name', currentItem.customer_name);
           fd.append('contract_code', currentItem.contract_code);
           if (currentItem.due_amount != null) fd.append('due_amount', String(currentItem.due_amount));
-          const res = await fetch('/api/auth/call-queue/voice-note', { method: 'POST', body: fd });
+          const res = await fetch('/api/auth/call-queue/voice-note', { method: 'POST', body: fd, signal:controller.signal });
           const body = await res.json().catch(() => null);
           if (!res.ok || body?.status !== 'success') {
             throw new Error(body?.message || 'AI chưa đọc được ghi chú giọng nói.');
           }
           const draft = body.data as CallVoiceNoteDraft;
+          if (controller.signal.aborted || activeTargetRef.current!==voiceTarget) return;
           setAiDraft(draft);
           setOutcome(draft.outcome_status);
           if (currentItem.target_kind === 'due') {
@@ -321,7 +384,7 @@ export function CallQueuePage() {
           if (draft.note) setNote(draft.note);
           setFormNotice('Đã điền sẵn kết quả từ giọng nói. Kiểm tra nhanh rồi bấm Lưu.');
         } catch (cause) {
-          setFormError(cause instanceof Error ? cause.message : 'Không xử lý được ghi chú giọng nói.');
+          if (!controller.signal.aborted && activeTargetRef.current===voiceTarget) setFormError(cause instanceof Error ? cause.message : 'Không xử lý được ghi chú giọng nói.');
         } finally {
           setVoiceBusy(false);
         }
@@ -330,27 +393,38 @@ export function CallQueuePage() {
       recorder.start();
       setRecording(true);
     } catch {
-      setFormError('Chưa cấp quyền micro cho trình duyệt. Vui lòng cho phép micro hoặc nhập tay.');
+      stream?.getTracks().forEach(track=>track.stop());
+      if (!controller.signal.aborted) setFormError('Không mở được micro. Kiểm tra quyền micro hoặc nhập tay.');
+    } finally {
+      setVoiceStarting(false);
     }
   }
 
   async function handleSaveResult() {
-    if (!currentItem || saveBusy) return;
-    if (!outcome) {
+    if (!currentItem || currentItem.locked_by_other || saveBusy || dialBusy || recording || voiceStarting || voiceBusy) return;
+    if (!outcome && !savedLogId) {
       setFormError('Chọn kết quả cuộc gọi trước khi lưu.');
+      return;
+    }
+    if (recordingFile && !recordingConsent) {
+      setFormError('Xác nhận khách đã đồng ý ghi âm và lưu bản ghi.');
       return;
     }
     setSaveBusy(true);
     setFormError('');
+    let savedId=savedLogId;
     try {
-      const nextCallIso = nextCallLocal ? new Date(nextCallLocal).toISOString() : null;
-      const res = await fetch('/api/auth/call-queue/result', {
+      if (!savedId) {
+        requestIdRef.current??=crypto.randomUUID();
+        const nextCallIso = nextCallLocal ? new Date(`${nextCallLocal}:00+07:00`).toISOString() : null;
+        const res = await fetch('/api/auth/call-queue/result', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           target_kind: currentItem.target_kind,
           target_id: currentItem.id,
           dial_id: activeDialId,
+          request_id: requestIdRef.current,
           outcome_status: outcome,
           handling_status: handlingStatus,
           customer_condition: customerCondition,
@@ -363,17 +437,64 @@ export function CallQueuePage() {
         }),
       });
       const body = await res.json().catch(() => null);
-      if (!res.ok || body?.status !== 'success') {
+      if (!res.ok || body?.status !== 'success' || !Number.isSafeInteger(body.data?.log_id)) {
         throw new Error(body?.message || 'Không lưu được kết quả cuộc gọi.');
       }
+        savedId=Number(body.data.log_id);
+        if (activeTargetRef.current===currentKey) setSavedLogId(savedId);
+      }
+      if (recordingFile) {
+        const fileData=new FormData();
+        fileData.append('audio',recordingFile);
+        fileData.append('consent','confirmed');
+        const response=await fetch(`/api/auth/call-queue/recording/${savedId}`,{method:'POST',body:fileData});
+        const body=await response.json().catch(()=>null);
+        if (!response.ok || body?.status!=='success') throw new Error(body?.message||'Không tải được bản ghi.');
+      }
       notify('Đã lưu kết quả cuộc gọi và chuyển sang khách tiếp theo.');
-      setSelectedId(null);
-      await loadWorkspace(currentItem.target_kind);
+      workspaceCacheRef.current.clear();
+      if (activeTargetRef.current===currentKey) {
+        lastResetKeyRef.current='';
+        setSelectedId(null);
+        setActiveDialId(null);
+        setOutcome('');
+        setNote('');
+        setAiDraft(null);
+        setFormNotice('');
+        setPromisedDate('');
+        setNextCallLocal('');
+        setRecordingFile(null);
+        setRecordingConsent(false);
+        setSavedLogId(null);
+        requestIdRef.current=null;
+        await loadWorkspace(true);
+      }
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : 'Không lưu được kết quả.');
+      if (activeTargetRef.current===currentKey) {
+        const message=cause instanceof Error?cause.message:'Không lưu được kết quả.';
+        setFormError(savedId?`Kết quả đã lưu. ${message}`:message);
+      }
     } finally {
       setSaveBusy(false);
     }
+  }
+
+  async function handleAssignDue() {
+    if (!dueOrder || assignBusy) return;
+    setAssignBusy(true);
+    setManagerError('');
+    try {
+      const response=await fetch('/api/auth/call-queue/manage',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'assign_due',order_id:Number(dueOrder),staff_id:dueStaff?Number(dueStaff):null})});
+      const body=await response.json().catch(()=>null);
+      if (!response.ok || body?.status!=='success') throw new Error(body?.message||'Không phân công được hợp đồng.');
+      setDueOrder('');
+      setDueStaff('');
+      workspaceCacheRef.current.clear();
+      notify('Đã cập nhật người phụ trách hợp đồng.');
+      await loadManager();
+    } catch(error) {setManagerError(error instanceof Error?error.message:'Không phân công được hợp đồng.');}
+    finally {setAssignBusy(false);}
   }
 
   async function handlePreviewWinback() {
@@ -432,7 +553,9 @@ export function CallQueuePage() {
       setCampName('');
       setPreview(null);
       await loadManager();
-      await loadWorkspace('winback');
+      workspaceCacheRef.current.clear();
+      if (tab==='winback') await loadWorkspace(true);
+      else setTab('winback');
     } catch (cause) {
       setManagerError(cause instanceof Error ? cause.message : 'Không tạo được đợt gọi.');
     } finally {
@@ -486,8 +609,11 @@ export function CallQueuePage() {
   }
 
   const activeTab: CallQueueTab = (tab || workspace?.tab || 'winback') as CallQueueTab;
-  const isTabTransitioning = loading && (!workspace || (tab !== '' && workspace.tab !== tab));
+  const isTabTransitioning = !workspace && !error;
   const isBusyTop = mode === 'manage' ? managerLoading : loading;
+  const actionPending = dialBusy || saveBusy || recording || voiceBusy || voiceStarting;
+  const availableTabs = workspace?.available_tabs ?? (canWorkDueCallQueue(accessUser) ? ['winback','due'] as const : ['winback'] as const);
+  const selectedDue=managerData?.due_assignments?.find(row=>String(row.id)===dueOrder);
 
   return (
     <section className="cq-page">
@@ -501,7 +627,7 @@ export function CallQueuePage() {
                 ? 'Call đến hạn & Công nợ'
                 : 'Chăm khách cũ'}
           </h1>
-          {workspace?.restricted_role && (
+          {(workspace?.restricted_role || isRestrictedCallRole(accessUser)) && (
             <p>Chế độ Telesale bảo mật — chỉ hiển thị khách được giao, số ẩn chống xuất data tổng.</p>
           )}
         </div>
@@ -509,14 +635,16 @@ export function CallQueuePage() {
           <button
             type="button"
             className={`cq-pill ${mode === 'sale' ? 'is-active' : ''}`}
-            onClick={() => setMode('sale')}
+            disabled={actionPending}
+            onClick={() => {if (mode === 'manage') { setMode('sale'); void loadWorkspace(); }}}
           >
             <PhoneCall size={15} /> Màn hình Sale
           </button>
-          {workspace?.can_manage && (
+          {(workspace?.can_manage || canManageCallQueue(accessUser)) && (
             <button
               type="button"
               className={`cq-pill ${mode === 'manage' ? 'is-active' : ''}`}
+              disabled={actionPending}
               onClick={() => setMode('manage')}
             >
               <UsersRound size={15} /> Màn hình Quản lý
@@ -525,8 +653,8 @@ export function CallQueuePage() {
           <button
             type="button"
             className="cq-pill"
-            disabled={isBusyTop}
-            onClick={() => (mode === 'manage' ? void loadManager() : void loadWorkspace())}
+            disabled={isBusyTop || actionPending}
+            onClick={() => (mode === 'manage' ? void loadManager() : void loadWorkspace(true))}
           >
             <RefreshCw size={15} className={isBusyTop ? 'cq-spin' : undefined} />{' '}
             {isBusyTop ? 'Đang tải…' : 'Làm mới'}
@@ -536,9 +664,9 @@ export function CallQueuePage() {
 
       {mode === 'sale' ? (
         <>
-          {workspace && workspace.available_tabs.length > 1 && (
+          {availableTabs.length > 1 && (
             <div className="cq-tabs" role="tablist" aria-label="Loại danh sách gọi">
-              {workspace.available_tabs.map((itemTab) => {
+              {availableTabs.map((itemTab) => {
                 const isSelected = activeTab === itemTab;
                 const spinningHere = isSelected && isTabTransitioning;
                 return (
@@ -547,6 +675,7 @@ export function CallQueuePage() {
                     type="button"
                     role="tab"
                     aria-selected={isSelected}
+                    disabled={actionPending}
                     className={`cq-tab-btn ${isSelected ? 'is-active' : ''}`}
                     onClick={() => {
                       if (itemTab === activeTab) return;
@@ -564,7 +693,7 @@ export function CallQueuePage() {
 
           {error && (
             <div className="cq-banner is-error" role="alert">
-              <AlertTriangle size={18} /> <span>{error}</span>
+              <AlertTriangle size={18} /> <span>{error}</span> <button type="button" onClick={()=>void loadWorkspace(true)}>Thử lại</button>
             </div>
           )}
 
@@ -662,7 +791,7 @@ export function CallQueuePage() {
                       <button
                         type="button"
                         className="cq-dial-btn"
-                        disabled={dialBusy || currentItem.locked_by_other}
+                        disabled={actionPending || Boolean(savedLogId) || currentItem.locked_by_other}
                         onClick={() => void handleDial(currentItem)}
                       >
                         {dialBusy ? <LoaderCircle size={18} className="cq-spin" /> : <PhoneCall size={18} />}
@@ -672,7 +801,7 @@ export function CallQueuePage() {
                       <button
                         type="button"
                         className={`cq-voice-btn ${recording ? 'is-recording' : ''}`}
-                        disabled={voiceBusy}
+                        disabled={voiceBusy || voiceStarting || dialBusy || saveBusy || Boolean(savedLogId)}
                         onClick={() => void toggleVoiceRecording()}
                       >
                         {voiceBusy ? (
@@ -813,19 +942,42 @@ export function CallQueuePage() {
                     maxLength={2000}
                     placeholder="Ghi ngắn nội dung trao đổi hoặc bấm nút Đọc giọng nói để AI tự điền…"
                     value={note}
+                    disabled={Boolean(savedLogId) || voiceBusy || saveBusy}
                     onChange={(e) => setNote(e.target.value)}
                   />
                 </div>
+
+                {workspace?.can_attach_recording && <div className="cq-field">
+                  <label htmlFor="cq-recording">Đính kèm bản ghi cuộc gọi · Tùy chọn</label>
+                  <input key={currentKey} id="cq-recording" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.aac,.amr,.3gp"
+                    disabled={saveBusy} onChange={event=>{
+                      const file=event.target.files?.[0]||null;
+                      setRecordingConsent(false);
+                      setFormError('');
+                      if (file && (!callRecordingExtension(file.name)||file.size>MAX_CALL_RECORDING_BYTES)) {
+                        event.target.value='';
+                        setRecordingFile(null);
+                        setFormError('Chọn tệp âm thanh hợp lệ, tối đa 4 MB.');
+                      } else setRecordingFile(file);
+                    }}/>
+                  {recordingFile && <label><input type="checkbox" checked={recordingConsent} disabled={saveBusy}
+                    onChange={event=>setRecordingConsent(event.target.checked)}/> Khách đã đồng ý ghi âm và lưu bản ghi</label>}
+                  {recordingFile && <button type="button" disabled={saveBusy} onClick={()=>{
+                    const input=document.getElementById('cq-recording') as HTMLInputElement|null;
+                    if(input)input.value='';
+                    setRecordingFile(null);setRecordingConsent(false);setFormError('');
+                  }}>Bỏ tệp đính kèm</button>}
+                </div>}
 
                 <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                   <button
                     type="button"
                     className="cq-dial-btn"
                     style={{ background: '#0f172a', boxShadow: 'none' }}
-                    disabled={saveBusy || !outcome}
+                    disabled={actionPending || (!outcome&&!savedLogId) || currentItem.locked_by_other || Boolean(recordingFile&&!recordingConsent)}
                     onClick={() => void handleSaveResult()}
                   >
-                    {saveBusy ? 'Đang lưu…' : 'Lưu kết quả & Qua khách tiếp'}
+                    {saveBusy ? 'Đang lưu…' : savedLogId ? recordingFile?'Thử lưu bản ghi':'Qua khách tiếp' : 'Lưu kết quả & Qua khách tiếp'}
                   </button>
                 </div>
               </div>
@@ -847,6 +999,7 @@ export function CallQueuePage() {
                       type="button"
                       className={`cq-queue-item ${currentItem.id === item.id ? 'is-selected' : ''} ${item.locked_by_other ? 'is-locked' : ''}`}
                       onClick={() => setSelectedId(item.id)}
+                      disabled={actionPending}
                     >
                       <div className="cq-row-between">
                         <strong style={{ fontSize: 14.5, color: '#0f172a' }}>{item.customer_name}</strong>
@@ -897,6 +1050,21 @@ export function CallQueuePage() {
             </div>
           ) : (
             <>
+
+          {!!managerData?.due_assignments?.length && <div className="cq-card">
+            <h2>Phân công gọi đến hạn</h2>
+            <div className="cq-fields">
+              <label className="cq-field">Hợp đồng<select value={dueOrder} disabled={assignBusy} onChange={event=>{
+                const selected=managerData.due_assignments?.find(row=>String(row.id)===event.target.value);
+                setDueOrder(event.target.value);setDueStaff(selected?.assigned_staff_id ? String(selected.assigned_staff_id) : '');
+              }}><option value="">Chọn hợp đồng</option>{managerData.due_assignments.map(row=>
+                <option key={row.id} value={row.id}>{row.code} · {row.customer_name}{row.assigned_staff_name?` · ${row.assigned_staff_name}`:''}</option>)}</select></label>
+              <label className="cq-field">Nhân viên<select value={dueStaff} disabled={!selectedDue||assignBusy} onChange={event=>setDueStaff(event.target.value)}>
+                <option value="">Chưa phân công</option>{managerData.staff_options.filter(staff=>staff.can_call_due &&
+                  (staff.all_stores||staff.store_id===selectedDue?.store_id)).map(staff=><option key={staff.id} value={staff.id}>{staff.name}</option>)}</select></label>
+            </div>
+            <button type="button" className="cq-dial-btn" disabled={!dueOrder||assignBusy} onClick={()=>void handleAssignDue()}>{assignBusy?'Đang lưu…':'Lưu phân công'}</button>
+          </div>}
 
           {managerData && managerData.audit_alerts.length > 0 && (
             <div className="cq-banner is-warn" role="alert">
@@ -1282,6 +1450,7 @@ export function CallQueuePage() {
                           </div>
                         )}
                         {log.staff_note || '—'}
+                        {log.has_recording && <audio controls preload="none" aria-label={`Bản ghi cuộc gọi ${log.customer_name}`} src={`/api/auth/call-queue/recording/${log.id}`} />}
                       </td>
                     </tr>
                   ))}

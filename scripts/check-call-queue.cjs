@@ -30,6 +30,32 @@ const accessReq = load(path.join(root, 'lib/server/access-request'));
   assert.equal(perms.canWorkCallQueue(telesaleUser), true);
   assert.equal(perms.canWorkDueCallQueue(telesaleUser), false);
   assert.equal(perms.canManageCallQueue(telesaleUser), false);
+  const dueTelesale = {...telesaleUser,permissions:[...telesaleUser.permissions,'calls.due']};
+  assert.equal(perms.canWorkDueCallQueue(dueTelesale),true);
+  assert.equal(perms.hasPermission(dueTelesale,'contracts.read'),false);
+
+  const mobileSession = load(path.join(root, 'lib/server/mobile-session'));
+  const sessions = load(path.join(root, 'lib/server/management-session'));
+  const previousMobileEnabled = process.env.HIMOTO_MOBILE_ENABLED;
+  const sessionMethods = [sessions.isManagementConfigured, sessions.sessionUserById];
+  try {
+    process.env.HIMOTO_MOBILE_ENABLED = 'true';
+    sessions.isManagementConfigured = () => true;
+    sessions.sessionUserById = async () => dueTelesale;
+    const { NextRequest } = require('next/server');
+    const request = endpoint => new NextRequest(`https://qa.invalid/api/mobile/v1/${endpoint}`, {
+      headers: { Authorization: `Bearer hm1_${'a'.repeat(43)}` },
+    });
+    const db = { query: async () => ({ rows: [{id:'fixture',user_id:501,password_version:0,expires_at:new Date()}] }) };
+    assert.equal((await mobileSession.requireMobileSession(request('call-queue'),db)).user.id,501);
+    for (const endpoint of ['record-media/contracts/41','export-workbook','customers']) {
+      await assert.rejects(() => mobileSession.requireMobileSession(request(endpoint),db), {code:'FORBIDDEN'});
+    }
+  } finally {
+    [sessions.isManagementConfigured,sessions.sessionUserById] = sessionMethods;
+    if (previousMobileEnabled === undefined) delete process.env.HIMOTO_MOBILE_ENABLED;
+    else process.env.HIMOTO_MOBILE_ENABLED = previousMobileEnabled;
+  }
 
   // Account parser strips any extra permissions for telesale_queue
   const parsedAccount = accountMgmt.parseAccountValues(
@@ -46,6 +72,7 @@ const accessReq = load(path.join(root, 'lib/server/access-request'));
     false,
   );
   assert.deepEqual(parsedAccount.permissions, ['calls.work']);
+  assert.deepEqual(accountMgmt.parseAccountValues({...parsedAccount,permissions:['calls.due','contracts.read']},false).permissions,['calls.work','calls.due']);
 
   // Existing roles remain intact and receive proper call capabilities
   const branchStaff = { id: 502, access_role: 'branch_staff', permissions: ['contracts.read'], store_id: 23, scope_all: false };
@@ -185,6 +212,40 @@ const accessReq = load(path.join(root, 'lib/server/access-request'));
     else process.env.GEMINI_CALL_MODEL = prevModel;
   }
 
+  // Exercise the real call service against in-process, synthetic rows.
+  const database=load(path.join(root,'lib/server/himoto-database'));
+  const schema=load(path.join(root,'lib/server/call-queue-schema'));
+  schema.ensureCallQueueSchema=async()=>{};
+  const actor={...dueTelesale,name:'Sale A',email:'fixture@example.invalid'};
+  const order={id:41,store_id:23,customer_id:71,phone:'0900000010'};
+  let assignment={assigned_staff_id:502};
+  let priorDial=null;
+  let wrote=false;
+  const query=async sql=>{
+    if (sql.includes('count(*) FILTER')) return {rows:[{dials_10m:0,unlogged_30m:0}]};
+    if (/FROM himoto\.orders o\b/.test(sql)) return {rows:[order]};
+    if (sql.includes('FROM himoto.management_call_due_locks l LEFT')) return {rows:assignment?[assignment]:[]};
+    if (sql.includes('FROM himoto.management_call_logs\n        WHERE id=')) return {rows:priorDial?[priorDial]:[]};
+    if (sql.includes('INSERT INTO')||sql.includes('UPDATE himoto.')) wrote=true;
+    return {rows:[]};
+  };
+  database.ownerDatabase={query,connect:async()=>({query,release(){}})};
+  const queue=load(path.join(root,'lib/server/call-queue'));
+  for (const assignee of [assignment,null]) {
+    assignment=assignee;
+    await assert.rejects(()=>queue.dialCallTarget(actor,{target_kind:'due',target_id:41}),{code:'FORBIDDEN'});
+    await assert.rejects(()=>queue.saveCallResult(actor,{target_kind:'due',target_id:41,outcome_status:'contacted',note:''}),{code:'FORBIDDEN'});
+  }
+  await assert.rejects(()=>queue.saveCallResult(actor,{target_kind:'due',target_id:41,dial_id:100,outcome_status:'contacted',note:''}),{code:'DIAL_TARGET_MISMATCH'});
+  priorDial={id:100,outcome_status:'contacted',staff_note:'Đã gọi',updated_at:new Date().toISOString(),next_call_at:null};
+  const replay=await queue.saveCallResult(actor,{target_kind:'due',target_id:41,dial_id:100,outcome_status:'contacted',note:'Đã gọi'});
+  assert.equal(replay.log_id,100);
+  assert.equal(wrote,false);
+  const recording=load(path.join(root,'lib/server/call-recording'));
+  assert.equal(recording.isCallRecordingFormat('wav',Buffer.from('RIFFaaaaWAVE')),true);
+  assert.equal(recording.isCallRecordingFormat('m4a',Buffer.from('0000ftypM4A ')),true);
+  assert.equal(recording.isCallRecordingFormat('m4a',Buffer.from('<script>bad</script>')),false);
+
   console.log(
     JSON.stringify({
       ok: true,
@@ -193,6 +254,8 @@ const accessReq = load(path.join(root, 'lib/server/access-request'));
         'maskPhoneNumber and DTO validators block raw phone leaks on queue responses',
         'offline SQLite policy excludes all /call-queue endpoints',
         'Gemini 3.5 Flash-Lite voice-note extraction validates structured JSON schema, mime types and payload limits',
+        'Assigned-only due calls block unassigned and other-staff work on both dial and save, mismatched dial IDs abort before writes, and saved results replay without more writes',
+        'Call recording upload recognises the container signature independently of the client file extension',
       ],
       externalNetwork: false,
     }),

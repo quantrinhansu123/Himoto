@@ -104,6 +104,11 @@ CREATE INDEX IF NOT EXISTS call_logs_assignment_idx
 CREATE INDEX IF NOT EXISTS call_logs_order_idx
   ON himoto.management_call_logs(order_id, created_at DESC);
 
+ALTER TABLE himoto.management_call_logs ADD COLUMN IF NOT EXISTS recording_consent_at timestamptz;
+ALTER TABLE himoto.management_call_logs ADD COLUMN IF NOT EXISTS result_request_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS call_logs_result_request_idx
+  ON himoto.management_call_logs(staff_id,result_request_id) WHERE result_request_id IS NOT NULL;
+
 ALTER TABLE himoto.management_call_campaigns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE himoto.management_call_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE himoto.management_call_due_locks ENABLE ROW LEVEL SECURITY;
@@ -132,10 +137,13 @@ async function initialize() {
       `SELECT to_regclass('himoto.management_call_campaigns') AS campaigns,
         to_regclass('himoto.management_call_assignments') AS assignments,
         to_regclass('himoto.management_call_due_locks') AS due_locks,
-        to_regclass('himoto.management_call_logs') AS logs`,
+        to_regclass('himoto.management_call_logs') AS logs,
+        to_regclass('himoto.call_logs_result_request_idx') AS result_index,
+        EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('himoto.management_call_logs')
+          AND attname='recording_consent_at' AND NOT attisdropped) AS can_record`,
     )
   ).rows[0];
-  if (existing?.campaigns && existing?.assignments && existing?.due_locks && existing?.logs) return;
+  if (existing?.campaigns && existing?.assignments && existing?.due_locks && existing?.logs && existing?.result_index && existing?.can_record) return;
   const client = await ownerDatabase.connect();
   try {
     await client.query('BEGIN');

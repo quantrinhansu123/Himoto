@@ -1,6 +1,6 @@
 import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
-import { hasPermission, canSettleContract, type AccessPermission } from '@/lib/management/permissions';
+import { hasPermission, canSettleContract, isRestrictedCallRole, type AccessPermission } from '@/lib/management/permissions';
 import { dataAccess, withCrossStoreOperation } from './access-context';
 import { SESSION_COOKIE, sameOrigin, userFromSession, readSessionUser, type SessionUser } from './management-session';
 import { failureResponse } from './public-failure';
@@ -93,6 +93,11 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
       return failureResponse('Không xác thực được phiên đăng nhập do lỗi kết nối DB. Vui lòng thử lại.',error,503);
     }
     if(!user)return NextResponse.json({status:'error',message:'Phiên đăng nhập đã hết hạn.'},{status:401});
+    if (isRestrictedCallRole(user) && !/^\/api\/auth\/call-queue(?:\/|$)/.test(request.nextUrl.pathname) &&
+        request.nextUrl.pathname !== '/api/auth/password' &&
+        !(request.method === 'GET' && ['/api/auth/stores', '/api/auth/store-directory'].includes(request.nextUrl.pathname))) {
+      return NextResponse.json({status:'error',message:'Tài khoản chỉ có quyền làm việc trong hàng đợi gọi khách.'},{status:403,headers:{'Cache-Control':'private, no-store'}});
+    }
     let operation='';
     if(request.method!=='GET'&&(request.nextUrl.pathname.endsWith('/actions')||/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/lifecycle$/.test(request.nextUrl.pathname))) {
       try {operation=String((await request.clone().json()).action||'');}catch {return NextResponse.json({status:'error',message:'Thao tác không hợp lệ.'},{status:400});}

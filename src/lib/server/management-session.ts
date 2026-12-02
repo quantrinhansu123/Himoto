@@ -4,7 +4,7 @@ import { compare } from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { unstable_rethrow } from 'next/navigation';
 import { NextRequest, NextResponse } from 'next/server';
-import { ADMIN_PERMISSIONS, ACCESS_PERMISSIONS, canRecordContractPayment, canSettleContract, isAdminAccount } from '@/lib/management/permissions';
+import { ADMIN_PERMISSIONS, ACCESS_PERMISSIONS, canRecordContractPayment, canSettleContract, isAdminAccount, restrictedCallPermissions } from '@/lib/management/permissions';
 import { himotoPool, ownerDatabase } from './himoto-database';
 import { dataAccess } from './access-context';
 import { logSessionUnavailable, retrySessionRead } from './session-read';
@@ -68,7 +68,7 @@ function safeUser(account: Account): SessionUser {
   const restrictedCall=account.access_role==='telesale_queue';
   return { id, name: account.name, email: account.email, role: String(account.role || ''), role_slug: String(account.role_slug || ''),
     access_role:ownershipManager?'ownership_manager':account.access_role||(admin?'admin':'accounting'),
-    permissions:restrictedCall?['calls.work']:ownershipManager?[...ACCESS_PERMISSIONS]:admin?[...ADMIN_PERMISSIONS,...(canSettleContract(account)?['contracts.settle']:[])]:(account.permissions||['contracts.read','finance.read','finance.write']).filter(permission=>permission!=='accounts.manage'&&permission!=='contracts.settle'),
+    permissions:restrictedCall?restrictedCallPermissions(account.permissions):ownershipManager?[...ACCESS_PERMISSIONS]:admin?[...ADMIN_PERMISSIONS,...(canSettleContract(account)?['contracts.settle']:[])]:(account.permissions||['contracts.read','finance.read','finance.write']).filter(permission=>permission!=='accounts.manage'&&permission!=='contracts.settle'),
     store_id:ownershipManager?ownershipStore:['headquarters_sales','headquarters_debt'].includes(account.access_role||'')||account.access_store_id==null?null:Number(account.access_store_id),
     store_kind:ownershipManager?'lease_to_own':account.store_kind??null,
     scope_all:restrictedCall?account.scope_all===true:ownershipManager?false:admin||(!account.access_role)||['headquarters_sales','headquarters_debt'].includes(account.access_role)||account.scope_all===true,

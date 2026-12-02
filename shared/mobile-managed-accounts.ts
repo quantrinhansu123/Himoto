@@ -30,7 +30,7 @@ export const accountWriteOperations=(id:number|string)=>[`account.update:${id}`,
 export const ACCOUNT_PERMISSION_GROUPS=[
   {title:'Hợp đồng',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete']},
   {title:'Khách hàng',permissions:['customers.read','customers.write']},
-  {title:'Gọi khách & Telesale',permissions:['calls.work','calls.manage']},
+  {title:'Gọi khách & Telesale',permissions:['calls.work','calls.due','calls.manage']},
   {title:'Xe và kho',permissions:['vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write']},
   {title:'Nhân sự',permissions:['hr.read','hr.write']},
   {title:'Tài chính và đối soát',permissions:['finance.read','finance.write','shift.review']},

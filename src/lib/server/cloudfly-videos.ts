@@ -5,6 +5,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { MAX_VIDEO_BYTES } from '@/lib/management/video-media';
 import { RecordPhotoError } from './record-photos';
 import type { CloudPhotoReceipt } from './cloudinary-photos';
+import { readCloudflyObjectConfig } from './cloudfly-object-config';
 
 export interface ObjectVideoRef { object_bucket: string; object_key: string; object_etag: string }
 export interface VideoMetadata {
@@ -20,14 +21,11 @@ export function cloudflyVideosEnabled() {
   return provider === 'cloudfly';
 }
 export function cloudflyVideoSettings() {
-  const endpoint = process.env.CLOUDFLY_S3_ENDPOINT?.trim();
-  const bucket = process.env.CLOUDFLY_S3_BUCKET?.trim();
-  const accessKeyId = process.env.CLOUDFLY_S3_ACCESS_KEY_ID?.trim();
-  const secretAccessKey = process.env.CLOUDFLY_S3_SECRET_ACCESS_KEY?.trim();
-  if (endpoint !== 'https://s3.cloudfly.vn' || !bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || !accessKeyId || !secretAccessKey) {
+  const config=readCloudflyObjectConfig();
+  if (!config) {
     throw new RecordPhotoError('Chưa cấu hình đủ kho video CloudFly. Giữ tệp và thử lại sau.', 503);
   }
-  return { endpoint, bucket, region: process.env.CLOUDFLY_S3_REGION?.trim() || 'hn', accessKeyId, secretAccessKey };
+  return config;
 }
 const settings = cloudflyVideoSettings;
 let cached: { fingerprint: string; client: S3Client } | undefined;

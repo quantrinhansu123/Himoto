@@ -991,6 +991,12 @@ export function createApi(
         method: 'POST',
         body: JSON.stringify(input),
       }),
+    uploadCallRecording: (id:number,body:FormData) => request<{log_id:number;has_recording:true}>(
+      `/call-queue/recording/${id}`, (v):v is {log_id:number;has_recording:true} =>
+        !!v && typeof v==='object' && 'log_id' in v && v.log_id===id && 'has_recording' in v && v.has_recording===true,
+      {method:'POST',body},45_000),
+    callRecording: (id:number) => request<{url:string}>(`/call-queue/recording/${id}`, (v):v is {url:string} =>
+      !!v && typeof v==='object' && 'url' in v && typeof v.url==='string' && v.url.startsWith('https://s3.cloudfly.vn/')),
     callVoiceNote: (body: FormData, signal?: AbortSignal) =>
       request<CallVoiceNoteDraft>(
         '/call-queue/voice-note',

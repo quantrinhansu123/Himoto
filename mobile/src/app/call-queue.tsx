@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -14,11 +14,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router } from 'expo-router';
 import * as Linking from 'expo-linking';
+import * as DocumentPicker from 'expo-document-picker';
+import { uuid } from 'expo';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
+  useAudioPlayer,
   type RecordingOptions,
 } from 'expo-audio';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -33,10 +36,13 @@ import {
 } from 'lucide-react-native';
 import {
   CALL_QUEUE_TABS,
+  CALL_RECORDING_TYPES,
+  MAX_CALL_RECORDING_BYTES,
   DUE_CALL_OUTCOMES,
   HANDLING_STATUSES,
   WINBACK_OUTCOMES,
   WINBACK_RENTAL_TYPES,
+  callRecordingExtension,
   formatOutcomeLabel,
   type CallQueueItem,
   type CallQueueTab,
@@ -45,8 +51,9 @@ import {
   type WinbackPreviewResult,
   type WinbackRentalType,
 } from '../../../shared/call-queue';
-import { canWorkCallQueue } from '../../../shared/access-permissions';
+import { canManageCallQueue, canWorkCallQueue, canWorkDueCallQueue, isRestrictedCallRole } from '../../../shared/access-permissions';
 import { Button, Card, InfoBanner, InlineError, StateView } from '@/components/ui';
+import { ChoiceField } from '@/components/form-fields';
 import { haptics } from '@/lib/haptics';
 import { useGlobalBranch } from '@/providers/branch';
 import { useSession } from '@/providers/session';
@@ -94,6 +101,8 @@ export default function CallQueueScreen() {
   );
 
   const allowed = Boolean(api && session?.user && canWorkCallQueue(session.user));
+  const accessScope = JSON.stringify([session?.user.role,session?.user.storeId,session?.user.allStores,session?.user.allStoresRead,
+    session?.user.allContractsRead,session?.user.permissions]);
   const [mode, setMode] = useState<'sale' | 'manage'>('sale');
   const [tab, setTab] = useState<CallQueueTab | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -102,6 +111,10 @@ export default function CallQueueScreen() {
   type CallFormDraft = {
     key: string;
     activeDialId: number | null;
+    requestId: string | null;
+    savedLogId: number | null;
+    recordingFile: DocumentPicker.DocumentPickerAsset | null;
+    recordingConsent: boolean;
     returnedNotice: boolean;
     outcome: string;
     handlingStatus: DueHandlingStatus;
@@ -119,9 +132,13 @@ export default function CallQueueScreen() {
 
   // Voice note recording with expo-audio -> Gemini 3.5 Flash-Lite
   const recorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
-  const [recording, setRecording] = useState(false);
+  const playback = useAudioPlayer(null);
+  const [recordingTarget, setRecordingTarget] = useState('');
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const awaitingReturnRef = useRef(false);
+  const [voiceStarting, setVoiceStarting] = useState(false);
+  const awaitingReturnRef = useRef<string|null>(null);
+  const activeTargetRef = useRef('');
+  const voiceAbortRef = useRef<AbortController|null>(null);
 
   // Manager create campaign state
   const [campName, setCampName] = useState('');
@@ -134,23 +151,30 @@ export default function CallQueueScreen() {
   const [createBusy, setCreateBusy] = useState(false);
   const [managerError, setManagerError] = useState('');
   const [managerNotice, setManagerNotice] = useState('');
+  const [dueOrder,setDueOrder]=useState('');
+  const [dueStaff,setDueStaff]=useState('');
+  const [assignBusy,setAssignBusy]=useState(false);
+  const [playingId,setPlayingId]=useState<number|null>(null);
 
   const queueQuery = useQuery({
-    queryKey: ['call-queue', api?.origin, session?.user.id, selectedStore, tab || 'auto'],
+    queryKey: ['call-queue', api?.origin, session?.user.id, accessScope, selectedStore, tab || 'auto'],
     queryFn: ({ signal }) => api!.callQueueWorkspace({ tab, store: selectedStore }, signal),
     enabled: allowed && mode === 'sale',
     retry: false,
   });
 
   const managerQuery = useQuery({
-    queryKey: ['call-queue-manager', api?.origin, session?.user.id, selectedStore],
+    queryKey: ['call-queue-manager', api?.origin, session?.user.id, accessScope, selectedStore],
     queryFn: ({ signal }) => api!.callManagerDashboard({ store: selectedStore }, signal),
     enabled: allowed && mode === 'manage',
     retry: false,
   });
 
-  const data = queueQuery.data;
+  const denied = queueQuery.isError && [401,403].includes((queueQuery.error as {status?:number}).status||0);
+  const cached = queueQuery.data;
+  const data = !denied && (!tab || cached?.tab===tab) ? cached : undefined;
   const activeTab: CallQueueTab = tab ?? data?.tab ?? 'winback';
+  const availableTabs = data?.available_tabs ?? (canWorkDueCallQueue(session?.user) ? ['winback','due'] as const : ['winback'] as const);
 
   const currentItem: CallQueueItem | null = useMemo(() => {
     if (!data) return null;
@@ -161,18 +185,27 @@ export default function CallQueueScreen() {
     return data.current ?? data.queue[0] ?? null;
   }, [data, selectedId]);
 
-  const currentKey = currentItem ? `${currentItem.target_kind}:${currentItem.id}` : '';
+  const currentKey = currentItem ? `${accessScope}:${selectedStore}:${currentItem.target_kind}:${currentItem.id}` : '';
+  const recording = Boolean(currentKey && recordingTarget===currentKey);
+  useLayoutEffect(() => {
+    activeTargetRef.current = currentKey;
+    return () => {
+      activeTargetRef.current = '';
+      voiceAbortRef.current?.abort();
+      awaitingReturnRef.current=null;
+      if (recorder.isRecording) void recorder.stop().catch(()=>{}).finally(()=>setAudioModeAsync({allowsRecording:false}).catch(()=>{}));
+    };
+  },[currentKey,recorder]);
   const defaultForm: CallFormDraft = useMemo(
     () => ({
       key: currentKey,
       activeDialId: null,
+      requestId: null,
+      savedLogId: null,
+      recordingFile: null,
+      recordingConsent: false,
       returnedNotice: false,
-      outcome:
-        currentItem?.target_kind === 'due'
-          ? currentItem.contact_status === 'uncontacted'
-            ? 'promised'
-            : currentItem.contact_status
-          : '',
+      outcome: '',
       handlingStatus: currentItem?.target_kind === 'due' ? currentItem.handling_status : 'branch',
       promisedDate: '',
       nextCallAt: null,
@@ -199,8 +232,9 @@ export default function CallQueueScreen() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active' && awaitingReturnRef.current) {
-        awaitingReturnRef.current = false;
-        setFormState((prev) => (prev ? { ...prev, returnedNotice: true } : prev));
+        const target=awaitingReturnRef.current;
+        awaitingReturnRef.current = null;
+        setFormState((prev) => (prev?.key===target ? { ...prev, returnedNotice: true } : prev));
         haptics.selection();
       }
     });
@@ -212,7 +246,7 @@ export default function CallQueueScreen() {
   }, [queueQuery]);
 
   async function handleDial(item: CallQueueItem) {
-    if (!api || dialBusy) return;
+    if (!api || dialBusy || saveBusy || recording || voiceBusy || voiceStarting) return;
     setDialBusy(true);
     patchForm({ actionError: '', actionNotice: '' });
     try {
@@ -221,29 +255,32 @@ export default function CallQueueScreen() {
         target_id: item.id,
         device_info: `${Platform.OS}-mobile`,
       });
+      if (activeTargetRef.current!==currentKey) return;
       patchForm({ activeDialId: dial.dial_id });
-      awaitingReturnRef.current = true;
+      awaitingReturnRef.current = currentKey;
       haptics.light();
       // Launch native phone dialer without ever storing raw phone in state or SQLite
       await Linking.openURL(`tel:${dial.phone}`);
     } catch (cause) {
-      awaitingReturnRef.current = false;
+      awaitingReturnRef.current = null;
       haptics.error();
-      patchForm({ actionError: (cause as Error).message || 'Không mở được cuộc gọi.' });
+      if (activeTargetRef.current===currentKey) patchForm({ actionError: (cause as Error).message || 'Không mở được cuộc gọi.' });
     } finally {
       setDialBusy(false);
     }
   }
 
   async function toggleVoiceNote() {
-    if (!api || !currentItem || voiceBusy) return;
+    if (!api || !currentItem || voiceBusy || voiceStarting || dialBusy || saveBusy) return;
     patchForm({ actionError: '' });
 
     if (recording) {
-      setRecording(false);
+      const controller = voiceAbortRef.current;
+      setRecordingTarget('');
       setVoiceBusy(true);
       try {
         await recorder.stop();
+        await setAudioModeAsync({ allowsRecording:false }).catch(()=>{});
         const uri = recorder.uri;
         if (!uri) throw new Error('Không lấy được tệp ghi âm. Vui lòng thử lại.');
 
@@ -267,7 +304,9 @@ export default function CallQueueScreen() {
           formData.append('due_amount', String(currentItem.due_amount));
         }
 
-        const aiResult = await api.callVoiceNote(formData);
+        if (controller?.signal.aborted || activeTargetRef.current!==currentKey) return;
+        const aiResult = await api.callVoiceNote(formData,controller?.signal);
+        if (controller?.signal.aborted || activeTargetRef.current!==currentKey) return;
         patchForm({
           aiDraft: aiResult,
           outcome: aiResult.outcome_status,
@@ -287,43 +326,64 @@ export default function CallQueueScreen() {
         haptics.success();
       } catch (cause) {
         haptics.error();
-        patchForm({ actionError: (cause as Error).message || 'AI chưa xử lý được ghi chú giọng nói.' });
+        if (!controller?.signal.aborted && activeTargetRef.current===currentKey) patchForm({ actionError: (cause as Error).message || 'AI chưa xử lý được ghi chú giọng nói.' });
       } finally {
         setVoiceBusy(false);
       }
       return;
     }
 
+    const controller=new AbortController();
+    voiceAbortRef.current=controller;
+    setVoiceStarting(true);
     try {
       const perm = await requestRecordingPermissionsAsync();
+      if (controller.signal.aborted || activeTargetRef.current!==currentKey) return;
       if (!perm.granted) {
         patchForm({ actionError: 'Cần cấp quyền Micro để dùng tính năng đọc giọng nói AI điền form.' });
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
+      if (controller.signal.aborted || activeTargetRef.current!==currentKey) {
+        await recorder.stop().catch(()=>{});
+        await setAudioModeAsync({allowsRecording:false}).catch(()=>{});
+        return;
+      }
       recorder.record();
       haptics.light();
-      setRecording(true);
+      setRecordingTarget(currentKey);
       patchForm({ actionNotice: 'Đang nghe… Đọc ngắn gọn kết quả cuộc gọi rồi bấm Dừng đọc.' });
     } catch (cause) {
-      patchForm({ actionError: (cause as Error).message || 'Không khởi động được micro.' });
+      await setAudioModeAsync({allowsRecording:false}).catch(()=>{});
+      if (!controller.signal.aborted) patchForm({ actionError: (cause as Error).message || 'Không khởi động được micro.' });
+    } finally {
+      setVoiceStarting(false);
     }
   }
 
   async function handleSaveResult() {
-    if (!api || !currentItem || saveBusy) return;
-    if (!draft.outcome) {
+    if (!api || !currentItem || saveBusy || dialBusy || recording || voiceBusy || voiceStarting || currentItem.locked_by_other) return;
+    if (!draft.outcome && !draft.savedLogId) {
       patchForm({ actionError: 'Chọn kết quả cuộc gọi trước khi lưu.' });
+      return;
+    }
+    if (draft.recordingFile && !draft.recordingConsent) {
+      patchForm({actionError:'Xác nhận khách đã đồng ý ghi âm và lưu bản ghi.'});
       return;
     }
     setSaveBusy(true);
     patchForm({ actionError: '' });
+    let savedId=draft.savedLogId;
     try {
-      await api.saveCallResult({
+      if (!savedId) {
+        const requestId=draft.requestId||uuid.v4();
+        patchForm({requestId});
+        const receipt=await api.saveCallResult({
         target_kind: currentItem.target_kind,
         target_id: currentItem.id,
         dial_id: draft.activeDialId,
+        request_id: requestId,
         outcome_status: draft.outcome,
         handling_status: draft.handlingStatus,
         customer_condition: draft.customerCondition,
@@ -333,19 +393,69 @@ export default function CallQueueScreen() {
         followup_revision: currentItem.followup_revision,
         ai_summary: draft.aiDraft?.summary ?? null,
         ai_suggested_json: draft.aiDraft ? (draft.aiDraft as unknown as Record<string, unknown>) : null,
-      });
+        });
+        savedId=receipt.log_id;
+        if (activeTargetRef.current===currentKey) patchForm({savedLogId:savedId});
+      }
+      if (draft.recordingFile) {
+        const file=draft.recordingFile,extension=callRecordingExtension(file.name);
+        if (!extension) throw new Error('Định dạng bản ghi chưa được hỗ trợ.');
+        const body=new FormData();
+        body.append('audio',file.file||({uri:file.uri,name:file.name,type:CALL_RECORDING_TYPES[extension]} as unknown as Blob),file.file?file.name:undefined);
+        body.append('consent','confirmed');
+        await api.uploadCallRecording(savedId,body);
+      }
       haptics.success();
-      setSelectedId(null);
-      setFormState(null);
-      void cache.invalidateQueries({ queryKey: ['call-queue'] });
+      if (activeTargetRef.current===currentKey) {
+        setSelectedId(null);
+        setFormState(null);
+      }
       void cache.invalidateQueries({ queryKey: ['collection-report'] });
-      await queueQuery.refetch();
+      await cache.invalidateQueries({ queryKey: ['call-queue',api.origin,session?.user.id] });
     } catch (cause) {
       haptics.error();
-      patchForm({ actionError: (cause as Error).message || 'Không lưu được kết quả cuộc gọi.' });
+      if (activeTargetRef.current===currentKey) {
+        const message=(cause as Error).message || 'Không lưu được kết quả cuộc gọi.';
+        patchForm({actionError:savedId?`Kết quả đã lưu. ${message}`:message});
+      }
     } finally {
       setSaveBusy(false);
     }
+  }
+
+  async function pickRecording() {
+    try {
+      const chosen=await DocumentPicker.getDocumentAsync({type:['audio/*','video/3gpp'],copyToCacheDirectory:true});
+      if (chosen.canceled || activeTargetRef.current!==currentKey) return;
+      const file=chosen.assets[0];
+      if (!file || !callRecordingExtension(file.name)||(file.size??0)>MAX_CALL_RECORDING_BYTES)
+        throw new Error('Chọn tệp âm thanh hợp lệ, tối đa 4 MB.');
+      patchForm({recordingFile:file,recordingConsent:false,actionError:''});
+    } catch(error){if (activeTargetRef.current===currentKey) patchForm({actionError:(error as Error).message||'Không mở được tệp âm thanh.'});}
+  }
+
+  async function assignDue() {
+    if (!api || !dueOrder || assignBusy) return;
+    setAssignBusy(true);setManagerError('');setManagerNotice('');
+    try {
+      await api.callManagerAction({action:'assign_due',order_id:Number(dueOrder),staff_id:dueStaff?Number(dueStaff):null});
+      setDueOrder('');setDueStaff('');setManagerNotice('Đã cập nhật người phụ trách hợp đồng.');
+      void cache.invalidateQueries({queryKey:['call-queue',api.origin,session?.user.id]});
+      await managerQuery.refetch();
+    } catch(error){setManagerError((error as Error).message||'Không phân công được hợp đồng.');}
+    finally{setAssignBusy(false);}
+  }
+
+  async function listenRecording(id:number) {
+    if (!api) return;
+    if (playingId===id) {playback.pause();setPlayingId(null);return;}
+    playback.pause();setManagerError('');
+    try {
+      const {url}=await api.callRecording(id);
+      playback.replace({uri:url});
+      playback.play();
+      setPlayingId(id);
+    } catch(error){setPlayingId(null);setManagerError((error as Error).message||'Không mở được bản ghi.');}
   }
 
   async function handlePreviewWinback() {
@@ -412,6 +522,8 @@ export default function CallQueueScreen() {
     );
   }
 
+  const actionPending = dialBusy || saveBusy || recording || voiceBusy || voiceStarting;
+  const selectedDue=managerQuery.data?.due_assignments?.find(row=>String(row.id)===dueOrder);
   return (
     <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
       <Stack.Screen options={{ title: activeTab === 'due' ? 'Call đến hạn' : 'Chăm khách cũ' }} />
@@ -421,7 +533,11 @@ export default function CallQueueScreen() {
         refreshControl={
           <RefreshControl
             refreshing={mode === 'manage' ? managerQuery.isRefetching : queueQuery.isRefetching}
-            onRefresh={() => (mode === 'manage' ? void managerQuery.refetch() : reloadSale())}
+            onRefresh={() => {
+              if (actionPending) return;
+              if (mode === 'manage') void managerQuery.refetch();
+              else reloadSale();
+            }}
             tintColor={theme.primary}
           />
         }
@@ -432,7 +548,7 @@ export default function CallQueueScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.heroTitle}>HIMOTO · {activeTab === 'due' ? 'Call đến hạn' : 'Chăm khách cũ'}</Text>
               <Text style={styles.heroSubtitle}>
-                {data?.restricted_role
+                {(data?.restricted_role || isRestrictedCallRole(session?.user))
                   ? 'Telesale bảo mật · Chỉ hiện khách được giao'
                   : workspace.data?.stores.find((s) => String(s.id) === selectedStore)?.name || 'Toàn hệ thống'}
               </Text>
@@ -440,7 +556,7 @@ export default function CallQueueScreen() {
           </View>
           <View style={styles.heroButtons}>
             <Pressable
-              onPress={() => setMode('sale')}
+              onPress={() => {playback.pause();setPlayingId(null);setMode('sale');}}
               style={[styles.heroPill, mode === 'sale' && styles.heroPillActive]}
             >
               <PhoneCall size={14} color={mode === 'sale' ? '#B91C1C' : '#FFFFFF'} />
@@ -448,8 +564,9 @@ export default function CallQueueScreen() {
                 Màn hình sale
               </Text>
             </Pressable>
-            {data?.can_manage && (
+            {(data?.can_manage || canManageCallQueue(session?.user)) && (
               <Pressable
+                disabled={actionPending}
                 onPress={() => setMode('manage')}
                 style={[styles.heroPill, mode === 'manage' && styles.heroPillActive]}
               >
@@ -465,14 +582,18 @@ export default function CallQueueScreen() {
         {mode === 'sale' ? (
           <>
             {/* Tab Switcher: Chăm khách cũ | Call đến hạn */}
-            {data && data.available_tabs.length > 1 && (
+            {availableTabs.length > 1 && (
               <View style={styles.tabRow}>
-                {data.available_tabs.map((itemTab) => {
+                {availableTabs.map((itemTab) => {
                   const selected = activeTab === itemTab;
                   return (
                     <Pressable
                       key={itemTab}
+                      disabled={actionPending}
+                      accessibilityRole="tab"
+                      accessibilityState={{selected}}
                       onPress={() => {
+                        if (itemTab===activeTab) return;
                         haptics.selection();
                         setTab(itemTab);
                         setSelectedId(null);
@@ -500,12 +621,12 @@ export default function CallQueueScreen() {
               </View>
             )}
 
-            {(queueQuery.isPending && !data) || (queueQuery.isFetching && !!tab && data?.tab !== tab) ? (
+            {!data && (queueQuery.isPending || queueQuery.isFetching) ? (
               <StateView title={`Đang tải danh sách ${CALL_QUEUE_TABS[activeTab]}`} loading />
-            ) : queueQuery.isError ? (
+            ) : !data ? (
               <StateView
                 title="Chưa tải được danh sách gọi"
-                message={queueQuery.error.message}
+                message={queueQuery.error?.message||'Tài khoản không còn quyền mở danh sách này.'}
                 retry={reloadSale}
               />
             ) : data ? (
@@ -590,7 +711,7 @@ export default function CallQueueScreen() {
                     {/* Primary Dial + AI Voice Note Buttons */}
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
                       <Pressable
-                        disabled={dialBusy || currentItem.locked_by_other}
+                        disabled={actionPending || Boolean(draft.savedLogId) || currentItem.locked_by_other}
                         onPress={() => void handleDial(currentItem)}
                         style={({ pressed }) => [
                           styles.dialButton,
@@ -607,7 +728,7 @@ export default function CallQueueScreen() {
                       </Pressable>
 
                       <Pressable
-                        disabled={voiceBusy}
+                        disabled={voiceBusy || voiceStarting || dialBusy || saveBusy || Boolean(draft.savedLogId)}
                         onPress={() => void toggleVoiceNote()}
                         style={({ pressed }) => [
                           styles.voiceButton,
@@ -789,6 +910,7 @@ export default function CallQueueScreen() {
                     {/* Note Input */}
                     <TextInput
                       value={draft.note}
+                      editable={!draft.savedLogId && !saveBusy && !voiceBusy}
                       onChangeText={(value) => patchForm({ note: value })}
                       multiline
                       maxLength={2000}
@@ -800,10 +922,21 @@ export default function CallQueueScreen() {
                       ]}
                     />
 
+                    {data.can_attach_recording && <View style={{gap:8}}>
+                      <Button secondary disabled={saveBusy} label={draft.recordingFile?.name||'Đính kèm bản ghi cuộc gọi · Tùy chọn'} onPress={()=>void pickRecording()}/>
+                      {draft.recordingFile && <View style={{gap:8}}>
+                        <Pressable accessibilityRole="checkbox" accessibilityState={{checked:draft.recordingConsent}} disabled={saveBusy}
+                          onPress={()=>patchForm({recordingConsent:!draft.recordingConsent})} style={{minHeight:48,justifyContent:'center'}}>
+                          <Text style={{color:theme.text}}>{draft.recordingConsent?'☑':'□'} Khách đã đồng ý ghi âm và lưu bản ghi</Text>
+                        </Pressable>
+                        <Button secondary disabled={saveBusy} label="Bỏ tệp đính kèm" onPress={()=>patchForm({recordingFile:null,recordingConsent:false,actionError:''})}/>
+                      </View>}
+                    </View>}
+
                     <Button
-                      label="Lưu kết quả & Qua khách tiếp"
+                      label={draft.savedLogId ? draft.recordingFile?'Thử lưu bản ghi':'Qua khách tiếp' : 'Lưu kết quả & Qua khách tiếp'}
                       loading={saveBusy}
-                      disabled={!draft.outcome || saveBusy}
+                      disabled={(!draft.outcome&&!draft.savedLogId) || actionPending || currentItem.locked_by_other || Boolean(draft.recordingFile&&!draft.recordingConsent)}
                       onPress={() => void handleSaveResult()}
                     />
                   </Card>
@@ -820,6 +953,9 @@ export default function CallQueueScreen() {
                     return (
                       <Pressable
                         key={item.id}
+                        disabled={actionPending}
+                        accessibilityRole="button"
+                        accessibilityState={{selected:isCurrent}}
                         onPress={() => {
                           haptics.selection();
                           setSelectedId(item.id);
@@ -871,6 +1007,22 @@ export default function CallQueueScreen() {
               <>
                 {!!managerError && <InlineError message={managerError} />}
                 {!!managerNotice && <InfoBanner tone="success" message={managerNotice} />}
+
+                {!!managerQuery.data.due_assignments?.length && <Card style={{gap:12}}>
+                  <Text style={{color:theme.text,fontSize:17,fontWeight:'800'}}>Phân công gọi đến hạn</Text>
+                  <ChoiceField label="Hợp đồng" value={dueOrder} searchable disabled={assignBusy}
+                    choices={[{value:'',label:'Chọn hợp đồng'},...managerQuery.data.due_assignments.map(row=>({
+                      value:String(row.id),label:`${row.code} · ${row.customer_name}${row.assigned_staff_name?` · ${row.assigned_staff_name}`:''}`}))]}
+                    onChange={value=>{
+                      const row=managerQuery.data?.due_assignments?.find(item=>String(item.id)===value);
+                      setDueOrder(value);setDueStaff(row?.assigned_staff_id?String(row.assigned_staff_id):'');
+                    }}/>
+                  <ChoiceField label="Nhân viên" value={dueStaff} searchable disabled={!selectedDue||assignBusy}
+                    choices={[{value:'',label:'Chưa phân công'},...managerQuery.data.staff_options.filter(staff=>staff.can_call_due&&
+                      (staff.all_stores||staff.store_id===selectedDue?.store_id)).map(staff=>({value:String(staff.id),label:staff.name}))]}
+                    onChange={setDueStaff}/>
+                  <Button label="Lưu phân công" disabled={!selectedDue||assignBusy} loading={assignBusy} onPress={()=>void assignDue()}/>
+                </Card>}
 
                 {managerQuery.data.audit_alerts.length > 0 && (
                   <Card style={{ gap: 8, backgroundColor: '#FFFBEB', borderColor: '#FCD34D', borderWidth: 1 }}>
@@ -1063,6 +1215,7 @@ export default function CallQueueScreen() {
                       {!!log.staff_note && (
                         <Text style={{ color: theme.text, fontSize: 13 }}>{log.staff_note}</Text>
                       )}
+                      {log.has_recording && <Button secondary label={playingId===log.id?'Dừng nghe':'Nghe bản ghi'} onPress={()=>void listenRecording(log.id)}/>}
                     </View>
                   ))}
                 </Card>

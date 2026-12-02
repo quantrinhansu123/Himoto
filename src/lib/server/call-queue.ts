@@ -33,13 +33,13 @@ import {
 } from '../../../shared/call-queue';
 import { EFFECTIVE_RENTAL_TYPE_SQL, VEHICLE_ORDER_SQL } from './contract-classification';
 import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL } from './contract-customer-read';
-import { writeCollectionFollowup, readCollectionFollowups } from './collection-followups';
-import { readCollectionReport } from './collection-report';
-import { readManagementTable } from './management-table';
+import { CollectionFollowupError, writeCollectionFollowup, readCollectionFollowups } from './collection-followups';
+import { readCallDueIndex } from './management-table';
 import { dataAccess } from './access-context';
 import { ownerDatabase } from './himoto-database';
 import type { SessionUser } from './management-session';
 import { ensureCallQueueSchema } from './call-queue-schema';
+import { readCloudflyObjectConfig } from './cloudfly-object-config';
 
 export class CallQueueError extends Error {
   constructor(message: string, public status = 400, public code = 'CALL_QUEUE_ERROR') {
@@ -62,7 +62,7 @@ function isoOrNull(value: unknown): string | null {
 }
 
 function canCrossStoreCallRead(user: SessionUser) {
-  return !isRestrictedCallRole(user) && (user.scope_all === true || user.scope_all_read === true || user.scope_all_contracts_read === true);
+  return user.scope_all === true || (!isRestrictedCallRole(user) && (user.scope_all_read === true || user.scope_all_contracts_read === true));
 }
 
 function canCrossStoreCallManage(user: SessionUser) {
@@ -75,13 +75,65 @@ function resolveStoreParam(user: SessionUser, rawStore?: string | null, forManag
   if (!trimmed || trimmed === 'all') {
     if (allowAll) return 'all';
     if (user.store_id) return String(user.store_id);
-    return 'all';
+    throw new CallQueueError('Tài khoản chưa được gắn cơ sở.', 403, 'FORBIDDEN');
   }
   if (!/^[1-9]\d{0,14}$/.test(trimmed)) throw new CallQueueError('Cơ sở không hợp lệ.', 400);
-  if (!allowAll && user.store_id && Number(trimmed) !== Number(user.store_id)) {
+  if (!allowAll && Number(trimmed) !== Number(user.store_id)) {
     throw new CallQueueError('Cơ sở nằm ngoài phạm vi được phân công.', 403, 'FORBIDDEN');
   }
   return trimmed;
+}
+
+function assertCallStore(user: SessionUser, storeId: unknown, manage = false) {
+  if (!(manage ? canCrossStoreCallManage(user) : canCrossStoreCallRead(user)) &&
+      (!user.store_id || Number(storeId) !== Number(user.store_id))) {
+    throw new CallQueueError('Hồ sơ nằm ngoài cơ sở được phân công.', 403, 'FORBIDDEN');
+  }
+}
+
+function assertWinbackAssignment(user: SessionUser, row: Record<string, unknown>) {
+  if (Number(row.assigned_staff_id) === user.id) return;
+  assertManageAccess(user);
+  assertCallStore(user, row.store_id, true);
+}
+
+async function requireDueAssignment(client: Pick<PoolClient, 'query'>, user: SessionUser, orderId: number) {
+  const lock = (await client.query(`SELECT l.assigned_staff_id,l.locked_by,l.locked_until,u.name AS locked_by_name
+    FROM himoto.management_call_due_locks l LEFT JOIN himoto.users u ON u.id=l.locked_by WHERE l.order_id=$1 FOR UPDATE OF l`,[orderId])).rows[0];
+  const assignee = Number(lock?.assigned_staff_id || 0);
+  if (assignee !== user.id && (assignedDueOnly(user) || (assignee && !canManageCallQueue(user)))) {
+    throw new CallQueueError('Hợp đồng không được giao cho tài khoản của bạn.',403,'FORBIDDEN');
+  }
+  if (lock?.locked_by && Number(lock.locked_by) !== user.id && Date.parse(String(lock.locked_until)) > Date.now()) {
+    throw new CallQueueError(`Hợp đồng đang do ${lock.locked_by_name || 'nhân viên khác'} gọi.`,409,'DUE_ORDER_LOCKED');
+  }
+}
+
+export async function readCallRecordingLog(user:SessionUser,id:number,db:Pick<PoolClient,'query'>=ownerDatabase,write=false) {
+  assertWorkAccess(user);
+  if (!Number.isSafeInteger(id)||id<1) throw new CallQueueError('Mã bản ghi không hợp lệ.',400);
+  await ensureCallQueueSchema();
+  const row=(await db.query(`SELECT l.id,l.staff_id,l.store_id,l.target_kind,l.outcome_status,l.recording_s3_key,
+    a.assigned_staff_id AS winback_assignee,d.assigned_staff_id AS due_assignee
+    FROM himoto.management_call_logs l
+    LEFT JOIN himoto.management_call_assignments a ON a.id=l.assignment_id
+    LEFT JOIN himoto.management_call_due_locks d ON d.order_id=l.order_id AND l.target_kind='due'
+    WHERE l.id=$1 AND l.outcome_status<>'' ${write?'FOR UPDATE OF l':''}`,[id])).rows[0];
+  if (!row || (write && Number(row.staff_id)!==user.id)) throw new CallQueueError('Không tìm thấy bản ghi trong phạm vi.',404,'NOT_FOUND');
+  if (canManageCallQueue(user)) {
+    assertCallStore(user,row.store_id,true);
+  } else {
+    if (Number(row.staff_id)!==user.id) throw new CallQueueError('Không tìm thấy bản ghi trong phạm vi.',404,'NOT_FOUND');
+    if (row.target_kind==='due') {
+      assertCallStore(user,row.store_id);
+      const assignee=Number(row.due_assignee||0);
+      if (!canWorkDueCallQueue(user) || (assignee!==user.id && (assignedDueOnly(user)||assignee)))
+        throw new CallQueueError('Hợp đồng không còn được giao cho tài khoản của bạn.',403,'FORBIDDEN');
+    } else if (Number(row.winback_assignee)!==user.id) {
+      throw new CallQueueError('Khách hàng không còn được giao cho tài khoản của bạn.',403,'FORBIDDEN');
+    }
+  }
+  return {key:typeof row.recording_s3_key==='string'?row.recording_s3_key:null};
 }
 
 function rentalTypeLabel(rawType: string | null | undefined): string {
@@ -131,188 +183,77 @@ function parseOptionalIsoDateTime(raw: unknown, label: string): string | null {
 function parseOptionalDate(raw: unknown, label: string): string | null {
   if (raw === null || raw === undefined || raw === '') return null;
   const text = String(raw).trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new CallQueueError(`${label} phải theo định dạng YYYY-MM-DD.`);
+  const date = new Date(`${text}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==text) {
+    throw new CallQueueError(`${label} không hợp lệ.`);
+  }
   return text;
 }
 
-/** Merge overdue/collection contracts + installment due contracts + traditional rentals expiring within 2 days. */
-async function loadDueCandidateOrders(db: Pick<PoolClient, 'query'>, store: string) {
-  const [collectionReport, dueTable, soonExpiring] = await dataAccess.exit(() => Promise.all([
-    readCollectionReport(db, store),
-    readManagementTable(db, 'contracts', new URLSearchParams({ scope: 'due', all: '1', store })),
-    db.query(
-      `SELECT o.id, COALESCE(NULLIF(o.contract_number,''), o.draft_reference, '#'||o.id::text) AS code,
-        o.customer_id, ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name,
-        ${CONTRACT_CUSTOMER_PHONE_SQL} AS customer_phone,
-        o.store_id, s.store_name,
-        COALESCE(o.return_at, ov.end_date) AS due_at,
-        COALESCE(ov.license, '') AS vehicle_plate,
-        GREATEST(0,
-          CASE WHEN COALESCE(o.total::text, '') ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN o.total::numeric ELSE 0 END
-          - COALESCE((
-            SELECT SUM(CASE WHEN COALESCE(t.value::text, '') ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN t.value::numeric ELSE 0 END)
-            FROM himoto.transactions t
-            WHERE t.order_id = o.id AND t.status = 'approved' AND t.type IN ('in','addon')
-              AND (t.name IN ('order:rental_fees','order:payment','order:renewal')
-                OR t.name LIKE 'order:rental_fees:%' OR t.name LIKE 'order:payment:%' OR t.name LIKE 'order:renewal:%')
-          ), 0)
-        ) AS remaining_amount
-      FROM himoto.orders o
-      LEFT JOIN himoto.customers c ON c.id = o.customer_id
-      LEFT JOIN himoto.stores s ON s.id = o.store_id
-      LEFT JOIN LATERAL (
-        SELECT max(d.return_at) AS end_date,
-          string_agg(DISTINCT NULLIF(BTRIM(v.license), ''), ', ') AS license
-        FROM himoto.order_vehicle_details d
-        LEFT JOIN himoto.vehicles v ON v.id = d.vehicle_id
-        WHERE d.order_id = o.id AND d.deleted_at IS NULL AND d.completed_at IS NULL
-      ) ov ON true
-      WHERE o.deleted_at IS NULL
-        AND ${VEHICLE_ORDER_SQL}
-        AND o.order_status IN ('renting', 'wait_payment')
-        AND ($1 = 'all' OR o.store_id = $1::bigint)
-        AND COALESCE(o.return_at, ov.end_date) IS NOT NULL
-        AND COALESCE(o.return_at, ov.end_date) <= now() + interval '2 days'
-        AND COALESCE(o.return_at, ov.end_date) >= now() - interval '1 day'
-      ORDER BY COALESCE(o.return_at, ov.end_date) ASC
-      LIMIT 250`,
-      [store],
-    ),
-  ]));
+function queueStatusForResult(kind: CallQueueTab, outcome: string, hasCallback: boolean): CallAssignmentStatus {
+  if (kind === 'due') return hasCallback ? 'callback' : outcome === 'promised' ? 'agreed' : outcome === 'unreachable' ? 'no_answer' : 'completed';
+  return outcome === 'agreed' || outcome === 'callback' || outcome === 'no_answer' || outcome === 'invalid_number' ? outcome : 'rejected';
+}
 
-  type Candidate = {
-    order_id: number;
-    customer_id: number | null;
-    contract_code: string;
-    customer_name: string;
-    phone_raw: string;
-    store_id: number;
-    store_name: string;
-    vehicle_plate: string;
-    due_at: string | null;
-    overdue_days: number;
-    due_amount: number | null;
-    late_fee: number | null;
-    contact_status: keyof typeof CONTACT_STATUSES;
-    handling_status: keyof typeof HANDLING_STATUSES;
-    customer_condition: string;
-    followup_notes: string;
-    followup_revision: number;
-    followup_updated_at: string | null;
-  };
+function assignedDueOnly(user: SessionUser) {
+  return isRestrictedCallRole(user) || !hasPermission(user, 'contracts.read');
+}
 
-  const map = new Map<number, Candidate>();
+async function loadDueCandidateOrders(
+  db: Pick<PoolClient, 'query'>,
+  store: string,
+  actor?: SessionUser,
+  now = Date.now(),
+) {
+  const onlyAssigned = actor ? assignedDueOnly(actor) : false;
+  const workerId = actor && (onlyAssigned || !canManageCallQueue(actor)) ? actor.id : null;
+  const index = await dataAccess.exit(() => readCallDueIndex(db, store === 'all' ? null : Number(store), workerId, onlyAssigned, now));
+  return index.map(({ row, meta, collection, installment, amount }) => ({
+    order_id: row.id,
+    customer_id: row.customer_id ? Number(row.customer_id) : null,
+    contract_code: row.code,
+    store_id: Number(row.store_id),
+    due_at: collection || installment
+      ? String((row.billing_plan_json && (row.billing_overdue_at || row.billing_next_due_at)) || row.end_date || '') || null
+      : isoOrNull(meta.soon_due_at),
+    overdue_days: collection ? Number(row.overdue_days || 0) : 0,
+    due_amount: amount != null && Number.isFinite(Number(amount)) ? Number(amount) : null,
+    late_fee: collection && row.overdue_fee_estimate != null ? Number(row.overdue_fee_estimate) : null,
+    contact_status: (Date.parse(String(meta.last_called_at||''))>=(Date.parse(String(meta.followup_updated_at||''))||0)
+      ? meta.last_outcome || meta.contact_status || 'uncontacted' : meta.contact_status || 'uncontacted') as keyof typeof CONTACT_STATUSES,
+    handling_status: (meta.handling_status || 'branch') as keyof typeof HANDLING_STATUSES,
+    customer_condition: String(meta.customer_condition || (collection
+      ? row.status === 'completed' ? '?? ??ng ? c?n c?ng n?' : row.customer_status === 'blacklist' || row.status === 'bad_debt' ? 'N? x?u' : 'B?nh th??ng'
+      : installment ? '??n h?n ??ng ti?n' : 'S?p ??n h?n gia h?n')),
+    followup_revision: Number(meta.followup_revision || 0),
+    followup_updated_at: isoOrNull(meta.followup_updated_at),
+    lock: meta,
+  }));
+}
 
-  for (const row of collectionReport.rows) {
-    map.set(row.id, {
-      order_id: row.id,
-      customer_id: null,
-      contract_code: row.code,
-      customer_name: row.customer,
-      phone_raw: row.phone,
-      store_id: row.store_id,
-      store_name: row.store_name,
-      vehicle_plate: row.vehicle,
-      due_at: row.due_at || null,
-      overdue_days: row.days,
-      due_amount: row.amount,
-      late_fee: row.late_fee,
-      contact_status: row.followup.contact_status,
-      handling_status: row.followup.handling_status,
-      customer_condition: row.followup.customer_condition || row.customer_status,
-      followup_notes: row.followup.notes || '',
-      followup_revision: row.followup.revision,
-      followup_updated_at: row.followup.updated_at || null,
-    });
-  }
-
-  for (const row of dueTable.rows) {
-    if (map.has(row.id)) continue;
-    map.set(row.id, {
-      order_id: row.id,
-      customer_id: row.customer_id ? Number(row.customer_id) : null,
-      contract_code: String(row.code || `#${row.id}`),
-      customer_name: String(row.customer_name || ''),
-      phone_raw: String(row.customer_phone || ''),
-      store_id: Number(row.store_id || 0),
-      store_name: String(row.store_name || ''),
-      vehicle_plate: String(row.license || ''),
-      due_at: String(row.billing_overdue_at || row.billing_next_due_at || row.end_date || '') || null,
-      overdue_days: Number(row.overdue_days || 0),
-      due_amount: row.billing_due_amount != null ? Number(row.billing_due_amount) : null,
-      late_fee: row.overdue_fee_estimate != null ? Number(row.overdue_fee_estimate) : null,
-      contact_status: 'uncontacted',
-      handling_status: 'branch',
-      customer_condition: 'Đến hạn đóng tiền',
-      followup_notes: '',
-      followup_revision: 0,
-      followup_updated_at: null,
-    });
-  }
-
-  for (const row of soonExpiring.rows) {
-    const id = Number(row.id);
-    if (map.has(id)) continue;
-    map.set(id, {
-      order_id: id,
-      customer_id: row.customer_id ? Number(row.customer_id) : null,
-      contract_code: String(row.code || `#${id}`),
-      customer_name: String(row.customer_name || ''),
-      phone_raw: String(row.customer_phone || ''),
-      store_id: Number(row.store_id || 0),
-      store_name: String(row.store_name || ''),
-      vehicle_plate: String(row.vehicle_plate || ''),
-      due_at: isoOrNull(row.due_at),
-      overdue_days: 0,
-      due_amount: row.remaining_amount != null ? Number(row.remaining_amount) : null,
-      late_fee: null,
-      contact_status: 'uncontacted',
-      handling_status: 'branch',
-      customer_condition: 'Sắp đến hạn gia hạn',
-      followup_notes: '',
-      followup_revision: 0,
-      followup_updated_at: null,
-    });
-  }
-
-  const orderIds = [...map.keys()];
-  if (!orderIds.length) return [];
-
-  // Hydrate missing followups + customer_id + locks in 2 compact queries
-  const [followups, orderCustomerIds, lockRows] = await Promise.all([
-    readCollectionFollowups(db, orderIds),
-    db.query('SELECT id, customer_id FROM himoto.orders WHERE id = ANY($1::bigint[])', [orderIds]),
-    db.query(
-      `SELECT l.order_id, l.assigned_staff_id, l.locked_by, l.locked_until, l.next_call_at,
-        l.last_outcome, l.last_note, l.last_called_by, l.last_called_at, l.attempt_count,
-        au.name AS assigned_staff_name, lu.name AS locked_by_name
-      FROM himoto.management_call_due_locks l
-      LEFT JOIN himoto.users au ON au.id = l.assigned_staff_id
-      LEFT JOIN himoto.users lu ON lu.id = l.locked_by
-      WHERE l.order_id = ANY($1::bigint[])`,
-      [orderIds],
-    ),
-  ]);
-
-  const followupMap = new Map(followups.map((item) => [item.id, item.followup]));
-  const customerIdMap = new Map(orderCustomerIds.rows.map((r) => [Number(r.id), r.customer_id ? Number(r.customer_id) : null]));
-  const lockMap = new Map(lockRows.rows.map((r) => [Number(r.order_id), r]));
-
-  return [...map.values()].map((item) => {
-    const f = followupMap.get(item.order_id);
-    const lock = lockMap.get(item.order_id);
-    return {
-      ...item,
-      customer_id: item.customer_id ?? customerIdMap.get(item.order_id) ?? null,
-      contact_status: f?.contact_status ?? item.contact_status,
-      handling_status: f?.handling_status ?? item.handling_status,
-      customer_condition: f?.customer_condition || item.customer_condition,
-      followup_notes: f?.notes || item.followup_notes,
-      followup_revision: f?.revision ?? item.followup_revision,
-      followup_updated_at: f?.updated_at ?? item.followup_updated_at,
-      lock: lock || null,
-    };
-  });
+async function readDueLabels(db: Pick<PoolClient, 'query'>, ids: number[], actor?: SessionUser) {
+  if (ids.length === 0) return new Map<number, Record<string, unknown>>();
+  const result = await db.query(
+    `SELECT o.id, ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name, ${CONTRACT_CUSTOMER_PHONE_SQL} AS phone,
+      s.store_name, ov.vehicle_plate, au.name AS assigned_staff_name, lu.name AS locked_by_name,
+      f.notes AS followup_notes, l.last_note
+    FROM himoto.orders o
+    LEFT JOIN himoto.customers c ON c.id=o.customer_id
+    LEFT JOIN himoto.stores s ON s.id=o.store_id
+    LEFT JOIN himoto.management_collection_followups f ON f.order_id=o.id
+    LEFT JOIN himoto.management_call_due_locks l ON l.order_id=o.id
+    LEFT JOIN himoto.users au ON au.id=l.assigned_staff_id
+    LEFT JOIN himoto.users lu ON lu.id=l.locked_by
+    LEFT JOIN LATERAL (
+      SELECT string_agg(DISTINCT NULLIF(BTRIM(v.license), ''), ', ') AS vehicle_plate
+      FROM himoto.order_vehicle_details d LEFT JOIN himoto.vehicles v ON v.id=d.vehicle_id
+      WHERE d.order_id=o.id AND d.deleted_at IS NULL
+    ) ov ON true
+    WHERE o.id=ANY($1::bigint[]) AND o.deleted_at IS NULL
+      AND ($2::bigint IS NULL OR l.assigned_staff_id=$2 OR (NOT $3::boolean AND l.assigned_staff_id IS NULL))`,
+    [ids, actor && (assignedDueOnly(actor) || !canManageCallQueue(actor)) ? actor.id : null, Boolean(actor && assignedDueOnly(actor))],
+  );
+  return new Map(result.rows.map(row => [Number(row.id), row]));
 }
 
 export async function readCallQueueWorkspace(
@@ -325,13 +266,13 @@ export async function readCallQueueWorkspace(
   const canDue = canWorkDueCallQueue(user);
   const available_tabs: CallQueueTab[] = canDue ? ['winback', 'due'] : ['winback'];
   const requestedTab = options?.tab === 'due' || options?.tab === 'winback' ? options.tab : null;
+  if (requestedTab==='due' && !canDue) throw new CallQueueError('Tài khoản chưa được cấp quyền gọi đến hạn.',403,'FORBIDDEN');
   let tab: CallQueueTab = requestedTab && available_tabs.includes(requestedTab) ? requestedTab : 'winback';
 
   const todayStart = vietnamTodayStartIso();
 
   // If user didn't force a tab and has no pending winback assignments while having due access, check winback count first.
-  const winbackStatsRow = (
-    await ownerDatabase.query(
+  const readWinbackStats = async () => (await ownerDatabase.query(
       `SELECT
         count(*)::int AS assigned,
         count(*) FILTER (WHERE a.queue_status IN ('pending','callback','no_answer'))::int AS pending,
@@ -342,16 +283,17 @@ export async function readCallQueueWorkspace(
       JOIN himoto.management_call_campaigns cp ON cp.id = a.campaign_id
       WHERE a.assigned_staff_id = $1 AND cp.status = 'active'`,
       [user.id, todayStart],
-    )
-  ).rows[0];
+    )).rows[0];
+  const initialWinbackStats = !requestedTab && canDue ? await readWinbackStats() : null;
 
-  if (!requestedTab && canDue && Number(winbackStatsRow?.pending || 0) === 0) {
+  if (!requestedTab && canDue && Number(initialWinbackStats?.pending || 0) === 0) {
     tab = 'due';
   }
 
   if (tab === 'winback') {
-    const rows = (
-      await ownerDatabase.query(
+    const [winbackStatsRow, assignmentRows] = await Promise.all([
+      initialWinbackStats ?? readWinbackStats(),
+      ownerDatabase.query(
         `SELECT a.id, a.campaign_id, cp.name AS campaign_name, a.customer_id, a.order_id,
           a.store_id, COALESCE(s.store_name, a.customer_snapshot->>'store_name', '') AS store_name,
           a.queue_status, a.last_outcome, a.last_note, a.next_call_at, a.attempt_count,
@@ -377,10 +319,10 @@ export async function readCallQueueWorkspace(
           a.id ASC
         LIMIT $2`,
         [user.id, QUEUE_PAGE_LIMIT],
-      )
-    ).rows;
+      ),
+    ]);
 
-    const queue: CallQueueItem[] = rows.map((r) => {
+    const queue: CallQueueItem[] = assignmentRows.rows.map((r) => {
       const snap = (r.customer_snapshot && typeof r.customer_snapshot === 'object' ? r.customer_snapshot : {}) as Record<string, unknown>;
       return {
         id: Number(r.id),
@@ -422,6 +364,7 @@ export async function readCallQueueWorkspace(
       available_tabs,
       can_manage: canManageCallQueue(user),
       restricted_role: isRestrictedCallRole(user),
+      can_attach_recording: Boolean(readCloudflyObjectConfig()),
       stats: {
         assigned: Number(winbackStatsRow?.assigned || 0),
         pending: Number(winbackStatsRow?.pending || 0),
@@ -438,19 +381,15 @@ export async function readCallQueueWorkspace(
 
   // Due / Overdue tab
   const store = resolveStoreParam(user, options?.store, false);
-  const candidates = await loadDueCandidateOrders(ownerDatabase, store);
   const nowMs = Date.now();
   const todayStartMs = Date.parse(todayStart);
+  const [candidates, counts] = await Promise.all([
+    loadDueCandidateOrders(ownerDatabase, store, user, nowMs),
+    ownerDatabase.query(`SELECT count(*)::int AS cnt FROM himoto.management_call_logs
+      WHERE target_kind='due' AND staff_id=$1 AND dialed_at >= $2::timestamptz AND outcome_status<>''`,[user.id,todayStart]),
+  ]);
 
-  // Filter out resolved items or items specifically assigned to someone else
-  const visible = candidates.filter((item) => {
-    if (item.handling_status === 'resolved') return false;
-    const assignedId = item.lock?.assigned_staff_id ? Number(item.lock.assigned_staff_id) : null;
-    if (assignedId && assignedId !== user.id && !canManageCallQueue(user)) return false;
-    return true;
-  });
-
-  const mapped: CallQueueItem[] = visible.map((item) => {
+  const mapped: CallQueueItem[] = candidates.map((item) => {
     const lock = item.lock;
     const lockedUntilMs = lock?.locked_until ? Date.parse(String(lock.locked_until)) : 0;
     const lockedById = lock?.locked_by ? Number(lock.locked_by) : null;
@@ -470,20 +409,20 @@ export async function readCallQueueWorkspace(
       order_id: item.order_id,
       campaign_id: null,
       campaign_name: item.overdue_days > 0 ? `Quá hạn ${item.overdue_days} ngày` : 'Sắp đến hạn',
-      customer_name: item.customer_name,
-      phone_masked: maskPhoneNumber(item.phone_raw),
+      customer_name: '',
+      phone_masked: '',
       store_id: item.store_id,
-      store_name: item.store_name,
+      store_name: '',
       queue_status: queueStatus,
       attempt_count: Number(lock?.attempt_count || 0),
       last_outcome: String(lock?.last_outcome || item.contact_status || ''),
-      last_note: String(lock?.last_note || item.followup_notes || ''),
+      last_note: '',
       next_call_at: nextCallIso,
       last_called_at: lastCalledIso,
       rental_type_label: item.overdue_days > 0 ? `Quá hạn ${item.overdue_days} ngày` : 'Đến hạn gia hạn',
       last_rental_at: null,
       contract_code: item.contract_code,
-      vehicle_plate: item.vehicle_plate,
+      vehicle_plate: '',
       due_at: item.due_at,
       overdue_days: item.overdue_days,
       due_amount: item.due_amount,
@@ -492,9 +431,9 @@ export async function readCallQueueWorkspace(
       handling_status: item.handling_status,
       customer_condition: item.customer_condition,
       followup_revision: item.followup_revision,
-      assigned_staff_name: String(lock?.assigned_staff_name || ''),
+      assigned_staff_name: '',
       locked_by_other: lockedByOther,
-      locked_by_name: lockedByOther ? String(lock?.locked_by_name || 'Nhân viên khác') : '',
+      locked_by_name: '',
     };
   });
 
@@ -513,15 +452,16 @@ export async function readCallQueueWorkspace(
     return rank(a) - rank(b) || b.overdue_days - a.overdue_days || a.id - b.id;
   });
 
-  const calledTodayCount = (
-    await ownerDatabase.query(
-      `SELECT count(*)::int AS cnt FROM himoto.management_call_logs
-       WHERE target_kind = 'due' AND staff_id = $1 AND dialed_at >= $2::timestamptz AND outcome_status <> ''`,
-      [user.id, todayStart],
-    )
-  ).rows[0]?.cnt;
-
-  const actionable = mapped.filter((item) => !item.locked_by_other);
+  const firstPage = mapped.slice(0, QUEUE_PAGE_LIMIT);
+  const labels = await readDueLabels(ownerDatabase, firstPage.map(item => item.id), user);
+  const queue = firstPage.flatMap(item => {
+    const row = labels.get(item.id);
+    if (!row) return [];
+    return [{...item,customer_name:String(row.customer_name||''),phone_masked:maskPhoneNumber(String(row.phone||'')),
+      store_name:String(row.store_name||''),vehicle_plate:String(row.vehicle_plate||''),
+      assigned_staff_name:String(row.assigned_staff_name||''),last_note:String(row.last_note||row.followup_notes||''),
+      locked_by_name:item.locked_by_other?String(row.locked_by_name||'Nhân viên khác'):''}];
+  });
   const pendingCount = mapped.filter((item) => {
     const calledToday = item.last_called_at ? Date.parse(item.last_called_at) >= todayStartMs : false;
     return !calledToday && item.contact_status !== 'promised';
@@ -534,15 +474,16 @@ export async function readCallQueueWorkspace(
     available_tabs,
     can_manage: canManageCallQueue(user),
     restricted_role: isRestrictedCallRole(user),
+    can_attach_recording: Boolean(readCloudflyObjectConfig()),
     stats: {
       assigned: mapped.length,
       pending: pendingCount,
-      called_today: Number(calledTodayCount || 0),
+      called_today: Number(counts.rows[0]?.cnt || 0),
       positive: positiveCount,
       callback_due: callbackDueCount,
     },
-    current: actionable[0] ?? mapped[0] ?? null,
-    queue: mapped.slice(0, QUEUE_PAGE_LIMIT),
+    current: queue[0] ?? null,
+    queue,
     total_in_queue: mapped.length,
     read_at: new Date().toISOString(),
   };
@@ -620,9 +561,7 @@ export async function dialCallTarget(
         )
       ).rows[0];
       if (!row) throw new CallQueueError('Không tìm thấy khách hàng trong danh sách gọi.', 404, 'NOT_FOUND');
-      if (Number(row.assigned_staff_id) !== user.id && !canManageCallQueue(user)) {
-        throw new CallQueueError('Khách hàng này không được giao cho tài khoản của bạn.', 403, 'FORBIDDEN');
-      }
+      assertWinbackAssignment(user, row);
       if (row.campaign_status !== 'active' && !canManageCallQueue(user)) {
         throw new CallQueueError('Đợt gọi này đã tạm dừng hoặc kết thúc.', 409, 'CAMPAIGN_INACTIVE');
       }
@@ -642,38 +581,13 @@ export async function dialCallTarget(
           `SELECT o.id, o.customer_id, o.store_id, ${CONTRACT_CUSTOMER_PHONE_SQL} AS phone
           FROM himoto.orders o
           LEFT JOIN himoto.customers c ON c.id = o.customer_id
-          WHERE o.id = $1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`,
+          WHERE o.id = $1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL} FOR UPDATE OF o`,
           [targetId],
         )
       ).rows[0];
       if (!orderRow) throw new CallQueueError('Không tìm thấy hợp đồng cần gọi.', 404, 'NOT_FOUND');
-      if (!canCrossStoreCallRead(user) && user.store_id && Number(orderRow.store_id) !== Number(user.store_id)) {
-        throw new CallQueueError('Hợp đồng nằm ngoài cơ sở được phân công.', 403, 'FORBIDDEN');
-      }
-
-      // Check soft-lock to avoid duplicate concurrent calling
-      const lockRow = (
-        await client.query(
-          `SELECT l.order_id, l.assigned_staff_id, l.locked_by, l.locked_until, u.name AS locked_by_name
-          FROM himoto.management_call_due_locks l
-          LEFT JOIN himoto.users u ON u.id = l.locked_by
-          WHERE l.order_id = $1 FOR UPDATE OF l`,
-          [targetId],
-        )
-      ).rows[0];
-      if (
-        lockRow &&
-        lockRow.locked_by &&
-        Number(lockRow.locked_by) !== user.id &&
-        lockRow.locked_until &&
-        Date.parse(String(lockRow.locked_until)) > Date.now()
-      ) {
-        throw new CallQueueError(
-          `Hợp đồng này đang được ${lockRow.locked_by_name || 'nhân viên khác'} gọi. Vui lòng chọn khách tiếp theo.`,
-          409,
-          'DUE_ORDER_LOCKED',
-        );
-      }
+      assertCallStore(user, orderRow.store_id);
+      await requireDueAssignment(client, user, targetId);
 
       await client.query(
         `INSERT INTO himoto.management_call_due_locks(order_id, store_id, locked_by, locked_until, updated_at)
@@ -745,6 +659,14 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
     raw.ai_suggested_json && typeof raw.ai_suggested_json === 'object' && !Array.isArray(raw.ai_suggested_json)
       ? raw.ai_suggested_json
       : null;
+  const dialId = raw.dial_id == null ? null : Number(raw.dial_id);
+  if (dialId !== null && (!Number.isSafeInteger(dialId) || dialId < 1)) {
+    throw new CallQueueError('Mã lần gọi không hợp lệ.');
+  }
+  const requestId = raw.request_id ?? null;
+  if (requestId!==null && (typeof requestId!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {
+    throw new CallQueueError('Mã lưu kết quả không hợp lệ.');
+  }
 
   if ((kind !== 'winback' && kind !== 'due') || !Number.isSafeInteger(targetId) || targetId < 1) {
     throw new CallQueueError('Thông tin lưu kết quả không hợp lệ.');
@@ -766,6 +688,31 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
   try {
     await client.query('BEGIN');
     await client.query("SET LOCAL lock_timeout='5s'");
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`call-dial-staff:${user.id}`]);
+
+    if (requestId) {
+      const saved=(await client.query(`SELECT id,target_kind,order_id,assignment_id,outcome_status,staff_note,next_call_at,updated_at
+        FROM himoto.management_call_logs WHERE staff_id=$1 AND result_request_id=$2`,[user.id,requestId])).rows[0];
+      if (saved) {
+        if (saved.target_kind!==kind || Number(kind==='due'?saved.order_id:saved.assignment_id)!==targetId || saved.outcome_status!==outcome || saved.staff_note!==note) {
+          throw new CallQueueError('Kết quả đã được lưu trước đó. Kiểm tra lịch sử trước khi sửa.',409,'CALL_ALREADY_SAVED');
+        }
+        await client.query('COMMIT');
+        return {log_id:Number(saved.id),target_kind:kind,target_id:targetId,queue_status:queueStatusForResult(kind,outcome,Boolean(saved.next_call_at)),saved_at:isoOrNull(saved.updated_at)!};
+      }
+    }
+
+    if (dialId !== null) {
+      const dial = (await client.query(`SELECT id,outcome_status,staff_note,updated_at,next_call_at FROM himoto.management_call_logs
+        WHERE id=$1 AND staff_id=$2 AND target_kind=$3
+        AND (CASE WHEN target_kind='due' THEN order_id ELSE assignment_id END)=$4`,[dialId,user.id,kind,targetId])).rows[0];
+      if (!dial) throw new CallQueueError('Lần gọi không thuộc hồ sơ này. Mở lại hồ sơ rồi thử lại.',409,'DIAL_TARGET_MISMATCH');
+      if (dial.outcome_status) {
+        if (dial.outcome_status !== outcome || dial.staff_note !== note) throw new CallQueueError('Lần gọi đã lưu kết quả. Mở lại hồ sơ để ghi nhận lần gọi mới.',409,'CALL_ALREADY_SAVED');
+        await client.query('COMMIT');
+        return {log_id:dialId,target_kind:kind,target_id:targetId,queue_status:queueStatusForResult(kind,outcome,Boolean(dial.next_call_at)),saved_at:isoOrNull(dial.updated_at)!};
+      }
+    }
 
     let customerId: number | null = null;
     let orderId: number | null = null;
@@ -783,21 +730,13 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
         )
       ).rows[0];
       if (!row) throw new CallQueueError('Không tìm thấy khách hàng trong hàng đợi.', 404, 'NOT_FOUND');
-      if (Number(row.assigned_staff_id) !== user.id && !canManageCallQueue(user)) {
-        throw new CallQueueError('Khách hàng không được giao cho tài khoản của bạn.', 403, 'FORBIDDEN');
-      }
+      assertWinbackAssignment(user, row);
       assignmentId = Number(row.id);
       customerId = Number(row.customer_id);
       orderId = row.order_id ? Number(row.order_id) : null;
       storeId = row.store_id ? Number(row.store_id) : null;
 
-      queueStatus = (
-        outcome === 'agreed' ? 'agreed'
-          : outcome === 'callback' ? 'callback'
-            : outcome === 'no_answer' ? 'no_answer'
-              : outcome === 'invalid_number' ? 'invalid_number'
-                : 'rejected'
-      ) as CallAssignmentStatus;
+      queueStatus = queueStatusForResult(kind, outcome, Boolean(nextCallAt));
 
       const resolvedNextCall =
         queueStatus === 'callback'
@@ -821,25 +760,18 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
     } else {
       const orderRow = (
         await client.query(
-          `SELECT id, customer_id, store_id FROM himoto.orders WHERE id = $1 AND deleted_at IS NULL AND ${VEHICLE_ORDER_SQL} FOR UPDATE`,
+          `SELECT o.id,o.customer_id,o.store_id FROM himoto.orders o WHERE o.id=$1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL} FOR UPDATE OF o`,
           [targetId],
         )
       ).rows[0];
       if (!orderRow) throw new CallQueueError('Không tìm thấy hợp đồng.', 404, 'NOT_FOUND');
-      if (!canCrossStoreCallRead(user) && user.store_id && Number(orderRow.store_id) !== Number(user.store_id)) {
-        throw new CallQueueError('Hợp đồng ngoài cơ sở được phân công.', 403, 'FORBIDDEN');
-      }
+      assertCallStore(user, orderRow.store_id);
+      await requireDueAssignment(client, user, targetId);
       orderId = Number(orderRow.id);
       customerId = orderRow.customer_id ? Number(orderRow.customer_id) : null;
       storeId = Number(orderRow.store_id);
 
-      queueStatus = nextCallAt
-        ? 'callback'
-        : outcome === 'promised'
-          ? 'agreed'
-          : outcome === 'unreachable'
-            ? 'no_answer'
-            : 'completed';
+      queueStatus = queueStatusForResult(kind, outcome, Boolean(nextCallAt));
 
       await client.query(
         `INSERT INTO himoto.management_call_due_locks(
@@ -867,6 +799,9 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
       const canAppendNote = hasPermission(user, 'contracts.draft') || canManageCallQueue(user);
       if (canAppendNote) {
         const [{ followup: existing }] = await readCollectionFollowups(client, [orderId]);
+        if (raw.followup_revision!==undefined && raw.followup_revision!==existing.revision) {
+          throw new CallQueueError('Tình trạng hợp đồng đã thay đổi. Làm mới để đối chiếu trước khi lưu.',409,'CALL_FOLLOWUP_CHANGED');
+        }
         const linePrefix = `[${vietnamStamp()} · ${user.name}] ${DUE_CALL_OUTCOMES[outcome as keyof typeof DUE_CALL_OUTCOMES]}${promisedDate ? ` (hẹn ${promisedDate.split('-').reverse().join('/')})` : ''}`;
         const entryLine = note ? `${linePrefix}: ${note}` : linePrefix;
         const mergedNotes = existing.notes
@@ -899,7 +834,6 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
 
     // Update matching dial log or insert a fresh call log
     let logId: number | null = null;
-    const dialId = raw.dial_id && Number.isSafeInteger(Number(raw.dial_id)) ? Number(raw.dial_id) : null;
     if (dialId) {
       const updated = await client.query(
         `UPDATE himoto.management_call_logs
@@ -910,8 +844,10 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
           ai_status = CASE WHEN $6::text IS NOT NULL THEN 'done' ELSE ai_status END,
           ai_summary = COALESCE($6, ai_summary),
           ai_suggested_json = COALESCE($7::jsonb, ai_suggested_json),
+          result_request_id=$11,
           updated_at = now()
-        WHERE id = $1 AND staff_id = $8 AND target_kind = $9
+        WHERE id = $1 AND staff_id = $8 AND target_kind = $9 AND outcome_status=''
+          AND (CASE WHEN target_kind='due' THEN order_id ELSE assignment_id END)=$10
         RETURNING id`,
         [
           dialId,
@@ -923,9 +859,12 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
           aiSuggestedJson ? JSON.stringify(aiSuggestedJson) : null,
           user.id,
           kind,
+          targetId,
+          requestId,
         ],
       );
-      if (updated.rowCount) logId = Number(updated.rows[0].id);
+      if (!updated.rowCount) throw new CallQueueError('Lần gọi đã thay đổi. Tải lại trước khi lưu.',409,'CALL_ALREADY_SAVED');
+      logId = Number(updated.rows[0].id);
     }
 
     if (!logId) {
@@ -933,8 +872,8 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
         `INSERT INTO himoto.management_call_logs(
           target_kind, assignment_id, customer_id, order_id, store_id, staff_id,
           call_mode, disposition, outcome_status, promised_date, next_call_at,
-          staff_note, ai_status, ai_summary, ai_suggested_json
-        ) VALUES($1, $2, $3, $4, $5, $6, 'sim', 'logged_manual', $7, $8, $9, $10, $11, $12, $13::jsonb)
+          staff_note, ai_status, ai_summary, ai_suggested_json, result_request_id
+        ) VALUES($1, $2, $3, $4, $5, $6, 'sim', 'logged_manual', $7, $8, $9, $10, $11, $12, $13::jsonb,$14)
         RETURNING id`,
         [
           kind,
@@ -950,6 +889,7 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
           aiSummary ? 'done' : 'skipped',
           aiSummary,
           aiSuggestedJson ? JSON.stringify(aiSuggestedJson) : null,
+          requestId,
         ],
       );
       logId = Number(inserted.rows[0].id);
@@ -966,6 +906,7 @@ export async function saveCallResult(user: SessionUser, raw: CallSaveInput): Pro
     };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
+    if (error instanceof CollectionFollowupError) throw new CallQueueError(error.message,error.status,'CALL_FOLLOWUP_CHANGED');
     throw error;
   } finally {
     client.release();
@@ -1312,21 +1253,36 @@ export async function assignDueOrderToStaff(user: SessionUser, orderId: number, 
   if (!Number.isSafeInteger(orderId) || orderId < 1) throw new CallQueueError('Mã hợp đồng không hợp lệ.');
   if (staffId !== null && (!Number.isSafeInteger(staffId) || staffId < 1)) throw new CallQueueError('Nhân viên được giao không hợp lệ.');
 
-  const order = (
-    await ownerDatabase.query('SELECT id, store_id FROM himoto.orders WHERE id = $1 AND deleted_at IS NULL', [orderId])
-  ).rows[0];
-  if (!order) throw new CallQueueError('Không tìm thấy hợp đồng.', 404, 'NOT_FOUND');
-  if (!canCrossStoreCallManage(user) && user.store_id && Number(order.store_id) !== Number(user.store_id)) {
-    throw new CallQueueError('Hợp đồng ngoài phạm vi cơ sở.', 403, 'FORBIDDEN');
+  const client = await ownerDatabase.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout='5s'");
+    const order = (await client.query(`SELECT o.id,o.store_id FROM himoto.orders o WHERE o.id=$1
+      AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL} FOR UPDATE OF o`,[orderId])).rows[0];
+    if (!order) throw new CallQueueError('Không tìm thấy hợp đồng.',404,'NOT_FOUND');
+    assertCallStore(user,order.store_id,true);
+    if (staffId !== null) {
+      const staff = (await client.query(`SELECT a.access_role,a.permissions,a.scope_all,a.store_id,u.role_id
+        FROM himoto.users u LEFT JOIN himoto.management_account_access a ON a.user_id=u.id
+        WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL AND COALESCE(a.enabled,true)`,[staffId])).rows[0];
+      if (!staff || !canWorkDueCallQueue(staff) || (!staff.scope_all && Number(staff.role_id)!==1 && Number(staff.store_id)!==Number(order.store_id))) {
+        throw new CallQueueError('Chọn nhân viên có quyền gọi đến hạn tại cơ sở của hợp đồng.',403,'FORBIDDEN');
+      }
+    }
+    const updated = await client.query(`INSERT INTO himoto.management_call_due_locks(order_id,store_id,assigned_staff_id,updated_at)
+      VALUES($1,$2,$3,now()) ON CONFLICT(order_id) DO UPDATE SET assigned_staff_id=EXCLUDED.assigned_staff_id,updated_at=now()
+      WHERE himoto.management_call_due_locks.locked_until IS NULL OR himoto.management_call_due_locks.locked_until<=now()
+        OR himoto.management_call_due_locks.assigned_staff_id IS NOT DISTINCT FROM EXCLUDED.assigned_staff_id
+      RETURNING order_id`,[orderId,order.store_id,staffId]);
+    if (!updated.rowCount) throw new CallQueueError('Hồ sơ đang có lượt gọi. Chờ lưu kết quả trước khi chuyển giao.',409,'DUE_ORDER_LOCKED');
+    await client.query('COMMIT');
+    return {order_id:orderId,assigned_staff_id:staffId};
+  } catch (error) {
+    await client.query('ROLLBACK').catch(()=>{});
+    throw error;
+  } finally {
+    client.release();
   }
-
-  await ownerDatabase.query(
-    `INSERT INTO himoto.management_call_due_locks(order_id, store_id, assigned_staff_id, updated_at)
-    VALUES($1, $2, $3, now())
-    ON CONFLICT(order_id) DO UPDATE SET assigned_staff_id = EXCLUDED.assigned_staff_id, updated_at = now()`,
-    [orderId, order.store_id, staffId],
-  );
-  return { order_id: orderId, assigned_staff_id: staffId };
 }
 
 export async function readCallManagerDashboard(
@@ -1406,6 +1362,7 @@ export async function readCallManagerDashboard(
     ownerDatabase.query(
       `SELECT u.id, u.name, COALESCE(ac.login_name, u.email) AS login_name,
         COALESCE(ac.access_role, u.role, '') AS access_role,
+        ac.permissions, ac.scope_all, u.role_id,
         COALESCE(ac.store_id, u.store_id) AS store_id,
         COALESCE(s.store_name, CASE WHEN ac.scope_all THEN 'Toàn hệ thống' ELSE '' END) AS store_name
       FROM himoto.users u
@@ -1429,6 +1386,7 @@ export async function readCallManagerDashboard(
       `SELECT l.id, l.target_kind, COALESCE(l.assignment_id, l.order_id, l.id) AS target_id,
         COALESCE(NULLIF(BTRIM(c.name), ''), o.customer_name, 'Khách hàng') AS customer_name,
         COALESCE(NULLIF(o.contract_number, ''), o.draft_reference, '') AS contract_code,
+        (l.recording_s3_key IS NOT NULL) AS has_recording,
         COALESCE(c.phone, o.customer_phone, '') AS raw_phone,
         l.staff_id, COALESCE(u.name, '') AS staff_name, COALESCE(s.store_name, '') AS store_name,
         l.call_mode, l.disposition, l.outcome_status, l.staff_note, COALESCE(l.ai_summary, '') AS ai_summary,
@@ -1510,6 +1468,8 @@ export async function readCallManagerDashboard(
     access_role: String(r.access_role || ''),
     store_id: r.store_id ? Number(r.store_id) : null,
     store_name: String(r.store_name || ''),
+    can_call_due: canWorkDueCallQueue(r),
+    all_stores: r.scope_all === true || Number(r.role_id)===1,
   }));
 
   const recent_logs: CallRecentLog[] = logRows.rows.map((r) => ({
@@ -1519,6 +1479,7 @@ export async function readCallManagerDashboard(
     customer_name: String(r.customer_name || ''),
     contract_code: String(r.contract_code || ''),
     phone_masked: maskPhoneNumber(String(r.raw_phone || '')),
+    has_recording: r.has_recording === true,
     staff_id: Number(r.staff_id),
     staff_name: String(r.staff_name || ''),
     store_name: String(r.store_name || ''),
@@ -1551,6 +1512,8 @@ export async function readCallManagerDashboard(
 
   const todayStartMs = Date.parse(todayStart);
   const activeDue = dueCandidates.filter((item) => item.handling_status !== 'resolved');
+  const assignable = activeDue.sort((a,b) => Number(Boolean(a.lock.assigned_staff_id))-Number(Boolean(b.lock.assigned_staff_id))||b.overdue_days-a.overdue_days||a.order_id-b.order_id).slice(0,QUEUE_PAGE_LIMIT);
+  const dueLabels = await readDueLabels(ownerDatabase,assignable.map(item=>item.order_id));
 
   return {
     campaigns,
@@ -1558,6 +1521,11 @@ export async function readCallManagerDashboard(
     staff_options,
     recent_logs,
     audit_alerts,
+    due_assignments: assignable.flatMap(item=>{
+      const label=dueLabels.get(item.order_id);
+      return label?[{id:item.order_id,code:item.contract_code,customer_name:String(label.customer_name||''),store_id:item.store_id,
+        assigned_staff_id:Number(item.lock.assigned_staff_id)||null,assigned_staff_name:String(label.assigned_staff_name||'')}]:[];
+    }),
     due_summary: {
       total_due: activeDue.length,
       called_today: activeDue.filter((i) => i.lock?.last_called_at && Date.parse(String(i.lock.last_called_at)) >= todayStartMs).length,

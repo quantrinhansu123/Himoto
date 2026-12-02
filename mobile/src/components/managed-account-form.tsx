@@ -207,7 +207,7 @@ export function ManagedAccountForm({
 
   const restrictedCallRole = form.access_role === 'telesale_queue';
   const displayedPermissions = ACCOUNT_PERMISSION_GROUPS.flatMap(group => [...group.permissions]);
-  const enabledPermissions = restrictedCallRole ? new Set<string>(['calls.work']) : new Set([...form.permissions, ...BASE_WORKSPACE_PERMISSIONS]);
+  const enabledPermissions = restrictedCallRole ? new Set(['calls.work', ...form.permissions.filter(permission => permission === 'calls.due')]) : new Set([...form.permissions, ...BASE_WORKSPACE_PERMISSIONS]);
   const selectedPermCount = displayedPermissions.filter(permission => enabledPermissions.has(permission)).length;
 
   return (
@@ -310,7 +310,7 @@ export function ManagedAccountForm({
                     const checked = enabledPermissions.has(p);
                     const restrictedDelete = p === 'contracts.delete' && !['admin', 'accounting'].includes(form.access_role);
                     const actorMissing = !isAdminActor && !session!.user.permissions.includes(p);
-                    const permDisabled = restrictedCallRole || isBase || busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
+                    const permDisabled = (restrictedCallRole && p !== 'calls.due') || isBase || busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
                     return (
                       <Pressable
                         key={p}

@@ -118,6 +118,56 @@ function overdueDetailsSql(sql:string) {
     WHERE d.order_id=listing.id AND d.deleted_at IS NULL AND d.completed_at IS NULL) AS overdue_items
     FROM (${sql}) listing`;
 }
+
+/** Fetch the billing inputs once for the call queue. Staff scope is applied before
+ * reading payment and vehicle data. The queue fetches customer/plate labels only for its visible page. */
+export async function readCallDueIndex(client:Pick<PoolClient,'query'>,storeId:number|null,actorId:number|null,assignedOnly:boolean,now:number) {
+  const scoped = contractStatisticsSql(`
+    AND ($1::bigint IS NULL OR o.store_id=$1)
+    AND ($2::bigint IS NULL OR EXISTS (
+      SELECT 1 FROM himoto.management_call_due_locks l WHERE l.order_id=o.id AND l.assigned_staff_id=$2
+    ) OR (NOT $3::boolean AND NOT EXISTS (
+      SELECT 1 FROM himoto.management_call_due_locks l WHERE l.order_id=o.id AND l.assigned_staff_id IS NOT NULL
+    )))
+    AND (o.order_status IN ('overdue','bad_debt') OR (${BAD_DEBT_CLOSED_AT_SQL}) IS NOT NULL
+      OR o.order_status IN ('renting','wait_payment') AND (
+        o.return_at IS NULL OR o.return_at<=now()+interval '2 days'
+        OR o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL
+      ))`,false);
+  const result = await client.query(`SELECT b.*, f.contact_status, f.handling_status, f.customer_condition,
+    f.revision AS followup_revision, f.updated_at AS followup_updated_at,
+    l.assigned_staff_id, l.locked_by, l.locked_until, l.next_call_at, l.last_outcome,
+    l.last_called_at, l.attempt_count,
+    COALESCE(o.return_at,active_line.end_date) AS soon_due_at, soon.eligible AS soon,
+    CASE WHEN soon.eligible THEN GREATEST(0,
+      CASE WHEN COALESCE(o.total::text,'') ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN o.total::numeric ELSE 0 END
+      - COALESCE((SELECT SUM(CASE WHEN COALESCE(t.value::text,'') ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN t.value::numeric ELSE 0 END)
+        FROM himoto.transactions t WHERE t.order_id=o.id AND t.status='approved' AND t.type IN ('in','addon')
+        AND t.name ~ '^order:(rental_fees|payment|renewal)(:|$)'),0)) END AS soon_due_amount
+    FROM (${overdueDetailsSql(scoped)}) b JOIN himoto.orders o ON o.id=b.id
+    LEFT JOIN himoto.management_collection_followups f ON f.order_id=b.id
+    LEFT JOIN himoto.management_call_due_locks l ON l.order_id=b.id
+    LEFT JOIN LATERAL (
+      SELECT max(d.return_at) AS end_date FROM himoto.order_vehicle_details d
+      WHERE o.return_at IS NULL AND d.order_id=b.id AND d.deleted_at IS NULL AND d.completed_at IS NULL
+    ) active_line ON true
+    CROSS JOIN LATERAL (SELECT o.order_status IN ('renting','wait_payment')
+      AND COALESCE(o.return_at,active_line.end_date) BETWEEN now()-interval '1 day' AND now()+interval '2 days' AS eligible) soon
+    WHERE COALESCE(f.handling_status,'branch')<>'resolved'`,[storeId,actorId,assignedOnly]);
+  const financial = await legacyOwnershipFeeReader(client,true)(result.rows.map(mapContractStatistics));
+  return financial.flatMap((row,index)=>{
+    const meta=result.rows[index];
+    const accrued=applyInstallmentBilling(row,now), monitored=withContractMonitoring(accrued,now);
+    const collection=monitored.status==='overdue'||monitored.status==='bad_debt'||monitored.collection_overdue===1||
+      (monitored.status==='completed'&&Boolean(monitored.bad_debt_closed_at)&&
+        (monitored.rental_debt_amount===undefined||Number(monitored.rental_debt_amount)>0));
+    const installment=Boolean(accrued.billing_overdue_at&&Number(accrued.billing_due_amount)>0);
+    if(!collection&&!installment&&!meta.soon)return [];
+    const amount=collection?(monitored.billing_plan_json?monitored.billing_due_amount:monitored.rental_debt_amount)
+      :installment?accrued.billing_due_amount:meta.soon_due_amount;
+    return [{row:monitored,meta,collection,installment,amount}];
+  });
+}
 /** Page and export share candidates; hydrated dates/balances decide overdue membership. */
 export function contractStatusClause(status:string) {
   return contractPageStatusClause(status);

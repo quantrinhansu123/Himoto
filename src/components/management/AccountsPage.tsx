@@ -15,7 +15,7 @@ const empty=()=>({name:'',login_name:'',password:'',access_role:'branch_staff' a
 const permissionGroups = [
   {title:'Hợp đồng',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete']},
   {title:'Khách hàng',permissions:['customers.read','customers.write']},
-  {title:'Gọi khách & Telesale',permissions:['calls.work','calls.manage']},
+  {title:'Gọi khách & Telesale',permissions:['calls.work','calls.due','calls.manage']},
   {title:'Xe & kho',permissions:['vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write']},
   {title:'Nhân sự',permissions:['hr.read','hr.write']},
   {title:'Tài chính & đối soát',permissions:['finance.read','finance.write','shift.review']},
@@ -51,7 +51,7 @@ export function AccountsPage(){
   const scopedRows=selectedStore==='all'?rows:rows.filter(row=>!row.scope_all&&Number(row.store_id)===Number(selectedStore));
   const visibleRows=scopedRows.filter(row=>accountMatchesSearch(row,search));
   const restrictedCallRole=form.access_role==='telesale_queue';
-  const enabledPermissions=restrictedCallRole?new Set<string>(['calls.work']):new Set([...form.permissions,...BASE_WORKSPACE_PERMISSIONS]);
+  const enabledPermissions=restrictedCallRole?new Set(['calls.work',...form.permissions.filter(permission=>permission==='calls.due')]):new Set([...form.permissions,...BASE_WORKSPACE_PERMISSIONS]);
   function edit(row:AccountRow|null){setEditing(row);setForm(row?{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:String(row.store_id||''),scope_all:row.scope_all??true,permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'}:{...empty(),store_id:admin?(selectedStore==='all'?'':selectedStore):String(accessUser?.store_id||'')});setFormError('');setOpen(true);}
   function role(value:AccessRole){setForm(current=>{
     const next=value==='branch_manager'&&dataset?.stores.some(store=>String(store.id)===current.store_id&&store.kind==='lease_to_own')?'ownership_manager':value;
@@ -99,7 +99,7 @@ export function AccountsPage(){
         <p className="mg-reminder-help">{restrictedCallRole?'Vai trò Telesale giới hạn chỉ vào đúng màn hình Gọi khách được giao; không xem được danh sách khách hàng tổng và không xuất được file.':'Quản lý Thuê sở hữu có toàn quyền tại cơ sở của mình. Quyền thanh toán/đóng hợp đồng không được sao chép khi tạo Admin mới.'}</p>
         <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.map(permission=>{
           const isBase=!restrictedCallRole&&BASE_WORKSPACE_PERMISSIONS.includes(permission);
-          return <label key={permission}><input type="checkbox" checked={enabledPermissions.has(permission)} disabled={restrictedCallRole||isBase||form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,permission]:form.permissions.filter(item=>item!==permission)})}/><span>{ACCESS_PERMISSION_LABELS[permission]}{isBase?' (mặc định)':''}</span></label>;
+          return <label key={permission}><input type="checkbox" checked={enabledPermissions.has(permission)} disabled={restrictedCallRole&&permission!=='calls.due'||isBase||form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,permission]:form.permissions.filter(item=>item!==permission)})}/><span>{ACCESS_PERMISSION_LABELS[permission]}{isBase?' (mặc định)':''}</span></label>;
         })}</div></fieldset>)}</div>
       </section>
       {formError&&<p role="alert" className="mg-field-error">{formError}</p>}
