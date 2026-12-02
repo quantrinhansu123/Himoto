@@ -17,7 +17,7 @@ export interface NotificationPaymentAmounts {
   deposit_refund?:PaymentAmount[];rental_refund?:PaymentAmount[];return_fees?:PaymentAmount[];battery_swap?:PaymentAmount[];
 }
 export interface NotificationPayload {
-  code:string;customer:string;phone:string;store:string;actor:string;vehicles:string;total:string;at:string;photos:Attachment[];contract_staff?:string;
+  code:string;customer:string;phone:string;store:string;actor:string;vehicles:string;total:string;at:string;photos:Attachment[];contract_staff?:string;source_staff?:string;
   vehicle_names?:string;days?:number|null;deposit?:number|null;rental_fee?:number|null;grand_total?:number|null;
   refunded?:number;rental_refunded?:number;method?:string;deposit_method?:string;renewal?:RenewalNotice;
   payment_amounts?:NotificationPaymentAmounts;
@@ -158,6 +158,7 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
     ...(p.return_details.note?[`Ghi chú: ${p.return_details.note}`]:[])]:[]),`HĐ: ${p.code}`].join('\n'),p.actor,p.at,sentAt);
   // Mọi loại tin (thuê / cọc giữ / nhận xe / gia hạn / đổi pin…): cuối = NV xuất tin, rồi Thời gian.
   return withTelegramFooter([...lines,`Cơ sở: ${p.store}`,`Hợp đồng: ${p.code}`,`Nhân viên làm hợp đồng: ${p.contract_staff||'Chưa ghi nhận'}`,
+    ...(['rental','renewal'].includes(kind)?[`Người có nguồn khách: ${p.source_staff||'Chưa ghi nhận'}`]:[]),
     ...(!['rental','reservation'].includes(kind)?[`Người thực hiện: ${p.actor}`]:[])].join('\n'),p.actor,p.at,sentAt);
 }
 export function notificationHash(kind:ContractEventType,p:NotificationPayload) {
@@ -172,8 +173,9 @@ export function notificationHash(kind:ContractEventType,p:NotificationPayload) {
 export function notificationContentMatches(kind:ContractEventType,current:NotificationPayload,saved:NotificationPayload,savedHash?:string|null) {
   const expected=savedHash||notificationHash(kind,saved);
   if(notificationHash(kind,current)===expected)return true;
-  if(Object.hasOwn(saved,'payment_amounts'))return false;
-  const {payment_amounts:_amounts,...legacy}=current;void _amounts;
+  const legacy={...current};
+  if(!Object.hasOwn(saved,'payment_amounts'))delete legacy.payment_amounts;
+  if(!Object.hasOwn(saved,'source_staff'))delete legacy.source_staff;
   return notificationHash(kind,legacy)===expected;
 }
 export interface CachedPhotoRow extends Attachment {
@@ -257,10 +259,24 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
       (SELECT name FROM himoto.users WHERE o.draft_payload#>>'{management_composer,finalized,actor_id}' ~ '^[1-9][0-9]{0,14}$'
         AND id=(o.draft_payload#>>'{management_composer,finalized,actor_id}')::bigint),
       NULLIF(trim(u.name),'')) AS contract_staff,
+    COALESCE(NULLIF(trim(o.draft_payload#>>'{management_composer,profile_attribution,TLS,name}'),''),
+      NULLIF(trim(o.draft_payload#>>'{management_composer,sales_attribution,TLS,name}'),''),
+      (SELECT full_name FROM himoto.staff_profiles WHERE id=CASE WHEN source_staff.tls_id ~ '^[1-9][0-9]{0,14}$' THEN source_staff.tls_id::bigint END),
+      CASE WHEN source_staff.tls_id IS NULL AND upper(trim(COALESCE(NULLIF(o.customer_source,''),o.draft_payload#>>'{management_composer,draft,customer_source}',''))) NOT IN ('TLS','TELESALE','TELESALES')
+        THEN COALESCE(NULLIF(trim(o.draft_payload#>>'{management_composer,profile_attribution,NVKD,name}'),''),
+          NULLIF(trim(o.draft_payload#>>'{management_composer,sales_attribution,NVKD,name}'),''),
+          NULLIF(trim(o.draft_payload#>>'{management_composer,profile,sales_staff_name}'),''),
+          NULLIF(trim(o.draft_payload#>>'{management_composer,draft,sales_staff_name}'),''),
+          (SELECT full_name FROM himoto.staff_profiles WHERE id=CASE WHEN source_staff.sales_id ~ '^[1-9][0-9]{0,14}$' THEN source_staff.sales_id::bigint END)) END
+    ) AS source_staff,
     o.total::text,${rentalPaidSql()} AS rental_paid,o.total_rental_fees,o.first_deposit_amount,o.additional_deposit_amount,o.rent_at,o.return_at,o.draft_payload,
     NOT EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND NOT(d.id=ANY($3::bigint[]))) AS return_covers_order,
     vehicle_labels.vehicles,vehicle_labels.vehicle_names
     FROM himoto.orders o LEFT JOIN himoto.customers c ON c.id=o.customer_id LEFT JOIN himoto.stores s ON s.id=o.store_id LEFT JOIN himoto.users u ON u.id=$2
+    CROSS JOIN LATERAL (SELECT
+      COALESCE(NULLIF(o.draft_payload#>>'{management_composer,profile,tls_staff_id}',''),NULLIF(o.draft_payload#>>'{management_composer,draft,tls_staff_id}','')) AS tls_id,
+      COALESCE(NULLIF(o.draft_payload#>>'{management_composer,profile,sales_staff_id}',''),NULLIF(o.draft_payload#>>'{management_composer,draft,sales_staff_id}','')) AS sales_id
+    ) source_staff
     ${depositLateral()}
     -- Resolve scoped vehicle labels once for both fields. The security-definer
     -- source checks contract access across the fleet and is expensive to repeat.
@@ -371,7 +387,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   const pendingAmount=pendingReturnRefund(heldDeposit,rentalRefundable,remaining);
   const pendingRefund=kind==='return'&&settlement?.refund_deferred&&pendingAmount>0
     ?{...(settlement.recipient||{}),amount:pendingAmount}:undefined;
-  return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor,contract_staff:o.contract_staff||'',vehicles:o.vehicles||'',vehicle_names:o.vehicle_names||'',total:o.total,
+  return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor,contract_staff:o.contract_staff||'',...(['rental','renewal'].includes(kind)?{source_staff:o.source_staff||''}:{}),vehicles:o.vehicles||'',vehicle_names:o.vehicle_names||'',total:o.total,
     at:new Date().toISOString(),photos:await notificationPhotos(db,orderId,phases,cache),days:Number.isFinite(duration)&&duration>0?duration:null,
     payment_amounts:paymentAmounts,
     ...(['rental','reservation','handover'].includes(kind)&&lastEdit?{contract_edit:{at:String(lastEdit.at),previous_code:String(previousCode),code:String(o.code)}}:{}),

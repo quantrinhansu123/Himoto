@@ -79,7 +79,7 @@ export function ShiftStockCamera({label,onCapture,onClose}:{
 
   return <Dialog title={label} onClose={onClose} className="mg-attendance-capture-dialog">
     <div className="mg-dialog-body mg-attendance-capture">
-      <video ref={video} autoPlay playsInline muted onLoadedData={()=>setReady(true)} aria-label="Camera kiểm kê xe"/>
+      <video ref={video} autoPlay playsInline muted onLoadedData={()=>setReady(true)} aria-label={label}/>
       {!ready && !error && <p role="status">Đang mở camera…</p>}
       {error && <p className="mg-field-error" role="alert">{error}</p>}
     </div>
