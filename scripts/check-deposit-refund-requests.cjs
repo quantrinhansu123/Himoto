@@ -15,6 +15,7 @@ const { notificationPayload, contractNotificationText } = load(path.join(root, '
 const { correctReturn, readReturnCorrection } = load(path.join(root, 'lib/server/return-corrections'));
 const schema = `qa_refund_requests_${process.pid}`;
 const staff = { id: 143, access_role: 'branch_staff', permissions: ['contracts.return'], store_id: 23, scope_all: false };
+const globalStaff = { ...staff, access_role: 'branch_manager', permissions: ['contracts.read', 'contracts.return'], store_id: null, scope_all: true };
 const finance = { id: 144, access_role: 'accounting', permissions: ['finance.write'], store_id: null, scope_all: true };
 const evidence = Buffer.from('synthetic evidence, no customer image');
 
@@ -64,6 +65,11 @@ async function main() {
       paid_at: paidAt, reason: 'QA cash disbursed', evidence, replaces_id: null, replaces_revision: null };
     await db.query("INSERT INTO himoto.management_shift_reports(id,store_id,report_date,payload,created_by,status) VALUES(1,23,$1,'{\"report_type\":\"mid_shift\"}',143,'submitted')", [today]);
     await assert.rejects(() => submitDepositRefund(db, { ...staff, store_id: 31 }, input), predicate(404));
+    await assert.rejects(() => readDepositRefundState(db, { ...staff, scope_all_read: true }, 1003), predicate(404));
+    await assert.rejects(() => readDepositRefundState(db, { ...globalStaff, permissions: ['contracts.read'] }, 1003), predicate(404));
+    assert.equal((await readDepositRefundState(db, globalStaff, 1001)).can_submit, true);
+    assert.equal((await readDepositRefundState(db, globalStaff, 1003)).can_submit, true);
+    assert.equal((await readDepositRefundState(db, finance, 1003)).can_submit, false);
     await assert.rejects(() => submitDepositRefund(db, staff, { ...input, account_id: 98 }), predicate(409));
     await assert.rejects(() => submitDepositRefund(db, staff, { ...input, amount: '2000001' }), predicate(409));
     const posted = await submitDepositRefund(db, staff, input);
@@ -80,11 +86,14 @@ async function main() {
 
     await db.query("UPDATE himoto.management_shift_reports SET status='draft',submitted_at=now(),payload='{\"report_type\":\"end_shift\"}'");
     const closed = { ...input, id: randomUUID(), item_id: 1002 };
-    assert.equal((await submitDepositRefund(db, staff, closed)).status, 'pending');
+    assert.equal((await submitDepositRefund(db, globalStaff, closed)).status, 'pending');
+    assert.deepEqual(await readDepositRefundEvidence(db, globalStaff, closed.id), evidence);
     assert.equal(await transactionCount(2), 0);
     assert.match(await preview(2, 1002), /Hoàn cọc: 0/);
     await assert.rejects(() => submitDepositRefund(db, staff, { ...closed, id: randomUUID() }), predicate(409));
     await assert.rejects(() => listDepositRefundRequests(db, staff, 1), predicate(403));
+    await assert.rejects(() => listDepositRefundRequests(db, globalStaff, 1), predicate(403));
+    await assert.rejects(() => decideDepositRefund(db, globalStaff, closed.id, 'approve', ''), predicate(404));
     assert.equal((await listDepositRefundRequests(db, { ...finance, scope_all: false, store_id: 31 }, 1)).rows.length, 0);
     assert.deepEqual((await listDepositRefundRequests(db, finance, 1)).rows.map(row => row.id), [closed.id]);
     await assert.rejects(() => decideDepositRefund(db, { ...finance, id: staff.id }, closed.id, 'approve', ''), predicate(403));
@@ -130,7 +139,7 @@ async function main() {
       const mobile = load(path.join(root, 'lib/server/mobile-deposit-refunds'));
       const recovery = load(path.join(root, 'lib/server/mobile-write-recovery'));
       const dto = load(path.resolve('shared/deposit-refunds'));
-      const actor = { ...staff, store_id: 31, permissions: ['contracts.read', 'contracts.return'] };
+      const actor = globalStaff;
       const jpeg = await sharp({ create: { width: 4,height: 4,channels: 3,background: '#f2f2f2' } }).jpeg().toBuffer();
       const formRequest = (key, overrides = {}) => {
         const body = new FormData();
@@ -142,7 +151,7 @@ async function main() {
         method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
       });
       const initial = await mobile.mobileDepositRefundState(actor,'3','1003');
-      assert(dto.isDepositRefundState(initial));assert.equal(initial.held,2000000);
+      assert(dto.isDepositRefundState(initial));assert.equal(initial.held,2000000);assert.equal(initial.can_submit,true);
       await assert.rejects(() => mobile.mobileDepositRefundState(actor,'2','1003'),predicate(404));
       const cancelledKey=randomUUID();
       assert.equal((await recovery.resolveMobileWrite(actor,cancelledKey,json({operation:'return.refund:3'},'POST'))).status,'cancelled');
@@ -153,7 +162,7 @@ async function main() {
       assert.deepEqual(await mobile.saveMobileDepositRefund(actor,'3','1003',formRequest(key)),saved);
       assert.equal(await transactionCount(3),1);
       assert.equal((await recovery.resolveMobileWrite(actor,key,json({operation:'return.refund:3'},'POST'))).status,'committed');
-      await assert.rejects(() => mobile.mobileDepositRefundRequest({...actor,store_id:23},key,new URLSearchParams('evidence=1')),predicate(404));
+      await assert.rejects(() => mobile.mobileDepositRefundRequest({...actor,scope_all:false,store_id:23},key,new URLSearchParams('evidence=1')),predicate(404));
       assert((await mobile.mobileDepositRefundRequest(actor,key,new URLSearchParams('evidence=1'))).evidence.length > 0);
       const refundVoucher=(await mobile.mobileDepositRefundState(actor,'3','1003')).vouchers[0];
       const replacementKey=randomUUID();

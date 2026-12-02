@@ -26,7 +26,7 @@ const requestSelect = `SELECT r.id,r.order_id,r.item_id,r.store_id,r.created_by,
   LEFT JOIN himoto.users author ON author.id=r.created_by LEFT JOIN himoto.users reviewer ON reviewer.id=r.reviewed_by`;
 
 const canSubmit = (actor: Actor, storeId: number) => hasPermission(actor, 'contracts.return') &&
-  (actor.store_id === storeId || actor.scope_all && canRecordContractPayment(actor));
+  (actor.scope_all || actor.store_id === storeId);
 const canReview = (actor: Actor, storeId: number) => canRecordContractPayment(actor) &&
   (actor.scope_all || actor.store_id === storeId);
 const fail = (message: string, status = 409): never => { throw new ContractPaymentError(message, status); };
