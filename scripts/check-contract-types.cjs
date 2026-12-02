@@ -34,7 +34,18 @@ async function core(){
   const reopened={...d};await server.resolveDraftContractType(db,reopened,'monthly',old);
   assert.equal(reopened.contract_type_name,input.label);assert.equal(reopened.contract_type_months,'24');
   await assert.rejects(()=>server.resolveDraftContractType(db,draft(),'monthly'),server.ContractTypeError);
-  await assert.rejects(()=>server.resolveDraftContractType(db,{...draft(),package_name:'Theo ngày'},'monthly',old),server.ContractTypeError);
+  for (const rentalType of ['daily', 'monthly', 'ownership']) {
+    const currentType = {...type, rental_type:rentalType, term_months:rentalType==='daily'?null:24, active:true};
+    const catalog = {query:async()=>({rows:[currentType]})};
+    for (const packageName of ['Theo ngày', 'Theo tuần', 'Theo tháng']) {
+      const chosen = {...draft(), package_name:packageName};
+      await server.resolveDraftContractType(catalog, chosen, rentalType);
+      assert.equal(chosen.package_name, packageName);
+      assert.equal(chosen.contract_type_months, rentalType==='daily'?'':'24');
+    }
+  }
+  await assert.rejects(()=>server.resolveDraftContractType(db,{...draft(),package_name:'Tùy chọn'},'monthly',old),server.ContractTypeError);
+  checks.push('Custom contract types can save any standard payment period independently of their contract type');
   await assert.rejects(()=>server.resolveDraftContractType(db,draft(),'ownership',old),server.ContractTypeError);
   const legacy=draft();delete legacy.contract_type_id;delete legacy.contract_type_name;delete legacy.contract_type_months;
   await server.resolveDraftContractType({query(){throw Error('Legacy saves must not require catalog');}},legacy,'daily');

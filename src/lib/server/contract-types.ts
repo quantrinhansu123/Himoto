@@ -2,6 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { ContractType } from '@/lib/management/contract-types';
+import { billingInterval } from '@/lib/management/contract-billing';
 import type { ContractDraft } from '@/lib/management/contract-document';
 
 type Database = Pick<PoolClient, 'query'>;
@@ -36,7 +37,10 @@ export async function resolveDraftContractType(database: Database, draft: Contra
   const keep = previous?.contract_type_id === draft.contract_type_id;
   if (!type || !type.active && !keep) throw new ContractTypeError('Loại hợp đồng đã ẩn hoặc không còn tồn tại. Chọn loại khác.',409);
   if (type.rental_type !== rentalType) throw new ContractTypeError('Cách tính tiền không khớp loại hợp đồng đã chọn.',409);
-  if (type.id.startsWith('custom_') && (type.rental_type === 'monthly' && draft.package_name !== 'Theo tháng' || type.rental_type === 'daily' && !['Theo ngày','Theo tuần'].includes(draft.package_name))) throw new ContractTypeError('Gói thuê không khớp cách tính tiền của loại hợp đồng.',409);
+  if (type.id.startsWith('custom_') && ['daily', 'monthly'].includes(type.rental_type)) {
+    const period = billingInterval(draft.package_name);
+    if (!period || period === 'custom') throw new ContractTypeError('Chọn kỳ thanh toán 1 ngày, 1 tuần hoặc 1 tháng.',409);
+  }
   draft.contract_type_name = keep && previous?.contract_type_name ? previous.contract_type_name : type.label;
   draft.contract_type_months = keep ? previous?.contract_type_months || '' : type.term_months === null ? '' : String(type.term_months);
 }
