@@ -147,12 +147,16 @@ async function loadDueCandidateOrders(db: Pick<PoolClient, 'query'>, store: stri
         o.store_id, s.store_name,
         COALESCE(o.return_at, ov.end_date) AS due_at,
         COALESCE(ov.license, '') AS vehicle_plate,
-        GREATEST(0, COALESCE(o.total, 0) - COALESCE((
-          SELECT SUM(t.value) FROM himoto.transactions t
-          WHERE t.order_id = o.id AND t.status = 'approved' AND t.type IN ('in','addon')
-            AND (t.name IN ('order:rental_fees','order:payment','order:renewal')
-              OR t.name LIKE 'order:rental_fees:%' OR t.name LIKE 'order:payment:%' OR t.name LIKE 'order:renewal:%')
-        ), 0)) AS remaining_amount
+        GREATEST(0,
+          CASE WHEN COALESCE(o.total::text, '') ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN o.total::numeric ELSE 0 END
+          - COALESCE((
+            SELECT SUM(CASE WHEN COALESCE(t.value::text, '') ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN t.value::numeric ELSE 0 END)
+            FROM himoto.transactions t
+            WHERE t.order_id = o.id AND t.status = 'approved' AND t.type IN ('in','addon')
+              AND (t.name IN ('order:rental_fees','order:payment','order:renewal')
+                OR t.name LIKE 'order:rental_fees:%' OR t.name LIKE 'order:payment:%' OR t.name LIKE 'order:renewal:%')
+          ), 0)
+        ) AS remaining_amount
       FROM himoto.orders o
       LEFT JOIN himoto.customers c ON c.id = o.customer_id
       LEFT JOIN himoto.stores s ON s.id = o.store_id

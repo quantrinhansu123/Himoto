@@ -289,7 +289,7 @@ export function CallQueuePage() {
             setNextCallLocal(`${draft.next_call_date}T${draft.next_call_time || '09:00'}`);
           }
           if (draft.note) setNote(draft.note);
-          setFormNotice('AI Gemini 3.5 Flash-Lite đã điền sẵn kết quả. Kiểm tra nhanh rồi bấm Lưu.');
+          setFormNotice('Đã điền sẵn kết quả từ giọng nói. Kiểm tra nhanh rồi bấm Lưu.');
         } catch (cause) {
           setFormError(cause instanceof Error ? cause.message : 'Không xử lý được ghi chú giọng nói.');
         } finally {
@@ -462,11 +462,9 @@ export function CallQueuePage() {
       <div className="cq-hero">
         <div>
           <h1>HIMOTO · {activeTab === 'due' ? 'Call đến hạn & Công nợ' : 'Chăm khách cũ'}</h1>
-          <p>
-            {workspace?.restricted_role
-              ? 'Chế độ Telesale bảo mật — chỉ hiển thị khách được giao, số ẩn chống xuất data tổng.'
-              : 'Hàng đợi gọi 1 chạm · tự ghi log mở số · AI Gemini 3.5 Flash-Lite hỗ trợ điền kết quả nhanh.'}
-          </p>
+          {workspace?.restricted_role && (
+            <p>Chế độ Telesale bảo mật — chỉ hiển thị khách được giao, số ẩn chống xuất data tổng.</p>
+          )}
         </div>
         <div className="cq-mode-pills">
           <button
@@ -656,7 +654,7 @@ export function CallQueuePage() {
                   <div className="cq-banner is-ai" style={{ marginTop: 10 }}>
                     <Sparkles size={17} />
                     <span>
-                      <strong>AI tóm tắt ({aiDraft.model}):</strong> {aiDraft.summary}
+                      <strong>Tóm tắt nhanh:</strong> {aiDraft.summary}
                     </span>
                   </div>
                 )}
