@@ -14,6 +14,7 @@ import {
 import { SHIFT_PHOTOS, type ShiftReport } from '../../../shared/shift-reports';
 import { attendanceDistanceMeters } from './attendance';
 import { mobilePushConfigured } from './mobile-push-fcm';
+import { VEHICLE_GPS_JOIN_SQL } from './vehicle-gps-query';
 
 type Database = Pick<PoolClient, 'query'>;
 
@@ -158,20 +159,16 @@ export async function evaluateVehicleGpsSnapshot(
   if (!ids.length) return [];
   const { rows } = await client.query<{
     vehicle_id: string | number;
-    management_status: string | null;
-    provider_status: string | null;
-    last_latitude: string | number | null;
-    last_longitude: string | number | null;
+    normalized_status: string | null;
+    latitude: string | number | null;
+    longitude: string | number | null;
     position_recorded_at: string | Date | null;
     sync_received_at: string | Date | null;
   }>(
-    `SELECT DISTINCT ON (vehicle_id)
-        vehicle_id, management_status, provider_status,
-        last_latitude, last_longitude, position_recorded_at, sync_received_at
-     FROM himoto.gps_devices
-     WHERE vehicle_id = ANY($1::bigint[])
-       AND COALESCE(management_status, '') <> 'not_visible_in_account'
-     ORDER BY vehicle_id, sync_received_at DESC NULLS LAST, position_recorded_at DESC NULLS LAST, id DESC`,
+    `SELECT v.id AS vehicle_id,gps.normalized_status,gps.latitude,gps.longitude,
+       gps.position_recorded_at,gps.sync_received_at
+     FROM himoto.vehicles v ${VEHICLE_GPS_JOIN_SQL}
+     WHERE v.id=ANY($1::bigint[]) AND gps.has_device`,
     [ids],
   );
   const byVehicle = new Map(rows.map(row => [Number(row.vehicle_id), row]));
@@ -191,16 +188,19 @@ export async function evaluateVehicleGpsSnapshot(
         issue: '',
       };
     }
-    const status = String(device.management_status || device.provider_status || 'unknown');
-    const lat = device.last_latitude != null ? Number(device.last_latitude) : null;
-    const lng = device.last_longitude != null ? Number(device.last_longitude) : null;
+    const status = device.normalized_status || 'warning';
+    const lat = device.latitude != null ? Number(device.latitude) : null;
+    const lng = device.longitude != null ? Number(device.longitude) : null;
     const hasCoords = lat !== null && lng !== null && Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0);
     const recordedRaw = device.position_recorded_at || device.sync_received_at;
     const recorded_at = recordedRaw ? new Date(recordedRaw).toISOString() : null;
     const distance_m = hasCoords && branch ? attendanceDistanceMeters({ latitude: lat!, longitude: lng! }, branch) : null;
     let alert = false;
     let issue = '';
-    if (!hasCoords) {
+    if (status === 'stale' || status === 'unavailable') {
+      alert = true;
+      issue = status === 'stale' ? 'GPS xe chưa cập nhật' : 'Thiết bị không còn trong tài khoản GPS';
+    } else if (!hasCoords) {
       alert = true;
       issue = 'Thiết bị GPS trên xe chưa có tọa độ';
     } else if (distance_m !== null && distance_m > GPS_ALERT_RADIUS_METERS) {

@@ -8,7 +8,8 @@ const {resolveLocationStatus}=load(path.join(root,'lib/management/config'));
 module.exports=async function checkGpsDeviceVisibility(db,c,schema,accountId,observation){
   observation={...observation,provider_device_id:'1234'};
   const accountB='00000000-0000-4000-8000-000000000022';
-  await c.query(`UPDATE ${schema}.management_gps_accounts SET session_cipher=$2,session_expires_at=now()+interval '1 hour',last_success_at=now(),next_attempt_at=NULL WHERE id=$1`,[accountId,sealIntegrationSecret({token:'qa-session',accountId:'qa-account'})]);
+  await c.query(`UPDATE ${schema}.management_gps_accounts SET session_cipher=$2,session_expires_at=now()+interval '1 hour',
+    last_success_at=now(),last_attempt_at=now()-interval '25 seconds',next_attempt_at=NULL WHERE id=$1`,[accountId,sealIntegrationSecret({token:'qa-session',accountId:'qa-account'})]);
   await c.query(`INSERT INTO ${schema}.management_gps_event_channels(account_id,motion_enabled) VALUES($1,true) ON CONFLICT(account_id) DO UPDATE SET motion_enabled=true`,[accountId]);
   await persistGpsObservations(db,'protrack',[observation],accountId);
   const before=(await c.query(`SELECT id,management_status,sync_received_at,vehicle_id,mapping_status FROM ${schema}.gps_devices LIMIT 1`)).rows[0];
