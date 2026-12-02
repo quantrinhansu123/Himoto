@@ -157,3 +157,24 @@ export function canSendDebtReminder(account:PermissionAccount|null|undefined) {
 export function canViewOwnedFleetRevenue(account:PermissionAccount|null|undefined) {
   return isAdminAccount(account)&&(account?.id===145||account?.id===160);
 }
+function hasHrWriteRole(account: Pick<PermissionAccount, 'access_role' | 'role' | 'permissions'> | null | undefined) {
+  return (account?.access_role ?? account?.role) === 'hr' && account?.permissions?.includes('hr.write') === true;
+}
+export function canExportAttendance(account: PermissionAccount | null | undefined) {
+  return account?.has_hr_position === true && (isAdminAccount(account) || account.permissions?.includes('attendance.export') === true);
+}
+function hasAttendanceNoteGrant(account: PermissionAccount | null | undefined) {
+  return hasHrWriteRole(account) || account?.permissions?.includes('attendance.note') === true;
+}
+export function canNoteAttendance(account: PermissionAccount | null | undefined) {
+  return account?.has_hr_position === true && (isAdminAccount(account) || hasAttendanceNoteGrant(account));
+}
+export function canConfigureAttendance(account: PermissionAccount | null | undefined) {
+  return hasHrWriteRole(account) || hasPermission(account,'attendance.settings');
+}
+export function canManageShiftRegistration(account: PermissionAccount | null | undefined) {
+  return account?.has_hr_position === true || hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage');
+}
+export function canLockShiftRegistration(account: PermissionAccount | null | undefined) {
+  return isAdminAccount(account) || (account?.scope_all === true && (hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage')));
+}

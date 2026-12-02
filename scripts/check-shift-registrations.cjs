@@ -28,9 +28,12 @@ async function main() {
   assert.deepEqual(self.selfRegistrationDates('2026-11-02','2026-11-03'),['2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-07','2026-11-08']);
   for (const week of ['2026-10-26','2026-11-03','2026-02-30']) assert.throws(()=>self.selfRegistrationDates(week,'2026-11-03'));
   console.log('PASS: month boundaries, shift credits, strict input validation, HR read/write permissions');
-  if (!process.argv.includes('--live-temp')) return;
-  require('@next/env').loadEnvConfig(process.cwd(),false,{info(){},error(){}});
-  const c = await load(path.resolve('src/lib/server/himoto-database')).himotoPool.connect();
+  const isolatedModule = process.env.HIMOTO_QA_PGLITE;
+  if (!process.argv.includes('--live-temp') && !isolatedModule) return;
+  const c = isolatedModule ? new (require(isolatedModule).PGlite)() : await (async () => {
+    require('@next/env').loadEnvConfig(process.cwd(),false,{info(){},error(){}});
+    return load(path.resolve('src/lib/server/himoto-database')).himotoPool.connect();
+  })();
   if (process.argv.includes('--verify-installed')) {
     try {
       await c.query('BEGIN READ ONLY');
@@ -42,7 +45,7 @@ async function main() {
       assert.equal((await c.query('SELECT count(*)::int n FROM himoto.staff_shift_registrations')).rows[0].n,0);
     } finally { await c.query('ROLLBACK'); }
   }
-  const tables = ['staff_shift_registration_history','staff_shift_registrations','staff_profiles','stores'];
+  const tables = ['staff_shift_registration_week_states','staff_shift_registration_week_audit','staff_shift_registration_grants','staff_shift_registration_history','staff_shift_registrations','staff_profiles','stores'];
   let failHistory = false;
   const db = {query: async (sql,args) => {
     if (failHistory && sql.startsWith('INSERT INTO himoto.staff_shift_registration_history')) throw new Error('simulated audit failure');
@@ -59,12 +62,19 @@ async function main() {
   const save = (patch={}) => atomic(() => server.saveRegistration(db, 143, {...base,...patch}));
   try {
     await c.query('BEGIN');
-    await c.query(`CREATE TEMP TABLE qa_registration_staff_profiles(id bigint,full_name text,position text,store_id bigint,status text) ON COMMIT DROP;
-      INSERT INTO qa_registration_staff_profiles VALUES(1,'QA Active','PT',23,'active'),(2,'QA Inactive','PT',23,'inactive'),(3,'QA No store','PT',null,'active'),(4,'QA Closed','PT',24,'active');
-      CREATE TEMP TABLE qa_registration_stores(id bigint,store_name text,status text) ON COMMIT DROP;
+    const schema = `CREATE TEMP TABLE qa_registration_staff_shift_registration_week_states(week_start date PRIMARY KEY,mode text,actor_id bigint,reason text,updated_at timestamptz) ON COMMIT DROP;
+      CREATE TEMP TABLE qa_registration_staff_shift_registration_week_audit(week_start date,mode text,actor_id bigint,reason text) ON COMMIT DROP;
+      CREATE TEMP TABLE qa_registration_staff_shift_registration_grants(id bigint GENERATED ALWAYS AS IDENTITY,staff_id bigint,store_id bigint,week_start date,work_date date,confirmed_by text,channel text,note text,granted_by bigint,expires_at timestamptz DEFAULT now()+interval '24 hours',used_at timestamptz,used_by bigint,used_work_date date,used_revision bigint,revoked_at timestamptz,revoked_by bigint) ON COMMIT DROP;
+      CREATE TEMP TABLE qa_registration_staff_profiles(id bigint,full_name text,position text,store_id bigint,status text) ON COMMIT DROP;
+      INSERT INTO qa_registration_staff_profiles VALUES(1,'QA Active','PT',23,'active'),(2,'QA Inactive','PT',23,'inactive'),(3,'QA No store','PT',null,'active');
+      CREATE TEMP TABLE qa_registration_stores(id bigint,store_name text,status text,store_address text) ON COMMIT DROP;
       INSERT INTO qa_registration_stores VALUES(23,'QA Store','opening'),(24,'QA Closed','inactive');
       CREATE TEMP TABLE qa_registration_staff_shift_registrations(staff_id bigint,work_date date,store_id bigint,shift_code text,revision bigint DEFAULT 1,created_by bigint,updated_by bigint,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),PRIMARY KEY(staff_id,work_date)) ON COMMIT DROP;
-      CREATE TEMP TABLE qa_registration_staff_shift_registration_history(staff_id bigint,work_date date,store_id bigint,previous_code text,shift_code text,revision bigint,actor_id bigint) ON COMMIT DROP`);
+      CREATE TEMP TABLE qa_registration_staff_shift_registration_history(staff_id bigint,work_date date,store_id bigint,previous_code text,shift_code text,revision bigint,actor_id bigint) ON COMMIT DROP`;
+    await (isolatedModule ? c.exec(schema) : c.query(schema));
+    for (const week of ['2026-10-26','2026-11-02']) {
+      await server.setRegistrationWeekLock(db,143,{week,mode:'open',reason:'QA fixture'});
+    }
     const first = await save(); assert.equal(first.revision,'1'); assert.equal(first.shift_code,'S');
     await assert.rejects(save(), e=>e.status===409);
     const changed = await save({shift_code:'G1+G3',revision:first.revision}); assert.equal(changed.revision,'2');
@@ -103,7 +113,34 @@ async function main() {
     await assert.rejects(atomic(()=>self.saveSelfRegistrationWeek(db,employee,{week,days:[{work_date:'2026-11-05',shift_code:'F',revision:null},{work_date:'2026-11-06',shift_code:'S',revision:'9'}]},today)),e=>e.status===409);
     assert.equal((await self.readSelfRegistrationWeek(db,employee,week,today)).registrations.length,beforePartial);
     const managerMonth=await server.readRegistrationMonth(db,'2026-11');assert(managerMonth.registrations.some(row=>row.work_date===today&&row.shift_code==='G1'));
+    assert.deepEqual(managerMonth.staff.map(row=>row.id).sort(), [1,3]);
+    const employeeMonth = await server.readRegistrationMonth(db, '2026-11', employee.id);
+    assert.deepEqual(employeeMonth.staff.map(row=>row.id), [1]);
+    assert.deepEqual(employeeMonth.stores.map(row=>row.id), [23]);
+    assert(employeeMonth.registrations.length > 0 && employeeMonth.registrations.every(row=>row.staff_id===1));
+    const unlinked = await server.readRegistrationMonth(db, '2026-11', 999);
+    assert.deepEqual([unlinked.staff, unlinked.stores, unlinked.registrations], [[], [], []]);
+    await server.setRegistrationWeekLock(db, 143, {week, mode:'locked',reason:'QA lock'});
+    assert.equal((await self.readSelfRegistrationWeek(db, employee, week, today)).locked, true);
+    await assert.rejects(atomic(()=>self.saveSelfRegistrationWeek(db, employee, input, today)), e=>e.status===409 && e.message.includes('đã khóa'));
+    const change = {work_date:today, shift_code:'G2', revision:'1'};
+    await assert.rejects(save(change),e=>e.status===409);
+    const grant = {action:'grant',staff_id:1,week,work_date:today,confirmed_by:'QA Manager',channel:'QA operations',note:'Approved'};
+    await assert.rejects(atomic(()=>server.manageRegistrationGrant(db,143,grant,24)),e=>e.status===403);
+    const revoked = await atomic(()=>server.manageRegistrationGrant(db,143,grant,23));
+    await atomic(()=>server.manageRegistrationGrant(db,143,{action:'revoke',id:revoked.id},23));
+    await assert.rejects(save(change),e=>e.status===409);
+    const expired = await atomic(()=>server.manageRegistrationGrant(db,143,grant,23));
+    await c.query("UPDATE qa_registration_staff_shift_registration_grants SET expires_at=now()-interval '1 day' WHERE id=$1",[expired.id]);
+    await assert.rejects(save(change),e=>e.status===409);
+    await atomic(()=>server.manageRegistrationGrant(db,143,grant,23));
+    await assert.rejects(save({...change,revision:'99'}),e=>e.status===409);
+    const changedAfterLock = await save(change);
+    assert.equal(changedAfterLock.shift_code, 'G2');
+    await assert.rejects(save({...change,revision:changedAfterLock.revision,shift_code:'F'}),e=>e.status===409);
+    assert.equal((await self.readSelfRegistrationWeek(db, employee, week, today)).locked, true);
+    console.log('PASS: isolated schedule visibility, missing profile fails closed, weekly lock blocks self-service while the HR edit path remains available');
     console.log('PASS: self-service staff needs no HR permission; actor-bound profile/store; weekly choices appear in manager month; forged identity, missing/inactive staff, past/outside/duplicate days rejected; multi-day conflict rolls back all days');
-  } finally { await c.query('ROLLBACK'); c.release(); }
+  } finally { await c.query('ROLLBACK'); if (isolatedModule) await c.close(); else c.release(); }
 }
 main().catch(error => { console.error(error.name,error.message); process.exitCode=1; }).finally(() => globalThis.himotoPool?.end());

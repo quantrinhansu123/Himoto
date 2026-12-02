@@ -3,7 +3,8 @@ import { withAccessRequest } from '@/lib/server/access-request';
 import { himotoPool } from '@/lib/server/himoto-database';
 import { protectDatabaseRequest, SESSION_COOKIE, userFromSession } from '@/lib/server/management-session';
 import { DutyError } from '@/lib/server/duty-roster';
-import { readRegistrationMonth, readRegistrationRange, saveRegistration } from '@/lib/server/shift-registration';
+import { manageRegistrationGrant, parseRegistration, readRegistrationMonth, readRegistrationRange, saveRegistration, setRegistrationWeekLock } from '@/lib/server/shift-registration';
+import { canLockShiftRegistration, canManageShiftRegistration } from '@/lib/management/permissions';
 import { vietnamDate } from '@/lib/management/duty-roster';
 import { failureResponse } from '@/lib/server/public-failure';
 
@@ -12,16 +13,25 @@ async function handle(request: NextRequest) {
   const denied = await protectDatabaseRequest(request); if (denied) return denied;
   let client;
   try {
-    const writing = request.method === 'PUT';
-    const user = writing ? await userFromSession(request.cookies.get(SESSION_COOKIE)?.value) : null;
-    if (writing && !user) return NextResponse.json({ status: 'error', message: 'Phiên đăng nhập đã hết hạn.' }, { status: 401 });
+    const writing = request.method !== 'GET';
+    const user = writing ? await userFromSession(request.cookies.get(SESSION_COOKIE)?.value) : dataAccess.getStore();
+    if (!user) return NextResponse.json({ status: 'error', message: 'Phiên đăng nhập đã hết hạn.' }, { status: 401 });
+    if (writing && !canManageShiftRegistration(user)) throw new DutyError('Tài khoản chưa có quyền quản lý đăng ký ca.', 403);
+    const ownUserId = canManageShiftRegistration(user) ? undefined : user.id;
+    const branchScoped = canManageShiftRegistration(user) && !canLockShiftRegistration(user) && user.scope_all !== true;
+    const storeScope = branchScoped ? user.store_id : undefined;
+    if (branchScoped && !storeScope) throw new DutyError('Tài khoản chưa được gắn cơ sở quản lý.', 403);
     const raw = writing ? await request.json() : null;
-    client = await himotoPool.connect();
+    const grantAction = request.method === 'PATCH' && ['grant','revoke'].includes(raw?.action);
+    if (request.method === 'PATCH' && !grantAction && !canLockShiftRegistration(user)) throw new DutyError('Cần quyền quản lý toàn hệ thống để mở/khóa tuần đăng ký.', 403);
+    if (request.method === 'PUT' && storeScope && parseRegistration(raw).store_id !== storeScope) throw new DutyError('Cơ sở nằm ngoài phạm vi quản lý.',403);
+    client = await (request.method === 'PATCH' ? ownerDatabase : himotoPool).connect();
     await client.query(writing ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const params = request.nextUrl.searchParams;
-    const data = writing ? await saveRegistration(client, user!.id, raw)
-      : params.has('from') || params.has('to') ? await readRegistrationRange(client, params.get('from') || '', params.get('to') || '')
-      : await readRegistrationMonth(client, params.get('month') || vietnamDate().slice(0, 7));
+    const data = request.method === 'PATCH' ? grantAction ? await manageRegistrationGrant(client, user.id, raw, storeScope ?? undefined) : await setRegistrationWeekLock(client, user.id, raw)
+      : writing ? await saveRegistration(client, user!.id, raw)
+      : params.has('from') || params.has('to') ? await readRegistrationRange(client, params.get('from') || '', params.get('to') || '', ownUserId, storeScope ?? undefined)
+      : await readRegistrationMonth(client, params.get('month') || vietnamDate().slice(0, 7), ownUserId, storeScope ?? undefined);
     await client.query('COMMIT');
     return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {

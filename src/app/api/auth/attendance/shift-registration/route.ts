@@ -4,7 +4,7 @@ import { ownerDatabase } from '@/lib/server/himoto-database';
 import { SESSION_COOKIE, userFromSession } from '@/lib/server/management-session';
 import { DutyError } from '@/lib/server/duty-roster';
 import { readSelfRegistrationWeek, saveSelfRegistrationWeek } from '@/lib/server/self-shift-registration';
-import { vietnamDate, weekStart } from '@/lib/management/duty-roster';
+import { addDays, vietnamDate, weekStart } from '@/lib/management/duty-roster';
 import { failureResponse } from '@/lib/server/public-failure';
 
 export const runtime = 'nodejs';
@@ -25,7 +25,7 @@ async function handle(request: NextRequest) {
     client = await ownerDatabase.connect();
     await client.query(writing ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const today = vietnamDate();
-    const data = writing ? await saveSelfRegistrationWeek(client, user, body, today) : await readSelfRegistrationWeek(client, user, request.nextUrl.searchParams.get('week') || weekStart(today), today);
+    const data = writing ? await saveSelfRegistrationWeek(client, user, body, today) : await readSelfRegistrationWeek(client, user, request.nextUrl.searchParams.get('week') || addDays(weekStart(today),7), today);
     await client.query('COMMIT');
     return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
   } catch (error) {

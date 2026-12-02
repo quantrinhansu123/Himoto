@@ -26,6 +26,7 @@
 15. [Phân ca và mã ca chấm công](#15-phan-ca-va-ma-ca-cham-cong)
 16. [Chấm công vào và ra ca](#16-cham-cong-vao-va-ra-ca)
 17. [Xử lý Telegram chậm hoặc gửi chưa đủ](#17-xu-ly-telegram-cham-hoac-gui-chua-du)
+18. [Đăng ký ca làm việc theo tuần](#18-dang-ky-ca-lam-viec-theo-tuan)
 
 ## 1. Đăng nhập và chọn cơ sở
 
@@ -536,5 +537,43 @@ Phân biệt ảnh đã lưu, đang gửi, gửi thiếu và mất phản hồi.
 
 
 ---
+
+## 18. Đăng ký ca làm việc theo tuần
+
+### Nhân viên đăng ký ca
+
+**Mở tại:** Chấm công → Đăng ký ca trong tuần
+
+1. Chọn tuần cần đăng ký và chọn mã ca cho từng ngày chưa qua.
+2. Kiểm tra từng ngày, mã ca hoặc ngày nghỉ.
+3. Bấm **Lưu đăng ký ca** và chờ thông báo lưu thành công.
+
+**Hạn đăng ký:** cửa sổ tự mở lúc 00:00 thứ Sáu và khóa lúc 00:00 Chủ nhật theo giờ Việt Nam, áp dụng cho tuần kế tiếp. Ngoài thời gian này, nhân viên không thể tự sửa đăng ký.
+
+### Xin đổi ca sau khi khóa
+
+1. Nhân viên gửi yêu cầu trong group vận hành, nêu rõ ngày, ca hiện tại và ca mong muốn.
+2. Chờ quản lý xác nhận trong group.
+3. Sau khi được xác nhận, báo HCNS để cập nhật trên hệ thống.
+
+Ứng dụng không tự đọc tin nhắn group. HCNS ghi nhận thủ công tên quản lý xác nhận, group/kênh và nội dung/ghi chú trước khi sửa.
+
+### HCNS mở hoặc khóa đăng ký
+
+**Mở tại:** Đăng ký ca → chọn tuần
+
+1. Kiểm tra tuần và trạng thái hiện tại.
+2. Chọn **Tự động theo lịch**, **Mở đăng ký** hoặc **Khóa đăng ký**.
+3. Nhập lý do thay đổi và xác nhận.
+
+Mở/khóa thủ công áp dụng toàn hệ thống; thao tác dành cho HCNS toàn hệ thống hoặc quản trị. Thay đổi được lưu lịch sử.
+
+### HCNS điều chỉnh ca đã khóa
+
+1. Chọn đúng nhân viên, tuần và ngày cần đổi.
+2. Ghi nhận xác nhận quản lý: tên người xác nhận, group/kênh vận hành và nội dung/ghi chú.
+3. Lưu ca mới, rồi kiểm tra lại đăng ký và lịch sử.
+
+Ghi nhận xác nhận có hạn 24 giờ và chỉ dùng một lần cho một ô ca. Nếu cần sửa ô khác, tạo ghi nhận riêng. HCNS chi nhánh chỉ thao tác trong phạm vi cơ sở được cấp.
 
 **Ghi chú biên tập:** tài liệu hiện có 8 ảnh giao diện cho quy trình nhập hợp đồng, quét QR, tiền giữ xe và giao xe đã đặt cọc. Các nghiệp vụ sau phát hành có hướng dẫn bằng chữ; có thể bổ sung ảnh từ dữ liệu minh họa được duyệt khi đào tạo. Ảnh đang liên kết từ thư mục `images` lưu cùng tài liệu; xem `QUAN-LY-ANH.md` để chuyển sang Cloudinary.
