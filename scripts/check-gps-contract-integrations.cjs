@@ -167,7 +167,7 @@ async function main(){
     await c.query("SELECT set_config('himoto.scope_all','false',true),set_config('himoto.store_id','23',true)");await c.query('SET LOCAL ROLE himoto_scoped');
     assert.equal((await c.query(`SELECT id FROM ${schema}.management_contract_notifications WHERE store_id=31`)).rowCount,0);
     assert.deepEqual((await selected.readSelectedVehicleGps(db,[101,102])).map(row=>row.vehicle_id),[101]);
-    const retryService=load(path.join(root,'lib/server/contract-telegram')),operator={permissions:['contracts.renew']};
+    const retryService=load(path.join(root,'lib/server/contract-telegram')),operator={store_id:23,permissions:['contracts.renew']};
     const retryNotice=(await retryService.readContractTelegram(db,1,143,operator)).state.events.find(event=>event.key==='qa-branch-retry');assert(retryNotice.can_retry_confirmed_absent);
     await retryService.saveContractTelegram(db,1,143,operator,{action:'retry_confirmed_absent',event_key:retryNotice.key,hash:retryNotice.hash,notice_id:retryNotice.notice_id,confirmed_absent:true,request_id:require('node:crypto').randomUUID()});
     assert.equal((await c.query(`SELECT status FROM ${schema}.management_contract_notifications WHERE id=$1`,[retryNotice.notice_id])).rows[0].status,'failed');

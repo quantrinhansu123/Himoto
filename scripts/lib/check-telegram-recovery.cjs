@@ -140,7 +140,7 @@ module.exports=async function checkRecovery(db,c,schema,notices){
     await c.query(`UPDATE ${schema}.management_contract_notifications SET status='manual' WHERE order_id=3 AND id<>$1`,[first]);
     await c.query(`GRANT USAGE ON SCHEMA ${schema} TO himoto_scoped; GRANT SELECT ON ${schema}.orders,${schema}.stores,${schema}.customers,${schema}.order_vehicle_details,${schema}.transactions,${schema}.management_contract_payments,${schema}.management_record_photos,${schema}.staff_profiles,${schema}.vehicles TO himoto_scoped; GRANT SELECT(id,name) ON ${schema}.users TO himoto_scoped; GRANT UPDATE ON ${schema}.orders TO himoto_scoped`);
     await c.query("SELECT set_config('himoto.scope_all','false',true),set_config('himoto.store_id','23',true)");await c.query('SET LOCAL ROLE himoto_scoped');
-    const operator={permissions:['contracts.draft']};event=(await service.readContractTelegram(db,3,143,operator)).state.events.find(e=>e.key===key);assert(event.can_resume);
+    const operator={store_id:23,permissions:['contracts.draft']};event=(await service.readContractTelegram(db,3,143,operator)).state.events.find(e=>e.key===key);assert(event.can_resume);
     await service.saveContractTelegram(db,3,143,operator,{...command,hash:event.hash,request_id:randomUUID()});assert.equal((await row(first)).status,'pending');
     await c.query('RESET ROLE');await c.query(`UPDATE ${schema}.management_contract_notifications SET status='manual' WHERE order_id=3`);
   }finally{global.fetch=oldFetch;for(const k of Object.keys(process.env))if(!(k in oldEnv))delete process.env[k];Object.assign(process.env,oldEnv);}
