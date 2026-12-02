@@ -25,12 +25,46 @@
   font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.01em;
+  color: #ffffff !important;
 }
 
 .cq-hero p {
   margin: 4px 0 0;
   font-size: 13px;
-  opacity: 0.9;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+@keyframes cq-spin-anim {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.cq-spin {
+  animation: cq-spin-anim 0.8s linear infinite;
+}
+
+.cq-loading-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 56px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #475569;
+  font-size: 14.5px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.cq-loading-card svg {
+  color: #c8102e;
 }
 
 .cq-mode-pills {

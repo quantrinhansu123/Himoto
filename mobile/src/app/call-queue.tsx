@@ -282,7 +282,7 @@ export default function CallQueueScreen() {
             ? { nextCallAt: `${aiResult.next_call_date}T${aiResult.next_call_time || '09:00'}:00+07:00` }
             : {}),
           ...(aiResult.note ? { note: aiResult.note } : {}),
-          actionNotice: 'AI Gemini 3.5 Flash-Lite đã điền sẵn kết quả. Kiểm tra nhanh rồi bấm Lưu.',
+          actionNotice: 'Đã điền sẵn kết quả từ giọng nói. Kiểm tra nhanh rồi bấm Lưu.',
         });
         haptics.success();
       } catch (cause) {
@@ -500,8 +500,8 @@ export default function CallQueueScreen() {
               </View>
             )}
 
-            {queueQuery.isPending && !data ? (
-              <StateView title="Đang tải danh sách gọi" loading />
+            {(queueQuery.isPending && !data) || (queueQuery.isFetching && !!tab && data?.tab !== tab) ? (
+              <StateView title={`Đang tải danh sách ${CALL_QUEUE_TABS[activeTab]}`} loading />
             ) : queueQuery.isError ? (
               <StateView
                 title="Chưa tải được danh sách gọi"

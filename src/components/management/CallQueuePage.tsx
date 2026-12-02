@@ -106,8 +106,17 @@ export function CallQueuePage() {
   const [reclaimBusy, setReclaimBusy] = useState(false);
   const [logStaffFilter, setLogStaffFilter] = useState('');
 
+  const workspaceAbortRef = useRef<AbortController | null>(null);
+  const workspaceReqIdRef = useRef(0);
+  const managerAbortRef = useRef<AbortController | null>(null);
+  const managerReqIdRef = useRef(0);
+
   const loadWorkspace = useCallback(
     async (explicitTab?: CallQueueTab) => {
+      workspaceAbortRef.current?.abort();
+      const controller = new AbortController();
+      workspaceAbortRef.current = controller;
+      const reqId = ++workspaceReqIdRef.current;
       setLoading(true);
       setError('');
       try {
@@ -115,11 +124,15 @@ export function CallQueuePage() {
         const targetTab = explicitTab || tab;
         if (targetTab) params.set('tab', targetTab);
         if (selectedStore && selectedStore !== 'all') params.set('store', selectedStore);
-        const res = await fetch(`/api/auth/call-queue?${params.toString()}`, { cache: 'no-store' });
+        const res = await fetch(`/api/auth/call-queue?${params.toString()}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
         const body = await res.json().catch(() => null);
         if (!res.ok || body?.status !== 'success') {
           throw new Error(body?.message || 'Không tải được hàng đợi gọi khách.');
         }
+        if (reqId !== workspaceReqIdRef.current) return;
         const data = body.data as CallQueueWorkspace;
         setWorkspace(data);
         if (!tab) setTab(data.tab);
@@ -128,33 +141,50 @@ export function CallQueuePage() {
           return data.current?.id ?? data.queue[0]?.id ?? null;
         });
       } catch (cause) {
+        if ((cause as Error)?.name === 'AbortError' || reqId !== workspaceReqIdRef.current) return;
         setError(cause instanceof Error ? cause.message : 'Không tải được hàng đợi gọi.');
       } finally {
-        setLoading(false);
+        if (reqId === workspaceReqIdRef.current) setLoading(false);
       }
     },
     [selectedStore, tab],
   );
 
   const loadManager = useCallback(async () => {
+    managerAbortRef.current?.abort();
+    const controller = new AbortController();
+    managerAbortRef.current = controller;
+    const reqId = ++managerReqIdRef.current;
     setManagerLoading(true);
     setManagerError('');
     try {
       const params = new URLSearchParams();
       if (selectedStore && selectedStore !== 'all') params.set('store', selectedStore);
       if (logStaffFilter) params.set('staff_id', logStaffFilter);
-      const res = await fetch(`/api/auth/call-queue/manage?${params.toString()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/auth/call-queue/manage?${params.toString()}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
       const body = await res.json().catch(() => null);
       if (!res.ok || body?.status !== 'success') {
         throw new Error(body?.message || 'Không tải được màn hình quản lý gọi khách.');
       }
+      if (reqId !== managerReqIdRef.current) return;
       setManagerData(body.data as CallManagerDashboard);
     } catch (cause) {
+      if ((cause as Error)?.name === 'AbortError' || reqId !== managerReqIdRef.current) return;
       setManagerError(cause instanceof Error ? cause.message : 'Không tải được dữ liệu quản lý.');
     } finally {
-      setManagerLoading(false);
+      if (reqId === managerReqIdRef.current) setManagerLoading(false);
     }
   }, [selectedStore, logStaffFilter]);
+
+  useEffect(() => {
+    return () => {
+      workspaceAbortRef.current?.abort();
+      managerAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     void loadWorkspace();
@@ -456,12 +486,21 @@ export function CallQueuePage() {
   }
 
   const activeTab: CallQueueTab = (tab || workspace?.tab || 'winback') as CallQueueTab;
+  const isTabTransitioning = loading && (!workspace || (tab !== '' && workspace.tab !== tab));
+  const isBusyTop = mode === 'manage' ? managerLoading : loading;
 
   return (
     <section className="cq-page">
       <div className="cq-hero">
         <div>
-          <h1>HIMOTO · {activeTab === 'due' ? 'Call đến hạn & Công nợ' : 'Chăm khách cũ'}</h1>
+          <h1>
+            HIMOTO ·{' '}
+            {mode === 'manage'
+              ? 'Quản lý gọi khách hàng'
+              : activeTab === 'due'
+                ? 'Call đến hạn & Công nợ'
+                : 'Chăm khách cũ'}
+          </h1>
           {workspace?.restricted_role && (
             <p>Chế độ Telesale bảo mật — chỉ hiển thị khách được giao, số ẩn chống xuất data tổng.</p>
           )}
@@ -486,9 +525,11 @@ export function CallQueuePage() {
           <button
             type="button"
             className="cq-pill"
+            disabled={isBusyTop}
             onClick={() => (mode === 'manage' ? void loadManager() : void loadWorkspace())}
           >
-            <RefreshCw size={15} /> Làm mới
+            <RefreshCw size={15} className={isBusyTop ? 'cq-spin' : undefined} />{' '}
+            {isBusyTop ? 'Đang tải…' : 'Làm mới'}
           </button>
         </div>
       </div>
@@ -497,22 +538,27 @@ export function CallQueuePage() {
         <>
           {workspace && workspace.available_tabs.length > 1 && (
             <div className="cq-tabs" role="tablist" aria-label="Loại danh sách gọi">
-              {workspace.available_tabs.map((itemTab) => (
-                <button
-                  key={itemTab}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === itemTab}
-                  className={`cq-tab-btn ${activeTab === itemTab ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setTab(itemTab);
-                    setSelectedId(null);
-                    void loadWorkspace(itemTab);
-                  }}
-                >
-                  {CALL_QUEUE_TABS[itemTab]}
-                </button>
-              ))}
+              {workspace.available_tabs.map((itemTab) => {
+                const isSelected = activeTab === itemTab;
+                const spinningHere = isSelected && isTabTransitioning;
+                return (
+                  <button
+                    key={itemTab}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`cq-tab-btn ${isSelected ? 'is-active' : ''}`}
+                    onClick={() => {
+                      if (itemTab === activeTab) return;
+                      setTab(itemTab);
+                      setSelectedId(null);
+                    }}
+                  >
+                    {spinningHere && <LoaderCircle size={15} className="cq-spin" />}
+                    {CALL_QUEUE_TABS[itemTab]}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -522,123 +568,134 @@ export function CallQueuePage() {
             </div>
           )}
 
-          {workspace && (
-            <div className="cq-stats-grid">
-              <div className="cq-stat-card">
-                <strong>{workspace.stats.assigned}</strong>
-                <span>{activeTab === 'due' ? 'HĐ đến hạn / quá hạn' : 'Khách được giao'}</span>
-              </div>
-              <div className="cq-stat-card">
-                <strong>{workspace.stats.pending}</strong>
-                <span>Chưa gọi</span>
-              </div>
-              <div className="cq-stat-card">
-                <strong>{workspace.stats.called_today}</strong>
-                <span>Đã gọi hôm nay</span>
-              </div>
-              <div className="cq-stat-card">
-                <strong>{workspace.stats.positive}</strong>
-                <span>{activeTab === 'due' ? 'Đã hẹn đóng' : 'Đồng ý thuê lại'}</span>
-              </div>
-            </div>
-          )}
-
-          {loading && !workspace ? (
-            <div className="cq-card">
-              <p role="status">Đang tải danh sách gọi…</p>
-            </div>
-          ) : !currentItem ? (
-            <div className="cq-card">
-              <h2 style={{ margin: 0, fontSize: 18 }}>Chưa có khách cần gọi trong danh sách này</h2>
-              <p className="cq-meta">
-                {activeTab === 'winback'
-                  ? 'Liên hệ quản lý để chia thêm khách cũ vào tài khoản của bạn, hoặc chuyển sang tab Call đến hạn.'
-                  : 'Tuyệt vời! Hiện không còn hợp đồng đến hạn/quá hạn nào cần gọi.'}
-              </p>
+          {isTabTransitioning ? (
+            <div className="cq-loading-card" role="status" aria-live="polite">
+              <LoaderCircle size={32} className="cq-spin" />
+              <span>Đang tải danh sách {CALL_QUEUE_TABS[activeTab]}…</span>
             </div>
           ) : (
-            <div className="cq-sale-grid">
-              <div className="cq-card cq-focus-card">
-                <div className="cq-focus-head">
-                  <div>
-                    <h2 className="cq-focus-title">{currentItem.customer_name}</h2>
-                    <p className="cq-meta">
-                      {currentItem.target_kind === 'due' ? (
+            <>
+              {workspace && (
+                <div className="cq-stats-grid">
+                  <div className="cq-stat-card">
+                    <strong>{workspace.stats.assigned}</strong>
+                    <span>{activeTab === 'due' ? 'HĐ đến hạn / quá hạn' : 'Khách được giao'}</span>
+                  </div>
+                  <div className="cq-stat-card">
+                    <strong>{workspace.stats.pending}</strong>
+                    <span>Chưa gọi</span>
+                  </div>
+                  <div className="cq-stat-card">
+                    <strong>{workspace.stats.called_today}</strong>
+                    <span>Đã gọi hôm nay</span>
+                  </div>
+                  <div className="cq-stat-card">
+                    <strong>{workspace.stats.positive}</strong>
+                    <span>{activeTab === 'due' ? 'Đã hẹn đóng' : 'Đồng ý thuê lại'}</span>
+                  </div>
+                </div>
+              )}
+
+              {!currentItem ? (
+                <div className="cq-card">
+                  <h2 style={{ margin: 0, fontSize: 18 }}>Chưa có khách cần gọi trong danh sách này</h2>
+                  <p className="cq-meta">
+                    {activeTab === 'winback'
+                      ? 'Liên hệ quản lý để chia thêm khách cũ vào tài khoản của bạn, hoặc chuyển sang tab Call đến hạn.'
+                      : 'Tuyệt vời! Hiện không còn hợp đồng đến hạn/quá hạn nào cần gọi.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="cq-sale-grid">
+                  <div className="cq-card cq-focus-card">
+                    <div className="cq-focus-head">
+                      <div>
+                        <h2 className="cq-focus-title">{currentItem.customer_name}</h2>
+                        <p className="cq-meta">
+                          {currentItem.target_kind === 'due' ? (
+                            <>
+                              <strong>{currentItem.contract_code}</strong>
+                              {currentItem.vehicle_plate ? ` · Xe ${currentItem.vehicle_plate}` : ''}
+                              {currentItem.store_name ? ` · ${currentItem.store_name}` : ''}
+                              <br />
+                              Hạn: <strong>{formatShortMonth(currentItem.due_at)}</strong>
+                              {currentItem.overdue_days > 0 ? ` · Quá hạn ${currentItem.overdue_days} ngày` : ' · Sắp đến hạn'}
+                              {' · '}Cần đóng: <strong>{formatMoney(currentItem.due_amount)}</strong>
+                              {currentItem.late_fee != null && currentItem.late_fee > 0
+                                ? ` · Phí trễ: ${formatMoney(currentItem.late_fee)}`
+                                : ''}
+                            </>
+                          ) : (
+                            <>
+                              {currentItem.rental_type_label}
+                              {currentItem.last_rental_at ? ` · Lần thuê gần nhất ${formatShortMonth(currentItem.last_rental_at)}` : ''}
+                              {currentItem.store_name ? ` · ${currentItem.store_name}` : ''}
+                              {currentItem.campaign_name ? ` · Đợt: ${currentItem.campaign_name}` : ''}
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {currentItem.next_call_at && (
+                          <span className="cq-badge is-warning">
+                            <CalendarClock size={13} /> Hẹn {formatDateTime(currentItem.next_call_at)}
+                          </span>
+                        )}
+                        {currentItem.locked_by_other && (
+                          <span className="cq-badge is-danger">Đang do {currentItem.locked_by_name} gọi</span>
+                        )}
+                        <span className="cq-badge">{formatOutcomeLabel(currentItem.queue_status)}</span>
+                      </div>
+                    </div>
+
+                    <div className="cq-masked-phone" aria-label="Số điện thoại đã ẩn">
+                      {currentItem.phone_masked}
+                    </div>
+
+                    {currentItem.last_note && (
+                      <p className="cq-meta" style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: 10 }}>
+                        <strong>Ghi chú trước đó:</strong> {currentItem.last_note}
+                      </p>
+                    )}
+
+                    <div className="cq-call-actions" style={{ marginTop: 12 }}>
+                      <button
+                        type="button"
+                        className="cq-dial-btn"
+                        disabled={dialBusy || currentItem.locked_by_other}
+                        onClick={() => void handleDial(currentItem)}
+                      >
+                        {dialBusy ? <LoaderCircle size={18} className="cq-spin" /> : <PhoneCall size={18} />}
+                        {dialBusy ? 'Đang mở số…' : 'Gọi khách'}
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`cq-voice-btn ${recording ? 'is-recording' : ''}`}
+                        disabled={voiceBusy}
+                        onClick={() => void toggleVoiceRecording()}
+                      >
+                        {voiceBusy ? (
+                          <LoaderCircle size={17} className="cq-spin" />
+                        ) : recording ? (
+                          <Square size={16} />
+                        ) : (
+                          <Mic size={17} />
+                        )}
+                        {voiceBusy ? 'AI đang đọc…' : recording ? 'Dừng đọc' : 'Đọc giọng nói · AI điền form'}
+                      </button>
+
+                      {currentItem.target_kind === 'due' && (
                         <>
-                          <strong>{currentItem.contract_code}</strong>
-                          {currentItem.vehicle_plate ? ` · Xe ${currentItem.vehicle_plate}` : ''}
-                          {currentItem.store_name ? ` · ${currentItem.store_name}` : ''}
-                          <br />
-                          Hạn: <strong>{formatShortMonth(currentItem.due_at)}</strong>
-                          {currentItem.overdue_days > 0 ? ` · Quá hạn ${currentItem.overdue_days} ngày` : ' · Sắp đến hạn'}
-                          {' · '}Cần đóng: <strong>{formatMoney(currentItem.due_amount)}</strong>
-                        </>
-                      ) : (
-                        <>
-                          {currentItem.rental_type_label}
-                          {currentItem.last_rental_at ? ` · Lần thuê gần nhất ${formatShortMonth(currentItem.last_rental_at)}` : ''}
-                          {currentItem.store_name ? ` · ${currentItem.store_name}` : ''}
-                          {currentItem.campaign_name ? ` · Đợt: ${currentItem.campaign_name}` : ''}
+                          <Link href="/contracts/due" className="mg-button">
+                            Mở HĐ đến hạn
+                          </Link>
+                          <Link href="/debt-reminders" className="mg-button">
+                            Gửi nhắc nợ / QR
+                          </Link>
                         </>
                       )}
-                    </p>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {currentItem.next_call_at && (
-                      <span className="cq-badge is-warning">
-                        <CalendarClock size={13} /> Hẹn {formatDateTime(currentItem.next_call_at)}
-                      </span>
-                    )}
-                    {currentItem.locked_by_other && (
-                      <span className="cq-badge is-danger">Đang do {currentItem.locked_by_name} gọi</span>
-                    )}
-                    <span className="cq-badge">{formatOutcomeLabel(currentItem.queue_status)}</span>
-                  </div>
-                </div>
-
-                <div className="cq-masked-phone" aria-label="Số điện thoại đã ẩn">
-                  {currentItem.phone_masked}
-                </div>
-
-                {currentItem.last_note && (
-                  <p className="cq-meta" style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: 10 }}>
-                    <strong>Ghi chú trước đó:</strong> {currentItem.last_note}
-                  </p>
-                )}
-
-                <div className="cq-call-actions" style={{ marginTop: 12 }}>
-                  <button
-                    type="button"
-                    className="cq-dial-btn"
-                    disabled={dialBusy || currentItem.locked_by_other}
-                    onClick={() => void handleDial(currentItem)}
-                  >
-                    {dialBusy ? <LoaderCircle size={18} className="mg-spin" /> : <PhoneCall size={18} />}
-                    {dialBusy ? 'Đang mở số…' : 'Gọi khách'}
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`cq-voice-btn ${recording ? 'is-recording' : ''}`}
-                    disabled={voiceBusy}
-                    onClick={() => void toggleVoiceRecording()}
-                  >
-                    {voiceBusy ? (
-                      <LoaderCircle size={17} className="mg-spin" />
-                    ) : recording ? (
-                      <Square size={16} />
-                    ) : (
-                      <Mic size={17} />
-                    )}
-                    {voiceBusy ? 'AI đang đọc…' : recording ? 'Dừng đọc' : 'Đọc giọng nói · AI điền form'}
-                  </button>
-
-                  {currentItem.target_kind === 'due' && (
-                    <Link href="/contracts/due" className="mg-button">
-                      Mở HĐ đến hạn
-                    </Link>
-                  )}
-                </div>
+                    </div>
 
                 {formError && (
                   <div className="cq-banner is-error" style={{ marginTop: 12 }} role="alert">
@@ -821,6 +878,8 @@ export function CallQueuePage() {
               </div>
             </div>
           )}
+            </>
+          )}
         </>
       ) : (
         /* Manager View */
@@ -830,6 +889,14 @@ export function CallQueuePage() {
               <AlertTriangle size={18} /> <span>{managerError}</span>
             </div>
           )}
+
+          {managerLoading && !managerData ? (
+            <div className="cq-loading-card" role="status" aria-live="polite">
+              <LoaderCircle size={32} className="cq-spin" />
+              <span>Đang tải màn hình quản lý gọi khách…</span>
+            </div>
+          ) : (
+            <>
 
           {managerData && managerData.audit_alerts.length > 0 && (
             <div className="cq-banner is-warn" role="alert">
@@ -1227,6 +1294,8 @@ export function CallQueuePage() {
               </table>
             </div>
           </div>
+            </>
+          )}
         </>
       )}
     </section>
