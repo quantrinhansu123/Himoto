@@ -11,7 +11,7 @@ import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
 import { Dialog } from './Dialog';
 import { branchGrantRoles,type BranchGrants } from '../../../shared/account-management';
-type AccountRow={id:number;name:string;email:string;login_name:string|null;access_role:AccessRole|null;store_id:number|null;scope_all:boolean;store_grants?:BranchGrants|null;permissions:string[]|null;enabled:boolean|null;status:string;store_name:string|null;revision:string;staff_id?:number;staff_code?:string;can_edit?:boolean;can_delete?:boolean;password_available?:boolean;password_changed_at?:string|null};
+type AccountRow={id:number;name:string;email:string;login_name:string|null;access_role:AccessRole|null;store_id:number|null;scope_all:boolean;scope_all_revenue?:boolean;store_grants?:BranchGrants|null;permissions:string[]|null;enabled:boolean|null;status:string;store_name:string|null;revision:string;staff_id?:number;staff_code?:string;can_edit?:boolean;can_delete?:boolean;password_available?:boolean;password_changed_at?:string|null};
 const empty=()=>({name:'',login_name:'',password:'',access_role:'branch_staff' as AccessRole,store_id:'',scope_all:false,store_grants:{} as BranchGrants,permissions:[...ACCESS_ROLES.branch_staff.permissions] as string[],enabled:true});
 const permissionGroups = [
   {title:'Hợp đồng',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete']},
@@ -129,6 +129,7 @@ export function AccountsPage(){
           </select>
           {grantIds.length>1&&<button type="button" className="mg-button" onClick={()=>setForm({...form,store_grants:Object.fromEntries(grantIds.map(id=>[id,permissions]))})}>Áp bộ quyền này cho tất cả cơ sở đã chọn</button>}
         </div>}
+        {editing?.scope_all_revenue&&<p className="mg-reminder-help">T?i kho?n c? quy?n xem b?o c?o doanh thu c?a t?t c? c? s? tr?n web.</p>}
         <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.map(permission=>{
           const isBase=!restrictedCallRole&&BASE_WORKSPACE_PERMISSIONS.includes(permission);
           if(permission==='revenue.read'&&(!canGrantRevenuePermission(form.access_role)||form.access_role==='accounting'&&form.scope_all))return null;

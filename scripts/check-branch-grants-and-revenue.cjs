@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
 const {NextRequest,NextResponse}=require('next/server');
 const {load,root}=require('./lib/load-typescript.cjs');
 const {parseAccountValues}=load(path.join(root,'../shared/account-management'));
-const {hasPermission,canAdjustIssuedRentalWindow}=load(path.join(root,'lib/management/permissions'));
+const {hasPermission,hasWebRevenueAccess,canViewAllRevenueOnWeb,canAdjustIssuedRentalWindow}=load(path.join(root,'lib/management/permissions'));
 const session=load(path.join(root,'lib/server/management-session'));
 const {withAccessUser}=load(path.join(root,'lib/server/access-request'));
 const {dataAccess}=load(path.join(root,'lib/server/access-context'));
@@ -28,20 +28,45 @@ async function main(){
  assert.equal(await session.sessionUserById(42,0,db,36),null);
  assert.equal(await session.sessionUserById(42,1,db,35),null);
  assert(canAdjustIssuedRentalWindow(branch));assert(!canAdjustIssuedRentalWindow({...branch,access_role:'branch_staff'}));
+ const accountWithRevenue={...account,access_role:'branch_staff',store_grants:undefined,scope_all_revenue:true,
+  scope_all_read:false,scope_all_operations:false,permissions:['contracts.read']};
+ const special=await session.sessionUserById(42,0,{query:async()=>({rows:[accountWithRevenue]})});
+ assert(hasWebRevenueAccess(special));assert(canViewAllRevenueOnWeb(special));
+ assert(!hasPermission(special,'revenue.read'));assert(!special.scope_all);
+ assert(!hasWebRevenueAccess({...special,access_role:'telesale_queue'}));
  const read=session.readSessionUser;
  let current={...home,scope_all_read:true},calls=0;
  try{
   session.readSessionUser=async()=>current;
-  const handle=withAccessUser(async()=>{calls++;return NextResponse.json({store:dataAccess.getStore().store_id,all:dataAccess.getStore().scope_all});});
+  const handle=withAccessUser(async()=>{
+   calls++;
+   const scope=dataAccess.getStore();
+   return NextResponse.json({store:scope.store_id,all:scope.scope_all,readOnly:scope.cross_store_read===true});
+  });
   const get=url=>handle(new NextRequest('http://localhost'+url),{});
   for(const url of ['/api/auth/dashboard','/api/auth/rental-revenue/transactions','/api/auth/staff-sales','/api/auth/order/car-rental?summary=sales']){
-   const ok=await get(url);assert.equal(ok.status,200);assert.deepEqual(await ok.json(),{store:32,all:false});
+   const ok=await get(url);assert.equal(ok.status,200);assert.deepEqual(await ok.json(),{store:32,all:false,readOnly:false});
    assert.equal((await get(url+(url.includes('?')?'&':'?')+'store_id=35')).status,403);
   }
   current={...home,access_role:'branch_staff'};
   assert.equal((await get('/api/auth/dashboard')).status,403);
   assert.equal((await get('/api/auth/order/car-rental?summary=operations')).status,200);
   assert.equal(calls,5);
+  current=special;
+  for(const url of [
+   '/api/auth/dashboard?store_id=35',
+   '/api/auth/rental-revenue/transactions',
+   '/api/auth/staff-sales',
+   '/api/auth/order/car-rental?summary=sales&store_id=35',
+  ]){
+   const allowed=await get(url);
+   assert.equal(allowed.status,200);
+   assert.deepEqual(await allowed.json(),{store:32,all:true,readOnly:true});
+  }
+  const operational=await get('/api/auth/order/car-rental?summary=operations');
+  assert.equal(operational.status,200);
+  assert.deepEqual(await operational.json(),{store:32,all:false,readOnly:false});
+  assert.equal((await get('/api/auth/cashbook')).status,403);
  }finally{session.readSessionUser=read;}
  const recorded=[];
  const fixture={query:async(sql,args)=>{assert(sql.includes("d.return_at<now()"));recorded.push(args);}};

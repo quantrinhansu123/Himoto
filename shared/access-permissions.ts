@@ -11,6 +11,7 @@ export type PermissionAccount = {
   store_id?: number | null;
   store_kind?: string | null;
   scope_all?: boolean;
+  scope_all_revenue?: boolean;
   has_hr_position?: boolean;
   scope_all_operations?: boolean;
 };
@@ -73,6 +74,14 @@ export function canRecoverAccountPasswords(account:PermissionAccount|null|undefi
   const id=Number(account?.id);
   return isAdminAccount(account)&&(id===145||id===160||id===202);
 }
+export function hasWebRevenueAccess(account:PermissionAccount|null|undefined) {
+  return !isRestrictedCallRole(account)&&(account?.scope_all_revenue===true||hasPermission(account,'revenue.read'));
+}
+
+export function canViewAllRevenueOnWeb(account:PermissionAccount|null|undefined) {
+  return hasWebRevenueAccess(account)&&(account?.scope_all===true||account?.scope_all_revenue===true);
+}
+
 export function canAdjustIssuedRentalWindow(account:PermissionAccount|null|undefined) {
   return hasPermission(account,'contracts.draft')&&(isAdminAccount(account)||isOwnershipManager(account)||
     ['branch_manager','ownership_manager'].includes(account?.access_role||account?.role||''));

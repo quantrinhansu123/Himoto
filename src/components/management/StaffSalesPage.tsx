@@ -9,7 +9,7 @@ import { RevenueLedger } from './RevenueLedger';
 import { RentalOverviewPanel } from './RentalReportPanels';
 import { OwnedFleetRevenuePanel } from './OwnedFleetRevenuePanel';
 import { NewCustomersBySourcePanel } from './NewCustomersBySourcePanel';
-import { canViewOwnedFleetRevenue } from '@/lib/management/permissions';
+import { canViewOwnedFleetRevenue,canViewAllRevenueOnWeb } from '@/lib/management/permissions';
 import { loadSalesSummary,loadStaffSales,type StaffSalesReport,type SalesSummaryReport } from '@/lib/management/staff-sales';
 import { summarizeBySalesStaff,summarizeByStore,summarizeSalesKpis,type SalesKpis,type SourceSalesSummary } from '@/lib/management/source-sales';
 import { vietnamDate } from '@/lib/management/duty-roster';
@@ -75,7 +75,7 @@ function SummaryTable({title,description,column,unit,summary,filename,loading,er
 }
 export function StaffSalesPage() {
   const {selectedStore:workspaceStore,dataset,error:datasetError,reload,accessUser}=useManagement();const today=vietnamDate();
-  const selectedStore=accessUser&&!accessUser.scope_all?String(accessUser.store_id):workspaceStore;
+  const selectedStore=accessUser && !canViewAllRevenueOnWeb(accessUser) ? String(accessUser.store_id) : workspaceStore;
   const canViewFleet=canViewOwnedFleetRevenue(accessUser);
   const [from,setFrom]=useState(`${today.slice(0,7)}-01`),[to,setTo]=useState(today),[department,setDepartment]=useState('');
   const [reportView, setReportView] = useState<ReportView>('actual');

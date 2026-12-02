@@ -7,7 +7,7 @@ import { AlarmClock, ArrowLeft, BookOpen, BatteryCharging, Bike, Building2, Cale
 import { ManagementProvider, useManagement } from './ManagementProvider';
 import { ReloadButton, requestReload } from './ReloadButton';
 import { lockBodyScroll, trapFocusWithin } from './Dialog';
-import { canRecordContractPayment,canWorkCallQueue,hasPermission,isAdminAccount,isRestrictedCallRole,type AccessPermission } from '@/lib/management/permissions';
+import { canRecordContractPayment,canWorkCallQueue,hasPermission,hasWebRevenueAccess,isAdminAccount,isRestrictedCallRole,type AccessPermission } from '@/lib/management/permissions';
 import { ContractTypesProvider } from '@/components/contracts/ContractTypesProvider';
 import type { SessionUser } from '@/lib/server/management-session';
 import { SePayNotifications } from './SePayNotifications';
@@ -72,11 +72,13 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
   const router = useRouter();
   const currentLink = navLinks.find(item => pathname === item.href);
   const active = currentLink ?? navLinks.find(item => item.kind === (isRestrictedCallRole(user) ? 'call-queue' : 'vehicles'))!;
+  const allStoreRevenuePage=(active.kind==='dashboard'||active.kind==='staff-sales')&&user?.scope_all_revenue===true;
   const activeGroup = navigation.find((item): item is NavGroup =>
     'links' in item && item.links.includes(active));
   const canNavigate=(kind:string)=>{
     if(kind==='call-queue')return canWorkCallQueue(user);
     if(isRestrictedCallRole(user))return kind==='attendance'||kind==='help';
+    if(kind==='dashboard'||kind==='staff-sales')return hasWebRevenueAccess(user);
     return kind==='integrations'?isAdminAccount(user):navigationPermission(kind)===null||hasPermission(user,navigationPermission(kind)!);
   };
   const visibleNavigation = navLinks.filter(item => canNavigate(item.kind));
@@ -96,7 +98,7 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
   const integrationPage = active.kind === 'integrations';
   const [switchingStore,setSwitchingStore]=useState(false);
   async function chooseStore(store:string) {
-    if(!user?.branch_scoped){selectStore(store);return;}
+    if(allStoreRevenuePage||!user?.branch_scoped){selectStore(store);return;}
     if(switchingStore||store===String(user.store_id))return;
     setSwitchingStore(true);
     try{
@@ -225,8 +227,8 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
           <button type="button" className="mg-icon-button mg-mobile-toggle" aria-label="Mở menu" onClick={() => setMobileOpen(true)}><Menu size={21} /></button>
           <span>Quản lý</span><ChevronRight size={14} />{activeGroup && activeGroup.label !== active.label && <><span>{activeGroup.label}</span><ChevronRight size={14} /></>}<strong>{active.label}</strong></div>
         <div className="mg-topbar-right"><ReloadButton name="Làm mới dữ liệu" busy={refreshing} onClick={() => { requestReload(); void reload(); router.refresh(); }} />
-          <label className="mg-branch-select"><Building2 size={16} /><span className="mg-sr-only">Cơ sở đang xem</span><select aria-label="Cơ sở đang xem" value={user?.branch_scoped?String(user.store_id):selectedStore} disabled={switchingStore} onChange={event => void chooseStore(event.target.value)}>
-          {!user?.branch_scoped&&(user?.scope_all||user?.scope_all_read||user?.scope_all_contracts_read&&pathname.startsWith('/contracts')&&!pathname.startsWith('/contracts/battery')&&!pathname.startsWith('/contracts/types')||active.kind==='customers'||active.kind==='vehicles'||active.kind==='vehicle-transfers'||active.kind==='gps')&&<option value="all">Tất cả cơ sở</option>}{(user?.allowed_stores||dataset?.stores)?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <label className="mg-branch-select"><Building2 size={16} /><span className="mg-sr-only">Cơ sở đang xem</span><select aria-label="Cơ sở đang xem" value={selectedStore} disabled={switchingStore} onChange={event => void chooseStore(event.target.value)}>
+          {(allStoreRevenuePage||!user?.branch_scoped&&(user?.scope_all||user?.scope_all_read||user?.scope_all_contracts_read&&pathname.startsWith('/contracts')&&!pathname.startsWith('/contracts/battery')&&!pathname.startsWith('/contracts/types')||active.kind==='customers'||active.kind==='vehicles'||active.kind==='vehicle-transfers'||active.kind==='gps'))&&<option value="all">Tất cả cơ sở</option>}{(allStoreRevenuePage?dataset?.stores:user?.allowed_stores||dataset?.stores)?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           <span className={`mg-source-badge ${source === 'api' ? 'is-api' : ''}`}>{callQueuePage?'Gọi & lưu kết quả':gpsPage?'Tự đồng bộ':integrationPage?'Cấu hình tích hợp':writableDrafts ? 'Lưu nháp' : writableVehicles ? 'Đồng bộ xe' : writableCustomers || writableStores || writableDuties || writableBattery || writableRegistrations || writableShifts ? 'Có thể sửa' : 'Chỉ đọc'}</span>
           <details className="mg-user-menu" ref={menuRef}><summary aria-label="Menu người dùng"><span className="mg-user-avatar">QT</span><div><strong>{user?.name || 'Quản trị viên'}</strong><small>{user ? 'Đã đăng nhập' : writableCustomers ? 'Supabase' : 'Phiên tra cứu'}</small></div><ChevronDown size={14} /></summary>
             <div className="mg-popover"><strong>{callQueuePage?'Gọi khách hàng & lưu kết quả':gpsPage?'Định vị GPS tự động':integrationPage?'Quản lý tích hợp':writableBattery ? 'Hợp đồng thuê pin kết nối Supabase' : writableDuties ? 'Quản lý lịch trực' : writableCustomers ? 'Khách hàng kết nối Supabase' : writableStores ? 'Cơ sở kết nối Supabase' : writableVehicles ? 'Xe kết nối Supabase' : 'Phiên tra cứu API'}</strong><p>{callQueuePage?'Chia danh sách chăm khách cũ, gọi hợp đồng đến hạn, lưu kết quả và kiểm soát nhật ký mở số.':gpsPage?'Trạng thái xe được cập nhật từ Protrack và IOPGPS; có lưu lịch sử thay đổi.':integrationPage?'Quản trị cập nhật tài khoản GPS và nhóm Telegram của từng cơ sở tại đây.':writableBattery ? 'Tạo, sửa, xóa và in hợp đồng thuê pin; dữ liệu lưu trực tiếp vào Supabase.' : writableDuties ? 'Thêm, sửa hoặc xóa ca; hệ thống kiểm tra trùng giờ của cùng nhân viên.' : writableCustomers ? 'Thêm và cập nhật lưu trực tiếp; xóa hồ sơ có đơn thuê sẽ bị chặn để giữ lịch sử.' : writableStores ? 'Thêm và sửa cơ sở; xóa cơ sở có dữ liệu liên quan sẽ bị chặn để giữ lịch sử.' : writableVehicles ? 'Đồng bộ Excel có sao lưu. Xóa hết bị chặn khi xe có dữ liệu liên quan.' : 'Thao tác ghi dữ liệu chưa được tích hợp cho danh mục này.'}</p>

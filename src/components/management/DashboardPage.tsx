@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CalendarRange, FilterX, LayoutDashboard, RotateCcw } from 'lucide-react';
 import { useManagement } from './ManagementProvider';
+import { canViewAllRevenueOnWeb } from '@/lib/management/permissions';
 import { useReloadAction } from './ReloadButton';
 import { loadDashboardSummary, type DashboardSummary } from '@/lib/management/dashboard';
 import { vietnamDate } from '@/lib/management/duty-roster';
@@ -17,7 +18,7 @@ const HEADERS = DASHBOARD_METRICS.map(metric=>metric.label);
 
 export function DashboardPage() {
   const { selectedStore: workspaceStore, dataset, reload, accessUser } = useManagement();
-  const selectedStore = accessUser && !accessUser.scope_all ? String(accessUser.store_id) : workspaceStore;
+  const selectedStore = accessUser && !canViewAllRevenueOnWeb(accessUser) ? String(accessUser.store_id) : workspaceStore;
   const today = vietnamDate();
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);

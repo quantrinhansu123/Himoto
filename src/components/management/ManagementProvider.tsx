@@ -66,7 +66,9 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
   const fleetPage=pathname==='/vehicles'||pathname.startsWith('/vehicles/transfers')||pathname==='/gps';
   const customerPage=pathname==='/customers';
   const leaderContractsPage=pagedKind==='contracts'&&user?.scope_all_contracts_read===true&&can('contracts.read');
-  const directoryPage=fleetPage||customerPage||leaderContractsPage;
+  const allStoreRevenuePage=(pathname==='/dashboard'||pathname==='/staff-sales')&&user?.scope_all_revenue===true;
+  const directoryPage=fleetPage||customerPage||leaderContractsPage||allStoreRevenuePage;
+  const [revenueStore,setRevenueStore]=useState('all');
   const [leaderContractStore,setLeaderContractStore]=useState('all');
   const [branchStore, setBranchStore] = useState(user?.store_id?String(user.store_id):'all');
   const [fleetStore,setFleetStore]=useState('all');
@@ -76,13 +78,14 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
   const [fleetStoresVersion,setFleetStoresVersion]=useState(0);
   const [fleetStoresLoadedVersion,setFleetStoresLoadedVersion]=useState(-1);
   const error=[resourceError,directoryPage?fleetStoresError:''].filter(Boolean).join(' ');
-  const selectedStore=user?.branch_scoped?String(user.store_id):customerPage?customerStore:fleetPage?fleetStore:leaderContractsPage?leaderContractStore:branchStore;
+  const selectedStore=allStoreRevenuePage?revenueStore:user?.branch_scoped?String(user.store_id):customerPage?customerStore:fleetPage?fleetStore:leaderContractsPage?leaderContractStore:branchStore;
   const selectStore=useCallback((id:string)=>{
-    if(customerPage)setCustomerStore(id);
+    if(allStoreRevenuePage)setRevenueStore(id);
+    else if(customerPage)setCustomerStore(id);
     else if(fleetPage)setFleetStore(id);
     else if(leaderContractsPage)setLeaderContractStore(id);
     else setBranchStore(user&&!user.scope_all&&!user.scope_all_read&&user.store_id?String(user.store_id):id);
-  },[customerPage,fleetPage,leaderContractsPage,user]);
+  },[allStoreRevenuePage,customerPage,fleetPage,leaderContractsPage,user]);
   useEffect(()=>{
     if(!directoryPage||(fleetStores&&fleetStoresLoadedVersion===fleetStoresVersion))return;const controller=new AbortController();setFleetStoresError('');
     void fetch('/api/auth/store-directory',{signal:controller.signal,cache:'no-store'}).then(async response=>{

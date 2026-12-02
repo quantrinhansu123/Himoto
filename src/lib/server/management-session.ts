@@ -14,8 +14,8 @@ import { failureResponse } from './public-failure';
 
 export const SESSION_COOKIE = 'himoto_management_session';
 export const SESSION_SECONDS = 8 * 60 * 60;
-export type SessionUser = { id: number; name: string; email: string; role: string; role_slug: string; access_role?:string; permissions?:string[]; store_id?:number|null; store_kind?:string|null; scope_all?:boolean;scope_all_read?:boolean;scope_all_contracts_read?:boolean;scope_all_operations?:boolean;password_version?:number;has_hr_position?:boolean;branch_scoped?:boolean;allowed_stores?:{id:number;name:string}[] };
-type Account = { staff_positions?: string[]; id: string | number; name: string; email: string; password?: string; status: string; role: string; role_id: string | number; role_slug: string | null; access_role?:string; permissions?:string[]; access_store_id?:string|number|null; store_kind?:string|null; ownership_store_id?:string|number|null; scope_all?:boolean; scope_all_read?:boolean; scope_all_operations?:boolean; access_enabled?:boolean;management_password_version?:number;store_grants?:unknown;branch_options?:{id:number;name:string;kind:string}[] };
+export type SessionUser = { id: number; name: string; email: string; role: string; role_slug: string; access_role?:string; permissions?:string[]; store_id?:number|null; store_kind?:string|null; scope_all?:boolean;scope_all_revenue?:boolean;scope_all_read?:boolean;scope_all_contracts_read?:boolean;scope_all_operations?:boolean;password_version?:number;has_hr_position?:boolean;branch_scoped?:boolean;allowed_stores?:{id:number;name:string}[] };
+type Account = { staff_positions?: string[]; id: string | number; name: string; email: string; password?: string; status: string; role: string; role_id: string | number; role_slug: string | null; access_role?:string; permissions?:string[]; access_store_id?:string|number|null; store_kind?:string|null; ownership_store_id?:string|number|null; scope_all?:boolean; scope_all_revenue?:boolean; scope_all_read?:boolean; scope_all_operations?:boolean; access_enabled?:boolean;management_password_version?:number;store_grants?:unknown;branch_options?:{id:number;name:string;kind:string}[] };
 type Database = Pick<typeof himotoPool, 'query'>;
 export { canRecordContractPayment, isAdminAccount };
 
@@ -65,7 +65,9 @@ function safeUser(account: Account,selectedStore?:number): SessionUser | null {
     if(!active||account.scope_all||isAdminAccount(account)||!Object.hasOwn(grants,String(active.id)))return null;
     return {id:Number(account.id),name:account.name,email:account.email,role:account.role,role_slug:account.role_slug||'',
       access_role:account.access_role,permissions:grants[String(active.id)],store_id:Number(active.id),store_kind:active.kind,
-      branch_scoped:true,scope_all:false,allowed_stores:allowed.map(store=>({id:Number(store.id),name:store.name})),
+      branch_scoped:true,scope_all:false,
+      ...(account.scope_all_revenue===true?{scope_all_revenue:true}:{}),
+      allowed_stores:allowed.map(store=>({id:Number(store.id),name:store.name})),
       ...(account.management_password_version?{password_version:Number(account.management_password_version)}:{})};
   }
   if(selectedStore!==undefined)return null;
@@ -84,12 +86,14 @@ function safeUser(account: Account,selectedStore?:number): SessionUser | null {
     store_kind:ownershipManager?'lease_to_own':account.store_kind??null,
     scope_all:restrictedCall?account.scope_all===true:ownershipManager?false:admin||(!account.access_role)||['headquarters_sales','headquarters_debt'].includes(account.access_role)||account.scope_all===true,
     ...(!restrictedCall&&account.staff_positions?.some(hasLeaderPosition)?{scope_all_contracts_read:true}:{}),
+    ...(!restrictedCall&&account.scope_all_revenue===true?{scope_all_revenue:true}:{}),
     ...(!restrictedCall&&account.scope_all_read===true?{scope_all_read:true}:{}),
     ...(!restrictedCall&&hasHrAccess ? { has_hr_position: true } : {}),
     ...(!restrictedCall&&account.scope_all_operations===true?{scope_all_operations:true}:{}),
     ...(account.management_password_version?{password_version:Number(account.management_password_version)}:{}) };
 }
 const accountFields = `u.id, u.name, u.email, u.status, u.role, u.role_id, u.management_password_version, r.slug AS role_slug,a.access_role,a.permissions,a.store_id AS access_store_id,a.scope_all,(to_jsonb(a)->'scope_all_read')='true'::jsonb AS scope_all_read,(to_jsonb(a)->'scope_all_operations')='true'::jsonb AS scope_all_operations,a.enabled AS access_enabled,s.kind AS store_kind,
+  (to_jsonb(a)->'scope_all_revenue')='true'::jsonb AS scope_all_revenue,
   to_jsonb(a)->'store_grants' AS store_grants,
   CASE WHEN COALESCE(to_jsonb(a)->'store_grants','{}'::jsonb)<>'{}'::jsonb THEN
     (SELECT jsonb_agg(jsonb_build_object('id',b.id,'name',b.store_name,'kind',b.kind) ORDER BY b.store_name,b.id)

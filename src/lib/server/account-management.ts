@@ -26,6 +26,7 @@ export async function listManagedAccounts(client:Pick<PoolClient,'query'>,user?:
   if(storeId!==null&&(!Number.isSafeInteger(storeId)||storeId<1))throw new AccountAccessError('Cơ sở không hợp lệ.');
   return (await client.query(`SELECT u.id,u.name,u.email,u.status,a.login_name,COALESCE(a.access_role,CASE WHEN u.role_id=1 THEN 'admin' ELSE 'accounting' END) AS access_role,${effectiveStoreSql} AS store_id,
     CASE WHEN a.access_role='ownership_manager' THEN false ELSE COALESCE(a.scope_all,true) END AS scope_all,COALESCE(a.permissions,CASE WHEN u.role_id=1 THEN $1::jsonb ELSE $2::jsonb END) AS permissions,a.enabled,s.store_name,s.kind AS store_kind,
+    (to_jsonb(a)->'scope_all_revenue')='true'::jsonb AS scope_all_revenue,
     (to_jsonb(a)->'store_grants') AS store_grants,p.id AS staff_id,p.staff_code,p.status AS staff_status,u.xmin::text AS revision,u.password AS password_hash,pw.password_fingerprint,
     COALESCE(u.management_password_changed_at,pw.changed_at) AS password_changed_at
     FROM himoto.users u LEFT JOIN himoto.management_account_access a ON a.user_id=u.id

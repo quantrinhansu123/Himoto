@@ -1,6 +1,6 @@
 import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
-import { hasPermission, canSettleContract, isRestrictedCallRole, type AccessPermission } from '@/lib/management/permissions';
+import { hasPermission, hasWebRevenueAccess, canViewAllRevenueOnWeb, canSettleContract, isRestrictedCallRole, type AccessPermission } from '@/lib/management/permissions';
 import { dataAccess, withCrossStoreOperation } from './access-context';
 import { SESSION_COOKIE, sameOrigin, userFromSession, readSessionUser, type SessionUser } from './management-session';
 import { failureResponse } from './public-failure';
@@ -111,14 +111,15 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
     // Never flip scope_all: contracts, customers and money stay branch-scoped.
     if(request.method==='GET'&&(!user.branch_scoped||request.nextUrl.pathname==='/api/auth/vehicles/transfers')&&(request.nextUrl.pathname==='/api/auth/vehicle/vehicles'||request.nextUrl.pathname==='/api/auth/vehicles/transfers'||request.nextUrl.pathname==='/api/auth/vehicles/inventory'||request.nextUrl.pathname==='/api/auth/gps'||/^\/api\/auth\/vehicles\/[1-9]\d{0,14}\/history$/.test(request.nextUrl.pathname)))operation='fleet_read';
     const permission=requestPermission(request.nextUrl.pathname,request.method,request.nextUrl.pathname==='/api/auth/photo-ocr'?request.headers.get('x-photo-kind')||'':operation,request.nextUrl.searchParams.get('summary'));
+    const revenueRead=request.method==='GET'&&permission==='revenue.read';
     // Own branch option list is required for every workspace role; mutation remains an admin setting.
     const branchOptions=request.method==='GET'&&request.nextUrl.pathname==='/api/auth/stores';
     const composerStaff=request.method==='GET'&&request.nextUrl.pathname==='/api/auth/hr/staff'&&request.nextUrl.searchParams.has('store_id')&&hasPermission(user,'contracts.read');
     const lifecycleSettlement=request.method==='POST'&&operation==='settle'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/lifecycle$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
     const renewalPaymentCorrection=request.method==='PATCH'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/renewal-payments$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
     const receiptCorrection=request.method==='PATCH'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/receipt-corrections$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
-    if(!branchOptions&&!composerStaff&&!lifecycleSettlement&&!renewalPaymentCorrection&&!receiptCorrection&&permission&&!hasPermission(user,permission))return NextResponse.json({status:'error',message:'Tài khoản không có quyền thực hiện thao tác này.'},{status:403});
-    if(permission==='revenue.read'&&!user.scope_all){
+    if(!branchOptions&&!composerStaff&&!lifecycleSettlement&&!renewalPaymentCorrection&&!receiptCorrection&&permission&&!(revenueRead?hasWebRevenueAccess(user):hasPermission(user,permission)))return NextResponse.json({status:'error',message:'Tài khoản không có quyền thực hiện thao tác này.'},{status:403});
+    if(revenueRead&&!canViewAllRevenueOnWeb(user)){
       const store=request.nextUrl.searchParams.get('store_id');
       if(store&&store!=='all'&&store!==String(user.store_id))return NextResponse.json({status:'error',message:'Cơ sở nằm ngoài phạm vi xem doanh thu.'},{status:403});
     }
@@ -129,8 +130,10 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
       const dutyRoster=!user.branch_scoped&&request.nextUrl.pathname.startsWith('/api/auth/duty-roster');
       const leaderContractRead = user.scope_all_contracts_read === true && permission === 'contracts.read' &&
         /^\/api\/auth\/order\/car-rental(?:\/|$)/.test(request.nextUrl.pathname);
-      const crossStoreRead = request.method === 'GET' && permission !== 'revenue.read' && !user.scope_all &&
-        (leaderContractRead || user.scope_all_read === true && crossStoreReadPath.test(request.nextUrl.pathname)) && !/\/(?:refresh|backups|import|telegram)(?:\/|$)/.test(request.nextUrl.pathname);
+      const crossStoreRead = request.method === 'GET' && !user.scope_all && (revenueRead
+        ? user.scope_all_revenue === true
+        : (leaderContractRead || user.scope_all_read === true && crossStoreReadPath.test(request.nextUrl.pathname)) &&
+          !/\/(?:refresh|backups|import|telegram)(?:\/|$)/.test(request.nextUrl.pathname));
       const crossStoreNote = request.method === 'PATCH' && request.nextUrl.pathname === '/api/auth/order/car-rental/followups' && canWriteCrossStoreCollectionFollowup(user);
       if(crossStoreNote)operation='collection_note';
       return await dataAccess.run({...user,store_id:dutyRoster?null:user.store_id??null,scope_all:dutyRoster||user.scope_all===true||crossStoreRead||crossStoreNote,cross_store_read:crossStoreRead,operation:dutyRoster?'duty_roster':operation,transfer_vehicle_id},()=>
