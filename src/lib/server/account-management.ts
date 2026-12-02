@@ -2,7 +2,7 @@ import 'server-only';
 import { hash } from 'bcryptjs';
 import { createHash,randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { ADMIN_PERMISSIONS,ACCESS_PERMISSIONS, ACCESS_ROLES,canManageAccounts,canRecoverAccountPasswords,canSettleContract,isAdminAccount,isOwnershipManager,type PermissionAccount } from '@/lib/management/permissions';
+import { ADMIN_PERMISSIONS, ACCESS_ROLES,canManageAccounts,canRecoverAccountPasswords,canSettleContract,isAdminAccount,isOwnershipManager,type PermissionAccount } from '@/lib/management/permissions';
 import { dataAccess } from './access-context';
 import { rememberAccountPassword } from './account-passwords';
 
@@ -13,7 +13,7 @@ export function requireAccountScope(user:PermissionAccount) {
 }
 function requireManagedTarget(user:PermissionAccount|undefined,target:PermissionAccount) {
   if(!isOwnershipManager(user))return;
-  if(isAdminAccount(target)||target.scope_all||Number(target.store_id)!==Number(user!.store_id))throw new AccountAccessError('Chỉ quản lý tài khoản trong cơ sở Thuê sở hữu; không được cấp hoặc sửa quyền toàn hệ thống.',403);
+  if(isAdminAccount(target)||target.scope_all||target.permissions?.includes('shift_registration.manage_all')||Number(target.store_id)!==Number(user!.store_id))throw new AccountAccessError('Chỉ quản lý tài khoản trong cơ sở Thuê sở hữu; không được cấp hoặc sửa quyền toàn hệ thống.',403);
 }
 const ownershipStoreSql="(SELECT min(os.id) FROM himoto.stores os WHERE os.kind='lease_to_own' HAVING count(*)=1)";
 const effectiveStoreSql=`CASE WHEN a.access_role='ownership_manager' AND a.store_id IS NULL THEN ${ownershipStoreSql} ELSE a.store_id END`;
@@ -34,7 +34,7 @@ export async function listManagedAccounts(client:Pick<PoolClient,'query'>,user?:
     WHERE u.deleted_at IS NULL AND COALESCE(a.login_name,'')<>'system.sepay' AND (a.user_id IS NOT NULL OR u.role_id IN (1,6))
       AND ($3::bigint IS NULL OR (${effectiveStoreSql})=$3 AND (NOT a.scope_all OR a.access_role='ownership_manager') AND a.access_role<>'admin') ORDER BY p.id NULLS LAST,u.id`,[JSON.stringify(ADMIN_PERMISSIONS),JSON.stringify(ACCESS_ROLES.accounting.permissions),storeId])).rows.map(record=>{
         const {password_hash,password_fingerprint,...row}=record,recovery=canRecoverAccountPasswords(user);
-        return {...row,id:Number(row.id),store_id:row.store_id==null?null:Number(row.store_id),staff_id:row.staff_id==null?undefined:Number(row.staff_id),...(row.access_role==='admin'?{permissions:[...ADMIN_PERMISSIONS,...(canSettleContract(row)?['contracts.settle']:[])]}:isOwnershipManager(row)?{access_role:'ownership_manager',permissions:[...ACCESS_PERMISSIONS]}:{}),password_available:recovery&&Boolean(password_hash&&password_fingerprint===createHash('sha256').update(password_hash).digest('hex')),can_reset_password:false,
+        return {...row,id:Number(row.id),store_id:row.store_id==null?null:Number(row.store_id),staff_id:row.staff_id==null?undefined:Number(row.staff_id),...(row.access_role==='admin'?{permissions:[...ADMIN_PERMISSIONS,...(canSettleContract(row)?['contracts.settle']:[])]}:isOwnershipManager(row)?{access_role:'ownership_manager',permissions:[...ACCESS_ROLES.ownership_manager.permissions]}:{}),password_available:recovery&&Boolean(password_hash&&password_fingerprint===createHash('sha256').update(password_hash).digest('hex')),can_reset_password:false,
           can_edit:true,can_delete:Number(row.id)!==Number(user?.id)};
       });
 }
@@ -46,6 +46,7 @@ export async function saveManagedAccount(client:Pick<PoolClient,'query'>,actorId
   if(allStoresRead!==undefined&&typeof allStoresRead!=='boolean')throw new AccountAccessError('Phạm vi xem không hợp lệ.');
   if(allStoresRead!==undefined&&!isAdminAccount(user))throw new AccountAccessError('Chỉ quản trị viên được đổi quyền xem tất cả cơ sở.',403);
   requireManagedTarget(scopedManager,input);
+  if(input.permissions.includes('shift_registration.manage_all')&&!isAdminAccount(user))throw new AccountAccessError('Chỉ Admin được cấp quyền quản lý đăng ký ca mọi cơ sở.',403);
   if(id&&input.password)throw new AccountAccessError('Đã bỏ chức năng đặt lại mật khẩu. Nhân viên tự đổi mật khẩu của mình.',403);
   if(!id){if(!input.login_name)input.login_name='nv.'+randomBytes(6).toString('hex');if(!input.password)input.password=randomBytes(18).toString('base64url');}
   await client.query("SET LOCAL lock_timeout='5s'");
@@ -62,7 +63,7 @@ export async function saveManagedAccount(client:Pick<PoolClient,'query'>,actorId
     if(!store)throw new AccountAccessError('Cơ sở không còn tồn tại.');
     if(input.access_role.startsWith('ownership_')&&store.kind!=='lease_to_own')throw new AccountAccessError('Vai trò thuê sở hữu phải gắn cơ sở thuê sở hữu.');
     if(input.access_role==='branch_manager'&&store.kind==='lease_to_own'){
-      input.access_role='ownership_manager';input.scope_all=false;input.permissions=[...ACCESS_PERMISSIONS];
+      input.access_role='ownership_manager';input.scope_all=false;input.permissions=[...ACCESS_ROLES.ownership_manager.permissions];
     }
   }
   if(input.access_role==='branch_manager'&&input.permissions.includes('contracts.delete'))throw new AccountAccessError('Quản lý cơ sở thường không được cấp quyền xóa hợp đồng.');
@@ -91,7 +92,7 @@ export async function deleteManagedAccount(client:Pick<PoolClient,'query'>,actor
   requireAccountScope(user);
   await client.query("SET LOCAL lock_timeout='5s'");
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['management-accounts']);
-  const before=(await client.query(`SELECT u.id,u.name,u.xmin::text AS revision,a.login_name,a.access_role,${effectiveStoreSql} AS store_id,CASE WHEN a.access_role='ownership_manager' THEN false ELSE a.scope_all END AS scope_all,a.enabled FROM himoto.users u LEFT JOIN himoto.management_account_access a ON a.user_id=u.id WHERE u.id=$1 AND u.deleted_at IS NULL FOR UPDATE OF u`,[id])).rows[0];
+  const before=(await client.query(`SELECT u.id,u.name,u.xmin::text AS revision,a.login_name,a.access_role,${effectiveStoreSql} AS store_id,CASE WHEN a.access_role='ownership_manager' THEN false ELSE a.scope_all END AS scope_all,a.permissions,a.enabled FROM himoto.users u LEFT JOIN himoto.management_account_access a ON a.user_id=u.id WHERE u.id=$1 AND u.deleted_at IS NULL FOR UPDATE OF u`,[id])).rows[0];
   if(!before)throw new AccountAccessError('Không tìm thấy tài khoản.',404);
   requireManagedTarget(user,before);
   if(id===actorId||before.login_name==='system.sepay')throw new AccountAccessError('Không được xóa tài khoản đang đăng nhập hoặc tài khoản tích hợp.',403);

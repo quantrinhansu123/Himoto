@@ -4,12 +4,13 @@ import { compare } from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { unstable_rethrow } from 'next/navigation';
 import { NextRequest, NextResponse } from 'next/server';
-import { ADMIN_PERMISSIONS, ACCESS_PERMISSIONS, canRecordContractPayment, canSettleContract, isAdminAccount } from '@/lib/management/permissions';
+import { ADMIN_PERMISSIONS, ACCESS_ROLES, canRecordContractPayment, canSettleContract, isAdminAccount } from '@/lib/management/permissions';
 import { himotoPool, ownerDatabase } from './himoto-database';
 import { dataAccess } from './access-context';
 import { logSessionUnavailable, retrySessionRead } from './session-read';
 import { failureResponse } from './public-failure';
 import { staffRoles } from '../../../shared/staff-positions';
+import { withPermissionMatrix } from './permission-matrix';
 
 export const SESSION_COOKIE = 'himoto_management_session';
 export const SESSION_SECONDS = 8 * 60 * 60;
@@ -67,7 +68,7 @@ function safeUser(account: Account): SessionUser {
   const ownershipStore=Number(account.ownership_store_id??account.access_store_id);
   return { id, name: account.name, email: account.email, role: String(account.role || ''), role_slug: String(account.role_slug || ''),
     access_role:ownershipManager?'ownership_manager':account.access_role||(admin?'admin':'accounting'),
-    permissions:ownershipManager?[...ACCESS_PERMISSIONS]:admin?[...ADMIN_PERMISSIONS,...(canSettleContract(account)?['contracts.settle']:[])]:(account.permissions||['contracts.read','finance.read','finance.write']).filter(permission=>permission!=='accounts.manage'&&permission!=='contracts.settle'),
+    permissions:ownershipManager?[...ACCESS_ROLES.ownership_manager.permissions]:admin?[...ADMIN_PERMISSIONS,...(canSettleContract(account)?['contracts.settle']:[])]:(account.permissions||['contracts.read','finance.read','finance.write']).filter(permission=>permission!=='accounts.manage'&&permission!=='contracts.settle'),
     store_id:ownershipManager?ownershipStore:['headquarters_sales','headquarters_debt'].includes(account.access_role||'')||account.access_store_id==null?null:Number(account.access_store_id),
     store_kind:ownershipManager?'lease_to_own':account.store_kind??null,
     scope_all:ownershipManager?false:admin||(!account.access_role)||['headquarters_sales','headquarters_debt'].includes(account.access_role)||account.scope_all===true,
@@ -92,7 +93,7 @@ export async function authenticateAccount(email: string, password: string, datab
   const matches = await compare(password, hash);
   if (!account || !matches || account.status !== 'active') throw new LoginError('Email hoặc mật khẩu không chính xác.');
   if (!allowedAccount(account)) throw new LoginError('Tài khoản chưa được cấp quyền truy cập. Liên hệ quản trị viên.', 403);
-  return safeUser(account);
+  return safeUser(await withPermissionMatrix(database, account));
 }
 
 export function checkLoginLimit(email: string, now = Date.now()) {
@@ -116,7 +117,7 @@ export async function userFromSession(token: string | undefined, database: Datab
 export async function sessionUserById(id: number, passwordVersion: number, database: Database = ownerDatabase): Promise<SessionUser | null> {
   const result = await database.query(`SELECT ${accountFields} FROM himoto.users u ${accountJoin} WHERE u.id=$1 AND u.deleted_at IS NULL LIMIT 1`, [id]);
   const account = result.rows[0] as Account | undefined;
-  return account && Number(account.management_password_version||0)===passwordVersion && allowedAccount(account) ? safeUser(account) : null;
+  return account && Number(account.management_password_version||0)===passwordVersion && allowedAccount(account) ? safeUser(await withPermissionMatrix(database, account)) : null;
 }
 
 // Coalesce only simultaneous reads. Settled lookups are removed immediately so

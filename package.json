@@ -29,6 +29,7 @@
     "mobile:start": "npm --prefix mobile start",
     "mobile:typecheck": "npm --prefix mobile run typecheck",
     "mobile:lint": "npm --prefix mobile run lint",
+    "test:permission-matrix": "node scripts/check-permission-matrix.cjs",
     "test:release": "node scripts/check-release-core.cjs",
     "test:management": "node scripts/check-management-data.cjs",
     "test:management-loading": "node scripts/check-management-loading.cjs",

@@ -3881,6 +3881,11 @@
 .mg-account-form > .mg-dialog-body { display: grid; gap: 24px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .mg-account-form > .mg-dialog-footer { position: static; flex-shrink: 0; }
 .mg-account-section { min-width: 0; }
+.mg-form-grid.mg-permission-matrix-filters {
+  grid-template-columns: repeat(3, minmax(8rem, 1fr));
+  overflow-x: auto;
+}
+.mg-permission-matrix-filters select { width: 100%; min-width: 0; }
 .mg-account-section h3 { margin: 0 0 14px; color: var(--mg-slate-900); font-size: 14px; font-weight: 700; }
 .mg-account-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .mg-account-section-heading > span { color: var(--mg-muted); font-size: 12px; white-space: nowrap; }

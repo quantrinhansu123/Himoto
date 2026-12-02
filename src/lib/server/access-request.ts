@@ -17,6 +17,7 @@ export function requestPermission(path:string,method:string,action=''):AccessPer
   if(path==='/api/auth/duty-roster/registrations' || path==='/api/auth/duty-roster'&&read)return null;
   if(path.startsWith('/api/auth/shift-reports'))return 'contracts.read';
   if(path.startsWith('/api/auth/accounts'))return 'accounts.manage';
+  if(path.startsWith('/api/auth/permission-matrix'))return 'accounts.manage'; // Handler additionally requires a global administrator.
   if(path==='/api/auth/password')return null;
   if(path==='/api/auth/store-directory')return null;
   if(path==='/api/auth/contract-staff')return 'contracts.read';

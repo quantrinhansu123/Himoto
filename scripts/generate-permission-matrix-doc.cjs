@@ -1,0 +1,46 @@
+// Sinh docs/phan-quyen/MA-TRAN-PHAN-QUYEN.md từ danh mục mã nguồn để tài liệu không lệch quyền thật.
+const fs=require('node:fs'),path=require('node:path');const {load,root}=require('./lib/load-typescript.cjs');
+const M=load(path.join(root,'../shared/permission-matrix')),P=load(path.join(root,'../shared/access-permissions'));
+const L=P.ACCESS_PERMISSION_LABELS,roles=Object.entries(P.ACCESS_ROLES);
+const out=[];const w=s=>out.push(s);
+w('# Ma trận phân quyền Himoto (Phòng ban → Chức vụ → Phân hệ → Xem | Sửa | Xóa)\n');
+w('> Tệp này được sinh bằng `node scripts/generate-permission-matrix-doc.cjs`. Không sửa tay.\n');
+w('## 1. Cách hoạt động\n');
+w('- **Mặc định = quyền hiện hành.** Mỗi tài khoản vẫn giữ quyền cấp tại *Tài khoản & Phân quyền*. Ma trận rỗng không đổi quyền của ai.');
+w('- **Ma trận theo chức vụ** (màn hình *Tài khoản & Phân quyền* → *Ma trận phân quyền theo chức vụ*, chỉ Admin toàn hệ thống): mỗi ô Xem/Sửa/Xóa có 3 trạng thái: *Mặc định hiện hành*, *Cho phép* (bổ sung), *Chặn* (thu hồi). **Chặn luôn thắng Cho phép.**');
+w('- Quyền hiệu lực = quyền hiện hành ∪ Cho phép(chức vụ) − Chặn(chức vụ). Tính lại ở **mỗi yêu cầu** web và mobile (cùng một hàm), nên đổi có hiệu lực ngay yêu cầu kế tiếp.');
+w('- Chức vụ lấy từ hồ sơ nhân sự đang làm việc (`staff_profiles.position`, nhiều chức vụ thì áp tất cả).');
+w('- **Phạm vi cơ sở không đổi qua ma trận**: do tài khoản (cơ sở / toàn hệ thống) và RLS cơ sở dữ liệu quyết định. Ma trận chỉ bật/tắt thao tác.');
+w('- **Chống leo thang quyền**: không bao giờ cấp qua ma trận `accounts.manage`, `contracts.settle`, `shift_registration.manage_all` (chặn ở UI, API, CSDL và lúc tính quyền); `contracts.delete` chỉ có hiệu lực với vai trò Kế toán. Admin và Quản lý thuê sở hữu không bị ma trận ảnh hưởng. Chỉ Admin toàn hệ thống đọc/ghi ma trận; mỗi thay đổi ghi vào `permission_matrix_audit`.\n');
+w('## 2. Phòng ban và chức vụ\n');w('| Phòng ban | Chức vụ (mã) |');w('|---|---|');
+for(const d of M.MATRIX_DEPARTMENTS)w(`| ${d.label} | ${d.positions.map(p=>`${p.label} (\`${p.code}\`)`).join(', ')} |`);
+w('\n## 3. Phân hệ × thao tác (kiểm kê quyền)\n');
+w('Cột *Phạm vi*: Theo cơ sở = chỉ dữ liệu cơ sở của tài khoản; Toàn hệ thống = mọi cơ sở. 🔒 = khóa, không cấu hình qua ma trận. ⚠ = nhạy cảm.\n');
+w('| Phân hệ | Thao tác | Mã quyền | Phạm vi | Thao tác cụ thể | Ghi chú |');w('|---|---|---|---|---|---|');
+for(const m of M.MATRIX_MODULES)for(const a of M.MATRIX_ACTIONS){const c=m.cells[a];if(!c)continue;
+  const note=[c.sensitive?'⚠ nhạy cảm':'',c.locked?`🔒 ${c.locked}`:'',c.needsDecision?`**Cần bạn quyết định:** ${c.needsDecision}`:''].filter(Boolean).join('<br>');
+  w(`| ${m.label} | ${M.MATRIX_ACTION_LABELS[a]} | ${c.permissions.map(p=>`\`${p}\``).join(', ')} | ${c.scope} | ${c.operations} | ${note} |`);}
+w('\n## 4. Quyền tự phục vụ (không qua ma trận)\n');
+w('- Chấm công của chính mình, đăng ký ca của chính mình, đổi mật khẩu của chính mình, xem hướng dẫn, ảnh hồ sơ (`/api/auth/attendance`, `/duty-roster/registrations`, `/password`, `/guide-faq`, `/record-photos`).');
+w('- Mọi tài khoản đăng nhập luôn xem danh bạ khách hàng, xem xe, chuyển và nhận xe (`customers.read`, `vehicles.read/transfer/receive`) — ô bị khóa.');
+w('- Danh tính đặc biệt do máy chủ xác minh, không phải quyền cấu hình: thanh toán/đóng hợp đồng (`contracts.settle`, tài khoản 202 và Quản lý thuê sở hữu), xem/khôi phục mật khẩu (145, 160, 202), báo cáo doanh thu đội xe sở hữu (145, 160), HCNS xem nhân sự (160, 202).\n');
+w('## 5. Mặc định hiện hành theo vai trò tài khoản (trước khi áp ma trận)\n');
+const cols=[];for(const m of M.MATRIX_MODULES)for(const a of M.MATRIX_ACTIONS)if(m.cells[a]&&!m.cells[a].locked)cols.push([m,a,m.cells[a]]);
+w('| Vai trò | '+cols.map(([m,a])=>`${m.label} – ${M.MATRIX_ACTION_LABELS[a]}`).join(' | ')+' |');w('|---|'+cols.map(()=>'---').join('|')+'|');
+for(const [k,r] of roles){const set=new Set(r.permissions);w(`| ${r.label} (\`${k}\`) | `+cols.map(([,,c])=>{const n=c.permissions.filter(p=>set.has(p)).length;return n===0?'—':n===c.permissions.length?'✔':'một phần';}).join(' | ')+' |');}
+w('\nGhi chú: Admin nhận toàn bộ quyền trừ `contracts.settle` (cấp theo danh tính); Quản lý thuê sở hữu có mọi quyền trong cơ sở của mình, không có quyền đăng ký ca mọi cơ sở.\n');
+w('## 6. Điểm cần người dùng quyết định (chưa đổi so với hiện hành)\n');
+w('1. Xuất Excel chấm công (`attendance.export`) đang xếp ở cột *Xóa* của Chấm công vì không có cột riêng; xác nhận nên tách thành cột riêng hay đặt ở *Xem*.');
+w('2. Danh bạ khách hàng, xem xe, chuyển/nhận xe đang mở cho mọi tài khoản; có muốn giới hạn theo chức vụ (cần đổi `hasPermission`) không.');
+w('3. Chức vụ nào được **Xóa** hợp đồng: hiện chỉ Admin, Kế toán, Quản lý thuê sở hữu (Quản lý cơ sở thường không được cấp).');
+w('4. Nhóm quyền "Sửa" hợp đồng gộp lập/duyệt/gia hạn/trả xe thành một ô. Nếu cần tách riêng từng thao tác trong ma trận, báo để tách ô.');
+w('5. Chính sách cho chức vụ chưa có trong danh mục (chức vụ nhập tay): hiện bỏ qua ma trận, giữ quyền hiện hành.\n');
+w('## 7. Lộ trình chuyển dữ liệu\n');
+w('1. Áp `docs/sql/2026-12-02-permission-matrix.sql` (tạo 2 bảng rỗng, idempotent, không sửa dữ liệu hiện có). Ứng dụng tự bỏ qua ma trận nếu bảng chưa có, nên triển khai mã trước/sau đều an toàn.');
+w('2. Phát hành mã. Lúc này quyền mọi người giữ nguyên (ma trận rỗng).');
+w('3. Admin xem *Quyền hiệu lực* của vài tài khoản mẫu trước khi chỉnh; bật dần từng chức vụ, mỗi lần lưu đều có nhật ký.');
+w('4. Hoàn tác từng ô bằng *Mặc định hiện hành*; hoàn tác toàn bộ bằng `docs/sql/2026-12-02-permission-matrix.rollback.sql` (quyền trở lại đúng quyền hiện hành, không mất quyền hợp lệ).');
+w('\n## 8. Đối chiếu quyền hiện hành với thao tác (nguồn: `src/lib/server/access-request.ts`)\n');
+w('| Mã quyền | Nhãn | Chặn ở máy chủ |');w('|---|---|---|');
+for(const p of P.ACCESS_PERMISSIONS)w(`| \`${p}\` | ${L[p]} | web: access-request + handler; mobile: cùng phiên \`sessionUserById\`; CSDL: RLS theo cơ sở |`);
+fs.writeFileSync(path.resolve(__dirname,'../docs/phan-quyen/MA-TRAN-PHAN-QUYEN.md'),out.join('\n')+'\n');

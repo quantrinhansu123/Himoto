@@ -13,7 +13,7 @@ export type PermissionAccount = {
   has_hr_position?: boolean;
 };
 
-export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','shift.review','attendance.review','attendance.export','attendance.note','attendance.settings','shift_registration.manage','settings.write','accounts.manage'] as const;
+export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','shift.review','attendance.review','attendance.export','attendance.note','attendance.settings','shift_registration.manage','shift_registration.manage_all','settings.write','accounts.manage'] as const;
 // Settlement is an individual grant for the designated administrator. Creating
 // another administrator must not copy that entitlement.
 export const ADMIN_PERMISSIONS = ACCESS_PERMISSIONS.filter(permission => permission !== 'contracts.settle');
@@ -28,14 +28,15 @@ export const ACCESS_PERMISSION_LABELS:Record<AccessPermission,string>={
   'attendance.export':'Xuất Excel chấm công',
   'attendance.note':'Ghi chú nhân sự trên lượt chấm công',
   'attendance.settings':'Cài đặt vị trí chấm công',
-  'shift_registration.manage':'Quản lý bảng đăng ký ca',
+  'shift_registration.manage':'Quản lý đăng ký ca theo phạm vi cơ sở',
+  'shift_registration.manage_all':'Quản lý đăng ký ca mọi cơ sở và mở/khóa tuần',
   'shift.review':'KTNB đối soát và xác nhận báo cáo cuối ca',
 };
 export const ACCESS_ROLES = {
   branch_staff: {label:'Nhân viên cơ sở',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive']},
   branch_manager: {label:'Quản lý cơ sở',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','hr.read','hr.write']},
   ownership_staff: {label:'Nhân viên thuê sở hữu',permissions:['contracts.read','contracts.draft','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive']},
-  ownership_manager: {label:'Quản lý thuê sở hữu',permissions:[...ACCESS_PERMISSIONS]},
+  ownership_manager: {label:'Quản lý thuê sở hữu',permissions:ACCESS_PERMISSIONS.filter(permission => permission !== 'shift_registration.manage_all')},
   hr: {label:'HCNS',permissions:['hr.read','hr.write']},
   headquarters_sales: {label:'Kinh doanh / Telesale · Trụ sở',permissions:['contracts.read','customers.read','vehicles.read']},
   headquarters_debt: {label:'Quản lý công nợ · Trụ sở',permissions:['contracts.read','customers.read','vehicles.read']},
@@ -67,6 +68,7 @@ export function hasPermission(account:PermissionAccount|null|undefined,permissio
   // Account administration and settlement are derived from the verified identity/scope.
   if(permission==='accounts.manage')return canManageAccounts(account);
   if(permission==='contracts.settle')return canSettleContract(account);
+  if(permission==='shift_registration.manage_all')return isAdminAccount(account) || (!isOwnershipManager(account) && account.permissions?.includes(permission) === true);
   if(isOwnershipManager(account))return true;
   if(permission==='contracts.delete')return isAdminAccount(account)||account.access_role==='accounting'&&Boolean(account.permissions?.includes(permission));
   // The customer directory is shared across all authenticated workspaces.
@@ -134,8 +136,8 @@ export function canConfigureAttendance(account: PermissionAccount | null | undef
   return hasHrWriteRole(account) || hasPermission(account,'attendance.settings');
 }
 export function canManageShiftRegistration(account: PermissionAccount | null | undefined) {
-  return account?.has_hr_position === true || hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage');
+  return account?.has_hr_position === true || hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage') || hasPermission(account,'shift_registration.manage_all');
 }
 export function canLockShiftRegistration(account: PermissionAccount | null | undefined) {
-  return isAdminAccount(account) || (account?.scope_all === true && (hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage')));
+  return hasPermission(account,'shift_registration.manage_all') || (account?.scope_all === true && (hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage')));
 }

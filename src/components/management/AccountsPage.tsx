@@ -10,6 +10,7 @@ import { FilteredExcelButton } from './FilteredExcelButton';
 import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
 import { Dialog } from './Dialog';
+import { PermissionMatrixPanel } from './PermissionMatrixPanel';
 type AccountRow={id:number;name:string;email:string;login_name:string|null;access_role:AccessRole|null;store_id:number|null;scope_all:boolean;scope_all_read?:boolean;permissions:string[]|null;enabled:boolean|null;status:string;store_name:string|null;revision:string;staff_id?:number;staff_code?:string;can_edit?:boolean;can_delete?:boolean;password_available?:boolean;password_changed_at?:string|null};
 const empty=()=>({name:'',login_name:'',password:'',access_role:'branch_staff' as AccessRole,store_id:'',scope_all:false,scope_all_read:false,permissions:[...ACCESS_ROLES.branch_staff.permissions] as string[],enabled:true});
 const permissionGroups = [
@@ -17,7 +18,7 @@ const permissionGroups = [
   {title:'Khách hàng',permissions:['customers.read','customers.write']},
   {title:'Xe & kho',permissions:['vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write']},
   {title:'Nhân sự',permissions:['hr.read','hr.write']},
-  {title:'Chấm công và đăng ký ca',permissions:['attendance.review','attendance.export','attendance.note','attendance.settings','shift_registration.manage']},
+  {title:'Chấm công và đăng ký ca',permissions:['attendance.review','attendance.export','attendance.note','attendance.settings','shift_registration.manage','shift_registration.manage_all']},
   {title:'Tài chính & đối soát',permissions:['finance.read','finance.write','shift.review']},
   {title:'Hệ thống',permissions:['settings.write']},
 ] as const;
@@ -79,6 +80,7 @@ export function AccountsPage(){
       {recovery&&<div className="mg-account-mobile-password"><p>Mật khẩu</p>{passwordValue(row)}</div>}{accountActions(row)}
     </li>)}{!visibleRows.length&&<li className="mg-reminder-card">{emptyMessage}</li>}</ul>}
     {recovery&&<p className="mg-reminder-help">Chỉ quanlyvanhanh, quantri và quanlyvanhanhhimoto được xem mật khẩu. Bảng tự cập nhật mỗi 15 giây khi nhân viên đổi mật khẩu của mình. Mật khẩu đang xem tự ẩn sau 1 phút hoặc khi rời cửa sổ.</p>}
+    {admin&&!loading&&!error&&<PermissionMatrixPanel accounts={rows.map(row=>({id:Number(row.id),name:row.name,login_name:row.login_name}))}/>}
     {open&&<Dialog className="mg-account-editor-dialog" title={editing?'Cập nhật tài khoản':'Tạo tài khoản'} subtitle="Thông tin đăng nhập, phạm vi cơ sở và quyền thao tác." onClose={()=>{if(!saving)setOpen(false);}}><form className="mg-account-form" onSubmit={save}><div className="mg-dialog-body">
       <section className="mg-account-section" aria-labelledby="account-identity-title"><h3 id="account-identity-title">Thông tin tài khoản</h3><div className="mg-form-grid">
         <div className="mg-field"><label htmlFor="account-name">Tên hiển thị</label><input id="account-name" value={form.name} required maxLength={191} onChange={e=>setForm({...form,name:e.target.value})}/></div>
@@ -95,7 +97,7 @@ export function AccountsPage(){
       </div></section>
       <section className="mg-account-section" aria-labelledby="account-permissions-title"><div className="mg-account-section-heading"><h3 id="account-permissions-title">Quyền thao tác</h3><span>{form.access_role==='admin'?ACCESS_PERMISSIONS.length:form.permissions.filter(permission=>permission!=='accounts.manage').length}/{form.access_role==='admin'?ACCESS_PERMISSIONS.length:ACCESS_PERMISSIONS.length-1} quyền đã chọn</span></div>
         <p className="mg-reminder-help">Quản lý Thuê sở hữu có toàn quyền tại cơ sở của mình. Quyền thanh toán/đóng hợp đồng không được sao chép khi tạo Admin mới.</p>
-        <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.map(permission=><label key={permission}><input type="checkbox" checked={form.permissions.includes(permission)} disabled={form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,permission]:form.permissions.filter(item=>item!==permission)})}/><span>{ACCESS_PERMISSION_LABELS[permission as AccessPermission]}</span></label>)}</div></fieldset>)}</div>
+        <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.filter(permission=>admin||permission!=='shift_registration.manage_all').map(permission=><label key={permission}><input type="checkbox" checked={form.permissions.includes(permission)} disabled={form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,permission]:form.permissions.filter(item=>item!==permission)})}/><span>{ACCESS_PERMISSION_LABELS[permission as AccessPermission]}</span></label>)}</div></fieldset>)}</div>
       </section>
       {formError&&<p role="alert" className="mg-field-error">{formError}</p>}
     </div><div className="mg-dialog-footer"><button className="mg-button" type="button" disabled={saving} onClick={()=>setOpen(false)}>Hủy</button><button className="mg-button mg-button-primary" disabled={saving}>{saving?'Đang lưu…':'Lưu tài khoản'}</button></div></form></Dialog>}
