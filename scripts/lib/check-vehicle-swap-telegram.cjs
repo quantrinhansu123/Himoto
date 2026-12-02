@@ -10,14 +10,14 @@ module.exports=async function checkVehicleSwapTelegram(db,c,schema,notices){
     const keys=[...Array.from({length:18},(_,i)=>`vehicle-swap-51-${i+1}`),'vehicle-swap-51-1-extra-2'];
     for(const slot of [...keys,'vehicle-swap-52-1','rental-1'])await c.query(`INSERT INTO ${schema}.management_record_photos(entity_type,entity_id,slot,mime_type,data,updated_by) VALUES('contracts',5,$1,'image/jpeg',decode('ffd8ff','hex'),143)`,[slot]);
     const service=load(path.join(root,'lib/server/contract-telegram')),content=load(path.join(root,'lib/server/contract-notification-content'));
-    const operator={permissions:['contracts.read','contracts.return']},key='vehicle-swap:5:51';
+    const operator={store_id:23,permissions:['contracts.read','contracts.return']},key='vehicle-swap:5:51';
     const read=async()=> (await service.readContractTelegram(db,5,143,operator)).state.events.find(e=>e.key===key);
     let event=await read();assert(event.can_send);assert.equal(event.photo_count,19);assert.equal(event.kind,'vehicle_swap');
     assert(event.text.includes('Xe cũ: 29B1-123.45'));assert(event.text.includes('Xe mới: 30B1-999.99'));assert(event.text.includes('SWAP-QA'));
     assert(event.attachments.every(p=>p.slot.startsWith('vehicle-swap-51-')));assert(!event.text.includes('Hình thức thanh toán'));
     assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${schema}.management_contract_notifications WHERE order_id=5`)).rows[0].n,0);
     const command={action:'send',event_key:key,hash:event.hash,request_id:randomUUID()};
-    await assert.rejects(()=>service.saveContractTelegram(db,5,143,{permissions:['contracts.read','contracts.draft']},command),e=>e.status===403);
+    await assert.rejects(()=>service.saveContractTelegram(db,5,143,{...operator,permissions:['contracts.read','contracts.draft']},command),e=>e.status===403);
     await assert.rejects(()=>content.notificationPayload(db,2,'vehicle_swap',143,['vehicle-swap-51']),/Không tìm thấy lượt đổi xe/);
     await service.saveContractTelegram(db,5,143,operator,command);await service.saveContractTelegram(db,5,143,operator,command);
     assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${schema}.management_contract_notifications WHERE order_id=5`)).rows[0].n,1);
