@@ -15,7 +15,7 @@ function crossStoreOperation(path: string, method: string) {
   if ((method === 'GET' || method === 'PUT') && /^\/api\/auth\/record-photos\/contracts\/[1-9]\d{0,14}\/renewal-[1-9]\d{0,14}-(?:[1-9]\d{0,14}|document-[1-9]\d{0,14})(?:-extra-[1-9]\d{0,14})?$/.test(path)) return 'contracts.renew';
 }
 
-export function requestPermission(path:string,method:string,action=''):AccessPermission|null {
+export function requestPermission(path:string,method:string,action='',summary?:string|null):AccessPermission|null {
   if(method==='DELETE'&&(path.includes('/order/car-rental/')||path==='/api/auth/bulk-delete/contracts'))return 'contracts.delete';
   if(path.includes('/record-photos/')){const slot=path.split('/').at(-1)!;if(isSupplementalPhotoSlot(slot))path=path.slice(0,-slot.length)+photoBaseSlot(slot);}
   const read=method==='GET';
@@ -57,7 +57,7 @@ export function requestPermission(path:string,method:string,action=''):AccessPer
   if(path.includes('/vehicle/')||path.includes('/vehicles'))return read?'vehicles.read':'vehicles.write';
   if(path==='/api/auth/returns/correction')return 'contracts.return';
   if(path.includes('/returns'))return read?'contracts.read':'contracts.return';
-  if(path.includes('/staff-sales')||path==='/api/auth/dashboard'||path.startsWith('/api/auth/rental-revenue'))return 'contracts.read';
+  if(path.includes('/staff-sales')||path==='/api/auth/dashboard'||path.startsWith('/api/auth/rental-revenue')||read&&path==='/api/auth/order/car-rental'&&summary==='sales')return 'revenue.read';
   if(path.includes('/order/car-rental/')) {
     if(path.endsWith('/payments/settlement'))return 'contracts.settle';
     if(path.endsWith('/approval'))return read?'contracts.read':'contracts.finalize';
@@ -109,8 +109,8 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
     if(vehiclePhoto)operation='transfer';
     // Fleet / GPS reads unlock every store's vehicles for the request only.
     // Never flip scope_all: contracts, customers and money stay branch-scoped.
-    if(request.method==='GET'&&(request.nextUrl.pathname==='/api/auth/vehicle/vehicles'||request.nextUrl.pathname==='/api/auth/vehicles/transfers'||request.nextUrl.pathname==='/api/auth/vehicles/inventory'||request.nextUrl.pathname==='/api/auth/gps'||/^\/api\/auth\/vehicles\/[1-9]\d{0,14}\/history$/.test(request.nextUrl.pathname)))operation='fleet_read';
-    const permission=requestPermission(request.nextUrl.pathname,request.method,request.nextUrl.pathname==='/api/auth/photo-ocr'?request.headers.get('x-photo-kind')||'':operation);
+    if(request.method==='GET'&&(!user.branch_scoped||request.nextUrl.pathname==='/api/auth/vehicles/transfers')&&(request.nextUrl.pathname==='/api/auth/vehicle/vehicles'||request.nextUrl.pathname==='/api/auth/vehicles/transfers'||request.nextUrl.pathname==='/api/auth/vehicles/inventory'||request.nextUrl.pathname==='/api/auth/gps'||/^\/api\/auth\/vehicles\/[1-9]\d{0,14}\/history$/.test(request.nextUrl.pathname)))operation='fleet_read';
+    const permission=requestPermission(request.nextUrl.pathname,request.method,request.nextUrl.pathname==='/api/auth/photo-ocr'?request.headers.get('x-photo-kind')||'':operation,request.nextUrl.searchParams.get('summary'));
     // Own branch option list is required for every workspace role; mutation remains an admin setting.
     const branchOptions=request.method==='GET'&&request.nextUrl.pathname==='/api/auth/stores';
     const composerStaff=request.method==='GET'&&request.nextUrl.pathname==='/api/auth/hr/staff'&&request.nextUrl.searchParams.has('store_id')&&hasPermission(user,'contracts.read');
@@ -118,14 +118,18 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
     const renewalPaymentCorrection=request.method==='PATCH'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/renewal-payments$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
     const receiptCorrection=request.method==='PATCH'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/receipt-corrections$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
     if(!branchOptions&&!composerStaff&&!lifecycleSettlement&&!renewalPaymentCorrection&&!receiptCorrection&&permission&&!hasPermission(user,permission))return NextResponse.json({status:'error',message:'Tài khoản không có quyền thực hiện thao tác này.'},{status:403});
+    if(permission==='revenue.read'&&!user.scope_all){
+      const store=request.nextUrl.searchParams.get('store_id');
+      if(store&&store!=='all'&&store!==String(user.store_id))return NextResponse.json({status:'error',message:'Cơ sở nằm ngoài phạm vi xem doanh thu.'},{status:403});
+    }
     try {
       // HR permissions govern access to the duty roster. Within that endpoint
       // only, allow assigned HR users to work across branches instead of
       // silently filtering stores and staff to their account's home branch.
-      const dutyRoster=request.nextUrl.pathname.startsWith('/api/auth/duty-roster');
+      const dutyRoster=!user.branch_scoped&&request.nextUrl.pathname.startsWith('/api/auth/duty-roster');
       const leaderContractRead = user.scope_all_contracts_read === true && permission === 'contracts.read' &&
         /^\/api\/auth\/order\/car-rental(?:\/|$)/.test(request.nextUrl.pathname);
-      const crossStoreRead = request.method === 'GET' && !user.scope_all &&
+      const crossStoreRead = request.method === 'GET' && permission !== 'revenue.read' && !user.scope_all &&
         (leaderContractRead || user.scope_all_read === true && crossStoreReadPath.test(request.nextUrl.pathname)) && !/\/(?:refresh|backups|import|telegram)(?:\/|$)/.test(request.nextUrl.pathname);
       const crossStoreNote = request.method === 'PATCH' && request.nextUrl.pathname === '/api/auth/order/car-rental/followups' && canWriteCrossStoreCollectionFollowup(user);
       if(crossStoreNote)operation='collection_note';

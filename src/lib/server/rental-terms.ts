@@ -1,8 +1,9 @@
 import 'server-only';
+import { recordOverdueRateReview } from './overdue-rate-reviews';
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {canEditIssuedContract} from '@/lib/management/contract-profile';
-import type {PermissionAccount} from '@/lib/management/permissions';
+import {canAdjustIssuedRentalWindow,type PermissionAccount} from '@/lib/management/permissions';
 import type {RentalTermsInput,RentalTermsState} from '@/lib/management/rental-terms';
 import {OWNERSHIP_CONTRACT_TYPES} from '@/lib/management/config';
 import {EFFECTIVE_RENTAL_TYPE_SQL,VEHICLE_ORDER_SQL} from './contract-classification';
@@ -57,6 +58,7 @@ export async function updateRentalTerms(db:Database,id:number,user:PermissionAcc
   if(!d||d.revision!==input.item_revision)throw new RentalTermsError('Dòng xe vừa thay đổi hoặc không thuộc hợp đồng này. Tải lại để kiểm tra.',409);
   const datesChanged=local(d.rent_at)!==input.start_at||local(d.return_at)!==input.end_at;
   if(datesChanged){
+    if(!canAdjustIssuedRentalWindow(user))throw new RentalTermsError('Chỉ quản lý được sửa thời gian thuê sau khi hợp đồng đã phát hành.',403);
     if(d.completed_at&&Date.parse(utc(input.start_at))>=new Date(d.completed_at).getTime())throw new RentalTermsError('Ngày thuê phải trước thời điểm thực tế đã trả xe.',409);
     let conflicts;
     try{
@@ -75,6 +77,7 @@ export async function updateRentalTerms(db:Database,id:number,user:PermissionAcc
   const after={item_id:input.item_id,start_at:input.start_at,end_at:input.end_at,unit_price:input.unit_price===''?before.unit_price:Number(input.unit_price),total_amount:Number(input.total_amount)};
   if(JSON.stringify(before)===JSON.stringify(after))throw new RentalTermsError('Tiền và ngày thuê chưa thay đổi.');
   const priceChanged=after.unit_price!==before.unit_price;
+  if(priceChanged)await recordOverdueRateReview(db,id,user.id,before.unit_price,after.unit_price);
   const amendedVersions:unknown[]=[],amendedReceipts:unknown[]=[];
   if(datesChanged){
     composer.versions=(Array.isArray(composer.versions)?composer.versions:[]).map((v:{kind:string;item_id:number;return_at:string;before_return_at:string;rent_at?:string})=>{

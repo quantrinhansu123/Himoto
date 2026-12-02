@@ -1,7 +1,7 @@
 'use client';
 import { FormEvent,useCallback,useEffect,useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { ADMIN_PERMISSIONS,ACCESS_PERMISSION_LABELS,ACCESS_ROLES,BASE_WORKSPACE_PERMISSIONS,canManageAccounts,canRecoverAccountPasswords,isAdminAccount,type AccessRole,type AccessPermission } from '@/lib/management/permissions';
+import { ADMIN_PERMISSIONS,ACCESS_PERMISSION_LABELS,ACCESS_ROLES,BASE_WORKSPACE_PERMISSIONS,canGrantRevenuePermission,canManageAccounts,canRecoverAccountPasswords,isAdminAccount,type AccessRole,type AccessPermission } from '@/lib/management/permissions';
 import { formatDateTime } from '@/lib/formatters';
 import type { IssuedAccountCredentials } from '@/lib/management/accounts';
 import { AccountCredentialsDialog } from './AccountCredentialsDialog';
@@ -10,15 +10,16 @@ import { FilteredExcelButton } from './FilteredExcelButton';
 import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
 import { Dialog } from './Dialog';
-type AccountRow={id:number;name:string;email:string;login_name:string|null;access_role:AccessRole|null;store_id:number|null;scope_all:boolean;permissions:string[]|null;enabled:boolean|null;status:string;store_name:string|null;revision:string;staff_id?:number;staff_code?:string;can_edit?:boolean;can_delete?:boolean;password_available?:boolean;password_changed_at?:string|null};
-const empty=()=>({name:'',login_name:'',password:'',access_role:'branch_staff' as AccessRole,store_id:'',scope_all:false,permissions:[...ACCESS_ROLES.branch_staff.permissions] as string[],enabled:true});
+import { branchGrantRoles,type BranchGrants } from '../../../shared/account-management';
+type AccountRow={id:number;name:string;email:string;login_name:string|null;access_role:AccessRole|null;store_id:number|null;scope_all:boolean;store_grants?:BranchGrants|null;permissions:string[]|null;enabled:boolean|null;status:string;store_name:string|null;revision:string;staff_id?:number;staff_code?:string;can_edit?:boolean;can_delete?:boolean;password_available?:boolean;password_changed_at?:string|null};
+const empty=()=>({name:'',login_name:'',password:'',access_role:'branch_staff' as AccessRole,store_id:'',scope_all:false,store_grants:{} as BranchGrants,permissions:[...ACCESS_ROLES.branch_staff.permissions] as string[],enabled:true});
 const permissionGroups = [
   {title:'Hợp đồng',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete']},
   {title:'Khách hàng',permissions:['customers.read','customers.write']},
   {title:'Gọi khách & Telesale',permissions:['calls.work','calls.due','calls.manage']},
   {title:'Xe & kho',permissions:['vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write']},
   {title:'Nhân sự',permissions:['hr.read','hr.write']},
-  {title:'Tài chính & đối soát',permissions:['finance.read','finance.write','shift.review']},
+  {title:'Tài chính & đối soát',permissions:['finance.read','finance.write','revenue.read','shift.review']},
   {title:'Hệ thống',permissions:['settings.write']},
 ] as const;
 const displayedPermissions: AccessPermission[] = permissionGroups.flatMap(group=>[...group.permissions]);
@@ -48,20 +49,38 @@ export function AccountsPage(){
   },[revision,allowed,selectedStore]);
   useEffect(()=>{setRevealed({});setPasswordError('');setSearch('');},[selectedStore,recovery]);
   useEffect(()=>{if(!Object.keys(revealed).length)return;const hide=()=>setRevealed({}),timer=setTimeout(hide,60000);window.addEventListener('blur',hide);return()=>{clearTimeout(timer);window.removeEventListener('blur',hide);};},[revealed]);
-  const scopedRows=selectedStore==='all'?rows:rows.filter(row=>!row.scope_all&&Number(row.store_id)===Number(selectedStore));
+  const scopedRows=selectedStore==='all'?rows:rows.filter(row=>!row.scope_all&&(Number(row.store_id)===Number(selectedStore)||Boolean(row.store_grants&&Object.hasOwn(row.store_grants,selectedStore))));
   const visibleRows=scopedRows.filter(row=>accountMatchesSearch(row,search));
   const restrictedCallRole=form.access_role==='telesale_queue';
-  const enabledPermissions=restrictedCallRole?new Set(['calls.work',...form.permissions.filter(permission=>permission==='calls.due')]):new Set([...form.permissions,...BASE_WORKSPACE_PERMISSIONS]);
-  function edit(row:AccountRow|null){setEditing(row);setForm(row?{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:String(row.store_id||''),scope_all:row.scope_all??true,permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'}:{...empty(),store_id:admin?(selectedStore==='all'?'':selectedStore):String(accessUser?.store_id||'')});setFormError('');setOpen(true);}
+  const [grantStore,setGrantStore]=useState('');
+  const grantIds=Object.keys(form.store_grants);
+  const grantSelection=form.store_grants[grantStore] ? grantStore : grantIds[0];
+  const permissions=grantSelection?form.store_grants[grantSelection]:form.permissions;
+  const grantOptions=dataset?.stores.filter(store=>form.access_role!=='branch_manager'||store.kind!=='lease_to_own')||[];
+  const enabledPermissions=restrictedCallRole?new Set<string>(['calls.work',...form.permissions.filter(permission=>permission==='calls.due')]):new Set([...permissions,...BASE_WORKSPACE_PERMISSIONS]);
+  function edit(row:AccountRow|null){setEditing(row);setGrantStore('');setForm(row?{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:String(row.store_id||''),scope_all:row.scope_all??true,store_grants:row.store_grants||{},permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'}:{...empty(),store_id:admin?(selectedStore==='all'?'':selectedStore):String(accessUser?.store_id||'')});setFormError('');setOpen(true);}
   function role(value:AccessRole){setForm(current=>{
     const next=value==='branch_manager'&&dataset?.stores.some(store=>String(store.id)===current.store_id&&store.kind==='lease_to_own')?'ownership_manager':value;
-    return {...current,access_role:next,permissions:[...ACCESS_ROLES[next].permissions],scope_all:admin&&['admin','hr','accounting','internal_control','headquarters_sales','headquarters_debt'].includes(next),store_id:current.store_id};
+    return {...current,access_role:next,store_grants:{},permissions:[...ACCESS_ROLES[next].permissions],scope_all:admin&&['admin','hr','accounting','internal_control','headquarters_sales','headquarters_debt'].includes(next),store_id:current.store_id};
   });}
   function changeStore(value:string){setForm(current=>{
     const ownership=current.access_role==='branch_manager'&&dataset?.stores.some(store=>String(store.id)===value&&store.kind==='lease_to_own');
-    return {...current,scope_all:value==='all',store_id:value==='all'?'':value,...(ownership?{access_role:'ownership_manager' as const,scope_all:false,permissions:[...ACCESS_ROLES.ownership_manager.permissions]}:{})};
+    return {...current,scope_all:value==='all',store_id:value==='all'?'':value,
+      store_grants:value==='all'||ownership||!value?{}:Object.keys(current.store_grants).length?{...current.store_grants,[value]:current.store_grants[value]||current.permissions}:current.store_grants,...(ownership?{access_role:'ownership_manager' as const,scope_all:false,store_grants:{} as BranchGrants,permissions:[...ACCESS_ROLES.ownership_manager.permissions]}:{})};
   });}
-  async function save(event:FormEvent){event.preventDefault();if(saving)return;setSaving(true);setFormError('');try{const response=await fetch('/api/auth/accounts',{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...form,store_id:form.scope_all||!form.store_id?null:Number(form.store_id),...(editing?{id:editing.id,revision:editing.revision}:{})})});const body=await response.json();if(!response.ok||body.status!=='success')throw Error(body.message||'Không lưu được tài khoản.');setOpen(false);setIssued(body.data?.credentials||null);setRevision(value=>value+1);notify('Đã lưu tài khoản và phân quyền.');}catch(cause){setFormError(cause instanceof Error?cause.message:'Không lưu được tài khoản.');}finally{setSaving(false);}}
+  function toggleGrantStore(id:string,checked:boolean){
+    setForm(current=>{
+      const grants=Object.keys(current.store_grants).length?{...current.store_grants}:current.store_id?{[current.store_id]:current.permissions}:{};
+      if(checked)grants[id]=grants[id]||permissions;
+      else delete grants[id];
+      return {...current,scope_all:false,store_id:grants[current.store_id]?current.store_id:Object.keys(grants)[0]||'',store_grants:grants};
+    });
+  }
+  function changePermission(permission:AccessPermission,checked:boolean){
+    const next=checked?[...permissions,permission]:permissions.filter(item=>item!==permission);
+    setForm(current=>grantSelection?{...current,store_grants:{...current.store_grants,[grantSelection]:next}}:{...current,permissions:next});
+  }
+  async function save(event:FormEvent){event.preventDefault();if(saving)return;setSaving(true);setFormError('');try{const response=await fetch('/api/auth/accounts',{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...form,permissions:form.store_grants[form.store_id]||form.permissions,store_id:form.scope_all||!form.store_id?null:Number(form.store_id),...(editing?{id:editing.id,revision:editing.revision}:{})})});const body=await response.json();if(!response.ok||body.status!=='success')throw Error(body.message||'Không lưu được tài khoản.');setOpen(false);setIssued(body.data?.credentials||null);setRevision(value=>value+1);notify('Đã lưu tài khoản và phân quyền.');}catch(cause){setFormError(cause instanceof Error?cause.message:'Không lưu được tài khoản.');}finally{setSaving(false);}}
   async function reveal(row:AccountRow){
     const id=Number(row.id);if(passwordBusy!==null||!Number.isSafeInteger(id))return;setPasswordBusy(id);setPasswordError('');
     try{const response=await fetch('/api/auth/accounts/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reveal',id})});const body=await response.json();if(!response.ok||body.status!=='success'||typeof body.data?.password!=='string')throw Error(body.message||'Không xem được mật khẩu.');setRevealed(current=>({...current,[id]:{password:body.data.password,revision:String(body.data.revision)}}));if(String(body.data.revision)!==String(row.revision))setRevision(value=>value+1);}
@@ -90,16 +109,30 @@ export function AccountsPage(){
       </div></section>
       <section className="mg-account-section" aria-labelledby="account-scope-title"><h3 id="account-scope-title">Vai trò & phạm vi</h3><div className="mg-form-grid">
         <div className="mg-field"><label htmlFor="account-role">Vai trò</label><select id="account-role" value={form.access_role} onChange={e=>role(e.target.value as AccessRole)}>{Object.entries(ACCESS_ROLES).filter(([value])=>admin||!['admin','headquarters_sales','headquarters_debt'].includes(value)).map(([value,item])=><option value={value} key={value}>{item.label}</option>)}</select></div>
-        <div className="mg-field"><label htmlFor="account-store">Cơ sở được phân quyền</label><select id="account-store" required={form.enabled||form.access_role==='ownership_manager'} disabled={form.access_role==='admin'||!admin&&!accessUser?.scope_all} value={form.scope_all?'all':form.store_id} aria-describedby="account-scope-help" onChange={e=>changeStore(e.target.value)}><option value="">Chọn cơ sở</option>{admin&&form.access_role!=='ownership_manager'&&<option value="all">Tất cả cơ sở</option>}{dataset?.stores.filter(store=>(admin||accessUser?.scope_all||store.id===accessUser?.store_id)&&(form.access_role!=='ownership_manager'||store.kind==='lease_to_own')).map(store=><option value={store.id} key={store.id}>{store.name}</option>)}</select><small id="account-scope-help">{form.access_role==='ownership_manager'?'Tự động có toàn quyền tại cơ sở Thuê sở hữu đã chọn, áp dụng cả tài khoản hiện có.':form.scope_all?'Được truy cập tất cả cơ sở theo các quyền thao tác đã chọn bên dưới.':'Chỉ truy cập cơ sở đã chọn theo quyền được cấp.'}</small></div>
+        <div className="mg-field"><label htmlFor="account-store">{grantIds.length?"Cơ sở mặc định":"Cơ sở được phân quyền"}</label><select id="account-store" required={form.enabled||form.access_role==='ownership_manager'} disabled={form.access_role==='admin'||!admin&&!accessUser?.scope_all} value={form.scope_all?'all':form.store_id} aria-describedby="account-scope-help" onChange={e=>changeStore(e.target.value)}><option value="">Chọn cơ sở</option>{admin&&form.access_role!=='ownership_manager'&&<option value="all">Tất cả cơ sở</option>}{dataset?.stores.filter(store=>(admin||accessUser?.scope_all||store.id===accessUser?.store_id)&&(form.access_role!=='ownership_manager'||store.kind==='lease_to_own')).map(store=><option value={store.id} key={store.id}>{store.name}</option>)}</select><small id="account-scope-help">{form.access_role==='ownership_manager'?'Tự động có toàn quyền tại cơ sở Thuê sở hữu đã chọn, áp dụng cả tài khoản hiện có.':form.scope_all?'Được truy cập tất cả cơ sở theo các quyền thao tác đã chọn bên dưới.':'Chỉ truy cập cơ sở đã chọn theo quyền được cấp.'}</small></div>
+        {admin&&branchGrantRoles.some(role=>role===form.access_role)&&!form.scope_all&&<fieldset className="mg-field-wide mg-account-permission-group">
+          <legend>Cơ sở được cấp quyền</legend>
+          <div className="mg-account-permissions">{grantOptions.map(store=><label key={store.id}>
+            <input type="checkbox" checked={grantIds.length?grantIds.includes(String(store.id)):form.store_id===String(store.id)} onChange={e=>toggleGrantStore(String(store.id),e.target.checked)}/>{store.name}
+          </label>)}</div>
+        </fieldset>}
         <div className="mg-account-toggles mg-field-wide">
           <label className="mg-account-toggle"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/><span><strong>Cho phép đăng nhập</strong><small>Bật để tài khoản được truy cập.</small></span></label>
         </div>
       </div></section>
       <section className="mg-account-section" aria-labelledby="account-permissions-title"><div className="mg-account-section-heading"><h3 id="account-permissions-title">Quyền thao tác</h3><span>{displayedPermissions.filter(permission=>enabledPermissions.has(permission)).length}/{displayedPermissions.length} quyền</span></div>
         <p className="mg-reminder-help">{restrictedCallRole?'Vai trò Telesale giới hạn chỉ vào đúng màn hình Gọi khách được giao; không xem được danh sách khách hàng tổng và không xuất được file.':'Quản lý Thuê sở hữu có toàn quyền tại cơ sở của mình. Quyền thanh toán/đóng hợp đồng không được sao chép khi tạo Admin mới.'}</p>
+        {grantSelection&&<div className="mg-field">
+          <label htmlFor="account-grant-store">Đang chỉnh quyền của cơ sở</label>
+          <select id="account-grant-store" value={grantSelection} onChange={e=>setGrantStore(e.target.value)}>
+            {grantOptions.filter(store=>grantIds.includes(String(store.id))).map(store=><option key={store.id} value={store.id}>{store.name}</option>)}
+          </select>
+          {grantIds.length>1&&<button type="button" className="mg-button" onClick={()=>setForm({...form,store_grants:Object.fromEntries(grantIds.map(id=>[id,permissions]))})}>Áp bộ quyền này cho tất cả cơ sở đã chọn</button>}
+        </div>}
         <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.map(permission=>{
           const isBase=!restrictedCallRole&&BASE_WORKSPACE_PERMISSIONS.includes(permission);
-          return <label key={permission}><input type="checkbox" checked={enabledPermissions.has(permission)} disabled={restrictedCallRole&&permission!=='calls.due'||isBase||form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,permission]:form.permissions.filter(item=>item!==permission)})}/><span>{ACCESS_PERMISSION_LABELS[permission]}{isBase?' (mặc định)':''}</span></label>;
+          if(permission==='revenue.read'&&(!canGrantRevenuePermission(form.access_role)||form.access_role==='accounting'&&form.scope_all))return null;
+          return <label key={permission}><input type="checkbox" checked={enabledPermissions.has(permission)} disabled={restrictedCallRole&&permission!=='calls.due'||isBase||form.access_role==='admin'||form.access_role==='ownership_manager'||permission==='contracts.delete'&&!['admin','accounting'].includes(form.access_role)||!admin&&!accessUser?.permissions?.includes(permission)} onChange={e=>changePermission(permission,e.target.checked)}/><span>{ACCESS_PERMISSION_LABELS[permission]}{isBase?' (mặc định)':''}</span></label>;
         })}</div></fieldset>)}</div>
       </section>
       {formError&&<p role="alert" className="mg-field-error">{formError}</p>}

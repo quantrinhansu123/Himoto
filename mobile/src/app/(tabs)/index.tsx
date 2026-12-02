@@ -2,6 +2,7 @@ import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
+  Alert,
   ActivityIndicator,
   Keyboard,
   Modal,
@@ -73,7 +74,7 @@ const modules = [
 
 export default function Overview() {
   const theme = useTheme();
-  const { session, api, restore } = useSession();
+  const { session, switchStore, api, restore } = useSession();
   const workspace = useWorkspace();
   const [plate, setPlate] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -161,10 +162,10 @@ export default function Overview() {
   const currentStoreLabel = useMemo(() => {
     if (selectedStore === "all") return "Toàn bộ cơ sở";
     return (
-      workspace.data?.stores.find((item) => String(item.id) === selectedStore)
+      (session?.user.allowedStores??workspace.data?.stores)?.find((item) => String(item.id) === selectedStore)
         ?.name || "Cơ sở được phân công"
     );
-  }, [selectedStore, workspace.data?.stores]);
+  }, [selectedStore, workspace.data?.stores,session?.user.allowedStores]);
 
   const handleQuickReturn = () => {
     const query = plate.trim();
@@ -178,7 +179,8 @@ export default function Overview() {
 
   const grants = session?.user.permissions || [];
   const canReadAllStores = Boolean(session?.user.allStores || session?.user.allStoresRead);
-  const canSwitchStore = canReadAllStores || (workspace.data?.stores && workspace.data.stores.length > 1);
+  const branchStores = session?.user.allowedStores ?? workspace.data?.stores;
+  const canSwitchStore = canReadAllStores || (branchStores && branchStores.length > 1);
 
   return (
     <SafeAreaView
@@ -994,13 +996,15 @@ export default function Overview() {
                 </Pressable>
               )}
 
-              {workspace.data?.stores.map((st) => {
+              {branchStores?.map((st) => {
                 const isSelected = selectedStore === String(st.id);
                 return (
                   <Pressable
                     key={st.id}
                     onPress={() => {
-                      setSelectedStore(String(st.id));
+                      if(session?.user.allowedStores){
+                        void switchStore(st.id).catch(error=>Alert.alert('Chưa chuyển được cơ sở',error instanceof Error?error.message:'Vui lòng thử lại.'));
+                      }else setSelectedStore(String(st.id));
                       setStoreModalOpen(false);
                     }}
                     style={[

@@ -15,7 +15,7 @@ import {ChoiceField} from '@/components/form-fields';
 import {FileExportButton} from '@/components/file-export-button';
 import {DateField} from '@/components/date-field';
 function Dashboard(){
-  const{api,session}=useSession(),theme=useTheme(),workspace=useWorkspace(),canReadAll=Boolean(session!.user.allStores||session!.user.allStoresRead);
+  const{api,session}=useSession(),theme=useTheme(),workspace=useWorkspace(),canReadAll=Boolean(session!.user.allStores);
   const defaultStore=canReadAll?'all':String(session!.user.storeId||'all');
   const{selectedStore:globalStore,selectStore:setGlobalStore}=useGlobalBranch(defaultStore);
   const store=canReadAll?(globalStore||defaultStore):defaultStore;
@@ -50,4 +50,4 @@ function Dashboard(){
     </>}
   </ScrollView></SafeAreaView>;
 }
-export default function Screen(){const{api,session}=useSession();if(!api||!session||!session.user.permissions.includes('contracts.read'))return <StateView title="Không có quyền xem Tổng quan giao dịch"/>;return <Dashboard key={[api.origin,session.token,session.user.storeId,session.user.allStores,session.user.allStoresRead].join('|')}/>;}
+export default function Screen(){const{api,session}=useSession();if(!api||!session||!session.user.permissions.includes('revenue.read'))return <StateView title="Không có quyền xem Tổng quan giao dịch"/>;return <Dashboard key={[api.origin,session.token,session.user.storeId,session.user.allStores,session.user.allStoresRead].join('|')}/>;}

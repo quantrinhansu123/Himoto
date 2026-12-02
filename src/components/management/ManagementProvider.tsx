@@ -76,7 +76,7 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
   const [fleetStoresVersion,setFleetStoresVersion]=useState(0);
   const [fleetStoresLoadedVersion,setFleetStoresLoadedVersion]=useState(-1);
   const error=[resourceError,directoryPage?fleetStoresError:''].filter(Boolean).join(' ');
-  const selectedStore=customerPage?customerStore:fleetPage?fleetStore:leaderContractsPage?leaderContractStore:branchStore;
+  const selectedStore=user?.branch_scoped?String(user.store_id):customerPage?customerStore:fleetPage?fleetStore:leaderContractsPage?leaderContractStore:branchStore;
   const selectStore=useCallback((id:string)=>{
     if(customerPage)setCustomerStore(id);
     else if(fleetPage)setFleetStore(id);

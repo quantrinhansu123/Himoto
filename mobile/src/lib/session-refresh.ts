@@ -24,7 +24,7 @@ export async function freshSession(origin: string, expectedFamily?: string, forc
     if (!reserved?.refreshToken || !reserved.rotationId) throw expired();
     const next = await createApi(origin).refreshSession(reserved.refreshToken, reserved.rotationId);
     if (next.sessionId !== reserved.sessionId) throw new ApiError('Kết quả gia hạn không thuộc phiên này.', 502, 'INVALID_RESPONSE');
-    if (!await sessionStore.update(origin, reserved.token, next)) throw expired();
+    if (!await sessionStore.update(origin, reserved.token, {...next,...(reserved.user?.allowedStores?{user:reserved.user}:{})})) throw expired();
     const saved = await sessionStore.read(origin);
     if (!saved || sessionFamily(saved) !== family) throw expired();
     return rememberAccess(origin, saved);
@@ -35,10 +35,11 @@ export async function freshSession(origin: string, expectedFamily?: string, forc
   // Persist the recovered refresh token first, then perform its next rotation.
   return Date.parse(next.expiresAt) <= Date.now() + 60000 ? freshSession(origin, family) : next;
 }
-export function sessionAccess(origin: string, session: Pick<StoredSession, 'token' | 'sessionId'>) {
+export function sessionAccess(origin: string, session: Pick<StoredSession, 'token' | 'sessionId' | 'user'>,storeId?:number) {
   const family = sessionFamily(session);
   return {
     token: async (force = false) => (await freshSession(origin, family, force)).token,
     current: () => currentAccess(origin, family, session.token),
+    storeId:storeId??(session.user?.allowedStores?session.user.storeId??undefined:undefined),
   };
 }

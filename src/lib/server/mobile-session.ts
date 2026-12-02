@@ -66,6 +66,7 @@ export function mobileUser(user: SessionUser): MobileUser {
     ),
     storeId: user.store_id ?? null,
     allStores: user.scope_all === true,
+    ...(user.allowed_stores ? { allowedStores:user.allowed_stores } : {}),
     ...(user.scope_all_read === true ? { allStoresRead: true } : {}),
     ...(user.scope_all_contracts_read === true ? { allContractsRead: true } : {}),
     ...(user.has_hr_position === true ? { has_hr_position: true } : {}),
@@ -150,11 +151,15 @@ export async function requireMobileSession(
       401,
       "SESSION_EXPIRED",
     );
+  const rawStore=request.headers.get('x-himoto-store-id');
+  if(rawStore!==null&&!/^[1-9]\d{0,14}$/.test(rawStore))throw new MobileError('Cơ sở không hợp lệ.',400,'INVALID_STORE');
   const user = await sessionUserById(
     Number(session.user_id),
     Number(session.password_version),
     database,
+    rawStore===null?undefined:Number(rawStore),
   );
+  if(!user&&rawStore!==null)throw new MobileError('Cơ sở không còn trong phạm vi cấp quyền.',403,'STORE_FORBIDDEN');
   if (!user)
     throw new MobileError(
       "Phiên không còn hiệu lực. Vui lòng đăng nhập lại.",

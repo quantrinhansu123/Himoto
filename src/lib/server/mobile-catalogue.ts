@@ -50,7 +50,7 @@ function scope<T>(
   read: () => Promise<T>,
 ) {
   // Same fleet and cross-store read-only visibility policy as withAccessRequest.
-  return withMobileReadData(user, kind === "vehicles" ? "fleet_read" : "", read);
+  return withMobileReadData(user, kind === "vehicles" && !user.branch_scoped ? "fleet_read" : "", read);
 }
 const text = (value: unknown) => (value == null ? "" : String(value));
 const number = (value: unknown): number | null =>

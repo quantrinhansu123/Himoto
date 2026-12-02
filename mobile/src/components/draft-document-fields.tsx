@@ -782,13 +782,13 @@ export function DraftFees<T extends MobileContractFormInput>({ input, change, di
     <>
       <DraftSection title="Giá trị dự kiến">
         <ChoiceField
-          label="Gói thuê"
+          label="Kỳ tính tiền thuê"
           value={d.package_name}
           disabled={disabled}
           choices={[
-            { value: "Theo ngày", label: "Theo ngày" },
-            { value: "Theo tuần", label: "Theo tuần" },
-            { value: "Theo tháng", label: "Theo tháng" },
+            { value: "Theo ngày", label: "1 ngày" },
+            { value: "Theo tuần", label: "1 tuần" },
+            { value: "Theo tháng", label: "1 tháng" },
             { value: "Tùy chọn", label: "Tùy chọn" },
             ...(!["Theo ngày", "Theo tuần", "Theo tháng", "Tùy chọn"].includes(
               d.package_name,

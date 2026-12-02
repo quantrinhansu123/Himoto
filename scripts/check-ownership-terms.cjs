@@ -30,12 +30,16 @@ async function main(){
   actor=null;assert.equal((await invoke('GET')).status,401);assert.equal(queries.length,0);
   actor=manager;assert.equal((await invoke('PATCH',body(),'https://foreign.invalid')).status,403);assert.equal(queries.length,0);
   for(const role of ['branch_manager','accounting']){actor={...manager,access_role:role};assert.equal((await invoke('PATCH',body())).status,403);assert.equal(mutations,0);}
-  actor={...manager,access_role:'ownership_staff'};assert.equal((await invoke('PATCH',body())).status,200);assert.equal(mutations,1);
+  actor={...manager,access_role:'ownership_staff'};
+  assert.equal((await invoke('PATCH',body())).status,403);
+  assert.equal(mutations,0);
+  assert.equal((await invoke('PATCH',body('7',{term_months:'custom'}))).status,200);
+  assert.equal(mutations,1);
   row=structuredClone(original.row);mutations=0;
   actor={...manager,scope_all:false,store_id:33};assert.equal((await invoke('GET')).status,404);assert.equal((await invoke('PATCH',body())).status,404);assert.equal(mutations,0);
   actor=manager;row.rental_type='daily';assert.equal((await invoke('GET')).status,409);row.rental_type='ownership';
   for(const status of ['draft','cancelled']){row.order_status=status;assert.equal((await invoke('PATCH',body())).status,409);}row.order_status='renting';
-  checks.push('Actual APIs reject anonymous, cross-origin, wrong roles/branches, ordinary rentals and draft/cancelled writes without changing records; ownership staff may correct terms');
+  checks.push('Actual APIs reject anonymous, cross-origin, wrong roles/branches, ordinary rentals and draft/cancelled writes without changing records; ownership staff may correct the amount while only management can change the saved term');
   const read=await invoke('GET');assert.equal(read.status,200);assert(read.headers.get('cache-control').includes('no-store'));assert(queries.includes('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'));assert.equal((await read.json()).data.daily_amount,null);
   const input=body();let response=await invoke('PATCH',input);assert.equal(response.status,200);let saved=(await response.json()).data;assert.equal(saved.daily_amount,135000);assert.equal(saved.term_months,'12');assert.equal(saved.history.length,1);assert.equal(mutations,1);
   assert.deepEqual(row.draft_payload.legacy_migration,original.row.draft_payload.legacy_migration);assert.deepEqual(row.draft_payload.management_composer.installment_plan,original.row.draft_payload.management_composer.installment_plan);
@@ -52,8 +56,8 @@ async function main(){
  }finally{session.userFromSession=original.user;session.readSessionUser=original.read;Object.defineProperty(db.himotoPool,'connect',original.connect);for(const[k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;}
  if(process.argv.includes('--live-temp')){
   require('@next/env').loadEnvConfig(path.resolve(__dirname,'..'),false,{info(){},error(){}});const c=await db.ownerDatabase.connect();
-  try{await c.query('BEGIN');await c.query('CREATE TEMP TABLE qa_terms_orders AS SELECT * FROM himoto.orders WHERE false');await c.query('CREATE TEMP TABLE qa_terms_order_vehicle_details AS SELECT * FROM himoto.order_vehicle_details WHERE false');
-   const sql=text=>text.replaceAll('himoto.orders','pg_temp.qa_terms_orders').replaceAll('himoto.order_vehicle_details','pg_temp.qa_terms_order_vehicle_details');
+  try{await c.query('BEGIN');await c.query('CREATE TEMP TABLE qa_terms_orders AS SELECT * FROM himoto.orders WHERE false');await c.query('CREATE TEMP TABLE qa_terms_order_vehicle_details AS SELECT * FROM himoto.order_vehicle_details WHERE false');await c.query('CREATE TEMP TABLE qa_rate_reviews(order_id bigint,store_id bigint,actor_id bigint,previous_rate bigint,new_rate bigint)');
+   const sql=text=>text.replaceAll('himoto.orders','pg_temp.qa_terms_orders').replaceAll('himoto.order_vehicle_details','pg_temp.qa_terms_order_vehicle_details').replaceAll('himoto.management_overdue_rate_reviews','pg_temp.qa_rate_reviews');
    const proxy={async query(text,args){const rewritten=sql(text);assert(!rewritten.includes('himoto.'),'All SQL must stay in TEMP');return c.query(rewritten,args);}};
    await c.query(`INSERT INTO qa_terms_orders(id,store_id,order_type,order_status,total,pid,first_deposit_amount,draft_payload) VALUES(901,35,'rental','renting','3000000',2200000,2000000,$1::json)`,[JSON.stringify(original.row.draft_payload)]);
    await c.query('INSERT INTO qa_terms_order_vehicle_details(id,order_id,vehicle_id,substitute_unit_price,type,rent_at,return_at) VALUES(501,901,100,120000,\'day\',now()-interval \'7 days\',now())');

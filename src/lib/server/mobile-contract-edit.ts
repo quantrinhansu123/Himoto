@@ -99,7 +99,7 @@ export async function writeMobileContractEdit(user: SessionUser, value: string, 
     // The web writer deliberately overwrites the latest locked row. Revision is
     // review metadata, not CAS. UUID still prevents duplicate audit/stock writes.
     const receipt = await idempotentMobileWrite(client, user.id, key, `contract.edit:${id}`, { id, body }, async () => {
-      const saved = await updateIssuedContract(client, id, user.id, body); return { id, revision: saved.revision };
+      const saved = await updateIssuedContract(client, id, user, body); return { id, revision: saved.revision };
     });
     const found = await result(client, user, key);
     if (!found) throw new MobileError('Chưa xác nhận được lần sửa. Giữ mã để đối chiếu.', 503, 'INVALID_WRITE_RECEIPT');

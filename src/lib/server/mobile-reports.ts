@@ -2,7 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import type { SessionUser } from "./management-session";
 import { hasPermission, canViewOwnedFleetRevenue } from "@/lib/management/permissions";
-import { withMobileReadData } from "./mobile-context";
+import { withMobileData } from "./mobile-context";
 import { himotoPool, ownerDatabase } from "./himoto-database";
 import { MobileError } from "./mobile-session";
 import { rentalRevenue, RentalRevenueError } from "./rental-revenue";
@@ -40,15 +40,16 @@ const keys: Record<SalesReportKind, string[]> = {
   "new-customers": ["search", "source", "sourcePresence", "detail"], assigned: ["department"],
 };
 function permission(user: SessionUser, kind?: SalesReportKind) {
-  if (!hasPermission(user, "contracts.read")) throw new MobileError("Tài khoản không có quyền xem báo cáo thuê xe.", 403, "FORBIDDEN");
+  if (!hasPermission(user, "revenue.read")) throw new MobileError("Tài khoản không có quyền xem báo cáo thuê xe.", 403, "FORBIDDEN");
   if (kind === "fleet" && !canViewOwnedFleetRevenue(user)) throw new MobileError("Tài khoản không có quyền xem doanh thu đội xe chủ quản.", 403, "FORBIDDEN");
 }
-export function reportQuery(kind: SalesReportKind, raw: URLSearchParams) {
+export function reportQuery(kind: SalesReportKind, raw: URLSearchParams, user?: SessionUser) {
   const query = new URLSearchParams(raw);
   for (const [key] of query) if (![...baseKeys, ...keys[kind]].includes(key) || query.getAll(key).length !== 1) throw new MobileError("Bộ lọc báo cáo không hợp lệ.");
   reportSectionPages(query.get('section_pages'));
   query.delete('section_pages');
   if (query.get("store_id") === "all") query.delete("store_id");
+  if (user && !user.scope_all && query.has("store_id") && query.get("store_id") !== String(user.store_id)) throw new MobileError("Cơ sở nằm ngoài phạm vi xem doanh thu.", 403, "FORBIDDEN");
   if (kind === "ledger" && !query.get("side")) query.set("side", "in");
   if (query.has("detail") && query.get("detail") !== "1") throw new MobileError("Mục chi tiết báo cáo không hợp lệ.");
   const from = query.get("from") || "", to = query.get("to") || "";
@@ -59,7 +60,7 @@ export function reportQuery(kind: SalesReportKind, raw: URLSearchParams) {
 }
 async function read<T>(user: SessionUser, kind: SalesReportKind | null, run: (client: PoolClient) => Promise<T>) {
   permission(user, kind || undefined);
-  return withMobileReadData(user, "", async () => {
+  return withMobileData(user, "", async () => {
     // Exactly the web's individual, read-only exception. Never widen workspace scope.
     const client = await (kind === "fleet" ? ownerDatabase : himotoPool).connect();
     try {
@@ -91,7 +92,7 @@ function checked(condition: boolean) { if (!condition) throw new MobileError("S�
 
 export async function readMobileSalesReport(user: SessionUser, rawKind: string, raw: URLSearchParams): Promise<MobileSalesReport> {
   if (!isSalesReportKind(rawKind)) throw new MobileError("Báo cáo không tồn tại.", 404, "NOT_FOUND");
-  const kind = rawKind, query = reportQuery(kind, raw), from = query.get("from")!, to = query.get("to")!, store = query.has("store_id") ? Number(query.get("store_id")) : undefined;
+  const kind = rawKind, query = reportQuery(kind, raw, user), from = query.get("from")!, to = query.get("to")!, store = query.has("store_id") ? Number(query.get("store_id")) : undefined;
   return read(user, kind, async client => {
     const doc: MobileSalesReport = { kind, title: SALES_REPORTS.find(row => row.value === kind)!.label, notes: [], metrics: [], sections: [], canExport: false };
     if (kind === "actual") {

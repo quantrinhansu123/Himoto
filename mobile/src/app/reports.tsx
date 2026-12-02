@@ -39,7 +39,7 @@ export default function ReportsHub() {
       description: "Chỉ số hợp đồng, tổng doanh số, doanh thu thực thu và phí sửa chữa theo cơ sở/kỳ.",
       icon: ChartNoAxesCombined,
       href: "/dashboard",
-      permission: "contracts.read",
+      permission: "revenue.read",
     },
     {
       key: "staff-sales",
@@ -47,7 +47,7 @@ export default function ReportsHub() {
       description: "Thực thu theo nhân viên, hoa hồng, doanh thu từng xe, cơ sở chủ quản và nguồn khách mới.",
       icon: UsersRound,
       href: "/staff-sales",
-      permission: "contracts.read",
+      permission: "revenue.read",
     },
   ];
 

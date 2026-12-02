@@ -50,6 +50,7 @@ interface SessionContextValue {
     options?: { saveQuickLogin?: boolean },
   ) => Promise<void>;
   logout: () => Promise<void>;
+  switchStore:(storeId:number)=>Promise<void>;
 }
 const Context = createContext<SessionContextValue | null>(null);
 export function SessionProvider({ children }: PropsWithChildren) {
@@ -166,7 +167,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
           return;
         }
         const credentials = await freshSession(origin.value, sessionFamily(stored));
-        const fresh = await createApi(origin.value, credentials.token, undefined, undefined, sessionAccess(origin.value, credentials)).session();
+        const branch=currentSession.current?.user.allowedStores?currentSession.current.user.storeId:undefined;
+        const fresh = await createApi(origin.value,credentials.token,undefined,undefined,sessionAccess(origin.value,credentials,branch??undefined)).session()
+          .catch(error=>{
+            if(!(error instanceof ApiError)||error.code!=='STORE_FORBIDDEN')throw error;
+            return createApi(origin.value,credentials.token,undefined,undefined,sessionAccess(origin.value,{...credentials,user:undefined})).session();
+          });
         if (current !== generation.current) return;
         if (
           JSON.stringify(currentSession.current?.user ?? stored.user) !==
@@ -375,6 +381,25 @@ export function SessionProvider({ children }: PropsWithChildren) {
     },
     [origin, queryClient, activateLookups],
   );
+  const switchStore=useCallback(async(storeId:number)=>{
+    const current=currentSession.current;
+    if(!current?.user.allowedStores?.some(store=>store.id===storeId)||current.user.storeId===storeId)return;
+    const ticket=++generation.current;
+    const credentials=await freshSession(origin.value,sessionFamily(current));
+    const next=await createApi(origin.value,credentials.token,undefined,undefined,sessionAccess(origin.value,credentials,storeId)).session();
+    if(next.user.storeId!==storeId)throw new Error('Cơ sở phản hồi chưa khớp. Vui lòng thử lại.');
+    if(ticket!==generation.current)return;
+    const latest=await sessionStore.read(origin.value);
+    if(!latest||sessionFamily(latest)!==sessionFamily(current)||ticket!==generation.current)return;
+    if(!await sessionStore.update(origin.value,latest.token,{...latest,...next}))throw new Error('Phiên vừa thay đổi. Vui lòng thử lại.');
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    if(offlineStore)await activateLookups(next.user,offlineStore,()=>ticket===generation.current);
+    if(ticket!==generation.current)return;
+    lastVerified.current=Date.now();
+    currentSession.current={...current,...next};
+    setSession(currentSession.current);
+  },[activateLookups,offlineStore,origin.value,queryClient]);
   const logout = useCallback(async () => {
     if (!api) return;
     const token = session?.token;
@@ -395,8 +420,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
       restore,
       login,
       logout,
+      switchStore,
     }),
-    [origin.value, session, api, restoring, restoreError, restore, login, logout],
+    [origin.value, session, api, restoring, restoreError, restore, login, logout, switchStore],
   );
   return (
     <QueryClientProvider client={queryClient}>

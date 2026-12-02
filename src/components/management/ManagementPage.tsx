@@ -27,7 +27,7 @@ import { cashbookPaymentPath, type PaymentPurpose } from '@/lib/management/contr
 import { batteryPrefillFromVehicleContract } from '@/lib/management/battery-from-contract';
 import type { BatteryContract } from '@/lib/management/battery-contracts';
 import { staffPositionSuggestions } from '@/lib/management/staff-positions';
-import { canSendDebtReminder,canSettleContract } from '@/lib/management/permissions';
+import { canSendDebtReminder,canSettleContract,isAdminAccount } from '@/lib/management/permissions';
 import { canFinalizeRentalContract } from '@/lib/management/contract-approval';
 import { canEditIssuedContract } from '@/lib/management/contract-profile';
 import { canEditRentalTerms } from '@/lib/management/rental-terms';
@@ -41,6 +41,7 @@ import { isOwnershipCustomerSourceStore } from '@/lib/management/contract-billin
 import { useSelectedVehicleGps } from './SelectedVehicleGps';
 import { contractVehicleIds,contractGpsFields } from './ContractMonitoringCells';
 import { CONTRACT_STATUS_TABS, contractActiveRentalCount, contractOverdueCount } from '@/lib/management/contract-tabs';
+import { OverdueRateReviews } from './OverdueRateReviews';
 import { ContractAnomaliesPanel } from './ContractAnomaliesPanel';
 import { ContractStatusTotals } from './ContractStatusTotals';
 import { RecordTotal } from './RecordTotal';
@@ -446,6 +447,7 @@ function ManagementContent({ kind, draftsOnly = false, vatOnly = false, overdueO
 
       <div className="mg-data-panel">
         {kind==='contracts'&&!listScope&&source==='api'&&can('contracts.read')&&<ContractAnomaliesPanel/>}
+        {kind==='contracts'&&!listScope&&source==='api'&&isAdminAccount(accessUser)&&<OverdueRateReviews/>}
         {kind==='contracts'&&!draftsOnly&&!vatOnly&&!paymentDueOnly&&!overdueOnly&&<ContractStatusTotals counts={statusCounts} total={tabCount} loading={statisticsLoading}/>}
         <div className="mg-status-tabs" aria-label="Lọc theo trạng thái" aria-busy={statisticsLoading}>{contractTabs ? <>
           {CONTRACT_STATUS_TABS.map(tab => <button type="button" key={tab.value} className={query.status === tab.value ? 'is-active' : ''} aria-pressed={query.status === tab.value} onClick={() => updateQuery({ status: tab.value,overdueBucket:undefined,overdueDays:'' })}>{tab.label}<span>{statisticsLoading?'—':tab.value==='renting'?contractActiveRentalCount(statusCounts):tab.value==='overdue'?contractOverdueCount(statusCounts):tab.value?statusCounts.get(tab.value)||0:tabCount}</span></button>)}

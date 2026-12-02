@@ -1,4 +1,5 @@
 'use client';
+import {canAdjustIssuedRentalWindow} from '@/lib/management/permissions';
 
 import { useEffect,useRef,useState } from 'react';
 import { LoaderCircle,Pencil,RotateCcw,Save } from 'lucide-react';
@@ -57,12 +58,12 @@ export function OwnershipTermsEditor({id,code,onSaved,startOpen=false,onClose}:{
   return <>{!startOpen&&<button type="button" className="mg-button" onClick={()=>setOpen(true)}><Pencil size={16}/>Sửa loại HĐ / mức đóng ngày</button>}
     {open&&<Dialog title={`Loại hợp đồng & mức đóng ngày · ${code}`} onClose={close}>
       <form onSubmit={save}><div className="mg-dialog-body">
-        <p>Nhân viên thuê sở hữu chọn loại hợp đồng (6 / 9 / 12 / 18 / 24 tháng) và cập nhật số tiền đóng mỗi ngày. Phiếu thu / chi đã ghi giữ nguyên; mức đóng mới dùng cho theo dõi và gợi ý phí.</p>
+        <p>Quản lý có thể sửa thời hạn. Tài khoản có quyền sửa điều khoản có thể cập nhật số tiền đóng mỗi ngày. Phiếu thu / chi đã ghi giữ nguyên; mức đóng mới dùng cho theo dõi và gợi ý phí.</p>
         {loading&&<p role="status"><LoaderCircle size={16} className="mg-spin"/> Đang tải loại hợp đồng và mức đóng…</p>}
         {!loading&&data&&<>
           {!data.can_edit&&<p role="status">Hợp đồng này chưa phát hành hoặc đã hủy, không thể cập nhật ở đây.</p>}
           <fieldset className="mg-form-grid" disabled={saving||uncertain||!data.can_edit}>
-            <div className="mg-field"><label htmlFor="ownership-correct-term">Loại hợp đồng (thời hạn)</label><select id="ownership-correct-term" value={term} onChange={event=>setTerm(event.target.value as OwnershipTerm)}>{OWNERSHIP_TERMS.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></div>
+            <div className="mg-field"><label htmlFor="ownership-correct-term">Loại hợp đồng (thời hạn)</label><select id="ownership-correct-term" disabled={!canAdjustIssuedRentalWindow(accessUser)} value={term} onChange={event=>setTerm(event.target.value as OwnershipTerm)}>{OWNERSHIP_TERMS.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></div>
             <div className="mg-field"><label htmlFor="ownership-correct-daily">Số tiền đóng mỗi ngày (VNĐ)</label><input id="ownership-correct-daily" inputMode="numeric" autoComplete="off" value={daily.replace(/\B(?=(\d{3})+(?!\d))/g,'.')} onChange={event=>setDaily(event.target.value.replace(/[.\s,]/g,''))} aria-describedby="ownership-correct-daily-help"/><small id="ownership-correct-daily-help">Nhập lại mức đóng/ngày sau khi đổi loại hợp đồng. Mức này áp dụng cho toàn bộ xe đang thuê của hợp đồng.</small></div>
           </fieldset>
           {data.history.length>0&&<details><summary>Lịch sử sửa thời hạn và mức đóng ({data.history.length})</summary><ul>{data.history.map((edit,index)=><li key={index}><strong>{formatDateTime(edit.at)} · {edit.actor}</strong><p>Thời hạn: {termLabel(edit.before.term_months)} → {termLabel(edit.after.term_months)}<br/>Mức đóng: {dailyLabel(edit.before.daily_amount)} → {dailyLabel(edit.after.daily_amount)}</p></li>)}</ul></details>}

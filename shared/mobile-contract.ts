@@ -9,6 +9,7 @@ export interface MobileUser {
   permissions: string[];
   storeId: number | null;
   allStores: boolean;
+  allowedStores?: {id:number;name:string}[];
   allStoresRead?: boolean;
   allContractsRead?: boolean;
   has_hr_position?: boolean;

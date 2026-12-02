@@ -9,12 +9,13 @@ import { himotoPool, ownerDatabase } from './himoto-database';
 import { dataAccess } from './access-context';
 import { logSessionUnavailable, retrySessionRead } from './session-read';
 import { hasLeaderPosition, staffRoles } from '../../../shared/staff-positions';
+import { parseBranchGrants } from '../../../shared/account-management';
 import { failureResponse } from './public-failure';
 
 export const SESSION_COOKIE = 'himoto_management_session';
 export const SESSION_SECONDS = 8 * 60 * 60;
-export type SessionUser = { id: number; name: string; email: string; role: string; role_slug: string; access_role?:string; permissions?:string[]; store_id?:number|null; store_kind?:string|null; scope_all?:boolean;scope_all_read?:boolean;scope_all_contracts_read?:boolean;scope_all_operations?:boolean;password_version?:number;has_hr_position?:boolean };
-type Account = { staff_positions?: string[]; id: string | number; name: string; email: string; password?: string; status: string; role: string; role_id: string | number; role_slug: string | null; access_role?:string; permissions?:string[]; access_store_id?:string|number|null; store_kind?:string|null; ownership_store_id?:string|number|null; scope_all?:boolean; scope_all_read?:boolean; scope_all_operations?:boolean; access_enabled?:boolean;management_password_version?:number };
+export type SessionUser = { id: number; name: string; email: string; role: string; role_slug: string; access_role?:string; permissions?:string[]; store_id?:number|null; store_kind?:string|null; scope_all?:boolean;scope_all_read?:boolean;scope_all_contracts_read?:boolean;scope_all_operations?:boolean;password_version?:number;has_hr_position?:boolean;branch_scoped?:boolean;allowed_stores?:{id:number;name:string}[] };
+type Account = { staff_positions?: string[]; id: string | number; name: string; email: string; password?: string; status: string; role: string; role_id: string | number; role_slug: string | null; access_role?:string; permissions?:string[]; access_store_id?:string|number|null; store_kind?:string|null; ownership_store_id?:string|number|null; scope_all?:boolean; scope_all_read?:boolean; scope_all_operations?:boolean; access_enabled?:boolean;management_password_version?:number;store_grants?:unknown;branch_options?:{id:number;name:string;kind:string}[] };
 type Database = Pick<typeof himotoPool, 'query'>;
 export { canRecordContractPayment, isAdminAccount };
 
@@ -57,7 +58,17 @@ function allowedAccount(account: Account) {
   // Managed accounts require an enabled scope; preserve existing admin/accounting access.
   return account.status === 'active' && (account.access_role ? account.access_enabled===true && (account.scope_all===true || ['headquarters_sales','headquarters_debt'].includes(account.access_role) || Number(account.access_store_id)>0) : canRecordContractPayment(account));
 }
-function safeUser(account: Account): SessionUser {
+function safeUser(account: Account,selectedStore?:number): SessionUser | null {
+  const grants=parseBranchGrants(account.store_grants??{},account.access_role||'');
+  if(grants&&Object.keys(grants).length){
+    const allowed=account.branch_options||[],active=allowed.find(store=>Number(store.id)===(selectedStore??Number(account.access_store_id)));
+    if(!active||account.scope_all||isAdminAccount(account)||!Object.hasOwn(grants,String(active.id)))return null;
+    return {id:Number(account.id),name:account.name,email:account.email,role:account.role,role_slug:account.role_slug||'',
+      access_role:account.access_role,permissions:grants[String(active.id)],store_id:Number(active.id),store_kind:active.kind,
+      branch_scoped:true,scope_all:false,allowed_stores:allowed.map(store=>({id:Number(store.id),name:store.name})),
+      ...(account.management_password_version?{password_version:Number(account.management_password_version)}:{})};
+  }
+  if(selectedStore!==undefined)return null;
   const admin=isAdminAccount(account);
   const id = Number(account.id);
   // Allow the designated administrators to review HR records without requiring an employee profile.
@@ -79,6 +90,10 @@ function safeUser(account: Account): SessionUser {
     ...(account.management_password_version?{password_version:Number(account.management_password_version)}:{}) };
 }
 const accountFields = `u.id, u.name, u.email, u.status, u.role, u.role_id, u.management_password_version, r.slug AS role_slug,a.access_role,a.permissions,a.store_id AS access_store_id,a.scope_all,(to_jsonb(a)->'scope_all_read')='true'::jsonb AS scope_all_read,(to_jsonb(a)->'scope_all_operations')='true'::jsonb AS scope_all_operations,a.enabled AS access_enabled,s.kind AS store_kind,
+  to_jsonb(a)->'store_grants' AS store_grants,
+  CASE WHEN COALESCE(to_jsonb(a)->'store_grants','{}'::jsonb)<>'{}'::jsonb THEN
+    (SELECT jsonb_agg(jsonb_build_object('id',b.id,'name',b.store_name,'kind',b.kind) ORDER BY b.store_name,b.id)
+     FROM himoto.stores b WHERE b.status='opening' AND (to_jsonb(a)->'store_grants') ? b.id::text) END AS branch_options,
   ARRAY(SELECT p.position FROM himoto.staff_profiles p WHERE p.user_id=u.id AND p.status='active' AND p.position IS NOT NULL) AS staff_positions,
   CASE WHEN s.kind='lease_to_own' THEN s.id WHEN COALESCE(a.store_id,u.store_id) IS NULL THEN
     (SELECT min(os.id) FROM himoto.stores os WHERE os.kind='lease_to_own' HAVING count(*)=1) END AS ownership_store_id`;
@@ -95,7 +110,9 @@ export async function authenticateAccount(email: string, password: string, datab
   const matches = await compare(password, hash);
   if (!account || !matches || account.status !== 'active') throw new LoginError('Email hoặc mật khẩu không chính xác.');
   if (!allowedAccount(account)) throw new LoginError('Tài khoản chưa được cấp quyền truy cập. Liên hệ quản trị viên.', 403);
-  return safeUser(account);
+  const user=safeUser(account);
+  if(!user)throw new LoginError('Cơ sở mặc định chưa có quyền đăng nhập. Liên hệ quản trị viên.',403);
+  return user;
 }
 
 export function checkLoginLimit(email: string, now = Date.now()) {
@@ -111,15 +128,29 @@ export function clearLoginLimit(email: string) { globalSession.managementLoginAt
 export async function userFromSession(token: string | undefined, database: Database = ownerDatabase): Promise<SessionUser | null> {
   const id = verifySession(token);
   if (id === null) return null;
-  const version=JSON.parse(Buffer.from(token!.split('.')[0],'base64url').toString()).password_version??0;
-  return sessionUserById(id, version, database);
+  const payload=sessionPayload(token!);
+  return sessionUserById(id,payload.password_version??0,database,payload.active_store);
+}
+
+function sessionPayload(token:string):{id:number;expires:number;password_version?:number;active_store?:number} {
+  return JSON.parse(Buffer.from(token.split('.')[0],'base64url').toString());
+}
+
+export async function switchBranchSession(token:string|undefined,store:number) {
+  const id=verifySession(token);
+  if(id===null||!token)return null;
+  const payload=sessionPayload(token);
+  const user=await sessionUserById(id,payload.password_version??0,ownerDatabase,store);
+  if(!user)return null;
+  const body=Buffer.from(JSON.stringify({...payload,active_store:store})).toString('base64url');
+  return {token:`${body}.${signature(body,sessionKey())}`,expires:new Date(payload.expires)};
 }
 
 /** Revalidate identity and grants for an authenticated server-side session. */
-export async function sessionUserById(id: number, passwordVersion: number, database: Database = ownerDatabase): Promise<SessionUser | null> {
+export async function sessionUserById(id: number, passwordVersion: number, database: Database = ownerDatabase, selectedStore?:number): Promise<SessionUser | null> {
   const result = await database.query(`SELECT ${accountFields} FROM himoto.users u ${accountJoin} WHERE u.id=$1 AND u.deleted_at IS NULL LIMIT 1`, [id]);
   const account = result.rows[0] as Account | undefined;
-  return account && Number(account.management_password_version||0)===passwordVersion && allowedAccount(account) ? safeUser(account) : null;
+  return account && Number(account.management_password_version||0)===passwordVersion && allowedAccount(account) ? safeUser(account,selectedStore) : null;
 }
 
 // Coalesce only simultaneous reads. Settled lookups are removed immediately so

@@ -74,7 +74,8 @@ function SummaryTable({title,description,column,unit,summary,filename,loading,er
   </div>;
 }
 export function StaffSalesPage() {
-  const {selectedStore,dataset,error:datasetError,reload,accessUser}=useManagement();const today=vietnamDate();
+  const {selectedStore:workspaceStore,dataset,error:datasetError,reload,accessUser}=useManagement();const today=vietnamDate();
+  const selectedStore=accessUser&&!accessUser.scope_all?String(accessUser.store_id):workspaceStore;
   const canViewFleet=canViewOwnedFleetRevenue(accessUser);
   const [from,setFrom]=useState(`${today.slice(0,7)}-01`),[to,setTo]=useState(today),[department,setDepartment]=useState('');
   const [reportView, setReportView] = useState<ReportView>('actual');

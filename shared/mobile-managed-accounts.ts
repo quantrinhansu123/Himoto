@@ -1,5 +1,5 @@
 import { ACCESS_PERMISSIONS,ADMIN_PERMISSIONS,ACCESS_ROLES,canManageAccounts as coreCanManageAccounts,isOwnershipManager as coreIsOwnershipManager,canSettleContract as coreCanSettleContract,canRecoverAccountPasswords as coreCanRecoverAccountPasswords,type PermissionAccount,type AccessRole } from './access-permissions';
-import type { AccountValues } from './account-management';
+import type { AccountValues,BranchGrants } from './account-management';
 import type { MobileUser,MobileWriteReceipt } from './mobile-contract';
 import { isStaffCredentials,type MobileStaffCredentials } from './mobile-staff';
 export type { MobileStaffCredentials } from './mobile-staff';
@@ -17,9 +17,9 @@ export const canManageAccounts=(account:Account)=>coreCanManageAccounts(permissi
 export const isOwnershipManager=(account:Account)=>coreIsOwnershipManager(permissionAccount(account));
 export const canSettleContract=(account:Account)=>coreCanSettleContract(permissionAccount(account));
 export const canRecoverAccountPasswords=(account:Account)=>coreCanRecoverAccountPasswords(permissionAccount(account));
-export { parseAccountValues,AccountAccessError,type AccountValues } from './account-management';
+export { branchGrantRoles,parseAccountValues,AccountAccessError,type AccountValues } from './account-management';
 export { validateNewPassword } from './account-password-validation';
-export interface ManagedAccount {id:number;name:string;email:string;login_name:string|null;status:string;access_role:AccessRole|null;store_id:number|null;store_name:string|null;scope_all:boolean;permissions:string[]|null;enabled:boolean|null;revision:string;staff_id?:number;staff_code?:string;staff_status?:string;password_available:boolean;password_changed_at:string|null;can_edit:boolean;can_delete:boolean}
+export interface ManagedAccount {id:number;name:string;email:string;login_name:string|null;status:string;access_role:AccessRole|null;store_id:number|null;store_name:string|null;scope_all:boolean;store_grants?:BranchGrants;permissions:string[]|null;enabled:boolean|null;revision:string;staff_id?:number;staff_code?:string;staff_status?:string;password_available:boolean;password_changed_at:string|null;can_edit:boolean;can_delete:boolean}
 export interface ManagedAccountsPage {rows:ManagedAccount[];total:number;page:number;pages:number;staffCount:number}
 export interface ManagedAccountOptions {stores:{id:number;name:string;kind:string}[];canRevealPasswords:boolean}
 export type ManagedAccountInput=AccountValues&{revision?:string};
@@ -33,12 +33,12 @@ export const ACCOUNT_PERMISSION_GROUPS=[
   {title:'Gọi khách & Telesale',permissions:['calls.work','calls.due','calls.manage']},
   {title:'Xe và kho',permissions:['vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write']},
   {title:'Nhân sự',permissions:['hr.read','hr.write']},
-  {title:'Tài chính và đối soát',permissions:['finance.read','finance.write','shift.review']},
+  {title:'Tài chính và đối soát',permissions:['finance.read','finance.write','revenue.read','shift.review']},
   {title:'Hệ thống',permissions:['settings.write']},
 ] as const;
-export function managedAccountInput(row:ManagedAccount):ManagedAccountInput{return{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:row.store_id,scope_all:row.scope_all,permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'};}
+export function managedAccountInput(row:ManagedAccount):ManagedAccountInput{return{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:row.store_id,scope_all:row.scope_all,...(row.store_grants?{store_grants:row.store_grants}:{}),permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'};}
 export function newManagedAccount(store:number|null=null):ManagedAccountInput{return{name:'',login_name:'',password:'',access_role:'branch_staff',store_id:store,scope_all:false,permissions:[...ACCESS_ROLES.branch_staff.permissions],enabled:true};}
-export function changeManagedAccountRole(input:ManagedAccountInput,role:AccessRole):ManagedAccountInput{return{...input,access_role:role,permissions:[...ACCESS_ROLES[role].permissions],scope_all:['admin','hr','accounting','internal_control','headquarters_sales','headquarters_debt'].includes(role)};}
+export function changeManagedAccountRole(input:ManagedAccountInput,role:AccessRole):ManagedAccountInput{return{...input,access_role:role,store_grants:input.store_grants?{}:undefined,permissions:[...ACCESS_ROLES[role].permissions],scope_all:['admin','hr','accounting','internal_control','headquarters_sales','headquarters_debt'].includes(role)};}
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v),id=(v:unknown)=>Number.isSafeInteger(v)&&Number(v)>0;
 const revision=(v:unknown)=>typeof v==='string'&&/^[1-9]\d{0,19}$/.test(v);
 function receipt(v:unknown):v is MobileWriteReceipt{return object(v)&&id(v.id)&&revision(v.revision)&&typeof v.replayed==='boolean';}

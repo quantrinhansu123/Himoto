@@ -1,5 +1,7 @@
 import 'server-only';
+import { recordOverdueRateReview } from './overdue-rate-reviews';
 import type { PoolClient } from 'pg';
+import { canAdjustIssuedRentalWindow,type PermissionAccount } from '@/lib/management/permissions';
 import { contractProfile } from '@/lib/management/contract-profile';
 import { createContractDraft,emptyVehicle,dateTimeInput } from '@/lib/management/contract-document';
 import { chargeTotal } from '@/lib/management/contract-charges';
@@ -50,15 +52,22 @@ export function parseContractEdit(body:unknown) {
 }
 
 /** Caller owns the transaction: profile, rental lines, stock and totals commit together. */
-export async function updateIssuedContract(db:Database,id:number,actor:number,body:unknown) {
+export async function updateIssuedContract(db:Database,id:number,user:PermissionAccount&{id:number},body:unknown) {
+  const actor=user.id;
   const input = parseContractEdit(body), {draft,ids} = input;
   // Corrections use the latest locked row and keep an audit without issuance prerequisites.
   await updateContractProfile(db,id,actor,{revision:input.revision,profile:contractProfile(draft),contract_number:draft.contract_number,notes:input.notes,status:input.status},{allowIncomplete:true,overwrite:true});
   const o = (await db.query('SELECT *,xmin::text AS revision FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id])).rows[0];
   const payload = structuredClone(o.draft_payload||{}), composer = payload.management_composer||{}, previous = composer.draft||{};
   const lines = (await db.query('SELECT * FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL ORDER BY id FOR UPDATE',[id])).rows;
-  const datesChanged = dateTimeInput(o.rent_at)!==draft.start_date || dateTimeInput(o.return_at)!==draft.end_date;
+  const lineStarts=lines.map(line=>dateTimeInput(line.rent_at)).filter(Boolean).sort();
+  const lineEnds=lines.map(line=>dateTimeInput(line.return_at)).filter(Boolean).sort();
+  const datesChanged=(dateTimeInput(o.rent_at)||lineStarts[0]||'')!==draft.start_date||
+    (dateTimeInput(o.return_at)||lineEnds.at(-1)||'')!==draft.end_date;
   const returnChanged = draft.backfill!==undefined && draft.backfill.returned_at!==previous.backfill?.returned_at;
+  if((datesChanged||returnChanged)&&!canAdjustIssuedRentalWindow(user)){
+    throw new ContractProfileError('Chỉ quản lý được sửa thời gian thuê sau khi hợp đồng đã phát hành.',403);
+  }
   const removed = lines.filter(line=>!ids.includes(Number(line.vehicle_id)));
   const added = ids.filter(vehicle=>!lines.some(line=>Number(line.vehicle_id)===vehicle));
   const selected = (await db.query(`SELECT * FROM ${contractVehicleReadSource()} WHERE id=ANY($1::bigint[]) ORDER BY id`,[ids])).rows;
@@ -114,6 +123,9 @@ export async function updateIssuedContract(db:Database,id:number,actor:number,bo
   if(composer.ownership_terms && (previous.unit_price!==draft.unit_price||previous.package_name!==draft.package_name)) {
     composer.ownership_terms={...composer.ownership_terms,daily_amount:draft.package_name==='Theo ngày'?Number(draft.unit_price):null};
   }
+  const beforeRate=previous.unit_price ?? (lines.length===1&&lines[0].type==='day'
+    ?payload.legacy_migration?lines[0].substitute_unit_price:lines[0].hiring_fee:null);
+  if(beforeRate!=null||Number(draft.unit_price)>0)await recordOverdueRateReview(db,id,actor,beforeRate,draft.unit_price);
   // Removed lines stay in the audit history; release stock before retiring the line.
   for(const line of removed) {
     if(!line.completed_at) await db.query('UPDATE himoto.order_vehicle_details SET completed_at=now(),updated_at=now() WHERE id=$1',[line.id]);
@@ -163,7 +175,7 @@ export async function updateIssuedContract(db:Database,id:number,actor:number,bo
   const updated = await db.query(`UPDATE himoto.orders SET store_id=$2,customer_id=$3,order_type=$4,rent_at=$5,return_at=$6,
     total=$7,total_rental_fees=$8,first_deposit_amount=$9,additional_deposit_amount=0,contract_snapshot=NULL,draft_payload=$10::json,
     contract_authorization_date=NULLIF($11,'')::date,contract_collateral_description=$12,customer_source_url=$13,updated_at=now()
-    WHERE id=$1 RETURNING xmin::text AS revision`,[id,Number(draft.store_id),draft.customer_id,input.rental_type,timestamp(draft.start_date),timestamp(draft.end_date),draft.total_amount,Math.max(Number(draft.total_amount)-input.fees,0),draft.deposit_amount,JSON.stringify(payload),draft.authorization_date,draft.collateral_description,draft.customer_source_url]);
+    WHERE id=$1 RETURNING xmin::text AS revision`,[id,Number(draft.store_id),draft.customer_id,input.rental_type,datesChanged?timestamp(draft.start_date):o.rent_at,datesChanged?timestamp(draft.end_date):o.return_at,draft.total_amount,Math.max(Number(draft.total_amount)-input.fees,0),draft.deposit_amount,JSON.stringify(payload),draft.authorization_date,draft.collateral_description,draft.customer_source_url]);
   if(input.status==='completed')await releaseCompletedContractVehicles(db,id);
   return {revision:String(updated.rows[0].revision),code:draft.contract_number.trim()};
 }

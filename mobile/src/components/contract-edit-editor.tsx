@@ -7,6 +7,7 @@ import type { MobileContractDraft, MobileDraftCustomer } from '@himoto/mobile-co
 import type { MobileContractEditInput } from '../../../shared/mobile-contract-edit';
 import { issuedContractStatuses } from '../../../shared/mobile-contract-edit';
 import { addRentalDays, rentalDayCount } from '../../../shared/rental-time';
+import { canAdjustIssuedRentalWindow } from '../../../shared/access-permissions';
 import { useSession } from '@/providers/session';
 import { dateTime, money, useTheme } from '@/theme';
 import { useContractEditWrite } from '@/hooks/use-contract-edit-write';
@@ -50,6 +51,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
   const value = input || profile?.input, d = value?.draft;
   const dirty = !!input && JSON.stringify(input) !== JSON.stringify(profile?.input);
   const disablePrevention = usePreventRemove(write.busy || dirty && !write.proof, ({ repeat }) => setExit(() => repeat));
+  const editTime=canAdjustIssuedRentalWindow(session?.user);
   const staff = useQuery({ queryKey: ['draft-staff', session?.user.id], queryFn: ({ signal }) => api!.draftStaff(signal), enabled: !!api && !!value && step === 0, staleTime: 60000, gcTime: 60000 });
   const disabled = write.busy || profileBusy || !!write.key || !!pendingCustomer || customerCreate;
   async function saveProfileOnly(current: MobileContractEditInput) {
@@ -170,7 +172,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
             <DraftSection title="Ngày hồ sơ">
               <DateField label="Ngày ký hợp đồng" value={d.signed_on} disabled={disabled} onChange={v => set('signed_on', v)} />
               <DateField label="Ngày tạo / nhập hợp đồng" value={d.created_on} disabled={disabled} onChange={v => set('created_on', v)} />
-              {d.backfill && <><ChoiceField label="Tình trạng thực tế của hợp đồng lịch sử" value={d.backfill.returned_at === undefined ? 'ongoing' : 'returned'} choices={[{ value: 'ongoing', label: 'Khách còn đang thuê' }, { value: 'returned', label: 'Khách đã trả xe từ trước' }]} disabled={disabled || editMode === 'profile'} onChange={v => set('backfill', { note: d.backfill!.note, ...(v === 'returned' ? { returned_at: '' } : {}) })} /><FormField label="Lý do nhập bổ sung" value={d.backfill.note} editable={!disabled && editMode !== 'profile'} multiline maxLength={1000} onChangeText={v => set('backfill', { ...d.backfill!, note: v })} />{d.backfill.returned_at !== undefined && <RentalDateTime label="trả xe thực tế" value={d.backfill.returned_at} disabled={disabled || editMode === 'profile'} onChange={v => set('backfill', { ...d.backfill!, returned_at: v })} />}</>}
+              {d.backfill && <><ChoiceField label="Tình trạng thực tế của hợp đồng lịch sử" value={d.backfill.returned_at === undefined ? 'ongoing' : 'returned'} choices={[{ value: 'ongoing', label: 'Khách còn đang thuê' }, { value: 'returned', label: 'Khách đã trả xe từ trước' }]} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => set('backfill', { note: d.backfill!.note, ...(v === 'returned' ? { returned_at: '' } : {}) })} /><FormField label="Lý do nhập bổ sung" value={d.backfill.note} editable={!disabled && editMode !== 'profile'} multiline maxLength={1000} onChangeText={v => set('backfill', { ...d.backfill!, note: v })} />{d.backfill.returned_at !== undefined && <RentalDateTime label="trả xe thực tế" value={d.backfill.returned_at} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => set('backfill', { ...d.backfill!, returned_at: v })} />}</>}
             </DraftSection>
           </>}
           {step === 1 && <>
@@ -182,9 +184,9 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
           </>}
           {step === 2 && <>
             <DraftSection title="Thời gian thuê">
-              <RentalDateTime label="nhận xe" value={d.start_date} disabled={disabled || editMode === 'profile'} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'start_date', v)); }} />
-              <FormField label="Số ngày thuê" value={daysDraft ?? rentalDayCount(d.start_date, d.end_date)} keyboardType="number-pad" maxLength={4} editable={!disabled && editMode !== 'profile'} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(d.start_date, v.trim()); if (nextEnd) { setDaysDraft(null); change(changeDraftTime(value, 'end_date', nextEnd)); } }} />
-              <RentalDateTime label="hẹn trả xe" value={d.end_date} disabled={disabled || editMode === 'profile'} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'end_date', v)); }} />
+              <RentalDateTime label="nhận xe" value={d.start_date} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'start_date', v)); }} />
+              <FormField label="Số ngày thuê" value={daysDraft ?? rentalDayCount(d.start_date, d.end_date)} keyboardType="number-pad" maxLength={4} editable={!disabled && editMode !== 'profile' && editTime} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(d.start_date, v.trim()); if (nextEnd) { setDaysDraft(null); change(changeDraftTime(value, 'end_date', nextEnd)); } }} />
+              <RentalDateTime label="hẹn trả xe" value={d.end_date} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'end_date', v)); }} />
               <Text style={muted}>Giữ nguyên dòng xe đã trả và lịch riêng khi không đổi lịch chung. Thêm hoặc bỏ xe sẽ cập nhật dòng xe và kho theo trạng thái hợp đồng.</Text>
             </DraftSection>
             <Button secondary label="Thêm / thay xe" disabled={disabled || editMode === 'profile' || d.vehicles.filter(v => v.id).length >= 50} onPress={() => setVehiclePicker(true)} />

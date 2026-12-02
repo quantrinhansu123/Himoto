@@ -97,7 +97,7 @@ export function ManagementDrawer({
           { id: "call-queue", label: "Gọi khách hàng", route: "/call-queue", icon: PhoneCall, permission: "calls.work" },
           { id: "attendance", label: "Chấm công", route: "/attendance", icon: AlarmClock, permission: null },
           { id: "attendance-history", label: "Lịch sử chấm công", route: "/attendance-history", icon: History, permission: null },
-          { id: "dashboard", label: "Dashboard · Tổng quan", route: "/dashboard", icon: LayoutDashboard, permission: "contracts.read" },
+          { id: "dashboard", label: "Dashboard · Tổng quan", route: "/dashboard", icon: LayoutDashboard, permission: "revenue.read" },
           { id: "notifications", label: "Thông báo công việc", route: "/notifications", icon: Bell, permission: null },
         ],
       },
@@ -127,7 +127,7 @@ export function ManagementDrawer({
         title: "KẾ TOÁN",
         items: [
           { id: "cashbook", label: "Sổ quỹ / Sổ két", route: "/cashbook", icon: Wallet, permission: "finance.read" },
-          { id: "staff-sales", label: "Báo cáo doanh thu", route: "/staff-sales", icon: ReceiptText, permission: "contracts.read" },
+          { id: "staff-sales", label: "Báo cáo doanh thu", route: "/staff-sales", icon: ReceiptText, permission: "revenue.read" },
           { id: "debt-reminders", label: "Gửi nhắc nợ", route: "/debt-reminders", icon: MessageCircle, permission: "contracts.read" },
           { id: "collection-report", label: "Báo cáo nợ chậm", route: "/collection-report", icon: AlertTriangle, permission: "contracts.read" },
         ],

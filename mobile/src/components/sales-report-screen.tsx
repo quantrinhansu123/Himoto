@@ -16,7 +16,7 @@ import { SalesReportView } from "./sales-report-view";
 const contractKinds: SalesReportKind[] = ["contracts", "by-staff", "by-store", "new-customers", "assigned"];
 export function SalesReportScreen() {
   const { api, session } = useSession(), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
-  const canReadAll = Boolean(session!.user.allStores || session!.user.allStoresRead);
+  const canReadAll = Boolean(session!.user.allStores);
   const defaultStore = canReadAll ? "all" : String(session!.user.storeId || "all");
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
   const store = canReadAll ? (globalStore || "all") : defaultStore;

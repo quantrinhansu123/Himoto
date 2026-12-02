@@ -1,6 +1,7 @@
 /** Shared role checks for management UI and API (no server-only imports). */
 
 export type PermissionAccount = {
+  branch_scoped?:boolean;
   id?: number | string;
   role?: string | null;
   role_slug?: string | null;
@@ -14,7 +15,7 @@ export type PermissionAccount = {
   scope_all_operations?: boolean;
 };
 
-export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','shift.review','calls.work','calls.due','calls.manage','settings.write','accounts.manage'] as const;
+export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','revenue.read','shift.review','calls.work','calls.due','calls.manage','settings.write','accounts.manage'] as const;
 // Settlement is an individual grant for the designated administrator. Creating
 // another administrator must not copy that entitlement.
 export const ADMIN_PERMISSIONS = ACCESS_PERMISSIONS.filter(permission => permission !== 'contracts.settle');
@@ -28,6 +29,7 @@ export const ACCESS_PERMISSION_LABELS:Record<AccessPermission,string>={
   'contracts.read':'Xem hợp đồng','contracts.draft':'Lập / sửa hợp đồng','contracts.finalize':'Duyệt và phát hành hợp đồng','contracts.renew':'Gia hạn hợp đồng','contracts.return':'Trả / đổi xe',
   'customers.read':'Xem khách hàng','customers.write':'Thêm / sửa khách hàng','vehicles.read':'Xem xe và lịch sử','vehicles.transfer':'Chuyển xe','vehicles.receive':'Nhận xe','vehicles.write':'Thêm / sửa thông tin xe',
   'hr.read':'Xem nhân sự và lịch trực','hr.write':'Quản lý nhân sự và lịch trực','finance.read':'Xem sổ quỹ','finance.write':'Thu / chi và quản lý TK ngân hàng, két','settings.write':'Quản lý cấu hình và nhập dữ liệu','accounts.manage':'Quản lý tài khoản và phân quyền',
+  'revenue.read':'Xem doanh thu',
   'shift.review':'KTNB đối soát và xác nhận báo cáo cuối ca',
   'calls.work':'Gọi khách hàng theo danh sách',
   'calls.due':'Gọi hợp đồng đến hạn được giao',
@@ -35,7 +37,7 @@ export const ACCESS_PERMISSION_LABELS:Record<AccessPermission,string>={
 };
 export const ACCESS_ROLES = {
   branch_staff: {label:'Nhân viên cơ sở',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','calls.work']},
-  branch_manager: {label:'Quản lý cơ sở',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','hr.read','hr.write','calls.work','calls.manage']},
+  branch_manager: {label:'Quản lý cơ sở',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','hr.read','hr.write','calls.work','calls.manage','revenue.read']},
   ownership_staff: {label:'Nhân viên thuê sở hữu',permissions:['contracts.read','contracts.draft','contracts.return','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','calls.work']},
   ownership_manager: {label:'Quản lý thuê sở hữu',permissions:[...ACCESS_PERMISSIONS]},
   hr: {label:'HCNS',permissions:['hr.read','hr.write']},
@@ -58,7 +60,7 @@ export function canManageAccounts(account:PermissionAccount|null|undefined) {
 }
 /** A scoped administrator never acquires the global admin database connection. */
 export function isOwnershipManager(account:PermissionAccount|null|undefined) {
-  return Boolean(account && ['ownership_manager','branch_manager'].includes(account.access_role || '') &&
+  return Boolean(account && !account.branch_scoped && ['ownership_manager','branch_manager'].includes(account.access_role || '') &&
     account.store_kind === 'lease_to_own' && Number(account.store_id) > 0 && account.scope_all === false);
 }
 export function canSettleContract(account:PermissionAccount|null|undefined) {
@@ -71,6 +73,15 @@ export function canRecoverAccountPasswords(account:PermissionAccount|null|undefi
   const id=Number(account?.id);
   return isAdminAccount(account)&&(id===145||id===160||id===202);
 }
+export function canAdjustIssuedRentalWindow(account:PermissionAccount|null|undefined) {
+  return hasPermission(account,'contracts.draft')&&(isAdminAccount(account)||isOwnershipManager(account)||
+    ['branch_manager','ownership_manager'].includes(account?.access_role||account?.role||''));
+}
+
+export function canGrantRevenuePermission(role:string) {
+  return ['admin','ownership_manager','branch_manager','accounting'].includes(role);
+}
+
 export function hasPermission(account:PermissionAccount|null|undefined,permission:AccessPermission) {
   if(!account)return false;
   // Restricted telesale_queue accounts are strictly isolated to assigned call queues
@@ -83,6 +94,7 @@ export function hasPermission(account:PermissionAccount|null|undefined,permissio
   if(permission==='contracts.delete')return isAdminAccount(account)||account.access_role==='accounting'&&Boolean(account.permissions?.includes(permission));
   if(BASE_WORKSPACE_PERMISSIONS.includes(permission))return true;
   if(isAdminAccount(account))return true;
+  if(permission==='revenue.read'&&!canGrantRevenuePermission(account.access_role||''))return false;
   if(account.permissions)return account.permissions.includes(permission);
   return (account.role==='ke-toan'||account.role_slug==='ke-toan')&&['contracts.read','finance.read','finance.write'].includes(permission);
 }

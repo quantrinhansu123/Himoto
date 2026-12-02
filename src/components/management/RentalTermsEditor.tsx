@@ -2,6 +2,8 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {LoaderCircle,Save} from 'lucide-react';
 import {Dialog} from './Dialog';
+import {useManagement} from './ManagementProvider';
+import {canAdjustIssuedRentalWindow} from '@/lib/management/permissions';
 import {DateTime24Field} from '@/components/contracts/DateTime24Field';
 import {rentalTermsRequest,type RentalTermsState} from '@/lib/management/rental-terms';
 import {addRentalDuration,rentalDayCount} from '@/lib/management/rental-time';
@@ -9,6 +11,7 @@ import {formatMoney} from '@/lib/formatters';
 import {ReceiptCorrectionsEditor} from './ReceiptCorrectionsEditor';
 
 export function RentalTermsEditor({id,onClose,onSaved}:{id:number;onClose:()=>void;onSaved:()=>void}) {
+  const editTime=canAdjustIssuedRentalWindow(useManagement().accessUser);
   const [editingReceipts,setEditingReceipts]=useState(false);
   const [state,setState]=useState<RentalTermsState|null>(null),[itemId,setItemId]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[days,setDays]=useState(''),[rate,setRate]=useState(''),[total,setTotal]=useState(''),[reason,setReason]=useState('');
   const [error,setError]=useState(''),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),requestId=useRef<{body:string;id:string}|null>(null),errorRef=useRef<HTMLParagraphElement>(null),reasonRef=useRef<HTMLTextAreaElement>(null);
@@ -29,9 +32,10 @@ export function RentalTermsEditor({id,onClose,onSaved}:{id:number;onClose:()=>vo
       {state&&<fieldset className="mg-payment-fields" disabled={saving}>
         <legend>Thông tin cần sửa</legend>
         <label className="mg-field-wide">Xe trong hợp đồng<select aria-label="Xe cần sửa ngày thuê" value={itemId} onChange={e=>select(state,e.target.value)}>{state.items.map(item=><option key={item.id} value={item.id}>{item.license||`Xe #${item.vehicle_id}`}{item.completed_at?' · Đã trả':''}</option>)}</select></label>
-        <DateTime24Field id="rental-terms-start" label="Ngày giờ bắt đầu thuê" value={start} onChange={value=>{setStart(value);setDays(rentalDayCount(value,end));}}/>
-        <DateTime24Field id="rental-terms-end" label="Ngày giờ hẹn trả" value={end} onChange={value=>{setEnd(value);setDays(rentalDayCount(start,value));}}/>
-        <label>Số ngày thuê<input aria-label="Số ngày thuê cần sửa" type="number" min={1} max={3650} value={days} onChange={e=>{setDays(e.target.value);if(/^\d+$/.test(e.target.value)&&Number(e.target.value)>0)setEnd(addRentalDuration(start,Number(e.target.value),'day'));}}/></label>
+        <DateTime24Field id="rental-terms-start" label="Ngày giờ bắt đầu thuê" value={start} disabled={!editTime} onChange={value=>{setStart(value);setDays(rentalDayCount(value,end));}}/>
+        <DateTime24Field id="rental-terms-end" label="Ngày giờ hẹn trả" value={end} disabled={!editTime} onChange={value=>{setEnd(value);setDays(rentalDayCount(start,value));}}/>
+        <label>Số ngày thuê<input aria-label="Số ngày thuê cần sửa" type="number" min={1} max={3650} value={days} disabled={!editTime} onChange={e=>{setDays(e.target.value);if(/^\d+$/.test(e.target.value)&&Number(e.target.value)>0)setEnd(addRentalDuration(start,Number(e.target.value),'day'));}}/></label>
+        {!editTime&&<p className="mg-field-wide">Chỉ quản lý được sửa thời gian thuê sau khi hợp đồng đã phát hành.</p>}
         <label>Đơn giá áp dụng (VNĐ)<input aria-label="Đơn giá thuê cần sửa" inputMode="numeric" placeholder="Để trống để giữ đơn giá hiện tại" value={rate} onChange={e=>setRate(e.target.value.replace(/\D/g,''))}/><small>Theo đơn vị thuê của hợp đồng. Để trống nếu chỉ sửa ngày hoặc tổng tiền.</small></label>
         <label className="mg-field-wide">Tổng tiền thuê hợp đồng (gồm phí đã cộng, không gồm cọc)<input aria-label="Tiền thuê hợp đồng cần sửa" inputMode="numeric" value={total} onChange={e=>setTotal(e.target.value.replace(/\D/g,''))}/><small>Hiện tại: {formatMoney(state.total_amount)}. Đơn giá hoặc số ngày thay đổi không tự ghi đè tổng tiền thỏa thuận.</small></label>
         <label className="mg-field-wide">Lý do sửa *<textarea ref={reasonRef} aria-label="Lý do sửa tiền ngày thuê" required maxLength={500} rows={3} placeholder="Ví dụ: Nhập nhầm đơn giá, sửa theo giá đã thỏa thuận với khách" value={reason} onChange={e=>setReason(e.target.value)}/><small>Bắt buộc nhập lý do để lưu thay đổi số tiền / ngày thuê.</small></label>

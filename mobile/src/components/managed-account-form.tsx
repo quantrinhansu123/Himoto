@@ -19,6 +19,8 @@ import {
   ACCESS_ROLES,
   BASE_WORKSPACE_PERMISSIONS,
   ACCESS_PERMISSION_LABELS,
+  canGrantRevenuePermission,
+  branchGrantRoles,
   ACCOUNT_PERMISSION_GROUPS,
   isOwnershipManager,
   accountWriteOperations,
@@ -75,6 +77,10 @@ export function ManagedAccountForm({
   const update = <K extends keyof ManagedAccountInput>(k: K, v: ManagedAccountInput[K]) =>
     setForm((p) => ({ ...p, [k]: v }));
 
+  const [grantStore,setGrantStore]=useState('');
+  const grantIds=Object.keys(form.store_grants||{});
+  const grantSelection=grantIds.includes(grantStore)?grantStore:grantIds[0];
+  const permissions=form.store_grants?.[grantSelection]||form.permissions;
   const ownershipRole = form.access_role === 'ownership_manager';
   const availableStores = options.stores.filter(
     (s) => (!scoped || s.id === session!.user.storeId) && (!ownershipRole || s.kind === 'lease_to_own'),
@@ -112,10 +118,20 @@ export function ManagedAccountForm({
         permissions: nextPermissions,
         scope_all: value === 'all',
         store_id: nextStoreId,
+        store_grants:nextRole!==p.access_role||nextStoreId===null?p.store_grants?{}:undefined:
+          Object.keys(p.store_grants||{}).length?{...p.store_grants,[nextStoreId]:p.store_grants?.[nextStoreId]??p.permissions}:p.store_grants,
       };
     });
   }
 
+  function toggleGrantStore(id:string,checked:boolean){
+    setForm(p=>{
+      const grants=Object.keys(p.store_grants||{}).length?{...p.store_grants}:p.store_id?{[p.store_id]:p.permissions}:{};
+      if(checked)grants[id]=permissions;
+      else delete grants[id];
+      return {...p,scope_all:false,store_id:p.store_id&&grants[p.store_id]?p.store_id:Number(Object.keys(grants)[0])||null,store_grants:grants};
+    });
+  }
   function review() {
     try {
       parseAccountValues(form, !record);
@@ -207,7 +223,7 @@ export function ManagedAccountForm({
 
   const restrictedCallRole = form.access_role === 'telesale_queue';
   const displayedPermissions = ACCOUNT_PERMISSION_GROUPS.flatMap(group => [...group.permissions]);
-  const enabledPermissions = restrictedCallRole ? new Set(['calls.work', ...form.permissions.filter(permission => permission === 'calls.due')]) : new Set([...form.permissions, ...BASE_WORKSPACE_PERMISSIONS]);
+  const enabledPermissions = restrictedCallRole ? new Set<string>(['calls.work',...form.permissions.filter(permission=>permission==='calls.due')]) : new Set([...permissions, ...BASE_WORKSPACE_PERMISSIONS]);
   const selectedPermCount = displayedPermissions.filter(permission => enabledPermissions.has(permission)).length;
 
   return (
@@ -268,7 +284,7 @@ export function ManagedAccountForm({
                 onChange={(v) => selectRole(v as AccessRole)}
               />
               <ChoiceField
-                label="Phạm vi cơ sở tài khoản"
+                label={grantIds.length?"Cơ sở mặc định":"Phạm vi cơ sở tài khoản"}
                 value={form.scope_all ? 'all' : String(form.store_id || '')}
                 choices={[
                   ...(!scoped && !ownershipRole ? [{ value: '', label: 'Chọn cơ sở' }, { value: 'all', label: 'Tất cả cơ sở' }] : !scoped ? [{ value: '', label: 'Chọn cơ sở thuê sở hữu' }] : []),
@@ -278,6 +294,17 @@ export function ManagedAccountForm({
                 disabled={busy || pending || form.access_role === 'admin' || scoped}
                 onChange={selectStore}
               />
+              {isAdminActor&&!form.scope_all&&branchGrantRoles.some(role=>role===form.access_role)&&<View style={{gap:8}}>
+                <Text style={{fontWeight:'700',color:theme.text}}>Cơ sở được cấp quyền</Text>
+                {availableStores.filter(s=>form.access_role!=='branch_manager'||s.kind!=='lease_to_own').map(s=>{
+                  const checked=grantIds.length?grantIds.includes(String(s.id)):form.store_id===s.id;
+                  return <Pressable key={s.id} accessibilityRole="checkbox" accessibilityState={{checked}} disabled={busy||pending}
+                    onPress={()=>toggleGrantStore(String(s.id),!checked)} style={{minHeight:44,flexDirection:'row',alignItems:'center',gap:12}}>
+                    {checked?<Check size={18} color={theme.primary}/>:<Square size={18} color={theme.muted}/>}
+                    <Text style={{color:theme.text}}>{s.name}</Text>
+                  </Pressable>;
+                })}
+              </View>}
               <ChoiceField
                 label="Cho phép tài khoản đăng nhập"
                 value={form.enabled ? 'yes' : 'no'}
@@ -302,10 +329,16 @@ export function ManagedAccountForm({
               <Text style={{ color: theme.text, fontWeight: '600' }}>
                 {selectedPermCount}/{displayedPermissions.length} quyền
               </Text>
+              {!!grantSelection&&<ChoiceField label="Đang chỉnh quyền của cơ sở" value={grantSelection}
+                choices={availableStores.filter(s=>grantIds.includes(String(s.id))).map(s=>({value:String(s.id),label:s.name}))}
+                disabled={busy||pending} onChange={setGrantStore}/>}
+              {grantIds.length>1&&<Button secondary label="Áp bộ quyền này cho tất cả cơ sở đã chọn" disabled={busy||pending}
+                onPress={()=>update('store_grants',Object.fromEntries(grantIds.map(id=>[id,permissions])))}/>}
               {ACCOUNT_PERMISSION_GROUPS.map((g) => (
                 <Card key={g.title} style={{ gap: 6 }}>
                   <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{g.title}</Text>
                   {g.permissions.map((p) => {
+                    if (p === "revenue.read" && (!canGrantRevenuePermission(form.access_role)||form.access_role==='accounting'&&form.scope_all)) return null;
                     const isBase = !restrictedCallRole && BASE_WORKSPACE_PERMISSIONS.includes(p);
                     const checked = enabledPermissions.has(p);
                     const restrictedDelete = p === 'contracts.delete' && !['admin', 'accounting'].includes(form.access_role);
@@ -318,7 +351,11 @@ export function ManagedAccountForm({
                         accessibilityLabel={ACCESS_PERMISSION_LABELS[p] + (isBase ? ' (mặc định)' : '')}
                         accessibilityState={{ checked, disabled: permDisabled }}
                         disabled={permDisabled}
-                        onPress={() => update('permissions', checked ? form.permissions.filter((x) => x !== p) : [...form.permissions, p])}
+                        onPress={() => {
+                          const next=checked?permissions.filter(x=>x!==p):[...permissions,p];
+                          if(grantSelection)update('store_grants',{...form.store_grants,[grantSelection]:next});
+                          else update('permissions',next);
+                        }}
                         style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: permDisabled ? 0.55 : 1 }}
                       >
                         <View

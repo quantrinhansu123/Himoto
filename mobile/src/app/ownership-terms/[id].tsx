@@ -3,6 +3,7 @@ import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { ownershipTermChoices, type MobileOwnershipTermsInput, type MobileOwnershipTerm } from '../../../../shared/mobile-ownership-terms';
+import { canAdjustIssuedRentalWindow } from '../../../../shared/access-permissions';
 import { useSession } from '@/providers/session';
 import { useOwnershipTermsWrite } from '@/hooks/use-ownership-terms-write';
 import { dateTime, money, useTheme } from '@/theme';
@@ -16,6 +17,7 @@ export default function OwnershipTermsScreen() {
   return <OwnershipTermsEditor key={`${api.origin}:${session.token}:${session.user.storeId}:${session.user.allStores}:${id}`} id={id} />;
 }
 function OwnershipTermsEditor({ id }: { id: string }) {
+  const {session}=useSession();
   const write = useOwnershipTermsWrite(id), theme = useTheme(), [input, setInput] = useState<MobileOwnershipTermsInput | null>(null), [error, setError] = useState(''), [review, setReview] = useState(false), [reload, setReload] = useState(false), [exit, setExit] = useState<(() => void) | null>(null);
   const p = write.query.data?.profile, original: MobileOwnershipTermsInput | null = p ? { revision: p.revision, term_months: p.term_months, daily_amount: p.daily_amount === null ? null : String(p.daily_amount) } : null, value = input || original;
   const dirty = !!input && JSON.stringify(input) !== JSON.stringify(original), disabled = write.busy || !!write.key || !p?.can_edit;
@@ -48,7 +50,7 @@ function OwnershipTermsEditor({ id }: { id: string }) {
           <Text style={muted}>Mức đóng theo ngày là tổng của hợp đồng. Cập nhật này giữ tổng tiền hợp đồng, phiếu, tiền đã thu và lịch đóng đã lập. Hợp đồng có một xe đang thuê sẽ đồng bộ mức đóng trên dòng xe.</Text>
           {!p.can_edit && <Text style={text}>Hồ sơ hoặc vai trò hiện tại chỉ cho xem thời hạn và mức đóng.</Text>}
         </Card>
-        <ChoiceField label="Thời hạn thuê sở hữu" value={value.term_months} choices={ownershipTermChoices.map(t => ({ ...t }))} disabled={disabled} onChange={v => change({ ...value, term_months: v as MobileOwnershipTerm })} />
+        <ChoiceField label="Thời hạn thuê sở hữu" value={value.term_months} choices={ownershipTermChoices.map(t => ({ ...t }))} disabled={disabled||!canAdjustIssuedRentalWindow(session?.user)} onChange={v => change({ ...value, term_months: v as MobileOwnershipTerm })} />
         <FormField label="Tổng mức đóng mỗi ngày (VND)" value={value.daily_amount || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={v => change({ ...value, daily_amount: v || null })} hint="Để trống nếu chưa xác định. Nhập tổng mức đóng của tất cả xe trong hợp đồng." />
         {p.can_edit && <Button label="Kiểm tra thời hạn / mức đóng" disabled={disabled} onPress={check} />}
         <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />

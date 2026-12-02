@@ -22,7 +22,7 @@ export async function exportMobileSalesReport(user: SessionUser, rawKind: string
   const params=new URLSearchParams(raw),format=params.get('format')||'csv';
   if(params.getAll('format').length>1||!['csv','xlsx'].includes(format))throw new MobileError('Định dạng xuất chưa hợp lệ.');
   params.delete('format');
-  const kind = rawKind, query = reportQuery(kind, params), from = query.get("from")!, to = query.get("to")!, store = query.has("store_id") ? Number(query.get("store_id")) : undefined;
+  const kind = rawKind, query = reportQuery(kind, params, user), from = query.get("from")!, to = query.get("to")!, store = query.has("store_id") ? Number(query.get("store_id")) : undefined;
   if (["actual", "fleet", "contracts"].includes(kind) || query.has("vehicle_id") || kind === "overview" && query.has("detail")) throw new MobileError("Mục báo cáo này không có chức năng xuất file.");
   if (kind === "ledger") {
     const { income, expense } = await withMobileReportData(user, kind, async client => {

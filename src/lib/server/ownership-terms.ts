@@ -1,9 +1,10 @@
 import 'server-only';
+import { recordOverdueRateReview } from './overdue-rate-reviews';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { validOwnershipTerm } from '@/lib/management/contract-billing';
 import { canEditOwnershipTerms,type OwnershipTermsInput,type OwnershipTermsState } from '@/lib/management/ownership-terms';
-import { hasPermission,isAdminAccount,type PermissionAccount } from '@/lib/management/permissions';
+import { canAdjustIssuedRentalWindow,hasPermission,isAdminAccount,type PermissionAccount } from '@/lib/management/permissions';
 import { OWNERSHIP_CONTRACT_TYPES } from '@/lib/management/config';
 import { EFFECTIVE_RENTAL_TYPE_SQL,VEHICLE_ORDER_SQL } from './contract-classification';
 
@@ -61,7 +62,9 @@ export async function updateOwnershipTerms(db:Database,id:number,user:Permission
   if(prior){if(prior.hash!==hash)throw new OwnershipTermsError('Mã lưu đã được dùng cho nội dung khác.',409);return state(db,row,user);}
   if(String(row.revision)!==input.revision)throw new OwnershipTermsError('Hợp đồng đã thay đổi. Tải lại thời hạn và mức đóng trước khi lưu.',409);
   const current=await state(db,row,user),before={term_months:current.term_months,daily_amount:current.daily_amount};
+  if(before.term_months!==after.term_months&&!canAdjustIssuedRentalWindow(user))throw new OwnershipTermsError('Chỉ quản lý được sửa thời hạn hợp đồng thuê sở hữu đã phát hành.',403);
   if(before.term_months===after.term_months&&before.daily_amount===after.daily_amount)return current;
+  await recordOverdueRateReview(db,id,Number(user.id),before.daily_amount,after.daily_amount);
   const at=new Date().toISOString(),actor_name=String((user as PermissionAccount&{name?:string}).name||`#${user.id}`);
   const draft={...object(composer.draft),ownership_term_months:after.term_months,
     ...(after.daily_amount!==null?{unit_price:String(after.daily_amount)}:{})};

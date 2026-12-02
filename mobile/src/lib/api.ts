@@ -194,13 +194,13 @@ export function createApi(
   token?: string,
   expired?: () => void,
   offline?: OfflineTransport,
-  access?: { token: (force?: boolean) => Promise<string>; current: () => string },
+  access?: { token: (force?: boolean) => Promise<string>; current: () => string; storeId?:number },
 ) {
   let onExpired = expired;
   let expiryNotified = false;
   const authorization = () => {
     const current = access?.current() || token;
-    return current ? { Authorization: `Bearer ${current}` } : undefined;
+    return current ? { Authorization: `Bearer ${current}`,...(access?.storeId?{"X-Himoto-Store-Id":String(access.storeId)}:{}) } : undefined;
   };
   function request<T>(path: string, validate: (value: unknown) => value is T, options: RequestInit = {}, timeoutMs = 25000): Promise<T> {
     const timeout = timeoutMs;
