@@ -548,7 +548,7 @@ Phân biệt ảnh đã lưu, đang gửi, gửi thiếu và mất phản hồi.
 2. Kiểm tra từng ngày, mã ca hoặc ngày nghỉ.
 3. Bấm **Lưu đăng ký ca** và chờ thông báo lưu thành công.
 
-**Hạn đăng ký:** cửa sổ tự mở lúc 00:00 thứ Sáu và khóa lúc 00:00 Chủ nhật theo giờ Việt Nam, áp dụng cho tuần kế tiếp. Ngoài thời gian này, nhân viên không thể tự sửa đăng ký.
+**Hạn đăng ký:** cửa sổ tự mở lúc 00:00 thứ Sáu và khóa lúc 00:00 thứ Hai theo giờ Việt Nam, áp dụng cho tuần kế tiếp. Ngoài thời gian này, nhân viên không thể tự sửa đăng ký.
 
 ### Xin đổi ca sau khi khóa
 

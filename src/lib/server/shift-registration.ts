@@ -11,7 +11,7 @@ export async function registrationWeekStates(db: Database, from: string, to: str
   const result = await db.query(`SELECT w::date::text AS week,coalesce(s.mode,'auto') AS mode,
     NOT CASE coalesce(s.mode,'auto') WHEN 'open' THEN true WHEN 'locked' THEN false ELSE
       (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh') >= w - interval '3 days'
-      AND (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh') < w - interval '1 day' END AS locked
+      AND (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh') < w END AS locked
     FROM generate_series($1::date::timestamp,$2::date::timestamp,interval '7 days') w
     LEFT JOIN himoto.staff_shift_registration_week_states s ON s.week_start=w::date ORDER BY w`, [weekStart(from), weekStart(to)]);
   return result.rows as { week: string; mode: 'auto' | 'open' | 'locked'; locked: boolean }[];
