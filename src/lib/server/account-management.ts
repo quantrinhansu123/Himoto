@@ -43,15 +43,17 @@ export async function listManagedAccounts(client:Pick<PoolClient,'query'>,user?:
 }
 export async function saveManagedAccount(client:Pick<PoolClient,'query'>,actorId:number,raw:unknown,id?:number,user?:PermissionAccount) {
   if(user)requireAccountScope(user);
-  const scopedManager=isOwnershipManager(user??dataAccess.getStore())?user??dataAccess.getStore():undefined;
+  const actor=user??dataAccess.getStore();
+  const scopedManager=isOwnershipManager(actor)?actor:undefined;
   const input=parseAccountValues(raw,!id);
+  if(input.scope_all_revenue!==undefined&&!isAdminAccount(actor))throw new AccountAccessError('Chỉ quản trị viên được cấp hoặc thu hồi quyền xem doanh thu tất cả cơ sở.',403);
   const requestedStores=Object.keys(input.store_grants||{});
   requireManagedTarget(scopedManager,{...input,branch_scoped:requestedStores.length>0});
   if(id&&input.password)throw new AccountAccessError('Đã bỏ chức năng đặt lại mật khẩu. Nhân viên tự đổi mật khẩu của mình.',403);
   if(!id){if(!input.login_name)input.login_name='nv.'+randomBytes(6).toString('hex');if(!input.password)input.password=randomBytes(18).toString('base64url');}
   await client.query("SET LOCAL lock_timeout='5s'");
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['management-accounts']);
-  const before=id?(await client.query(`SELECT u.id,u.name,u.status,u.xmin::text AS revision,a.login_name,a.access_role,${effectiveStoreSql} AS store_id,CASE WHEN a.access_role='ownership_manager' THEN false ELSE a.scope_all END AS scope_all,a.permissions,a.enabled,(to_jsonb(a)->'store_grants') AS store_grants
+  const before=id?(await client.query(`SELECT u.id,u.name,u.status,u.xmin::text AS revision,a.login_name,a.access_role,${effectiveStoreSql} AS store_id,CASE WHEN a.access_role='ownership_manager' THEN false ELSE a.scope_all END AS scope_all,a.permissions,a.enabled,(to_jsonb(a)->'scope_all_revenue')='true'::jsonb AS scope_all_revenue,(to_jsonb(a)->'store_grants') AS store_grants
     FROM himoto.users u LEFT JOIN himoto.management_account_access a ON a.user_id=u.id WHERE u.id=$1 AND u.deleted_at IS NULL FOR UPDATE OF u`,[id])).rows[0]:null;
   if(id&&!before)throw new AccountAccessError('Không tìm thấy tài khoản.',404);
   if(before)requireManagedTarget(scopedManager,{...before,branch_scoped:Object.keys(before.store_grants||{}).length>0});
@@ -85,13 +87,18 @@ export async function saveManagedAccount(client:Pick<PoolClient,'query'>,actorId
   if(input.store_grants!==undefined){
     await client.query('UPDATE himoto.management_account_access SET store_grants=$2::jsonb WHERE user_id=$1',[id,JSON.stringify(input.store_grants)]);
   }
+  const previousRevenueAccess=before?.scope_all_revenue===true;
+  const allRevenueAccess=input.access_role==='telesale_queue'?false:input.scope_all_revenue??previousRevenueAccess;
+  if(allRevenueAccess!==previousRevenueAccess){
+    await client.query('UPDATE himoto.management_account_access SET scope_all_revenue=$2 WHERE user_id=$1',[id,allRevenueAccess]);
+  }
   if(password)await rememberAccountPassword(client,id!,input.password,password,actorId,'create');
   const admins=await client.query(`SELECT 1 FROM himoto.users u LEFT JOIN himoto.management_account_access a ON a.user_id=u.id
     WHERE u.status='active' AND u.deleted_at IS NULL AND (a.access_role='admin' AND a.enabled OR a.user_id IS NULL AND u.role_id=1) LIMIT 1`);
   if(!admins.rowCount)throw new AccountAccessError('Phải giữ ít nhất một tài khoản quản trị đang hoạt động.',409);
   const {password:omitted,...safe}=input;void omitted;
   await client.query(`INSERT INTO himoto.management_access_audit(actor_id,target_user_id,action,before_value,after_value) VALUES($1,$2,$3,$4::jsonb,$5::jsonb)`,
-    [actorId,id,before?'update':'create',before?JSON.stringify(before):null,JSON.stringify({...safe,password_changed:Boolean(password)})]);
+    [actorId,id,before?'update':'create',before?JSON.stringify(before):null,JSON.stringify({...safe,scope_all_revenue:allRevenueAccess,password_changed:Boolean(password)})]);
   return {id,...(!before?{credentials:{login_name:input.login_name,password:input.password,enabled:input.enabled}}:{})};
 }
 

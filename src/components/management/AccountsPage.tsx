@@ -12,7 +12,7 @@ import { useReloadAction } from './ReloadButton';
 import { Dialog } from './Dialog';
 import { branchGrantRoles,type BranchGrants } from '../../../shared/account-management';
 type AccountRow={id:number;name:string;email:string;login_name:string|null;access_role:AccessRole|null;store_id:number|null;scope_all:boolean;scope_all_revenue?:boolean;store_grants?:BranchGrants|null;permissions:string[]|null;enabled:boolean|null;status:string;store_name:string|null;revision:string;staff_id?:number;staff_code?:string;can_edit?:boolean;can_delete?:boolean;password_available?:boolean;password_changed_at?:string|null};
-const empty=()=>({name:'',login_name:'',password:'',access_role:'branch_staff' as AccessRole,store_id:'',scope_all:false,store_grants:{} as BranchGrants,permissions:[...ACCESS_ROLES.branch_staff.permissions] as string[],enabled:true});
+const empty=()=>({name:'',login_name:'',password:'',access_role:'branch_staff' as AccessRole,store_id:'',scope_all:false,scope_all_revenue:false,store_grants:{} as BranchGrants,permissions:[...ACCESS_ROLES.branch_staff.permissions] as string[],enabled:true});
 const permissionGroups = [
   {title:'Hợp đồng',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete']},
   {title:'Khách hàng',permissions:['customers.read','customers.write']},
@@ -52,13 +52,14 @@ export function AccountsPage(){
   const scopedRows=selectedStore==='all'?rows:rows.filter(row=>!row.scope_all&&(Number(row.store_id)===Number(selectedStore)||Boolean(row.store_grants&&Object.hasOwn(row.store_grants,selectedStore))));
   const visibleRows=scopedRows.filter(row=>accountMatchesSearch(row,search));
   const restrictedCallRole=form.access_role==='telesale_queue';
+  const canEditAllRevenue=admin&&!restrictedCallRole&&form.access_role!=='admin';
   const [grantStore,setGrantStore]=useState('');
   const grantIds=Object.keys(form.store_grants);
   const grantSelection=form.store_grants[grantStore] ? grantStore : grantIds[0];
   const permissions=grantSelection?form.store_grants[grantSelection]:form.permissions;
   const grantOptions=dataset?.stores.filter(store=>form.access_role!=='branch_manager'||store.kind!=='lease_to_own')||[];
   const enabledPermissions=restrictedCallRole?new Set<string>(['calls.work',...form.permissions.filter(permission=>permission==='calls.due')]):new Set([...permissions,...BASE_WORKSPACE_PERMISSIONS]);
-  function edit(row:AccountRow|null){setEditing(row);setGrantStore('');setForm(row?{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:String(row.store_id||''),scope_all:row.scope_all??true,store_grants:row.store_grants||{},permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'}:{...empty(),store_id:admin?(selectedStore==='all'?'':selectedStore):String(accessUser?.store_id||'')});setFormError('');setOpen(true);}
+  function edit(row:AccountRow|null){setEditing(row);setGrantStore('');setForm(row?{name:row.name,login_name:row.login_name||row.email.split('@')[0],password:'',access_role:row.access_role||'admin',store_id:String(row.store_id||''),scope_all:row.scope_all??true,scope_all_revenue:row.scope_all_revenue===true,store_grants:row.store_grants||{},permissions:row.access_role==='admin'?[...ADMIN_PERMISSIONS]:row.permissions||[...ADMIN_PERMISSIONS],enabled:row.enabled??row.status==='active'}:{...empty(),store_id:admin?(selectedStore==='all'?'':selectedStore):String(accessUser?.store_id||'')});setFormError('');setOpen(true);}
   function role(value:AccessRole){setForm(current=>{
     const next=value==='branch_manager'&&dataset?.stores.some(store=>String(store.id)===current.store_id&&store.kind==='lease_to_own')?'ownership_manager':value;
     return {...current,access_role:next,store_grants:{},permissions:[...ACCESS_ROLES[next].permissions],scope_all:admin&&['admin','hr','accounting','internal_control','headquarters_sales','headquarters_debt'].includes(next),store_id:current.store_id};
@@ -80,7 +81,7 @@ export function AccountsPage(){
     const next=checked?[...permissions,permission]:permissions.filter(item=>item!==permission);
     setForm(current=>grantSelection?{...current,store_grants:{...current.store_grants,[grantSelection]:next}}:{...current,permissions:next});
   }
-  async function save(event:FormEvent){event.preventDefault();if(saving)return;setSaving(true);setFormError('');try{const response=await fetch('/api/auth/accounts',{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...form,permissions:form.store_grants[form.store_id]||form.permissions,store_id:form.scope_all||!form.store_id?null:Number(form.store_id),...(editing?{id:editing.id,revision:editing.revision}:{})})});const body=await response.json();if(!response.ok||body.status!=='success')throw Error(body.message||'Không lưu được tài khoản.');setOpen(false);setIssued(body.data?.credentials||null);setRevision(value=>value+1);notify('Đã lưu tài khoản và phân quyền.');}catch(cause){setFormError(cause instanceof Error?cause.message:'Không lưu được tài khoản.');}finally{setSaving(false);}}
+  async function save(event:FormEvent){event.preventDefault();if(saving)return;setSaving(true);setFormError('');try{const response=await fetch('/api/auth/accounts',{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...form,scope_all_revenue:canEditAllRevenue?form.scope_all_revenue:undefined,permissions:form.store_grants[form.store_id]||form.permissions,store_id:form.scope_all||!form.store_id?null:Number(form.store_id),...(editing?{id:editing.id,revision:editing.revision}:{})})});const body=await response.json();if(!response.ok||body.status!=='success')throw Error(body.message||'Không lưu được tài khoản.');setOpen(false);setIssued(body.data?.credentials||null);setRevision(value=>value+1);notify('Đã lưu tài khoản và phân quyền.');}catch(cause){setFormError(cause instanceof Error?cause.message:'Không lưu được tài khoản.');}finally{setSaving(false);}}
   async function reveal(row:AccountRow){
     const id=Number(row.id);if(passwordBusy!==null||!Number.isSafeInteger(id))return;setPasswordBusy(id);setPasswordError('');
     try{const response=await fetch('/api/auth/accounts/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reveal',id})});const body=await response.json();if(!response.ok||body.status!=='success'||typeof body.data?.password!=='string')throw Error(body.message||'Không xem được mật khẩu.');setRevealed(current=>({...current,[id]:{password:body.data.password,revision:String(body.data.revision)}}));if(String(body.data.revision)!==String(row.revision))setRevision(value=>value+1);}
@@ -117,6 +118,10 @@ export function AccountsPage(){
           </label>)}</div>
         </fieldset>}
         <div className="mg-account-toggles mg-field-wide">
+          {canEditAllRevenue&&<label className="mg-account-toggle">
+            <input type="checkbox" checked={form.scope_all_revenue} onChange={e=>setForm({...form,scope_all_revenue:e.target.checked})} aria-describedby="account-all-revenue-help"/>
+            <span><strong>Cấp thêm quyền xem doanh thu tất cả cơ sở</strong><small id="account-all-revenue-help">Áp dụng cho Dashboard, báo cáo và file xuất trên web.</small></span>
+          </label>}
           <label className="mg-account-toggle"><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/><span><strong>Cho phép đăng nhập</strong><small>Bật để tài khoản được truy cập.</small></span></label>
         </div>
       </div></section>
@@ -129,7 +134,7 @@ export function AccountsPage(){
           </select>
           {grantIds.length>1&&<button type="button" className="mg-button" onClick={()=>setForm({...form,store_grants:Object.fromEntries(grantIds.map(id=>[id,permissions]))})}>Áp bộ quyền này cho tất cả cơ sở đã chọn</button>}
         </div>}
-        {editing?.scope_all_revenue&&<p className="mg-reminder-help">T?i kho?n c? quy?n xem b?o c?o doanh thu c?a t?t c? c? s? tr?n web.</p>}
+        {!admin&&!restrictedCallRole&&editing?.scope_all_revenue&&<p className="mg-reminder-help">Tài khoản có quyền xem doanh thu của tất cả cơ sở trên web.</p>}
         <div className="mg-account-permission-groups">{permissionGroups.map(group=><fieldset className="mg-account-permission-group" key={group.title}><legend>{group.title}</legend><div className="mg-account-permissions">{group.permissions.map(permission=>{
           const isBase=!restrictedCallRole&&BASE_WORKSPACE_PERMISSIONS.includes(permission);
           if(permission==='revenue.read'&&(!canGrantRevenuePermission(form.access_role)||form.access_role==='accounting'&&form.scope_all))return null;

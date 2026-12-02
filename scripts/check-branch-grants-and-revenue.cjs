@@ -7,6 +7,7 @@ const {hasPermission,hasWebRevenueAccess,canViewAllRevenueOnWeb,canAdjustIssuedR
 const session=load(path.join(root,'lib/server/management-session'));
 const {withAccessUser}=load(path.join(root,'lib/server/access-request'));
 const {dataAccess}=load(path.join(root,'lib/server/access-context'));
+const {saveManagedAccount}=load(path.join(root,'lib/server/account-management'));
 const {recordOverdueRateReview}=load(path.join(root,'lib/server/overdue-rate-reviews'));
 
 async function main(){
@@ -20,6 +21,42 @@ async function main(){
  assert.throws(()=>parseAccountValues({...edit,store_id:45},false));
  assert.throws(()=>parseAccountValues({...edit,access_role:'branch_staff'},false));
  assert.throws(()=>parseAccountValues({...edit,store_grants:{32:['accounts.manage']}},false));
+ const admin={id:1,access_role:'admin',scope_all:true};
+ const manager={id:2,access_role:'ownership_manager',store_kind:'lease_to_own',store_id:32,scope_all:false};
+ const values={name:'QA revenue user',login_name:'qa-revenue-user',access_role:'branch_staff',
+  store_id:32,scope_all:false,permissions:['contracts.read'],enabled:true,revision:'1'};
+ assert.throws(()=>parseAccountValues({...values,scope_all_revenue:'true'},false),error=>error.status===400);
+ assert.throws(()=>parseAccountValues({...values,scope_all_revenue:true,access_role:'telesale_queue'},false),
+  error=>error.status===400);
+ let grant=false;
+ const writes=[],audits=[];
+ const accountDb={query:async(sql,args)=>{
+  if(sql.includes('FOR UPDATE OF u'))return {rows:[{...values,id:42,scope_all_revenue:grant}]};
+  if(sql.startsWith('SELECT kind FROM himoto.stores'))return {rows:[{kind:'regular'}]};
+  if(sql.startsWith('SELECT id FROM himoto.roles'))return {rows:[{id:4}]};
+  if(sql.includes("AND status='leave'"))return {rowCount:0};
+  if(sql.includes("a.access_role='admin' AND a.enabled"))return {rowCount:1};
+  if(sql.startsWith('UPDATE himoto.management_account_access SET scope_all_revenue=')){
+   writes.push(args);
+   grant=args[1];
+  }
+  if(sql.includes('INSERT INTO himoto.management_access_audit')){
+   audits.push([JSON.parse(args[3]).scope_all_revenue,JSON.parse(args[4]).scope_all_revenue]);
+  }
+  return {rows:[]};
+ }};
+ const noWrite={query:async()=>assert.fail('Grant must be rejected before database access')};
+ for(const allowed of [true,false]){
+  await assert.rejects(()=>saveManagedAccount(noWrite,manager.id,{...values,scope_all_revenue:allowed},42,manager),
+   error=>error.status===403);
+ }
+ await saveManagedAccount(accountDb,admin.id,{...values,scope_all_revenue:true},42,admin);
+ await saveManagedAccount(accountDb,admin.id,values,42,admin);
+ await saveManagedAccount(accountDb,admin.id,{...values,scope_all_revenue:false},42,admin);
+ await saveManagedAccount(accountDb,admin.id,{...values,scope_all_revenue:true},42,admin);
+ await saveManagedAccount(accountDb,admin.id,{...values,access_role:'telesale_queue'},42,admin);
+ assert.deepEqual(writes,[[42,true],[42,false],[42,true],[42,false]]);
+ assert.deepEqual(audits,[[false,true],[true,true],[true,false],[false,true],[true,false]]);
  const db={query:async()=>({rows:[account]})};
  const home=await session.sessionUserById(42,0,db),branch=await session.sessionUserById(42,0,db,35);
  assert.equal(home.store_id,32);assert(hasPermission(home,'revenue.read'));assert(!hasPermission(home,'contracts.draft'));
@@ -73,6 +110,6 @@ async function main(){
  await recordOverdueRateReview(fixture,10,42,'125000',125000);
  await recordOverdueRateReview(fixture,10,42,'125000','130000');
  assert.deepEqual(recorded,[[10,42,125000,130000]]);
- console.log('PASS branch grants, revenue route permissions and branch boundary, issued contract time role, rate change record');
+ console.log('PASS branch grants, admin revenue grant and revoke, revenue route permissions and branch boundary, issued contract time role, rate change record');
 }
 main().catch(error=>{console.error(error.stack);process.exitCode=1;});
