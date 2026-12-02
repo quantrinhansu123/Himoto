@@ -59,7 +59,7 @@ export function WeeklyShiftRegistrationDialog({ onClose, onSaved }: { onClose: (
       </div>
       {loading && <p role="status">Đang tải đăng ký ca của bạn…</p>}
       {error && <p className="mg-field-error" role="alert">{error} <button type="button" className="mg-button" disabled={saving} onClick={() => setReload(value => value + 1)}>Tải lại để kiểm tra</button></p>}
-      <p>Tuần kế tiếp tự mở thứ Sáu 00:00 và khóa Chủ nhật 00:00, giờ Việt Nam. HCNS có thể mở/khóa thủ công.</p>
+      <p>Tuần kế tiếp tự mở thứ Sáu 00:00 và khóa thứ Hai 00:00, giờ Việt Nam. HCNS có thể mở/khóa thủ công.</p>
       {data?.locked && <p role="status">Tuần này đã khóa. Liên hệ HCNS; điều chỉnh sau khóa cần xác nhận quản lý từ group vận hành.</p>}
       {data && <><div className={styles.days}>{data.dates.map(date => {
         const past = date < data.today;

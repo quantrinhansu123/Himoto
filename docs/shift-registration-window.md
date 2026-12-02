@@ -3,7 +3,7 @@
 ## Quy tắc
 
 - Tuần bắt đầu thứ Hai, kết thúc Chủ nhật, múi giờ `Asia/Ho_Chi_Minh`.
-- Tuần W tự mở từ **thứ Sáu 00:00 tuần trước** (W − 3 ngày), tự khóa lúc **Chủ nhật 00:00 tuần trước** (W − 1 ngày), không bao gồm thời điểm đóng. Ví dụ tuần 07–13/12/2026 mở 04/12 00:00, khóa 06/12 00:00.
+- Tuần W tự mở từ **thứ Sáu 00:00 tuần trước** (W − 3 ngày), tự khóa lúc **thứ Hai 00:00 đầu tuần W**, không bao gồm thời điểm đóng. Ví dụ tuần 07–13/12/2026 mở 04/12 00:00, khóa 07/12 00:00.
 - Không cấu hình tuần = `auto`. Server tính từ đồng hồ PostgreSQL, không cần cron, không phụ thuộc đồng hồ điện thoại hoặc timezone session database.
 - HCNS toàn hệ thống/admin chọn `open`, `locked` hoặc trở về `auto`; bắt buộc lý do. Trạng thái ghi vào bảng states và mỗi lần đổi được thêm vào audit, không DELETE.
 - HCNS chi nhánh chỉ cấp/thu hồi xác nhận và sửa nhân viên trong cơ sở quản lý. Vì trạng thái tuần áp dụng toàn hệ thống, HCNS chi nhánh không được mở/khóa tuần toàn hệ thống.
@@ -40,7 +40,7 @@ GET bảng trả thêm `week_states`, `locked_weeks` là trạng thái **hiệu 
 
 Theo yêu cầu không chạy test hoặc migration thật trong lần triển khai mã này. Cần kiểm thử có chủ đích sau khi được phép:
 
-- Trước thứ Sáu 00:00, đúng thứ Sáu 00:00, trước Chủ nhật 00:00 và đúng Chủ nhật 00:00; tuần giao năm/tháng, session timezone không phải Việt Nam.
+- Trước thứ Sáu 00:00, đúng thứ Sáu 00:00, cuối ngày Chủ nhật và đúng thứ Hai 00:00; tuần giao năm/tháng, session timezone không phải Việt Nam.
 - Mở/khóa/trở về auto có lý do và audit; khóa cũ/lịch sử còn nguyên sau migration chạy lại.
 - PUT web/mobile/self từ chối khi khóa; grant đủ thông tin, hết hạn, đã dùng, thu hồi, sai ngày/tuần/cơ sở, nhân viên chuyển cơ sở.
 - HCNS chi nhánh không cấp/thu hồi/sửa ngoài scope; nhân viên không được gọi PATCH hoặc tự dùng grant.

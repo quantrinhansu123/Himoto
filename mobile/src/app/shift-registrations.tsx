@@ -117,7 +117,7 @@ function Board() {
       <ChoiceField label="Cơ sở" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở' }, ...(data?.stores || []).map(s => ({ value: String(s.id), label: s.name })), { value: 'none', label: 'Chưa có cơ sở' }]} onChange={setStore} />
       <FormField label="Tìm nhân viên" placeholder="Họ tên, chức vụ…" value={search} onChangeText={setSearch} maxLength={120} />
       {data && <Text style={{color:theme.muted,lineHeight:22}}>Tuần {selectedWeek.split('-').reverse().join('/')} – {dutyAddDays(selectedWeek,6).split('-').reverse().join('/')}{weekLocked?' · Đã khóa':' · Đang mở'}</Text>}
-      <Text style={{color:theme.muted,lineHeight:22}}>Tuần kế tiếp mở thứ Sáu 00:00, khóa Chủ nhật 00:00 (giờ Việt Nam). Sau khóa cần xác nhận quản lý từ group vận hành.</Text>
+      <Text style={{color:theme.muted,lineHeight:22}}>Tuần kế tiếp mở thứ Sáu 00:00, khóa thứ Hai 00:00 (giờ Việt Nam). Sau khóa cần xác nhận quản lý từ group vận hành.</Text>
       {canLock && <Card style={{gap:10}}>
         <Text style={{color:theme.text,fontWeight:'700',lineHeight:22}}>Chế độ tuần: {modeLabels[weekMode]} · {weekLocked?'Đang khóa':'Đang mở'}</Text>
         <FormField label="Lý do mở/khóa thủ công hoặc trở lại tự động" value={reason} onChangeText={setReason} maxLength={2000} editable={!busy} />

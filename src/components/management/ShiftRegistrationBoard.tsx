@@ -227,7 +227,7 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
         </div>
       </div>}
     </div>
-    <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến Chủ nhật 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa; sau khóa HCNS cần xác nhận quản lý từ group vận hành.</p>
+    <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến thứ Hai 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa; sau khóa HCNS cần xác nhận quản lý từ group vận hành.</p>
     {writable && !!data?.grants?.length && <details className={styles.grantsPanel}><summary>Xác nhận điều chỉnh ca ({data.grants.length})</summary>{data.grants.map(g => {
       const status = grantState(g);
       const staffName = data.staff.find(p => p.id === g.staff_id)?.name ?? g.staff_id;
