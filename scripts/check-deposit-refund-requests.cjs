@@ -26,7 +26,15 @@ async function main() {
   const predicate = status => error => error.status === status;
   const transactionCount = async orderId => Number((await db.query("SELECT count(*) n FROM himoto.transactions WHERE order_id=$1 AND type='out'", [orderId])).rows[0].n);
   async function ledger(orderId) {
-    return (await db.query("SELECT id,status,value,cash_id,order_item_id,user_id FROM himoto.transactions WHERE order_id=$1 AND type='out' ORDER BY id", [orderId])).rows;
+    return (await db.query("SELECT id,status,value,cash_id,bank_id,order_item_id,user_id FROM himoto.transactions WHERE order_id=$1 AND type='out' ORDER BY id", [orderId])).rows;
+  }
+  async function legacyPending(orderId, input, vouchers) {
+    await db.query(`INSERT INTO himoto.management_deposit_refund_requests
+      (id,order_id,item_id,store_id,created_by,request_hash,amount,method,account_id,account_label,paid_at,reason,evidence,
+        replaces_id,replaces_revision,refund_snapshot,review_reason,status)
+      SELECT $1,o.id,$2,o.store_id,143,'qa-legacy',$3,$4,$5,'QA account',$6,$7,$8,$9,$10,$11,'Yêu cầu trước bản cập nhật','pending'
+      FROM himoto.orders o WHERE o.id=$12`, [input.id,input.item_id,input.amount,input.method,input.account_id,input.paid_at,input.reason,
+      evidence,input.replaces_id,input.replaces_revision,JSON.stringify(vouchers.map(voucher=>[voucher.id,voucher.revision])),orderId]);
   }
   try {
     await client.query('BEGIN');
@@ -54,6 +62,8 @@ async function main() {
       INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,rent_at,return_at,completed_at,type,hiring_fee)
         SELECT id+1000,id,101,now()-interval '2 days',now(),now()-interval '1 min','day',150000 FROM himoto.orders;
       INSERT INTO himoto.cash(id,store_id,name,opening_balance,status) VALUES(99,23,'Két QA',0,'Active'),(98,31,'Két cơ sở khác',0,'Active');
+      INSERT INTO himoto.banks(id,store_id,bank_name,account_number,owner_name,account_type,status,owner_type)
+        VALUES(97,23,'QA Bank','0001','QA Branch',1,'Active','personal');
       INSERT INTO himoto.transactions(id,order_id,name,type,status,value,store_id,cash_id,payment_method,note,user_id)
         SELECT id+100,id,'order:deposit','in','approved',2000000,store_id,NULL,1,'QA deposit',143 FROM himoto.orders;`);
     const migration = fs.readFileSync('docs/sql/2026-11-22-deposit-refund-requests.sql', 'utf8').replace(/^BEGIN;|^COMMIT;/gm, '');
@@ -85,33 +95,39 @@ async function main() {
     assert.match(await preview(1, 1001), /Hoàn cọc: 2\.000\.000[\s\S]*Tiền mặt/);
 
     await db.query("UPDATE himoto.management_shift_reports SET status='draft',submitted_at=now(),payload='{\"report_type\":\"end_shift\"}'");
-    const closed = { ...input, id: randomUUID(), item_id: 1002 };
-    assert.equal((await submitDepositRefund(db, globalStaff, closed)).status, 'pending');
+    const closed = { ...input, id: randomUUID(), item_id: 1002, amount: '1800000', method: 'transfer', account_id: 97 };
+    assert.equal((await submitDepositRefund(db, globalStaff, closed)).status, 'posted');
     assert.deepEqual(await readDepositRefundEvidence(db, globalStaff, closed.id), evidence);
-    assert.equal(await transactionCount(2), 0);
-    assert.match(await preview(2, 1002), /Hoàn cọc: 0/);
-    await assert.rejects(() => submitDepositRefund(db, staff, { ...closed, id: randomUUID() }), predicate(409));
+    assert.equal((await ledger(2))[0].bank_id, '97');
+    assert.match(await preview(2, 1002), /Hoàn cọc: 1\.800\.000/);
+    const oldClosed = { ...input, id: randomUUID(), item_id: 1002, amount: '200000' };
+    await legacyPending(2, oldClosed, (await readDepositRefundState(db, staff, 1002)).vouchers);
+    assert.equal(await transactionCount(2), 1);
+    await assert.rejects(() => submitDepositRefund(db, staff, { ...oldClosed, id: randomUUID() }), predicate(409));
     await assert.rejects(() => listDepositRefundRequests(db, staff, 1), predicate(403));
     await assert.rejects(() => listDepositRefundRequests(db, globalStaff, 1), predicate(403));
-    await assert.rejects(() => decideDepositRefund(db, globalStaff, closed.id, 'approve', ''), predicate(404));
     assert.equal((await listDepositRefundRequests(db, { ...finance, scope_all: false, store_id: 31 }, 1)).rows.length, 0);
-    assert.deepEqual((await listDepositRefundRequests(db, finance, 1)).rows.map(row => row.id), [closed.id]);
-    await assert.rejects(() => decideDepositRefund(db, { ...finance, id: staff.id }, closed.id, 'approve', ''), predicate(403));
-    const approved = await decideDepositRefund(db, finance, closed.id, 'approve', 'Đã đối chiếu');
+    assert.deepEqual((await listDepositRefundRequests(db, finance, 1)).rows.map(row => row.id), [oldClosed.id]);
+    await assert.rejects(() => decideDepositRefund(db, { ...staff, store_id: 31 }, oldClosed.id, 'approve', ''), predicate(404));
+    const approved = await decideDepositRefund(db, staff, oldClosed.id, 'approve', 'Đã đối chiếu');
     assert.equal(approved.status, 'approved');
-    assert.deepEqual(await decideDepositRefund(db, finance, closed.id, 'approve', ''), approved);
-    assert.equal(await transactionCount(2), 1);
+    assert.equal((await ledger(2))[1].user_id, '143');
+    assert.deepEqual(await decideDepositRefund(db, staff, oldClosed.id, 'approve', ''), approved);
+    assert.equal(await transactionCount(2), 2);
     assert.match(await preview(2, 1002), /Hoàn cọc: 2\.000\.000/);
 
     const original = (await readDepositRefundState(db, staff, 1001)).vouchers[0];
-    const replace = { ...input, id: randomUUID(), amount: '1700000', replaces_id: original.id, replaces_revision: original.revision };
-    assert.equal((await submitDepositRefund(db, staff, replace)).status, 'pending');
-    const rejected = await decideDepositRefund(db, finance, replace.id, 'reject', 'Chứng từ cần bổ sung');
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const replace = { ...input, id: randomUUID(), amount: '1700000', paid_at: `${yesterday}T12:00`, replaces_id: original.id, replaces_revision: original.revision };
+    await legacyPending(1, replace, [original]);
+    const rejected = await decideDepositRefund(db, staff, replace.id, 'reject', 'Chứng từ cần bổ sung');
     assert.equal(rejected.review_note, 'Chứng từ cần bổ sung');
     assert.equal((await ledger(1))[0].status, 'approved');
     const resubmission = { ...replace, id: randomUUID() };
-    await submitDepositRefund(db, staff, resubmission);
-    await decideDepositRefund(db, finance, resubmission.id, 'approve', '');
+    await assert.rejects(() => submitDepositRefund(db, staff, { ...resubmission, replaces_revision: '1' }), predicate(409));
+    const replacement = await submitDepositRefund(db, staff, resubmission);
+    assert.equal(replacement.status, 'posted');
+    assert.deepEqual(await submitDepositRefund(db, staff, resubmission), replacement);
     assert.deepEqual((await ledger(1)).map(row => [row.status, row.value, row.order_item_id]), [
       ['cancelled', '2000000', '1001'], ['approved', '1700000', '1001'],
     ]);
@@ -126,7 +142,7 @@ async function main() {
         refund: { request_id: randomUUID(), amount: '300000', method: 'cash', account_id: 99, paid_at: paidAt } } };
     await assert.rejects(() => correctReturn(db, staff.id, legacyEdit, { useDepositRefundWorkflow: true }), predicate(409));
     assert.equal(await transactionCount(1), 2);
-    console.log('Pass: scoped evidence, open and closed shift, duplicate prevention, queue permissions, review, replacement, Telegram and web edit guard (rolled back).');
+    console.log('Pass: direct cash and bank refunds, closed shift and backdated replacement, immutable evidence, duplicate prevention, legacy handling, Telegram and web edit guard (rolled back).');
 
     const descriptor = Object.getOwnPropertyDescriptor(himotoPool, 'connect');
     Object.defineProperty(himotoPool, 'connect', { configurable: true, value: async () => ({
@@ -166,16 +182,19 @@ async function main() {
       assert((await mobile.mobileDepositRefundRequest(actor,key,new URLSearchParams('evidence=1'))).evidence.length > 0);
       const refundVoucher=(await mobile.mobileDepositRefundState(actor,'3','1003')).vouchers[0];
       const replacementKey=randomUUID();
-      const pending=await mobile.saveMobileDepositRefund(actor,'3','1003',formRequest(replacementKey,{amount:'1800000',
+      const replacement=await mobile.saveMobileDepositRefund(actor,'3','1003',formRequest(replacementKey,{amount:'1800000',
         replaces_id:String(refundVoucher.id),replaces_revision:refundVoucher.revision}));
-      assert.equal(pending.status,'pending');assert.equal(await transactionCount(3),1);
-      assert.deepEqual((await mobile.mobileDepositRefundQueue(finance,new URLSearchParams())).rows.map(row=>row.id),[replacementKey]);
-      await assert.rejects(() => mobile.decideMobileDepositRefund({...finance,id:actor.id},replacementKey,json({decision:'approve'})),predicate(403));
-      const final=await mobile.decideMobileDepositRefund(finance,replacementKey,json({decision:'approve'}));
-      assert.equal(final.status,'approved');
+      assert.equal(replacement.status,'posted');assert.equal(await transactionCount(3),2);
       assert.match(await preview(3,1003),/Hoàn cọc: 1\.800\.000/);
+      const legacyKey=randomUUID(), current=(await mobile.mobileDepositRefundState(actor,'3','1003')).vouchers[0];
+      await legacyPending(3,{...input,id:legacyKey,item_id:1003,amount:'1900000',account_id:98,replaces_id:current.id,replaces_revision:current.revision},[current]);
+      assert.deepEqual((await mobile.mobileDepositRefundQueue(finance,new URLSearchParams())).rows.map(row=>row.id),[legacyKey]);
+      await assert.rejects(() => mobile.decideMobileDepositRefund({...actor,scope_all:false,store_id:23},legacyKey,json({decision:'approve'})),predicate(404));
+      const final=await mobile.decideMobileDepositRefund(actor,legacyKey,json({decision:'approve'}));
+      assert.equal(final.status,'approved');
+      assert.match(await preview(3,1003),/Hoàn cọc: 1\.900\.000/);
       assert.equal((await ledger(3)).filter(row=>row.status==='approved').length,1);
-      console.log('Pass: app multipart proof, order binding, write recovery, replay, branch scoping and finance replacement on the same vouchers (rolled back).');
+      console.log('Pass: app multipart proof, order binding, write recovery, replay, branch scoping, direct replacements and legacy recovery (rolled back).');
     } finally {
       if (descriptor) Object.defineProperty(himotoPool,'connect',descriptor);
       else delete himotoPool.connect;

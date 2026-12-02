@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { formatDateTime, formatMoney } from '@/lib/formatters';
 import { PAYMENT_METHODS, vietnamPaymentTime, type PaymentMethod } from '@/lib/management/contract-payments';
-import { depositRefundStatus, type DepositRefundRequest, type DepositRefundState } from '@/lib/management/deposit-refunds';
+import { depositRefundStatus, type DepositRefundDecision, type DepositRefundRequest, type DepositRefundState } from '@/lib/management/deposit-refunds';
 import { prepareRecordPhoto } from '@/lib/management/record-photos';
 import { DateTime24Controls } from '@/components/contracts/DateTime24Field';
 import { Dialog } from './Dialog';
@@ -26,6 +26,7 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [legacyDecision, setLegacyDecision] = useState<DepositRefundDecision>();
   const [replaceId, setReplaceId] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [accountId, setAccountId] = useState('');
@@ -51,10 +52,8 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
   const selectedAccount = accountId || (!original && accounts.length === 1 ? String(accounts[0].id) : '');
   const max = (state?.held ?? 0) + (original?.amount ?? 0);
   const suggestedAmount = amount ?? (max > 0 ? String(max) : '');
-  const sameDay = paidAt.slice(0, 10) === vietnamPaymentTime().slice(0, 10);
-  const review = Boolean(state?.vouchers.length || state?.review_reason || !sameDay || method !== 'cash');
   const noAmount = max <= 0 && state?.vouchers.length;
-  const block = state?.blocked_reason || (pending ? 'Hợp đồng đang có yêu cầu chờ kế toán duyệt.' :
+  const block = state?.blocked_reason || (pending ? 'Ghi phiếu hoặc bỏ yêu cầu cũ trước khi nhập yêu cầu mới.' :
     !state?.can_submit ? 'Tài khoản chưa có quyền bổ sung hoàn cọc cho cơ sở này.' :
     !accounts.length ? 'Chưa có két hoặc tài khoản chi đang hoạt động cho hình thức đã chọn.' : '');
   function selectVoucher(id: string) {
@@ -94,7 +93,7 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
       attempt.current = null;
       formElement.reset();
       setAmount(undefined); setReason(''); setReplaceId('');
-      setMessage(result.transaction_id ? `Đã ghi phiếu chi #${result.transaction_id}.` : 'Đã chuyển yêu cầu tới kế toán trong Sổ quỹ.');
+      setMessage(result.transaction_id ? `Đã ghi phiếu chi #${result.transaction_id}.` : depositRefundStatus[result.status]);
       setRefresh(value => value + 1);
       onSaved();
     } catch (cause) {
@@ -104,7 +103,26 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
     }
   }
 
-  return <Dialog title={state ? `Bổ sung hoàn cọc · ${state.code}` : 'Bổ sung hoàn cọc'} onClose={() => { if (!busy) onClose(); }} dismissOnBackdrop={false}>
+  async function resolveLegacy() {
+    if (!pending || !legacyDecision || !state?.can_submit || busy || loading || (legacyDecision === 'approve' && state.blocked_reason)) return;
+    setLegacyDecision(undefined);
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const saved = await depositRefundRequest<DepositRefundRequest>('', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: pending.id, decision: legacyDecision, note: legacyDecision === 'reject' ? 'Bỏ yêu cầu cũ từ hồ sơ hoàn cọc.' : '' }) });
+      setMessage(saved.transaction_id ? `Đã ghi phiếu chi #${saved.transaction_id}.` : 'Đã bỏ yêu cầu hoàn cọc cũ.');
+      onSaved();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setRefresh(value => value + 1);
+      setBusy(false);
+    }
+  }
+
+  return <><Dialog title={state ? `Bổ sung hoàn cọc · ${state.code}` : 'Bổ sung hoàn cọc'} onClose={() => { if (!busy) onClose(); }} dismissOnBackdrop={false}>
     <div className="mg-dialog-body">
       {loading && <p role="status">Đang đối chiếu tiền cọc và phiếu chi…</p>}
       {error && <p ref={statusRef} tabIndex={-1} className="mg-field-error" role="alert">{error}</p>}
@@ -121,6 +139,11 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
             <span>{row.actor} · {row.account_label} · {row.reason}</span>
             {row.reviewer && <span>{row.reviewer}{row.review_note ? ` · ${row.review_note}` : ''}</span>}
             <a href={`${depositRefundUrl}?evidence=${row.id}`} target="_blank" rel="noreferrer">Xem chứng từ</a>
+            {row.status === 'pending' && state.can_submit && <div className="mg-heading-actions">
+              <button type="button" className="mg-button" disabled={busy || loading} onClick={() => setLegacyDecision('reject')}>Bỏ yêu cầu cũ</button>
+              <button type="button" className="mg-button mg-button-primary" disabled={busy || loading || Boolean(state.blocked_reason)}
+                onClick={() => setLegacyDecision('approve')}>Ghi phiếu từ yêu cầu cũ</button>
+            </div>}
           </li>)}</ul>
         </details>}
         {block && <p role="status">{block}</p>}
@@ -157,11 +180,11 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
           {original && <section aria-label="Đối chiếu trước và sau khi sửa"><h3>Đối chiếu trước và sau khi sửa</h3>
             <p><strong>Trước:</strong> {formatMoney(original.amount)} · {original.method} · {original.account} · {formatDateTime(original.paid_at)}</p>
             <p><strong>Sau:</strong> {suggestedAmount ? formatMoney(Number(suggestedAmount)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row=>row.value===method)?.label} · {accounts.find(row=>String(row.id)===selectedAccount)?.label || 'Chưa chọn tài khoản'} · {paidAt ? formatDateTime(paidAt) : 'Chưa chọn ngày giờ'}</p>
-            <p>Phiếu hiện tại chỉ thay đổi sau khi kế toán duyệt.</p></section>}
-          {noAmount ? <p role="status">Cọc đã hoàn hết. Chọn phiếu chi cần sửa.</p> : review && <p role="status">{state.review_reason || 'Khoản này sẽ chuyển đến kế toán để duyệt.'}</p>}
+            <p>Khi lưu, hệ thống hủy hiệu lực phiếu #{original.id} và ghi phiếu thay thế.</p></section>}
+          {noAmount ? <p role="status">Cọc đã hoàn hết. Chọn phiếu chi cần sửa.</p> : null}
           <button type="submit" className="mg-button mg-button-primary" disabled={loading || busy || Boolean(block) || Boolean(noAmount)}
             title={block || (noAmount ? 'Chọn phiếu chi cần sửa.' : undefined)}>
-            {busy ? 'Đang lưu…' : review ? 'Gửi kế toán duyệt' : 'Ghi phiếu chi hoàn cọc'}
+            {busy ? 'Đang lưu…' : original ? 'Ghi phiếu thay thế' : 'Ghi phiếu chi hoàn cọc'}
           </button>
         </form>}
       </>}
@@ -170,5 +193,17 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
       <button type="button" className="mg-button" onClick={onClose} disabled={busy}>Đóng</button>
       {state?.can_send_telegram && state.vouchers.length > 0 && <button type="button" className="mg-button" disabled={busy || loading} onClick={onTelegram}>Xem trước Telegram trả xe</button>}
     </div>
-  </Dialog>;
+  </Dialog>{pending && legacyDecision && <Dialog title={legacyDecision === 'approve' ? 'Ghi phiếu từ yêu cầu cũ' : 'Bỏ yêu cầu hoàn cọc cũ'}
+    onClose={() => setLegacyDecision(undefined)} dismissOnBackdrop={false}>
+    <div className="mg-dialog-body">
+      <p>{formatMoney(pending.amount)} · {pending.account_label} · {formatDateTime(`${pending.paid_at}:00+07:00`)}</p>
+      {legacyDecision === 'approve' && pending.replaces_id && <p>Sẽ hủy hiệu lực phiếu #{pending.replaces_id} và ghi phiếu thay thế.</p>}
+      {legacyDecision === 'reject' && <p>Yêu cầu sẽ được lưu trong lịch sử với trạng thái đã bỏ.</p>}
+    </div>
+    <div className="mg-dialog-footer">
+      <button type="button" className="mg-button" onClick={() => setLegacyDecision(undefined)}>Quay lại</button>
+      <button type="button" className={`mg-button ${legacyDecision === 'approve' ? 'mg-button-primary' : 'mg-button-danger'}`}
+        onClick={() => { void resolveLegacy(); }}>{legacyDecision === 'approve' ? 'Xác nhận ghi phiếu' : 'Xác nhận bỏ yêu cầu'}</button>
+    </div>
+  </Dialog>}</>;
 }

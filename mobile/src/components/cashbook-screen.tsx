@@ -87,7 +87,7 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
         <Chip label={open ? "Ẩn bộ lọc" : activeFilterCount ? `Bộ lọc (${activeFilterCount})` : "Bộ lọc"} selected={open || activeFilterCount > 0} icon={<SlidersHorizontal size={14} color={open || activeFilterCount > 0 ? theme.primary : theme.text} />} onPress={() => setOpen(value => !value)} />
         <Chip label="Hôm nay" selected={Boolean(from && from === to && from === dutyToday())} onPress={() => { const today = dutyToday(); setFrom(today); setTo(today); }} />
         <Chip label="Báo cáo doanh thu thuê xe" onPress={() => router.push("/staff-sales")} />
-        {session!.user.permissions.includes('finance.write') && <Chip label="Yêu cầu hoàn cọc chờ duyệt" onPress={() => router.push('/deposit-refund-queue')} />}
+        {session!.user.permissions.includes('finance.write') && <Chip label="Yêu cầu hoàn cọc cũ" onPress={() => router.push('/deposit-refund-queue')} />}
         {session!.user.permissions.includes('contracts.read') && <Chip label="Tiền về SePay" onPress={() => router.push('/payment-events')} />}
         <Chip label="Danh sách TK" onPress={() => router.push({ pathname: '/cashbook-accounts', params: { store, status: accountStatus } })} />
         {session!.user.permissions.includes('finance.write') && <Chip label="Thêm tài khoản" onPress={() => router.push({ pathname: '/cashbook-account-editor/[kind]/[id]', params: { kind: 'cash', id: 'new', store } })} />}

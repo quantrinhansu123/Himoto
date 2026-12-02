@@ -2,7 +2,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
-  findPaymentAccount, paymentAccountMatchesMethod, paymentAccounts, PAYMENT_METHODS, type PaymentContext, type PaymentMethod,
+  findPaymentAccount, paymentAccountMatchesMethod, paymentAccounts, PAYMENT_METHODS, vietnamPaymentTime, type PaymentContext, type PaymentMethod,
 } from '@/lib/management/contract-payments';
 import { hasPermission, canRecordContractPayment } from '@/lib/management/permissions';
 import { isDepositRefundRequestId, type DepositRefundRequest, type DepositRefundState } from '@/lib/management/deposit-refunds';
@@ -98,28 +98,17 @@ function eligibility(context: PaymentContext) {
   return '';
 }
 
-async function todayAndClosed(db: Database, storeId: number, day?: string) {
-  const { rows } = await db.query(`SELECT t.today,EXISTS(
-    SELECT 1 FROM himoto.management_shift_reports r
-    WHERE r.store_id=$1 AND r.report_date=COALESCE($2,t.today)::date AND (r.status='submitted' OR r.submitted_at IS NOT NULL)
-      AND COALESCE(r.payload->>'report_type','end_shift')='end_shift'
-    ) AS closed FROM (SELECT to_char(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD') AS today) t`,
-    [storeId, day ?? null]);
-  return rows[0] as { today: string; closed: boolean };
-}
-
 export async function readDepositRefundState(db: Database, actor: Actor, itemId: number, orderId?: number): Promise<DepositRefundState> {
   const order = await returnedOrder(db, actor, itemId, false, orderId);
   const context = await readPaymentContext(db, order.id, { page: 1, size: 0 });
   const existing = await vouchers(db, order.id);
-  const { closed } = await todayAndClosed(db, order.store_id);
   const { rows } = await db.query(`${requestSelect} WHERE r.order_id=$1 AND r.store_id=$2
     ORDER BY (r.status='pending') DESC,r.created_at DESC,r.id DESC LIMIT 12`, [order.id, order.store_id]);
   return {
     code: context.code, held: context.deposit_held, can_submit: canSubmit(actor, order.store_id),
     can_send_telegram: hasPermission(actor, 'contracts.return'),
     blocked_reason: eligibility(context) || (!existing.length && !context.deposit_held ? 'Hợp đồng không còn tiền cọc để bổ sung.' : ''),
-    review_reason: closed ? 'Báo cáo cuối ca hôm nay đã chốt. Khoản bổ sung cần kế toán duyệt.' : '',
+    review_reason: '',
     accounts: PAYMENT_METHODS.flatMap(({value: method}) => paymentAccounts(context, method).map(account => ({
       id: account.id, method, label: account.label,
     }))),
@@ -128,7 +117,7 @@ export async function readDepositRefundState(db: Database, actor: Actor, itemId:
 }
 
 export async function listDepositRefundRequests(db: Database, actor: Actor, page: number) {
-  if (!canRecordContractPayment(actor)) return fail('Chỉ kế toán hoặc quản trị viên được xem danh sách chờ duyệt.', 403);
+  if (!canRecordContractPayment(actor)) return fail('Tài khoản chưa có quyền xem danh sách yêu cầu hoàn cọc cũ.', 403);
   const { rows } = await db.query(`${requestSelect} WHERE r.status='pending' AND ($1::boolean OR r.store_id=$2)
     ORDER BY r.created_at,r.id LIMIT 26 OFFSET $3`, [actor.scope_all, actor.store_id, (page - 1) * 25]);
   return { rows: rows.slice(0, 25).map(mapRequest), has_more: rows.length > 25 };
@@ -167,6 +156,9 @@ function validAmountAndAccount(context: PaymentContext, payment: ReturnType<type
 }
 
 async function postRefund(db: Database, order: Order, actor: Actor, payment: ReturnType<typeof paymentFor>, previous?: Voucher) {
+  const dates = new Set([payment.paid_at.slice(0, 10)]);
+  if (previous) dates.add(vietnamPaymentTime(new Date(previous.paid_at)).slice(0, 10));
+  for (const day of [...dates].sort()) await lockShiftClose(db, order.store_id, day);
   const unresolved = await db.query(`SELECT 1 FROM himoto.management_contract_notifications
     WHERE order_id=$1 AND event_type='return' AND COALESCE(retraction->>'state','')<>'done'
       AND (status IN ('pending','sending','unknown') OR status='failed' AND jsonb_array_length(COALESCE(message_ids,'[]'::jsonb))>0
@@ -218,7 +210,7 @@ export async function submitDepositRefund(db: Database, actor: Actor, input: Dep
   const blocked = eligibility(context);
   if (blocked) return fail(blocked);
   const pending = await db.query(`SELECT 1 FROM ${TABLE} WHERE order_id=$1 AND status='pending'`, [order.id]);
-  if (pending.rowCount) return fail('Hợp đồng đã có yêu cầu chờ kế toán duyệt. Vui lòng theo dõi yêu cầu hiện tại.');
+  if (pending.rowCount) return fail('Hợp đồng còn yêu cầu hoàn cọc cũ chưa ghi phiếu. Hãy xử lý yêu cầu đó trước.');
   const payment = paymentFor(context, input);
   const existing = await vouchers(db, order.id);
   const previous = existing.find(row => row.id === input.replaces_id);
@@ -226,31 +218,23 @@ export async function submitDepositRefund(db: Database, actor: Actor, input: Dep
     return fail('Phiếu chi cần sửa đã thay đổi. Tải lại để đối chiếu trước khi gửi yêu cầu.');
   }
   const label = validAmountAndAccount(context, payment, previous);
-  const day = payment.paid_at.slice(0, 10);
-  await lockShiftClose(db, order.store_id, day);
-  const { today, closed } = await todayAndClosed(db, order.store_id, day);
-  const reasons = [
-    ...(previous ? ['Sửa phiếu đã ghi'] : existing.length ? ['Hợp đồng đã có phiếu hoàn cọc'] : []),
-    ...(day !== today || closed ? ['Ca đã chốt hoặc ngày chi đã qua'] : []),
-    ...(payment.method !== 'cash' ? ['Hoàn qua chuyển khoản'] : []),
-  ];
-  const reviewReason = reasons.join(' · ');
-  const transactionId = reviewReason ? null : await postRefund(db, order, actor, payment);
+  const transactionId = await postRefund(db, order, actor, payment, previous);
   await db.query(`INSERT INTO ${TABLE} (id,order_id,item_id,store_id,created_by,request_hash,amount,method,
     account_id,account_label,paid_at,reason,evidence,replaces_id,replaces_revision,refund_snapshot,review_reason,status,transaction_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamp,$12,$13,$14,$15,$16,$17,$18,$19)`, [
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamp,$12,$13,$14,$15,$16,'','posted',$17)`, [
     input.id, order.id, order.item_id, order.store_id, actor.id, hash, payment.amount, payment.method,
     payment.account_id, label, payment.paid_at, input.reason, evidence, input.replaces_id, input.replaces_revision,
-    voucherSnapshot(existing), reviewReason, transactionId ? 'posted' : 'pending', transactionId,
+    voucherSnapshot(existing), transactionId,
   ]);
   return mapRequest(await findRequest(db, input.id));
 }
 
 export async function decideDepositRefund(db: Database, actor: Actor, id: string, decision: 'approve' | 'reject', note: string) {
   const first = await findRequest(db, id);
-  if (!first || !canReview(actor, Number(first.store_id))) return fail('Yêu cầu không thuộc cơ sở được phép duyệt.', 404);
-  if (Number(first.created_by) === actor.id) return fail('Cần kế toán hoặc quản trị viên khác duyệt yêu cầu do mình gửi.', 403);
-  // Match submission lock order. Rejection can clear a request whose contract was archived.
+  if (!first || !(canSubmit(actor, Number(first.store_id)) || canReview(actor, Number(first.store_id)))) {
+    return fail('Yêu cầu không thuộc cơ sở được phép xử lý.', 404);
+  }
+  // Match submission lock order. Discarding a legacy request also works after archiving.
   const order = decision === 'approve' ? await returnedOrder(db, actor, Number(first.item_id), true) : null;
   const request = await findRequest(db, id, true);
   const targetStatus = decision === 'approve' ? 'approved' : 'rejected';
@@ -277,9 +261,6 @@ export async function decideDepositRefund(db: Database, actor: Actor, id: string
       return fail('Phiếu chi gốc đã thay đổi. Từ chối yêu cầu này và đối chiếu lại.');
     }
     validAmountAndAccount(context, payment, previous);
-    const dates = new Set([payment.paid_at.slice(0, 10)]);
-    if (previous) dates.add(new Date(Date.parse(previous.paid_at) + 7 * 3_600_000).toISOString().slice(0, 10));
-    for (const day of [...dates].sort()) await lockShiftClose(db, order.store_id, day);
     transactionId = await postRefund(db, order, actor, payment, previous);
   }
   await db.query(`UPDATE ${TABLE}

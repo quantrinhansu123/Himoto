@@ -109,10 +109,10 @@ export function mobileDepositRefundRequest(user: SessionUser, rawId: string, par
 }
 
 export async function decideMobileDepositRefund(user: SessionUser, rawId: string, request: NextRequest) {
-  requireRefundAccess(user, 'review');
+  requireRefundAccess(user, 'read');
   const id = refundRequestId(rawId);
   const input = await mobileBody(request, 4096);
-  if (Object.keys(input).some(key => key !== 'decision' && key !== 'note')) throw new MobileError('Thông tin duyệt hoàn cọc không hợp lệ.');
+  if (Object.keys(input).some(key => key !== 'decision' && key !== 'note')) throw new MobileError('Thông tin xử lý hoàn cọc không hợp lệ.');
   const { decision, note } = parseDepositRefundDecision(input);
   return refundData(user, true, (db, actor) => decideDepositRefund(db, actor, id, decision, note));
 }

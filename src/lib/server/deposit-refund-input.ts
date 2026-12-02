@@ -70,7 +70,7 @@ export function parseDepositRefundDecision(raw: unknown): { decision: DepositRef
   const decision = input?.decision;
   const note = typeof input?.note === 'string' ? input.note.trim() : '';
   if (decision !== 'approve' && decision !== 'reject' || note.length > 500 || decision === 'reject' && !note) {
-    throw new ContractPaymentError('Chọn duyệt hoặc từ chối. Khi từ chối, nhập lý do tối đa 500 ký tự.');
+    throw new ContractPaymentError('Chọn ghi phiếu hoặc bỏ yêu cầu. Khi bỏ, nhập lý do tối đa 500 ký tự.');
   }
   return { decision, note };
 }

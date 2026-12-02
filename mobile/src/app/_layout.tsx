@@ -134,7 +134,7 @@ function Navigator() {
           <Stack.Screen name="reminder-editor/[id]" options={{ title: "Soạn nhắc nợ" }} />
           <Stack.Screen name="reminder-result/[key]" options={{ title: "Kết quả nhắc nợ" }} />
           <Stack.Screen name="cashbook" options={{ title: "Sổ quỹ / Sổ két" }} />
-          <Stack.Screen name="deposit-refund-queue" options={{ title: "Yêu cầu hoàn cọc chờ duyệt" }} />
+          <Stack.Screen name="deposit-refund-queue" options={{ title: "Yêu cầu hoàn cọc cũ" }} />
           <Stack.Screen name="deposit-refund/[id]/[itemId]" options={{ title: "Bổ sung hoàn cọc" }} />
           <Stack.Screen name="staff-sales" options={{ title: "Báo cáo doanh thu thuê xe" }} />
           <Stack.Screen name="sales-report/[kind]" options={{ title: "Chi tiết báo cáo" }} />

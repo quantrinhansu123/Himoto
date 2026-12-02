@@ -36,7 +36,12 @@ def mock(route):
         if path=='/api/auth/deposit-refunds' and req.method=='POST':
             raw=req.post_data_buffer
             assert b'QA sua phieu' in raw and b'name="replaces_id"' in raw and b'name="evidence"' in raw
-            state['refund_pending']=True
+            state['refund_status']='posted'
+            route.fulfill(json=dict(status='success',data=refund_request()))
+            return
+        if path=='/api/auth/deposit-refunds' and req.method=='PATCH':
+            assert req.post_data_json==dict(id=refund_request()['id'],decision='reject',note='Bỏ yêu cầu cũ từ hồ sơ hoàn cọc.')
+            state['refund_status']='rejected'
             route.fulfill(json=dict(status='success',data=refund_request()))
             return
         body=req.post_data_json;writes.append(dict(path=path,method=req.method,body=body))
@@ -60,9 +65,11 @@ def mock(route):
     elif path=='/api/auth/deposit-refunds':
         data=dict(code='QA-RETURN',held=0,can_submit=True,can_send_telegram=True,blocked_reason='',review_reason='',
             accounts=[dict(id=99,method='cash',label='Két QA'),dict(id=17,method='company_transfer',label='Ngân hàng QA')],
-            vouchers=[dict(id=71,revision='22',amount=1000000,paid_at='2026-10-24T03:30:00Z',method='Tiền mặt',account='Két QA')],
-            requests=[refund_request()] if state.get('refund_pending') else [])
+            vouchers=[dict(id=72,revision='23',amount=1000000,paid_at='2026-10-24T03:30:00Z',method='CK tài khoản công ty',account='Ngân hàng QA')]
+                if state['refund_status']=='posted' else [dict(id=71,revision='22',amount=1000000,paid_at='2026-10-24T03:30:00Z',method='Tiền mặt',account='Két QA')],
+            requests=[refund_request()])
     elif path=='/api/auth/order/car-rental/900/telegram':data=telegram()
+    elif path=='/api/auth/order/car-rental/rate-reviews':route.fulfill(json={'rows':[]});return
     elif path in ('/api/auth/vehicles/inventory','/api/auth/vehicle/vehicles'):data=[dict(id=101,store_id=33,current_store_id=33,name='VISION QA',license='QA-101',status='ready',available=True,rental_blockers=[])]
     elif path in ('/api/auth/stores','/api/auth/store-directory'):data=[dict(id=33,store_name='CS Hà Đông QA',status='opening')]
     elif path=='/api/auth/order/car-rental':data=[dict(id=900,contract_number='QA-RETURN',store_id=33,order_status='completed',customer_name='Khách trả xe QA',total_amount=190000,paid_amount=190000)]
@@ -73,14 +80,15 @@ def mock(route):
     route.fulfill(json=dict(status='success',data=data))
 def cloud(route):route.fulfill(json=dict(public_id=state['upload_public_id'],version=1,signature='qa'),headers={'Access-Control-Allow-Origin':'*'})
 def refund_request():
+    status=state['refund_status']
     return dict(id='f8b48e19-9dc9-4b35-898a-c6c107516f6c',order_id=900,code='QA-RETURN',store='CS QA',actor_id=143,actor='QA',
-        reviewer='',status='pending',amount=1000000,method='company_transfer',account_label='Ngân hàng QA',
-        paid_at='2026-10-24T10:30',reason='QA sua phieu',review_reason='Sửa phiếu đã ghi',review_note='',replaces_id=71,transaction_id=None)
+        reviewer='',status=status,amount=1000000,method='company_transfer',account_label='Ngân hàng QA',
+        paid_at='2026-10-24T10:30',reason='QA sua phieu',review_reason='',review_note='',replaces_id=71,transaction_id=72 if status=='posted' else None)
 
 with sync_playwright() as pw:
     for engine,width,height,role in [('chromium',1280,720,'admin'),('webkit',390,844,'staff')]:
         write_start=len(writes)
-        state.clear();state.update(photos={'return-1001-1'},fail_once=True,context=dict(order_id=900,code='QA-RETURN',customer='Khách trả xe QA',revision='a'*64,event_key='return:900:1001',lines=[line],previous_adjustment=40000,note='',blocked_reason='',payment=dict(id=900,code='QA-RETURN',status='completed',store_id=33,revision='7',total_amount=190000,paid_amount=150000,remaining=0,deposit_paid=1000000,deposit_refunded=0,deposit_held=1000000,company_paid_amount=0,company_payment_count=0,accounts=accounts,history=[],items=[],end_date=None),settlement=dict(order_id=900,revision='7',receipts=[dict(kind='late_fee',request_id='',amount='40000',method='cash',account_id=99,paid_at='2026-10-24T10:30')],refund=dict(request_id='',amount='1000000',method='cash',account_id=99,paid_at='2026-10-24T10:30'))))
+        state.clear();state.update(photos={'return-1001-1'},fail_once=True,refund_status='pending',context=dict(order_id=900,code='QA-RETURN',customer='Khách trả xe QA',revision='a'*64,event_key='return:900:1001',lines=[line],previous_adjustment=40000,note='',blocked_reason='',payment=dict(id=900,code='QA-RETURN',status='completed',store_id=33,revision='7',total_amount=190000,paid_amount=150000,remaining=0,deposit_paid=1000000,deposit_refunded=0,deposit_held=1000000,company_paid_amount=0,company_payment_count=0,accounts=accounts,history=[],items=[],end_date=None),settlement=dict(order_id=900,revision='7',receipts=[dict(kind='late_fee',request_id='',amount='40000',method='cash',account_id=99,paid_at='2026-10-24T10:30')],refund=dict(request_id='',amount='1000000',method='cash',account_id=99,paid_at='2026-10-24T10:30'))))
         browser=getattr(pw,engine).launch();ctx=browser.new_context(viewport=dict(width=width,height=height),timezone_id='Asia/Ho_Chi_Minh',reduced_motion='reduce')
         ctx.add_cookies([dict(name='himoto_management_session',value=tokens[role],url=a.url,httpOnly=True,sameSite='Strict')]);ctx.route('**/api/**',mock);ctx.route('https://api.cloudinary.com/**',cloud)
         ctx.add_init_script("""const fetchOriginal=window.fetch;window.fetch=function(input,options){const url=new URL(typeof input==='string'?input:input.url,location.href);if(url.pathname==='/api/auth/payment-events')return Promise.resolve(new Response(JSON.stringify({status:'success',data:[]}),{headers:{'Content-Type':'application/json'}}));return fetchOriginal.call(this,input,options);};""")
@@ -91,15 +99,25 @@ with sync_playwright() as pw:
         returned.get_by_role('button',name='Bổ sung hoàn cọc',exact=True).click()
         refund_dialog=page.get_by_role('dialog',name='Bổ sung hoàn cọc · QA-RETURN')
         expect(refund_dialog.get_by_text('Cọc còn giữ 0')).to_be_visible()
+        expect(refund_dialog.get_by_text('Yêu cầu cũ chưa ghi phiếu ·')).to_be_visible()
+        refund_dialog.get_by_role('button',name='Ghi phiếu từ yêu cầu cũ',exact=True).click()
+        legacy_confirm=page.get_by_role('dialog',name='Ghi phiếu từ yêu cầu cũ',exact=True)
+        expect(legacy_confirm.get_by_text('Sẽ hủy hiệu lực phiếu #71')).to_be_visible()
+        legacy_confirm.get_by_role('button',name='Quay lại').click()
+        assert state['refund_status']=='pending'
+        refund_dialog.get_by_role('button',name='Bỏ yêu cầu cũ').click()
+        page.get_by_role('dialog',name='Bỏ yêu cầu hoàn cọc cũ').get_by_role('button',name='Xác nhận bỏ yêu cầu').click()
+        expect(refund_dialog.get_by_role('status').filter(has_text='Đã bỏ yêu cầu hoàn cọc cũ')).to_be_visible()
         refund_dialog.get_by_label('Thao tác').select_option('71')
         refund_dialog.get_by_label('Hình thức').select_option('company_transfer')
+        refund_dialog.get_by_label('Két hoặc tài khoản chi').select_option('17')
         refund_dialog.get_by_label('Lý do',exact=True).fill('QA sua phieu')
         refund_dialog.locator('input[name="evidence"]').set_input_files(dict(name='qa-refund.png',mimeType='image/png',buffer=pixel))
-        refund_dialog.get_by_role('button',name='Gửi kế toán duyệt',exact=True).click()
-        expect(refund_dialog.get_by_role('status').filter(has_text='Đã chuyển yêu cầu')).to_be_visible()
-        expect(refund_dialog.get_by_text('Chờ kế toán duyệt ·')).to_be_visible()
+        refund_dialog.get_by_role('button',name='Ghi phiếu thay thế',exact=True).click()
+        expect(refund_dialog.get_by_role('status').filter(has_text='Đã ghi phiếu chi #72')).to_be_visible()
+        expect(refund_dialog.get_by_text('Chờ kế toán duyệt')).to_have_count(0)
         refund_dialog.get_by_role('button',name='Đóng',exact=True).click()
-        checks.append(f'{engine}: a posted refund is sent for review with supporting evidence from the returned-vehicle record')
+        checks.append(f'{engine}: a legacy request requires explicit confirmation and a new replacement posts directly with supporting evidence')
         returned.get_by_role('button',name='Sửa hồ sơ trả xe',exact=True).click();editor=page.get_by_role('dialog',name='Sửa hồ sơ trả xe',exact=True)
         expect(editor.get_by_label('Phí quá hạn (VNĐ)',exact=True)).to_have_value('40000');expect(editor.get_by_label('Phí sửa chữa (VNĐ)',exact=True)).to_have_value('0')
         expect(editor.get_by_label('Giảm tiền thuê trả sớm (VNĐ)',exact=True)).to_be_editable()

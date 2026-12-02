@@ -42,10 +42,10 @@ export interface DepositRefundQueuePage {
 export type DepositRefundDecision = 'approve' | 'reject';
 
 export const depositRefundStatus: Record<DepositRefundRequest['status'], string> = {
-  pending: 'Chờ kế toán duyệt',
+  pending: 'Yêu cầu cũ chưa ghi phiếu',
   posted: 'Đã ghi phiếu chi',
-  approved: 'Kế toán đã duyệt',
-  rejected: 'Kế toán đã từ chối',
+  approved: 'Đã ghi phiếu chi',
+  rejected: 'Đã bỏ yêu cầu',
 };
 
 export const isDepositRefundRequestId = (value: unknown): value is string =>
