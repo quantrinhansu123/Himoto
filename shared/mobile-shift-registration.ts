@@ -3,7 +3,8 @@ import { ATTENDANCE_SHIFTS } from './attendance-shifts';
 export const REGISTRATION_SHIFTS = [...ATTENDANCE_SHIFTS, { code: 'G1+G3', name: 'Ca sáng + tối', start: '08:00', end: '21:00', credit: 1 }] as const;
 export interface RegisteredStaff { id: number; name: string; position: string; store_id: number | null; store_name: string; status: string }
 export interface ShiftRegistration { staff_id: number; store_id: number; work_date: string; shift_code: string | null; revision: string }
-export interface RegistrationMonth { month: string; staff: RegisteredStaff[]; registrations: ShiftRegistration[]; stores: { id: number; name: string }[]; locked_weeks?: string[] }
+export interface RegistrationGrant { id: string; staff_id: number; store_id: number; week: string; work_date: string | null; confirmed_by: string; channel: string; note: string; expires_at: string; used_at: string | null; revoked_at: string | null }
+export interface RegistrationMonth { month: string; staff: RegisteredStaff[]; registrations: ShiftRegistration[]; stores: { id: number; name: string }[]; locked_weeks?: string[]; week_states?: { week: string; mode: 'auto' | 'open' | 'locked'; locked: boolean }[]; grants?: RegistrationGrant[] }
 export interface RegistrationRange extends Omit<RegistrationMonth,'month'> {from:string;to:string}
 export function registrationDates(from: string, to: string) {
   for (const date of [from,to]) {
@@ -38,6 +39,12 @@ export function isShiftRegistration(value: unknown): value is ShiftRegistration 
 export function isRegistrationMonth(value: unknown): value is RegistrationMonth {
   if (!object(value) || typeof value.month !== 'string') return false;
   if (value.locked_weeks !== undefined && (!Array.isArray(value.locked_weeks) || !value.locked_weeks.every(date))) return false;
+  if (value.week_states !== undefined && (!Array.isArray(value.week_states) || !value.week_states.every(s => object(s) && date(s.week) && ['auto','open','locked'].includes(String(s.mode)) && typeof s.locked === 'boolean'))) return false;
+  if (value.grants !== undefined && (!Array.isArray(value.grants) || !value.grants.every(g => object(g) &&
+    typeof g.id === 'string' && /^[1-9]\d{0,17}$/.test(g.id) && id(g.staff_id) && id(g.store_id) && date(g.week) && (g.work_date === null || date(g.work_date)) &&
+    [g.confirmed_by,g.channel,g.note].every(v => typeof v === 'string') &&
+    typeof g.expires_at === 'string' && Number.isFinite(Date.parse(g.expires_at)) &&
+    [g.used_at,g.revoked_at].every(v => v === null || typeof v === 'string' && Number.isFinite(Date.parse(v)))))) return false;
   try { monthDates(value.month); } catch { return false; }
   return Array.isArray(value.staff) && value.staff.every(s => object(s) && id(s.id) && [s.name, s.position, s.store_name, s.status].every(v => typeof v === 'string') && (s.store_id === null || id(s.store_id))) && Array.isArray(value.registrations) && value.registrations.every(isShiftRegistration) && Array.isArray(value.stores) && value.stores.every(s => object(s) && id(s.id) && typeof s.name === 'string');
 }

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePreventRemove } from 'expo-router';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { REGISTRATION_SHIFTS, registrationDates, registrationMonthRange, registrationCredit, type RegistrationInput, type RegisteredStaff, type ShiftRegistration } from '../../../shared/mobile-shift-registration';
+import { REGISTRATION_SHIFTS, registrationDates, registrationMonthRange, registrationCredit, type RegistrationGrant, type RegistrationInput, type RegisteredStaff, type ShiftRegistration } from '../../../shared/mobile-shift-registration';
 import { dutyToday, dutyWeekStart, dutyAddDays } from '../../../shared/mobile-duty-roster';
 import { shiftCreditLabel } from '../../../shared/attendance-shifts';
 import { useSession } from '@/providers/session';
@@ -11,35 +11,69 @@ import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useTheme } from '@/theme';
 import { Button, Card, InlineError, StateView } from '@/components/ui';
 import { ChoiceField, FormField } from '@/components/form-fields';
-import { ConfirmEdit } from '@/components/editor-sheet';
+import { ConfirmEdit, EditorSheet } from '@/components/editor-sheet';
 import { DateField } from '@/components/date-field';
 import { FilteredListExport } from '@/components/filtered-list-export';
+import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 
 import { canLockShiftRegistration, canManageShiftRegistration } from '../../../shared/access-permissions';
+
+const modeLabels: Record<'auto' | 'open' | 'locked', string> = {
+  auto: 'Tự động theo lịch',
+  open: 'Mở thủ công',
+  locked: 'Khóa thủ công',
+};
+function grantState(grant: RegistrationGrant, now = Date.now()) {
+  if (grant.used_at) return { label: 'Đã dùng', active: false };
+  if (grant.revoked_at) return { label: 'Đã thu hồi', active: false };
+  if (Date.parse(grant.expires_at) <= now) return { label: 'Hết hạn', active: false };
+  return { label: 'Chưa dùng', active: true };
+}
 
 function Board() {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient(), running = useRef(false);
   const [month, setMonth] = useState(() => dutyToday().slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(''), [day, setDay] = useState(dutyToday);
   const [range,setRange]=useState(()=>registrationMonthRange(month)),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
   const [pending, setPending] = useState<{ input: RegistrationInput; staff: RegisteredStaff } | null>(null), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState('');
+  const [reason,setReason]=useState(''),[confirmedBy,setConfirmedBy]=useState(''),[channel,setChannel]=useState(''),[note,setNote]=useState('');
+  const [grantTarget,setGrantTarget]=useState<{staff:RegisteredStaff;date:string;week:string}|null>(null);
+  const [grantError,setGrantError]=useState('');
   const query = useQuery({ queryKey: ['shift-registrations', session!.user.id, range.from,range.to], queryFn: ({ signal }) => api!.registrationRange(range.from,range.to, signal), retry: false });
   usePreventRemove(busy, () => {});
   const dates = useMemo(() => registrationDates(range.from,range.to), [range.from, range.to]), data = query.data, selectedDay = dates.includes(day) ? day : dates[0];
   const canLock = canLockShiftRegistration({...session!.user,scope_all:session!.user.allStores});
   const writable = canManageShiftRegistration(session!.user), locked = busy || query.isFetching || query.isError || uncertain;
   const selectedWeek=dutyWeekStart(selectedDay);
+  const weekMode=data?.week_states?.find(s=>s.week===selectedWeek)?.mode ?? 'auto';
   const weekLocked=data?.locked_weeks?.includes(selectedWeek) ?? false;
-  async function toggleWeek() {
-    if (!writable || !data || locked || running.current) return;
+  async function toggleWeek(mode:'auto'|'open'|'locked') {
+    if (!canLock || !data || locked || running.current || !reason.trim() || weekMode === mode) return;
     running.current=true; setBusy(true); setError('');
     try {
-      await api!.setRegistrationWeekLock(selectedWeek,!weekLocked);
+      await api!.setRegistrationWeekLock(selectedWeek,mode,reason);
+      setReason('');
       await query.refetch();
       void cache.invalidateQueries({queryKey:['self-shift-registration']});
     } catch (cause) {
       setError(cause instanceof Error?cause.message:'Không đổi được trạng thái khóa tuần.');
       setUncertain(true);
     } finally { running.current=false; setBusy(false); }
+  }
+  async function grant() {
+    if (!grantTarget || running.current) return;
+    running.current=true;setBusy(true);setGrantError('');
+    try {
+      await api!.manageRegistrationGrant({action:'grant',staff_id:grantTarget.staff.id,week:grantTarget.week,work_date:grantTarget.date,confirmed_by:confirmedBy,channel,note});
+      setGrantTarget(null);setConfirmedBy('');setChannel('');setNote('');setGrantError('');await query.refetch();
+    } catch(cause) {setGrantError(cause instanceof Error?cause.message:'Không ghi nhận được xác nhận.');}
+    finally {running.current=false;setBusy(false);}
+  }
+  async function revoke(id:string) {
+    if(running.current)return;
+    running.current=true;setBusy(true);setError('');
+    try {await api!.manageRegistrationGrant({action:'revoke',id});await query.refetch();}
+    catch(cause){setError((cause as Error).message);}
+    finally{running.current=false;setBusy(false);}
   }
   const debouncedSearch = useDebouncedValue(search, 250);
   const staff = useMemo(() => {
@@ -82,17 +116,37 @@ function Board() {
       <ChoiceField label="Ngày đăng ký" value={selectedDay} choices={dates.map(value => ({ value, label: value.split('-').reverse().join('/') }))} disabled={busy} onChange={setDay} />
       <ChoiceField label="Cơ sở" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở' }, ...(data?.stores || []).map(s => ({ value: String(s.id), label: s.name })), { value: 'none', label: 'Chưa có cơ sở' }]} onChange={setStore} />
       <FormField label="Tìm nhân viên" placeholder="Họ tên, chức vụ…" value={search} onChangeText={setSearch} maxLength={120} />
-      {data && <Text style={{color:theme.muted}}>Tuần {selectedWeek.split('-').reverse().join('/')} – {dutyAddDays(selectedWeek,6).split('-').reverse().join('/')}{weekLocked?' · Đã khóa':''}</Text>}
-      {canLock && <Button secondary label={weekLocked?'Mở khóa tuần':'Khóa tuần'} disabled={!data||locked} onPress={()=>void toggleWeek()} />}
+      {data && <Text style={{color:theme.muted,lineHeight:22}}>Tuần {selectedWeek.split('-').reverse().join('/')} – {dutyAddDays(selectedWeek,6).split('-').reverse().join('/')}{weekLocked?' · Đã khóa':' · Đang mở'}</Text>}
+      <Text style={{color:theme.muted,lineHeight:22}}>Tuần kế tiếp mở thứ Sáu 00:00, khóa Chủ nhật 00:00 (giờ Việt Nam). Sau khóa cần xác nhận quản lý từ group vận hành.</Text>
+      {canLock && <Card style={{gap:10}}>
+        <Text style={{color:theme.text,fontWeight:'700',lineHeight:22}}>Chế độ tuần: {modeLabels[weekMode]} · {weekLocked?'Đang khóa':'Đang mở'}</Text>
+        <FormField label="Lý do mở/khóa thủ công hoặc trở lại tự động" value={reason} onChangeText={setReason} maxLength={2000} editable={!busy} />
+        {(['open','locked','auto'] as const).map(targetMode => (
+          <Button key={targetMode} secondary={weekMode !== targetMode} label={weekMode === targetMode ? `${modeLabels[targetMode]} (đang áp dụng)` : modeLabels[targetMode]} disabled={!data||locked||!reason.trim()||weekMode === targetMode} onPress={()=>void toggleWeek(targetMode)} />
+        ))}
+      </Card>}
+      {writable && data?.grants?.filter(g=>g.week===selectedWeek).map(g => {
+        const status = grantState(g);
+        const staffName = data.staff.find(p=>p.id===g.staff_id)?.name ?? g.staff_id;
+        const storeName = data.stores.find(s=>s.id===g.store_id)?.name ?? `Cơ sở #${g.store_id}`;
+        return <Card key={g.id} style={{gap:6}}>
+          <Text style={{color:theme.text,fontWeight:'600',lineHeight:22}}>#{g.id} · {staffName} ({storeName}) · {g.work_date?g.work_date.split('-').reverse().join('/'):g.week.split('-').reverse().join('/')} · {status.label}</Text>
+          <Text style={{color:theme.muted,lineHeight:21}}>{g.confirmed_by} · {g.channel} · {g.note} · Hạn {new Date(g.expires_at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}</Text>
+          {status.active && <Button secondary label="Thu hồi" disabled={locked} onPress={()=>void revoke(g.id)}/>}
+        </Card>;
+      })}
       {writable && <FilteredListExport kind="shift-registrations" filters={new URLSearchParams({from:range.from,to:range.to,store,search}).toString()} disabled={locked||!staff.length} />}
       <Button secondary label="Làm mới bảng" loading={query.isFetching} disabled={busy} onPress={() => void reload()} />
       {!!error && <InlineError message={error} />}
     </View>}
     renderItem={({ item: person }) => {
       const row = byStaffDay.get(`${person.id}:${selectedDay}`);
+      const needsGrant=weekLocked&&!data?.grants?.some(g=>g.staff_id===person.id&&g.store_id===person.store_id&&g.week===selectedWeek&&(!g.work_date||g.work_date===selectedDay)&&grantState(g).active);
       return <Card style={{ gap: 12 }}><Text style={{ color: theme.text, fontSize: 19, fontWeight: '700' }}>{person.name}</Text><Text style={{ color: theme.muted }}>{person.position} · {person.store_name}</Text>
         <Text style={{ color: theme.text }}>Tổng công đăng ký trong khoảng ngày: {shiftCreditLabel(creditsByStaff.get(person.id) || 0)} công</Text>
-        <ChoiceField label={`Ca của ${person.name} ngày ${selectedDay.split('-').reverse().join('/')}`} value={row?.shift_code || ''} searchable disabled={!writable || locked || !person.store_id || person.status !== 'active'} choices={shiftChoices} onChange={code => { if (code !== (row?.shift_code || '') && person.store_id) setPending({ staff: person, input: { staff_id: person.id, store_id: person.store_id, work_date: selectedDay, shift_code: code || null, revision: row?.revision || null } }); }} />
+        <ChoiceField label={`Ca của ${person.name} ngày ${selectedDay.split('-').reverse().join('/')}`} value={row?.shift_code || ''} searchable disabled={!writable || locked || !person.store_id || person.status !== 'active'||needsGrant} choices={shiftChoices} onChange={code => { if (code !== (row?.shift_code || '') && person.store_id) setPending({ staff: person, input: { staff_id: person.id, store_id: person.store_id, work_date: selectedDay, shift_code: code || null, revision: row?.revision || null } }); }} />
+        {writable&&weekLocked&&!needsGrant&&person.store_id&&person.status==='active'&&<Text style={{color:theme.success,lineHeight:20}}>Đã có xác nhận quản lý cho ngày này — chọn ca để dùng một lần.</Text>}
+        {writable&&needsGrant&&person.store_id&&person.status==='active'&&<Button secondary label="Ghi nhận xác nhận quản lý" disabled={locked} onPress={()=>{setGrantError('');setConfirmedBy('');setChannel('');setNote('');setGrantTarget({staff:person,date:selectedDay,week:selectedWeek});}}/>}
         {!person.store_id && <Text style={{ color: theme.muted }}>Cần gán cơ sở trong hồ sơ nhân viên trước khi đăng ký.</Text>}
       </Card>;
     }}
@@ -114,6 +168,18 @@ function Board() {
         'Đây là chú thích quy định; hệ thống không tự duyệt công hoặc áp dụng giới hạn lương. Tổng công trên bảng chỉ tính ca đã lưu trong khoảng ngày đang hiển thị.',
       ].map(text=><Text key={text} style={{color:theme.muted,lineHeight:23}}>{text}</Text>)}
     </Card>}
-  />{pending && <ConfirmEdit title="Lưu đăng ký ca?" message={`${pending.staff.name} · ${pending.input.work_date.split('-').reverse().join('/')}\n${pending.input.shift_code || 'Chưa đăng ký'}`} confirmLabel="Lưu đăng ký ca" onCancel={() => setPending(null)} onConfirm={() => void save()} />}</SafeAreaView>;
+  />{pending && <ConfirmEdit title="Lưu đăng ký ca?" message={`${pending.staff.name} · ${pending.input.work_date.split('-').reverse().join('/')}\n${pending.input.shift_code || 'Chưa đăng ký'}`} confirmLabel="Lưu đăng ký ca" onCancel={() => setPending(null)} onConfirm={() => void save()} />}
+    {grantTarget && <EditorSheet title="Ghi nhận xác nhận quản lý" onClose={() => { if (!busy) { setGrantTarget(null); setGrantError(''); } }}>
+      <KeyboardFormScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
+        <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{grantTarget.staff.name} · {grantTarget.staff.store_name}</Text>
+        <Text style={{ color: theme.muted, lineHeight: 22 }}>Ngày áp dụng: {grantTarget.date.split('-').reverse().join('/')} (tuần {grantTarget.week.split('-').reverse().join('/')}) · Dùng một lần cho ô ca này, hết hạn sau 24 giờ. Hệ thống không tự đọc tin nhắn group.</Text>
+        <FormField label="Tên quản lý xác nhận" value={confirmedBy} onChangeText={setConfirmedBy} maxLength={200} editable={!busy} />
+        <FormField label="Group/kênh vận hành" value={channel} onChangeText={setChannel} maxLength={200} editable={!busy} />
+        <FormField label="Nội dung xác nhận / ghi chú" value={note} onChangeText={setNote} maxLength={2000} editable={!busy} multiline />
+        {!!grantError && <InlineError message={grantError} />}
+        <Button label="Ghi nhận xác nhận" loading={busy} disabled={locked || !confirmedBy.trim() || !channel.trim() || !note.trim()} onPress={() => void grant()} />
+        <Button secondary label="Hủy" disabled={busy} onPress={() => { setGrantTarget(null); setGrantError(''); }} />
+      </KeyboardFormScrollView>
+    </EditorSheet>}</SafeAreaView>;
 }
 export default function Route() { const { api, session } = useSession(); return !api || !session ? <StateView title="Không có quyền xem đăng ký ca" /> : <Board key={`${api.origin}:${session.token}:${session.user.permissions.join(',')}`} />; }

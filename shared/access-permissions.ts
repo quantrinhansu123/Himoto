@@ -137,5 +137,5 @@ export function canManageShiftRegistration(account: PermissionAccount | null | u
   return account?.has_hr_position === true || hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage');
 }
 export function canLockShiftRegistration(account: PermissionAccount | null | undefined) {
-  return isAdminAccount(account) || hasHrWriteRole(account) || (account?.scope_all === true && hasPermission(account,'shift_registration.manage'));
+  return isAdminAccount(account) || (account?.scope_all === true && (hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage')));
 }

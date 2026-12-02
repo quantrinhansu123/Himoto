@@ -38,8 +38,9 @@ function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWe
     <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 26, fontWeight: '800' }}>Đăng ký ca làm việc</Text>
     <Text style={{ color: theme.text }}>{data.staff.name} · {data.staff.store_name}</Text>
     <Text style={{ color: theme.muted }}>Tuần {labelDate(data.week)} – {labelDate(data.dates[6])}</Text>
-    <View style={{ gap: 8 }}><Button secondary label="Tuần trước" disabled={busy || changed.length > 0 || data.week <= dutyWeekStart(dutyToday())} onPress={() => moveWeek(dutyAddDays(data.week, -7))} /><Button secondary label="Tuần sau" disabled={busy || changed.length > 0} onPress={() => moveWeek(dutyAddDays(data.week, 7))} /></View>
-    {data.locked && <Text>Tuần này đã khóa. Liên hệ HCNS để điều chỉnh ca.</Text>}
+    <View style={{ gap: 8 }}><Button secondary label="Tuần trước" disabled={busy || changed.length > 0 || data.week <= dutyWeekStart(data.today)} onPress={() => moveWeek(dutyAddDays(data.week, -7))} /><Button secondary label="Tuần sau" disabled={busy || changed.length > 0 || dutyAddDays(data.week, 7) > '2100-12-25'} onPress={() => moveWeek(dutyAddDays(data.week, 7))} /></View>
+    <Text style={{ color: theme.muted, lineHeight: 22 }}>Tuần kế tiếp tự mở thứ Sáu 00:00 và khóa Chủ nhật 00:00, giờ Việt Nam. HCNS có thể mở/khóa thủ công.</Text>
+    {data.locked && <Text style={{ color: theme.warning, lineHeight: 22, fontWeight: '600' }}>Tuần này đã khóa. Liên hệ HCNS; điều chỉnh sau khóa cần xác nhận quản lý từ group vận hành.</Text>}
     {data.dates.map(date => <Card key={date} style={{ gap: 8 }}><ChoiceField label={`Ca làm ngày ${labelDate(date)}${date < data.today ? ' · Đã qua' : date === data.today ? ' · Hôm nay' : ''}`} value={draft[date] || ''} searchable disabled={busy || uncertain || data.locked || date < data.today} choices={[{ value: '', label: 'Chưa đăng ký' }, ...REGISTRATION_SHIFTS.map(shift => ({ value: shift.code, label: `${shift.code} · ${shift.name}${shift.start ? ` (${shift.start}–${shift.end}${shift.code === 'G1+G3' ? ', nghỉ 12:00–17:00' : ''})` : ''} · ${shiftCreditLabel(shift.credit)} công` }))]} onChange={value => { setDraft(current => ({ ...current, [date]: value })); setMessage(''); }} /></Card>)}
     <Text style={{ color: theme.text, fontWeight: '700' }}>Tổng công đăng ký dự kiến: {shiftCreditLabel(data.dates.reduce((sum, date) => sum + registrationCredit(draft[date]), 0))} công</Text>
     <Text style={{ color: theme.muted, lineHeight: 22 }}>Chỉ đăng ký ca của chính bạn tại cơ sở trong hồ sơ. Ngày đã qua không thể sửa. Ca đăng ký được hiển thị trên bảng tháng của quản lý, chưa thay thế lịch trực và công chấm thực tế.</Text>
@@ -52,7 +53,7 @@ function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWe
   </KeyboardFormScrollView>;
 }
 export default function Route() {
-  const { api, session } = useSession(), [week, setWeek] = useState(() => dutyWeekStart(dutyToday()));
+  const { api, session } = useSession(), [week, setWeek] = useState(() => dutyAddDays(dutyWeekStart(dutyToday()),7));
   const query = useQuery({ queryKey: ['self-shift-registration', session?.user.id, week], queryFn: ({ signal }) => api!.selfRegistration(week, signal), enabled: !!api && !!session, retry: false, refetchOnReconnect: false, refetchOnWindowFocus: false });
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1 }}>
     {session && <View style={{ marginHorizontal: 20, marginTop: 12 }}><Button secondary label="Xem lịch trực chung" onPress={() => router.push('/duty-roster')} /></View>}

@@ -1,1 +1,1 @@
-export {REGISTRATION_SHIFTS,monthDates,registrationCredit,registrationDates,registrationMonthRange,registrationExcel,type RegisteredStaff,type ShiftRegistration,type RegistrationMonth,type RegistrationRange} from '../../../shared/mobile-shift-registration';
+export {REGISTRATION_SHIFTS,monthDates,registrationCredit,registrationDates,registrationMonthRange,registrationExcel,type RegisteredStaff,type ShiftRegistration,type RegistrationGrant,type RegistrationMonth,type RegistrationRange} from '../../../shared/mobile-shift-registration';

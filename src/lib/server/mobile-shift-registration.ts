@@ -8,13 +8,13 @@ import { withMobileData } from './mobile-context';
 import { MobileError } from './mobile-session';
 import { mobileBody } from './mobile-writes';
 import { DutyError } from './duty-roster';
-import { parseRegistration, readRegistrationMonth, readRegistrationRange, saveRegistration, setRegistrationWeekLock } from './shift-registration';
+import { manageRegistrationGrant, parseRegistration, readRegistrationMonth, readRegistrationRange, saveRegistration, setRegistrationWeekLock } from './shift-registration';
 import { readSelfRegistrationWeek, saveSelfRegistrationWeek } from './self-shift-registration';
-import { dutyToday, dutyWeekStart } from '../../../shared/mobile-duty-roster';
+import { dutyAddDays, dutyToday, dutyWeekStart } from '../../../shared/mobile-duty-roster';
 
-async function transaction<T>(user: SessionUser, self: boolean, write: boolean, run: (db: PoolClient) => Promise<T>, updateLock = false) {
+async function transaction<T>(user: SessionUser, self: boolean, write: boolean, run: (db: PoolClient) => Promise<T>, updateLock = false, grantAction = false) {
   if (!self && write && !canManageShiftRegistration(user)) throw new MobileError('Tài khoản chưa có quyền quản lý đăng ký ca.', 403, 'FORBIDDEN');
-  if (updateLock && !canLockShiftRegistration(user)) throw new MobileError('Cần quyền quản lý toàn hệ thống để khóa tuần đăng ký.', 403, 'FORBIDDEN');
+  if (updateLock && !grantAction && !canLockShiftRegistration(user)) throw new MobileError('Cần quyền quản lý toàn hệ thống để khóa tuần đăng ký.', 403, 'FORBIDDEN');
   return withMobileData(!self && (canLockShiftRegistration(user) || !canManageShiftRegistration(user)) ? { ...user, store_id: null, scope_all: true } : user, self ? '' : 'duty_roster', async () => {
     const db = await (self || updateLock ? ownerDatabase : himotoPool).connect();
     try {
@@ -38,7 +38,8 @@ export async function mobileShiftRegistration(user: SessionUser, request: NextRe
   if (!self && request.method === 'PATCH') {
     if (request.nextUrl.search) throw new MobileError('Bộ lọc đăng ký ca không hợp lệ.');
     const input = await mobileBody(request, 8192);
-    return transaction(user, false, true, db => setRegistrationWeekLock(db, user.id, input), true);
+    const grantAction = !!input && typeof input === 'object' && 'action' in input && ['grant','revoke'].includes(String(input.action));
+    return transaction(user, false, true, db => grantAction ? manageRegistrationGrant(db,user.id,input,registrationStore(user)) : setRegistrationWeekLock(db, user.id, input), true, grantAction);
   }
   const write = request.method === 'PUT', params = request.nextUrl.searchParams;
   const allowed = self ? ['week'] : ['month','from','to'];
@@ -47,7 +48,7 @@ export async function mobileShiftRegistration(user: SessionUser, request: NextRe
   const storeScope = self ? undefined : registrationStore(user);
   const ownUserId = canManageShiftRegistration(user) ? undefined : user.id;
   return transaction(user, self, write, async db => self
-    ? write ? saveSelfRegistrationWeek(db, user, body) : readSelfRegistrationWeek(db, user, params.get('week') || dutyWeekStart(dutyToday()))
+    ? write ? saveSelfRegistrationWeek(db, user, body) : readSelfRegistrationWeek(db, user, params.get('week') || dutyAddDays(dutyWeekStart(dutyToday()),7))
     : write ? saveScopedRegistration(db,user,body,storeScope) : params.has('from')?readRegistrationRange(db,params.get('from')!,params.get('to')!,ownUserId,storeScope):readRegistrationMonth(db, params.get('month') || dutyToday().slice(0, 7),ownUserId,storeScope));
 }
 function saveScopedRegistration(db: PoolClient,user:SessionUser,body:unknown,storeScope?:number) {

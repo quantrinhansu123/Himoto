@@ -47,6 +47,6 @@ export async function saveSelfRegistrationWeek(db: Database, user: SessionUser, 
     return input;
   });
   // Deterministic lock order when multiple clients edit the same week.
-  for (const input of inputs.sort((a, b) => a.work_date.localeCompare(b.work_date))) await saveRegistration(db, user.id, input);
+  for (const input of inputs.sort((a, b) => a.work_date.localeCompare(b.work_date))) await saveRegistration(db, user.id, input, true);
   return readSelfRegistrationWeek(db, user, body.week, today);
 }
