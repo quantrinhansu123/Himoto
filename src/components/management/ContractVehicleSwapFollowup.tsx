@@ -4,13 +4,20 @@ import { Send } from 'lucide-react';
 import { contractPhotoSlots } from '@/lib/management/contract-photos';
 import { SavedRecordPhotos } from './RecordPhotoFields';
 import { ContractTelegramPanel } from './ContractTelegramPanel';
+import { ContractPaymentDialog } from './ContractPaymentDialog';
+import { useManagement } from './ManagementProvider';
 
 export function ContractVehicleSwapFollowup({id,swapId,onPendingChange,onSaved}:{id:number;swapId:number;onPendingChange?:(pending:boolean)=>void;onSaved?:()=>void}){
   const [pending,setPending]=useState(false),[showTelegram,setShowTelegram]=useState(false),[version,setVersion]=useState(0);
+  const {canPayContracts}=useManagement();
+  const [showFee,setShowFee]=useState(false);
   const callback=useRef(onPendingChange);callback.current=onPendingChange;
   useEffect(()=>{callback.current?.(pending);},[pending]);
   useEffect(()=>()=>callback.current?.(false),[]);
   return <section aria-label="Ảnh và Telegram lượt đổi xe">
+    <button type="button" className="mg-button" disabled={!canPayContracts || pending || showFee} onClick={()=>setShowFee(true)}>Phí thêm</button>
+    {!canPayContracts&&<p>Tài khoản chưa có quyền ghi phiếu thu.</p>}
+    {showFee&&<ContractPaymentDialog id={id} initialPurpose="extra" onClose={()=>setShowFee(false)}/>}
     <SavedRecordPhotos entity="contracts" recordId={id} slots={contractPhotoSlots(`vehicle-swap-${swapId}`)}
       title="Ảnh đổi xe" compact bulkImageLabel="Chọn nhiều ảnh đổi xe" onPendingChange={setPending}
       onSaved={()=>{setVersion(value=>value+1);onSaved?.();}}/>
