@@ -11,9 +11,11 @@ import { VehiclePicker } from '@/components/contracts/VehiclePicker';
 import { useManagement } from './ManagementProvider';
 import { Dialog } from './Dialog';
 import { ContractVehicleSwapFollowup } from './ContractVehicleSwapFollowup';
+import { ContractPaymentDialog } from './ContractPaymentDialog';
 
 export function ContractVehicleSwapDialog({ orderId, contractCode, onClose }: { orderId: number; contractCode: string; onClose: () => void }) {
-  const { dataset, notify, reload, invalidateData } = useManagement();
+  const { dataset, notify, reload, invalidateData, canPayContracts } = useManagement();
+  const [showFee, setShowFee] = useState(false);
   const [rows, setRows] = useState<ReturnableContractItem[]>([]);
   const [itemId, setItemId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
@@ -73,11 +75,12 @@ export function ContractVehicleSwapDialog({ orderId, contractCode, onClose }: { 
     finally { setSaving(false); }
   }
 
-  return <Dialog title={`Đổi xe · ${contractCode}`} subtitle="Thao tác trực tiếp trên hợp đồng đã chọn" onClose={() => { if (!saving && !photosPending) onClose(); }}>
+  return <><Dialog title={`Đổi xe · ${contractCode}`} subtitle="Thao tác trực tiếp trên hợp đồng đã chọn" onClose={() => { if (!saving && !photosPending && !showFee) onClose(); }}>
     <form onSubmit={submit}>
       <div className="mg-dialog-body">
         {done ? <div className="mg-cashbook-followup">
           <p role="status">Đã đổi xe {done.oldLicense} → {done.newLicense}. Lưu ảnh rồi bấm Kiểm tra &amp; gửi Telegram để gửi thông tin và ảnh của lượt đổi xe.</p>
+          {canPayContracts && <button type="button" className="mg-button" disabled={photosPending || showFee} onClick={() => setShowFee(true)}>Phí thêm</button>}
           <ContractVehicleSwapFollowup id={done.orderId} swapId={done.swapId} onPendingChange={setPhotosPending}/>
         </div> : <>
           {loading && <p role="status"><LoaderCircle size={17} className="mg-spin" /> Đang tải xe của hợp đồng…</p>}
@@ -105,5 +108,5 @@ export function ContractVehicleSwapDialog({ orderId, contractCode, onClose }: { 
         {!done && selected && <button type="submit" className="mg-button mg-button-primary" disabled={loading || saving || inventoryLoading || Boolean(inventoryError) || !vehicleId}>{saving ? <LoaderCircle size={16} className="mg-spin" /> : <Bike size={16} />}{saving ? 'Đang đổi…' : 'Đổi xe trong hợp đồng'}</button>}
       </div>
     </form>
-  </Dialog>;
+  </Dialog>{done && showFee && <ContractPaymentDialog id={done.orderId} initialPurpose="extra" onClose={() => setShowFee(false)} />}</>;
 }
