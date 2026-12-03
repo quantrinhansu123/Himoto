@@ -2625,6 +2625,7 @@
    Payment & Renewal Dialogs
    ========================================================================== */
 .mg-payment-dialog, .mg-renewal-dialog { width: 760px; max-width: calc(100vw - 32px); }
+.mg-renewal-attribution { margin: 0 0 16px; overflow-wrap: anywhere; }
 .mg-renewal-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
