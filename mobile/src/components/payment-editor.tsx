@@ -83,10 +83,12 @@ export function PaymentEditor({
   id,
   backfill = false,
   initialPurpose,
+  fromSwap = false,
 }: {
   id: string;
   backfill?: boolean;
   initialPurpose?: MobilePaymentPurpose;
+  fromSwap?: boolean;
 }) {
   const { session } = useSession();
   if (
@@ -106,6 +108,7 @@ export function PaymentEditor({
       id={id}
       backfill={backfill}
       initialPurpose={initialPurpose}
+      fromSwap={fromSwap}
     />
   );
 }
@@ -114,10 +117,12 @@ function PaymentForm({
   id,
   backfill,
   initialPurpose,
+  fromSwap,
 }: {
   id: string;
   backfill: boolean;
   initialPurpose?: MobilePaymentPurpose;
+  fromSwap: boolean;
 }) {
   const theme = useTheme(),
     { api, session } = useSession();
@@ -377,6 +382,10 @@ function PaymentForm({
             )}
             {!!action.error && <InlineError message={action.error} />}
             <View style={{ gap: 8, paddingTop: 2 }}>
+              {fromSwap && (
+                <Button secondary label="Quay lại phiếu đổi xe" loading={action.checking}
+                  onPress={() => void action.openReceipt(() => router.dismissTo({ pathname: "/swap/[id]", params: { id } }))} />
+              )}
               <Button
                 label="Xem lịch sử thu/chi"
                 loading={action.checking}
