@@ -27,7 +27,7 @@ function defaultRate(row: ReturnableContractItem | null, unit: 'day' | 'hour', f
 }
 
 export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfill=false, onClose }: { orderId: number; contractCode: string; unitPrice?: number;backfill?:boolean; onClose: () => void }) {
-  const { notify, reload, canPayContracts, can, acceptContractPayment, selectStore } = useManagement();
+  const { notify, reload, canPayContracts, can, acceptContractPayment, selectStore, accessUser } = useManagement();
   const canReceiveRenewal = can('contracts.renew');
   const requestId = useRef<string | null>(null);
   const router = useRouter();
@@ -231,6 +231,7 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
 
   return <Dialog dismissOnBackdrop={false} title={`${backfill?'Nhập bổ sung gia hạn':'Gia hạn'} · ${contractCode}`} subtitle={backfill?'Ghi đúng ngày giao dịch thực tế; xe đã trả chỉ bổ sung lịch sử và phí, không đổi kho hiện tại.':'Lưu sẽ tạo phiên bản hợp đồng mới với ngày trả và tiền hợp đồng mới'} className="mg-renewal-dialog" onClose={close}>
     <form onSubmit={submit}>
+      {accessUser?.name && <p className="mg-muted">Ghi nhận doanh thu gia hạn cho <strong>{accessUser.name}</strong> khi có phiếu thu.</p>}
       <div className="mg-dialog-body">
         {done ? <div className="mg-cashbook-followup" role="status">
           <p>Đã lưu gia hạn {done.code}{done.fee > 0 ? ` · phí hợp đồng ${formatMoney(done.fee)}` : ''}{done.outside > 0 ? ` · thu ngoài ${formatMoney(done.outside)}` : ''}{done.collected ? ' · đã ghi phiếu Thu vào sổ quỹ.' : '.'}</p>

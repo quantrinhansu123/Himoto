@@ -76,7 +76,7 @@ async function findRequest(db: Database, id: string, lock = false) {
 }
 
 async function vouchers(db: Database, orderId: number): Promise<Voucher[]> {
-  const { rows } = await db.query(`SELECT t.id,t.xmin::text AS revision,t.value AS amount,t.created_at AS paid_at,t.order_item_id,
+  const { rows } = await db.query(`SELECT t.id,t.xmin::text AS revision,t.value AS amount,t.created_at AS paid_at,t.order_item_id,COALESCE(t.cash_id,t.bank_id) AS account_id,
     CASE WHEN t.cash_id IS NOT NULL OR t.payment_method=1 THEN 'Tiền mặt'
       WHEN t.bank_owner_type='company' THEN 'CK tài khoản công ty'
       WHEN t.bank_id IS NOT NULL OR t.payment_method=2 THEN 'Chuyển khoản' ELSE 'Chưa xác định' END AS method,
@@ -87,6 +87,7 @@ async function vouchers(db: Database, orderId: number): Promise<Voucher[]> {
   return rows.map(row => ({
     id: Number(row.id), revision: String(row.revision), amount: Number(row.amount),
     paid_at: new Date(row.paid_at).toISOString(), method: row.method, account: row.account,
+    ...(row.account_id==null?{}:{account_id:Number(row.account_id)}),
     item_id: row.order_item_id == null ? null : Number(row.order_item_id),
   }));
 }
@@ -180,6 +181,10 @@ async function postRefund(db: Database, order: Order, actor: Actor, payment: Ret
     WHERE o.id=$1 AND s->>'refund_transaction_id'=$2 ORDER BY n DESC LIMIT 1`, [order.id, String(previous.id)])).rows[0]?.ids;
   const itemId = previous?.item_id ?? (Array.isArray(linked) && linked.length ? Number(linked[0]) : order.item_id);
   await db.query('UPDATE himoto.transactions SET order_item_id=$2 WHERE id=$1', [saved.transaction_id, itemId]);
+  if(linked)await db.query(`UPDATE himoto.orders SET draft_payload=jsonb_set(draft_payload::jsonb,'{management_composer,return_settlements}',
+    (SELECT jsonb_agg(CASE WHEN entry->>'refund_transaction_id'=$2::text THEN jsonb_set(entry,'{refund_transaction_id}',to_jsonb($3::bigint)) ELSE entry END ORDER BY position)
+    FROM jsonb_array_elements(draft_payload::jsonb #> '{management_composer,return_settlements}') WITH ORDINALITY AS s(entry,position)))::json
+    WHERE id=$1`,[order.id,previous!.id,saved.transaction_id]);
   return saved.transaction_id;
 }
 

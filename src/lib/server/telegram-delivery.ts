@@ -47,6 +47,7 @@ export function requireTelegramTime(deadline: number, workMs: number) {
 
 function telegramCallTimeoutMs(method: string) {
   if (method === 'sendMessage') return TELEGRAM_TEXT_TIMEOUT_MS;
+  if (method === 'editMessageText') return 10_000;
   if (method === 'sendVideo') return TELEGRAM_VIDEO_TIMEOUT_MS;
   return TELEGRAM_MEDIA_TIMEOUT_MS;
 }

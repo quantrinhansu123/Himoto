@@ -8,9 +8,10 @@ import { OWNERSHIP_ORDER_SQL } from './contract-telegram-routing';
 import { depositLateral,rentalPaidSql } from './contract-deposits';
 import { pendingReturnRefund } from '@/lib/management/return-refunds';
 import { requireTelegramTimestamp, telegramTimestamp, TelegramPreparationError } from './telegram-time';
+import { renewalVatFromNote } from '../../../shared/renewal-note';
 
 export interface Attachment {slot:string;mime_type:string;bytes:string|null;cloudinary_public_id:string|null;cloudinary_cloud_name:string|null;cloudinary_version:number|null;object_bucket?:string|null;object_key?:string|null;object_etag?:string|null}
-export interface RenewalNotice {version?:number;item_id?:number;created_at?:string;amount:number;before_return_at:string|null;return_at:string;license:string;vehicle_name:string;transaction_id?:number;outside_amount?:number;outside_name?:string;items?:RenewalNotice[]}
+export interface RenewalNotice {version?:number;item_id?:number;created_at?:string;amount:number;before_return_at:string|null;return_at:string;license:string;vehicle_name:string;transaction_id?:number;outside_amount?:number;outside_name?:string;note?:string;items?:RenewalNotice[]}
 export interface PaymentAmount {method:string;amount:number}
 export interface NotificationPaymentAmounts {
   rental?:PaymentAmount[];deposit?:PaymentAmount[];renewal?:PaymentAmount[];
@@ -30,7 +31,7 @@ export interface NotificationPayload {
   refund_pending?:{amount:number;bank?:string;account?:string;name?:string};
   battery_swap?:{percentage:number;fee:number;collected:number;license:string;vehicle_name:string};
   battery_details?:{starts_at:string;ends_at:string|null;package_name:string;amount:number|null;collected:number;remaining:number|null;note:string};
-  vehicle_swap?:{from_license:string;from_name:string;to_license:string;to_name:string};
+  vehicle_swap?:{from_license:string;from_name:string;to_license:string;to_name:string;fees?:PaymentAmount[]};
   transfer?:{from:string;to:string;note:string;received:boolean;ownership?:boolean};
 }
 type Database=Pick<PoolClient,'query'>;
@@ -82,6 +83,10 @@ export function notificationPaymentAmounts(rows:{method:string;value:unknown;pay
   return [...totals].sort(([a],[b])=>rank(a)-rank(b)||a.localeCompare(b,'vi')).map(([method,amount])=>({method,amount}));
 }
 const amountLine=(label:string,amounts?:PaymentAmount[])=>amounts?.length?[`${label}: ${amounts.map(row=>`${row.method}: ${money(row.amount)} đ`).join(' · ')}`]:[];
+const notificationPaymentMethodSql=`CASE WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK TK công ty'
+  WHEN t.bank_id IS NOT NULL THEN 'CK TK cá nhân'
+  WHEN t.cash_id IS NOT NULL OR t.payment_method=1 THEN 'Tiền mặt'
+  WHEN t.payment_method=2 THEN 'Chuyển khoản (chưa phân loại TK)' ELSE 'Chưa xác định' END`;
 /** Cuối mọi tin Telegram: NV xuất tin, rồi Thời gian là dòng cuối cùng.
  * `sentAt` is the moment the worker actually delivers the message; without it the
  * payload keeps the time the notification was built. */
@@ -111,10 +116,11 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
     `Nhận lại lúc: ${p.return_details?.returned_at?.[0]?telegramClock(p.return_details.returned_at[0]):telegramClock(p.at)}`,`Cọc: ${money(p.deposit)}`,
     ...(Number(p.total)>0?[`Nợ gia hạn còn: ${money(p.total)}`]:[]),...(p.return_details?.note?[`Ghi chú: ${p.return_details.note}`]:[])].join('\n'),p.actor,p.at,sentAt);
   if(kind==='vehicle_swap')return withTelegramFooter([`Khách đổi xe: ${p.customer}`,`Xe cũ: ${p.vehicle_swap?.from_license||'—'} · ${p.vehicle_swap?.from_name||'—'}`,
-    `Xe mới: ${p.vehicle_swap?.to_license||'—'} · ${p.vehicle_swap?.to_name||'—'}`,`Cơ sở: ${p.store}`,`Hợp đồng: ${p.code}`].join('\n'),p.actor,p.at,sentAt);
+    `Xe mới: ${p.vehicle_swap?.to_license||'—'} · ${p.vehicle_swap?.to_name||'—'}`,...amountLine('Phí thêm',p.vehicle_swap?.fees),`Cơ sở: ${p.store}`,`Hợp đồng: ${p.code}`].join('\n'),p.actor,p.at,sentAt);
   if(kind==='vehicle_transfer'||kind==='vehicle_receive')return withTelegramFooter([`${kind==='vehicle_receive'?'ĐÃ NHẬN XE':'ĐIỀU CHUYỂN XE'}${p.transfer?.ownership===false?'':' SỞ HỮU'}`,`Bsx: ${p.vehicles}`,`Loại xe: ${p.vehicle_names||'—'}`,`Cơ sở chuyển đi: ${p.transfer?.from||'—'}`,`Cơ sở nhận: ${p.transfer?.to||'—'}`,`Trạng thái: ${kind==='vehicle_receive'?'Đã nhận · Lưu kho':'Chờ cơ sở đích xác nhận nhận xe'}`,`Người thực hiện: ${p.actor}`,`Mã lượt: ${p.code}`,...(p.transfer?.note?[`Ghi chú: ${p.transfer.note}`]:[])].join('\n'),p.actor,p.at,sentAt);
   const method=p.method||'Chưa ghi nhận thanh toán';
   const vehicle=[`Bsx: ${p.renewal?.license||p.vehicles||'—'}`,`Loại xe: ${p.renewal?.vehicle_name||p.vehicle_names||'—'}`];
+  const vat=p.renewal?renewalVatFromNote(p.renewal.note,p.renewal.amount):0;
   const refundedAmount=Number(p.refunded||0);
   const depositAmount=Number(p.deposit||0);
   const pendingRecipient=[p.refund_pending?.bank,p.refund_pending?.account,p.refund_pending?.name].filter(Boolean).join(' · ')
@@ -134,7 +140,8 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
     ...(p.refund_pending?[`Chờ kế toán hoàn cọc: ${money(p.refund_pending.amount)}`,`Thông tin nhận hoàn: ${pendingRecipient}`]:[])]
     :kind==='renewal'?[`Khách gia hạn: ${p.customer}`,...vehicle,
       ...(p.renewal?.items?.length?p.renewal.items.map(item=>`Gia hạn ${item.license}: ${renewalPeriod(item)}${renewalDurationText(item)?` (${renewalDurationText(item)})`:''}`):[p.renewal?`Gia hạn: ${renewalPeriod(p.renewal)}${renewalDurationText(p.renewal)?` (${renewalDurationText(p.renewal)})`:''}`:'Gia hạn: Chưa đối chiếu']),
-      `Phí gia hạn: ${money(p.renewal?.amount)} đ`,
+      `Phí gia hạn: ${money(p.renewal?p.renewal.amount-vat:null)} đ`,
+      ...(vat?[`VAT: ${money(vat)} đ`]:[]),
       ...(Number(p.renewal?.outside_amount)>0?[`Phí thu thêm (thu ngoài): ${money(p.renewal?.outside_amount)} đ${p.renewal?.outside_name?` · ${p.renewal.outside_name}`:''}`]:[]),
       `Hình thức thanh toán: ${method}`,
       ...(p.ownership_renewal_note?[`Ghi chú: ${p.ownership_renewal_note}`]:[])]
@@ -305,16 +312,16 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
       JOIN ${fleet} next ON next.id=w.to_vehicle_id LEFT JOIN himoto.users u ON u.id=w.actor_id
       WHERE w.id=$1 AND w.order_id=$2`,[id,orderId])).rows[0]:undefined;
     if(!changed)throw Error('Không tìm thấy lượt đổi xe của hợp đồng.');
+    const fees=notificationPaymentAmounts((await db.query(`SELECT t.value,t.payment_method,${notificationPaymentMethodSql} AS method
+      FROM himoto.transactions t WHERE t.order_id=$1 AND t.object_id=$2 AND t.object_type='vehicle_swap'
+      AND t.name='order:extra' AND t.status='approved' AND t.type='in'`,[orderId,id])).rows);
     // actor = tài khoản đang gửi Telegram (JOIN users $2); người đổi xe vẫn hiện qua Người thực hiện nếu khác.
     return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor||changed.actor||'',
       vehicles:changed.to_license||'',vehicle_names:changed.to_name||'',total:o.total,at:requireTelegramTimestamp(changed.created_at,'Thời gian đổi xe'),
-      photos:await notificationPhotos(db,orderId,phases,cache),vehicle_swap:{from_license:changed.from_license||'',from_name:changed.from_name||'',to_license:changed.to_license||'',to_name:changed.to_name||''}};
+      photos:await notificationPhotos(db,orderId,phases,cache),vehicle_swap:{from_license:changed.from_license||'',from_name:changed.from_name||'',to_license:changed.to_license||'',to_name:changed.to_name||'',...(fees.length?{fees}:{})}};
   }
   const loadTransactions=async()=>(await db.query(`SELECT t.id,t.name,t.type,t.value,t.created_at,t.order_item_id,t.payment_method,r.renewal_payload,
-    CASE WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK TK công ty'
-      WHEN t.bank_id IS NOT NULL THEN 'CK TK cá nhân'
-      WHEN t.cash_id IS NOT NULL OR t.payment_method=1 THEN 'Tiền mặt'
-      WHEN t.payment_method=2 THEN 'Chuyển khoản (chưa phân loại TK)' ELSE 'Chưa xác định' END AS method
+    ${notificationPaymentMethodSql} AS method
     FROM himoto.transactions t LEFT JOIN himoto.management_contract_payments r ON r.transaction_id=t.id WHERE t.order_id=$1 AND t.status='approved' ORDER BY t.created_at,t.id`,[orderId])).rows;
   let tx:any[];
   if(cache){

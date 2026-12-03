@@ -34,6 +34,24 @@ module.exports=async function checkVehicleSwapTelegram(db,c,schema,notices){
     await c.query(`UPDATE ${schema}.order_vehicle_details SET vehicle_id=101 WHERE order_id=5`);
     const unchanged=await read();assert.equal(unchanged.hash,event.hash);assert(!unchanged.can_send);
     const ids=(await c.query(`SELECT message_ids FROM ${schema}.management_contract_notifications WHERE order_id=5`)).rows[0].message_ids;assert.equal(ids.length,20);
+    await c.query(`INSERT INTO ${schema}.transactions(order_id,object_type,object_id,name,type,value,status,store_id,payment_method,user_id,note)
+      VALUES(5,'vehicle_swap',51,'order:extra','in',75000,'approved',23,1,143,'QA'),
+      (5,'vehicle_swap',52,'order:extra','in',88000,'approved',23,1,143,'QA'),(5,'vehicle_swap',51,'order:extra','in',90000,'cancelled',23,1,143,'QA')`);
+    const fee=await read();assert.match(fee.text,/Phí thêm: Tiền mặt: 75\.000 đ/);assert.doesNotMatch(fee.text,/88\.000|90\.000/);
+    assert(fee.can_update_summary);assert(!fee.can_send);
+    let updates=0;
+    const commandUpdate={action:'update_summary',event_key:key,hash:fee.hash,notice_id:fee.notice_id,request_id:randomUUID()};
+    const editDeps={settings:db,send:async(url,options)=>{
+      updates++;
+      assert.equal(new URL(url).pathname.split('/').at(-1),'editMessageText');
+      const body=JSON.parse(options.body);
+      assert.equal(body.message_id,ids.at(-1));assert.match(body.text,/75\.000 đ/);
+      return Response.json({ok:true,result:{message_id:body.message_id}});
+    }};
+    await service.saveContractTelegram(db,5,143,operator,commandUpdate,editDeps);
+    await service.saveContractTelegram(db,5,143,operator,commandUpdate,editDeps);
+    const edited=await read();assert.equal(updates,1);assert(edited.unchanged);assert(!edited.can_update_summary);
+    assert.match(edited.deliveries[0].text,/75\.000 đ/);
     return ['Vehicle swaps reopen as independent Telegram events with the exact old/new plates and all 19 saved attachments, excluding other swaps/rental photos',
       'Preview never queues; return permission is required; cross-contract swap IDs fail; duplicate submit sends one ordered 10/9-photo block then the summary',
       'Completed swap deliveries stay locked against duplicates after later vehicle changes and preserve all acknowledged IDs'];

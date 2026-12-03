@@ -51,12 +51,22 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
     OVER(PARTITION BY order_id ORDER BY created_at,id ROWS UNBOUNDED PRECEDING) AS regular_total FROM classified
 )
 `;
-export const RENTAL_REVENUE_SQL=`${RENTAL_REVENUE_CTE}SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD') AS day,category,
-  CASE WHEN category='renewal' OR is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_id END AS staff_id,
-  CASE WHEN category='renewal' OR is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_name END AS staff_name,
+export const RENTAL_REVENUE_SQL=`${RENTAL_REVENUE_CTE}SELECT to_char(a.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD') AS day,category,
+  CASE WHEN category='renewal' THEN COALESCE(renewing_staff.id::text,'user:'||renewing_user.id)
+    WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_id END AS staff_id,
+  CASE WHEN category='renewal' THEN COALESCE(renewing_staff.full_name,renewing_user.name)
+    WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_name END AS staff_name,
   CASE WHEN category='rental' THEN GREATEST(regular_total-initial_fees,0)-GREATEST(regular_total-value-initial_fees,0) ELSE value END AS amount
-FROM allocated WHERE created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AND category<>'excluded'
-  AND ($3::bigint IS NULL OR store_id=$3)
+FROM allocated a
+LEFT JOIN himoto.management_contract_payments renewal_payment ON a.category='renewal' AND renewal_payment.order_id=a.order_id
+  AND renewal_payment.transaction_id=a.id AND renewal_payment.renewal_payload IS NOT NULL
+LEFT JOIN himoto.users renewing_user ON renewing_user.id=CASE
+  WHEN renewal_payment.renewal_payload->>'actor_id' ~ '^[1-9][0-9]{0,14}$' THEN (renewal_payment.renewal_payload->>'actor_id')::bigint
+  WHEN a.name='order:renewal' AND NOT renewal_payment.renewal_payload ? 'version' THEN renewal_payment.actor_id END
+LEFT JOIN LATERAL (SELECT sp.id,sp.full_name FROM himoto.staff_profiles sp WHERE sp.user_id=renewing_user.id
+  ORDER BY (sp.store_id=a.store_id) DESC NULLS LAST,(sp.status='active') DESC NULLS LAST,sp.id LIMIT 1) renewing_staff ON true
+WHERE a.created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AND category<>'excluded'
+  AND ($3::bigint IS NULL OR a.store_id=$3)
 UNION ALL
 SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD'),'company_fee',NULL,NULL,
   LEAST(regular_total,initial_fees)-LEAST(regular_total-value,initial_fees)

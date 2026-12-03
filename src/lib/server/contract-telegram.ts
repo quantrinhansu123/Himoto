@@ -8,8 +8,10 @@ import { contractNotificationText, notificationContentMatches, notificationHash,
 import { contractPhotoLabel } from '@/lib/management/contract-photos';
 import { OWNERSHIP_ORDER_SQL,contractTelegramDestination } from './contract-telegram-routing';
 import { VEHICLE_ORDER_SQL } from './contract-classification';
-import { queueTelegramRetraction,retractionEligibility,retractionErrorText } from './telegram-retractions';
-import { telegramErrorDescription } from './telegram-delivery';
+import { queueTelegramRetraction,retractionEligibility,retractionErrorText,telegramBotIdentity,type DeliveryTarget } from './telegram-retractions';
+import { telegramCall,TelegramDeliveryError,telegramErrorDescription } from './telegram-delivery';
+import { ownerDatabase } from './himoto-database';
+import { openIntegrationSecret } from './integration-secrets';
 import { requireTelegramTimestamp, telegramTimestamp, TelegramPreparationError } from './telegram-time';
 
 type Database=Pick<PoolClient,'query'>;
@@ -53,15 +55,32 @@ function historyText(notice:{event_type:ContractEventType;payload:NotificationPa
   try{return contractNotificationText(notice.event_type,notice.payload,telegramTimestamp(notice.sent_at));}
   catch(error){if(!(error instanceof TelegramPreparationError))throw error;return 'Nội dung lịch sử có ngày giờ hoặc số tiền cần kiểm tra. Các mã tin đã gửi vẫn được giữ nguyên.';}
 }
+function latestSummary(notice:{payload:NotificationPayload;content_hash?:string;delivery_review?:{outcome:string;summary?:Omit<NotificationPayload,'photos'>;content_hash?:string}[]}) {
+  const update=notice.delivery_review?.findLast(review=>review.outcome==='summary_updated'&&review.summary);
+  return update?.summary?{payload:{...update.summary,photos:notice.payload.photos},content_hash:update.content_hash}:{};
+}
+function editableSummary(notice:{event_type:ContractEventType;payload:NotificationPayload;sent_at?:unknown;message_ids?:number[];delivery_target?:DeliveryTarget},fresh:NotificationPayload){
+  if(!['return','vehicle_swap'].includes(notice.event_type)||!telegramTimestamp(notice.sent_at))return null;
+  const {message_ids:ids,payload,delivery_target:target}=notice;
+  if(!target||!/^-[0-9]{5,18}$/.test(target.chat_id)||!/^[0-9a-f]{64}$/.test(target.bot_id)||!Array.isArray(payload?.photos)||
+    !Array.isArray(ids)||ids.length!==payload.photos.length+1||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(ids).size!==ids.length)return null;
+  // Editing only the text keeps the media and original sender of this delivery.
+  const snapshot={...fresh,photos:payload.photos,at:payload.at,actor:payload.actor};
+  const text=contractNotificationText(notice.event_type,snapshot,telegramTimestamp(notice.sent_at));
+  return text!==historyText(notice)?{text,snapshot,target,messageId:ids.at(-1)!}:null;
+}
 export async function readContractTelegram(db:Database,id:number,actorId:number,user:PermissionAccount,eventKey?:string) {
   const o=await readTelegramOrder(db,id);
   const writable=await canWriteTelegram(db,id,user,{store_id:o.store_id,ownership:o.ownership});
   const notices=(await db.query(`SELECT id,event_key,root_event_key,event_type,photo_phases,photo_slots,payload,content_hash,status,sent_at,delivery_mode
-    ,error_code,message_ids,delivery_target,delivery_review,retraction FROM himoto.management_contract_notifications WHERE order_id=$1 ORDER BY created_at DESC,id`,[id])).rows;
+    ,error_code,message_ids,delivery_target,delivery_review,retraction FROM himoto.management_contract_notifications WHERE order_id=$1 ORDER BY created_at DESC,id`,[id])).rows
+    .map(notice=>({...notice,...latestSummary(notice)}));
   const composer=o.draft_payload?.management_composer||{};
   let renewalReceipts:{transaction_id:string;renewal_payload:RenewalNotice;status:string}[]=[];
   const versions=Array.isArray(composer.versions)?composer.versions:[];
-  const events:Event[]=notices.filter(n=>n.delivery_mode==='auto').map(n=>({key:n.event_key,kind:n.event_type,payload:n.payload,
+  const archived=new Set<number>(Array.isArray(composer.archived_renewal_versions)?composer.archived_renewal_versions.map((v:{version:number})=>Number(v.version)):[]);
+  const isArchived=(key:string,kind:ContractEventType,renewal?:RenewalNotice)=>kind==='renewal'&&archived.has(Number(renewal?.version??key.match(/^renewal:\d+:(\d+)$/)?.[1]));
+  const events:Event[]=notices.filter(n=>n.delivery_mode==='auto'&&!isArchived(n.event_key,n.event_type,n.payload?.renewal)).map(n=>({key:n.event_key,kind:n.event_type,payload:n.payload,
     phases:n.photo_phases?.length?n.photo_phases:[...new Set((n.photo_slots||[]).map((slot:string)=>slot.replace(/-[1-6]$/,'')))]}));
   const add=(e:Event)=>{const old=events.find(old=>old.key===e.key);if(!old)events.push(e);else if(e.renewal)old.renewal=e.renewal;};
   if(!['draft','cancelled'].includes(o.order_status)) {
@@ -78,6 +97,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
     }
     const receipts=renewalReceipts=(await db.query(`SELECT p.transaction_id,p.renewal_payload,t.status FROM himoto.management_contract_payments p JOIN himoto.transactions t ON t.id=p.transaction_id AND t.order_id=p.order_id WHERE p.order_id=$1 AND p.renewal_payload IS NOT NULL ORDER BY p.transaction_id`,[id])).rows;
     for(const receipt of receipts) {
+      if(archived.has(Number(receipt.renewal_payload.version)))continue;
       const existing=receipt.renewal_payload.version!==undefined?events.find(event=>event.key===`renewal:${id}:${receipt.renewal_payload.version}`):undefined;
       if(existing&&sameRenewalPeriod(existing.renewal||existing.payload?.renewal||{},receipt.renewal_payload)){
         existing.renewal={...receipt.renewal_payload,...existing.renewal};
@@ -100,6 +120,17 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
     if(!event.phases.length)event.phases=event.kind==='return'?event.key.split(':').at(-1)!.split('-').map(n=>`return-${n}`):[event.kind==='handover'?'handover':'rental'];
     if(eventKey&&event.key!==eventKey)continue;
     const related=notices.filter(n=>(n.root_event_key||n.event_key)===event.key);
+    if(isArchived(event.key,event.kind,event.payload?.renewal)){
+      const latest=related.find(n=>n.message_ids?.length);
+      if(!latest)continue;
+      result.events.push({key:event.key,kind:'renewal',label:`Gia hạn v${latest.payload?.renewal?.version??event.key.split(':').at(-1)} · Đã đưa vào lịch sử`,phases:event.phases,
+        archived_renewal:true,photo_count:0,text:historyText(latest),hash:latest.content_hash||notificationHash('renewal',latest.payload),
+        status:latest.retraction?.state==='done'?'retracted':latest.status,sent_at:telegramTimestamp(latest.sent_at),can_send:false,unchanged:true,
+        deliveries:related.filter(n=>n.message_ids?.length).map(n=>({id:n.id,sent_at:telegramTimestamp(n.sent_at),message_count:n.message_ids.length,text:historyText(n),
+          ...retractionEligibility(n,user),retraction_state:n.retraction?.state||null,retraction_reason:n.retraction?.reason,
+          ...(!writable?{can_retract:false,blocked_reason:telegramBranchError}:{})}))});
+      continue;
+    }
     try {
     const {store_id:_store,...fresh}=await notificationPayload(db,id,event.kind,actorId,event.phases,event.renewal||event.payload?.renewal,readCache);void _store;
     const delivered=related.find(n=>n.status==='sent'&&n.retraction?.state!=='done');
@@ -110,6 +141,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
       // Cross-branch stock is invisible under vehicle RLS; backfill empty plates from a scoped label read.
       vehicles:baseline.vehicles||fresh.vehicles||'',vehicle_names:baseline.vehicle_names||fresh.vehicle_names||'',
       ...(event.kind==='renewal'&&(event.renewal||fresh.renewal)?{renewal:fresh.renewal}:{}),
+      ...(event.kind==='vehicle_swap'?{vehicle_swap:fresh.vehicle_swap}:{}),
       ...(fresh.rental_correction?{rental_correction:fresh.rental_correction,total:fresh.total,days:fresh.days,rental_fee:fresh.rental_fee,deposit:fresh.deposit,grand_total:fresh.grand_total}:{}),
       ...(fresh.ownership_renewal_note?{ownership_renewal_note:fresh.ownership_renewal_note}:{}),
       ...(event.kind==='return'?{refunded:fresh.refunded,deposit:fresh.deposit,...(fresh.return_fees?{return_fees:fresh.return_fees}:{}),...(fresh.refund_recipient?{refund_recipient:fresh.refund_recipient}:{})}:{}),
@@ -135,6 +167,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
     const matchingReceipts=event.kind==='renewal'?renewalReceipts.filter(row=>payload.renewal?.transaction_id!==undefined?Number(row.transaction_id)===payload.renewal.transaction_id:Number(row.renewal_payload.version)===Number(payload.renewal?.version)&&sameRenewalPeriod(row.renewal_payload,payload.renewal||{})):[];
     const cancelledReceipts=matchingReceipts.length>0&&matchingReceipts.every(row=>row.status==='cancelled');
     const text=contractNotificationText(event.kind,payload,telegramTimestamp(latest?.sent_at));
+    const updateSummary=writable&&canSendContractEvent(user,event.kind)&&!same&&!unresolved&&latest?.id===delivered?.id&&delivered&&editableSummary(delivered,payload);
     result.events.push({key:event.key,kind:event.kind,label:CONTRACT_EVENT_LABELS[event.kind]+(payload.renewal?.version?` v${payload.renewal.version}`:'')+` · ${payload.renewal?.license||payload.vehicles||payload.code}`+(event.kind==='renewal'&&payload.renewal?` · ${dateLabel(payload.renewal.before_return_at||payload.renewal.return_at)} – ${dateLabel(payload.renewal.return_at)} · ${payload.renewal.amount.toLocaleString('vi-VN')} đ`:'')+(cancelledReceipts?' · Phiếu thu đã hủy':''),phases:event.phases,
       destination_label:contractTelegramDestination(event.kind,o.ownership===true,o.store_name),
       ...(event.kind==='renewal'?{renewal_receipt_ids:matchingReceipts.map(row=>Number(row.transaction_id)),renewal_receipts_cancelled:cancelledReceipts}:{}),
@@ -149,7 +182,8 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
         const blocked_reason=video?(bytes!==null&&(bytes===0||bytes>45*1024*1024)?'Video vượt giới hạn xem hoặc không có dữ liệu.':!meta.has_source?'Chưa đọc được nguồn video này.':null):!image?'Định dạng chưa hỗ trợ xem trong ứng dụng.':bytes!==null&&(bytes===0||bytes>2*1024*1024)?'Ảnh vượt giới hạn xem hoặc không có dữ liệu.':!meta.has_source?'Chưa đọc được nguồn ảnh này.':null;
         return {...base,revision:meta.revision,bytes,readable:blocked_reason===null,blocked_reason};
       }),
-      can_send:writable&&!['draft','cancelled'].includes(o.order_status)&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&!same&&!unresolved,unchanged:Boolean(same),notice_id:latest?.id,delivery_error:latest?.error_code||null,delivery_message_count:latest?.message_ids?.length||0,
+      can_send:writable&&!['draft','cancelled'].includes(o.order_status)&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&!same&&!unresolved&&!updateSummary,unchanged:Boolean(same),notice_id:latest?.id,delivery_error:latest?.error_code||null,delivery_message_count:latest?.message_ids?.length||0,
+      ...(updateSummary?{can_update_summary:true}:{}),
       ...(!writable?{permission_error:telegramBranchError}:{}),
       delivery_contract_code:latest?.payload?.code,
       delivery_started_at:latest?.delivery_target?.started_at||null,delivery_updated_at:progress?.at||latest?.delivery_target?.started_at||null,
@@ -180,7 +214,8 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
   result.events.sort((a,b)=>Number(Boolean(payloads.get(b.key)?.contract_edit))-Number(Boolean(payloads.get(a.key)?.contract_edit)));
   return {state:result,payloads,store_id:Number(o.store_id),writable};
 }
-export async function saveContractTelegram(db:Database,id:number,actorId:number,user:PermissionAccount,input:unknown):Promise<'retract'|void> {
+export async function saveContractTelegram(db:Database,id:number,actorId:number,user:PermissionAccount,input:unknown,
+  editDeps:{settings:Database;send:typeof fetch}={settings:ownerDatabase,send:fetch}):Promise<'retract'|void> {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new ContractTelegramError('Yêu cầu Telegram không hợp lệ.');
   const body=input as Record<string,unknown>;
   if(body.action==='retract'){
@@ -200,14 +235,14 @@ export async function saveContractTelegram(db:Database,id:number,actorId:number,
       ON CONFLICT(order_id) DO UPDATE SET auto_enabled=EXCLUDED.auto_enabled,updated_by=EXCLUDED.updated_by,updated_at=now()`,[id,order.store_id,body.enabled,actorId]);
     return;
   }
-  const retry=body.action==='retry_confirmed_absent',resume=body.action==='resume';
+  const retry=body.action==='retry_confirmed_absent',resume=body.action==='resume',updateSummary=body.action==='update_summary';
   const requestIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const noticeIdPattern=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-  const allowed=['action','event_key','hash','request_id',...(retry||resume?['notice_id']:[]),...(retry?['confirmed_absent']:[])];
-  if(!['send','retry_confirmed_absent','resume'].includes(String(body.action))||Object.keys(body).some(k=>!allowed.includes(k))
+  const allowed=['action','event_key','hash','request_id',...(retry||resume||updateSummary?['notice_id']:[]),...(retry?['confirmed_absent']:[])];
+  if(!['send','retry_confirmed_absent','resume','update_summary'].includes(String(body.action))||Object.keys(body).some(k=>!allowed.includes(k))
     ||typeof body.event_key!=='string'||body.event_key.length>256||typeof body.hash!=='string'||!/^[0-9a-f]{64}$/.test(body.hash)
     ||typeof body.request_id!=='string'||!requestIdPattern.test(body.request_id)
-    ||(retry||resume)&&(typeof body.notice_id!=='string'||!noticeIdPattern.test(body.notice_id))||retry&&body.confirmed_absent!==true)throw new ContractTelegramError('Yêu cầu gửi không hợp lệ.');
+    ||(retry||resume||updateSummary)&&(typeof body.notice_id!=='string'||!noticeIdPattern.test(body.notice_id))||retry&&body.confirmed_absent!==true)throw new ContractTelegramError('Yêu cầu gửi không hợp lệ.');
   // Serialize Send and automatic completion on the same contract. The outbox is committed before delivery.
   const locked=await db.query('SELECT id FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id]);
   if(!locked.rowCount)throw new ContractTelegramError('Không tìm thấy hợp đồng.',404);
@@ -215,10 +250,35 @@ export async function saveContractTelegram(db:Database,id:number,actorId:number,
   if(!read.writable)throw new ContractTelegramError(telegramBranchError,403);
   const event=read.state.events.find(e=>e.key===body.event_key);
   if(!event)throw new ContractTelegramError('Không tìm thấy giao dịch đã hoàn tất.',404);
+  if(event.archived_renewal)throw new ContractTelegramError('Kỳ gia hạn đã được đưa vào lịch sử.',409);
   if(!canSendContractEvent(user,event.kind))throw new ContractTelegramError('Tài khoản chưa được phép gửi giao dịch này.',403);
   if(event.preparation_error)throw new ContractTelegramError(event.preparation_error,409);
   if(event.renewal_receipts_cancelled)throw new ContractTelegramError('Phiếu thu của kỳ này đã hủy. Chọn kỳ gia hạn có phiếu thu đang có hiệu lực.',409);
   if(event.hash!==body.hash)throw new ContractTelegramError('Nội dung hoặc ảnh đã thay đổi. Bấm Làm mới để kiểm tra trước khi gửi.',409);
+  if(updateSummary){
+    if(event.unchanged&&event.notice_id===body.notice_id)return;
+    if(!event.can_update_summary||event.notice_id!==body.notice_id)throw new ContractTelegramError('Tin cần cập nhật đã thay đổi. Bấm Làm mới để kiểm tra.',409);
+    const notice=(await db.query(`SELECT * FROM himoto.management_contract_notifications
+      WHERE id=$1 AND order_id=$2 AND COALESCE(root_event_key,event_key)=$3 AND status='sent' AND retraction IS NULL FOR UPDATE`,[body.notice_id,id,event.key])).rows[0];
+    const fresh=read.payloads.get(event.key);
+    const update=notice&&fresh?editableSummary({...notice,...latestSummary(notice)},fresh):null;
+    if(!update)throw new ContractTelegramError('Chưa xác định được đúng tin Telegram để sửa.',409);
+    const settings=(await editDeps.settings.query('SELECT bot_cipher FROM himoto.management_telegram_settings WHERE singleton=true')).rows[0];
+    const token=settings?.bot_cipher?openIntegrationSecret<{token:string}>(settings.bot_cipher).token:'';
+    if(!token||telegramBotIdentity(token)!==update.target.bot_id)throw new ContractTelegramError('Bot gửi tin đã thay đổi. Nhờ quản trị nhóm kiểm tra tin cần sửa.',409);
+    try {
+      const [messageId]=await telegramCall(token,'editMessageText',{chat_id:update.target.chat_id,message_id:update.messageId,text:update.text,link_preview_options:{is_disabled:true}},editDeps.send);
+      if(messageId!==update.messageId)throw new ContractTelegramError('Chưa xác nhận đúng tin đã cập nhật. Kiểm tra nhóm rồi thử lại.',502);
+    }catch(error){
+      if(!(error instanceof TelegramDeliveryError&&error.message==='TELEGRAM_400'&&/message is not modified/i.test(error.description||'')))
+        throw new ContractTelegramError('Chưa xác nhận được bản cập nhật. Kiểm tra tin trong nhóm rồi có thể bấm cập nhật lại.',502);
+    }
+    const {photos:_photos,...summary}=update.snapshot;void _photos;
+    await db.query(`UPDATE himoto.management_contract_notifications SET delivery_review=delivery_review||$2::jsonb WHERE id=$1`,
+      [notice.id,JSON.stringify([{outcome:'summary_updated',at:new Date().toISOString(),actor_id:actorId,request_id:body.request_id,
+        summary,content_hash:notificationHash(event.kind,update.snapshot)}])]);
+    return;
+  }
   if(resume){
     const notice=(await db.query('SELECT * FROM himoto.management_contract_notifications WHERE id=$1 AND order_id=$2 FOR UPDATE',[body.notice_id,id])).rows[0];
     if(!notice||(notice.root_event_key||notice.event_key)!==event.key)throw new ContractTelegramError('Lần gửi không thuộc giao dịch này.',404);

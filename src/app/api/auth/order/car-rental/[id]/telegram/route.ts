@@ -28,7 +28,7 @@ async function handle(request:NextRequest,{params}:Params,writing:boolean) {
       // A slow preview must not undo an accepted send or prevent its worker.
       await client.query('COMMIT');
       queued=true;
-      after(async()=>{if(action==='retract')await dispatchTelegramRetractions(undefined,1,undefined,[Number(id)]);else await dispatchContractNotifications(undefined,1,undefined,[Number(id)]);});
+      if(action!=='update_summary')after(async()=>{if(action==='retract')await dispatchTelegramRetractions(undefined,1,undefined,[Number(id)]);else await dispatchContractNotifications(undefined,1,undefined,[Number(id)]);});
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await client.query("SET LOCAL statement_timeout='15s'");
     }

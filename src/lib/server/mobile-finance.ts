@@ -5,7 +5,7 @@ import type { SessionUser } from "./management-session";
 import type { PaymentContext } from "@/lib/management/contract-payments";
 import { canAddExtraReceipt, PAYABLE_STATUSES,RENEWABLE_STATUSES, paymentAccounts } from "@/lib/management/contract-payments";
 import { canOperateAcrossStores, hasPermission } from "@/lib/management/permissions";
-import { ContractPaymentError, parseContractPayment, readPaymentContext, recordContractPayment } from "./contract-payments";
+import { ContractPaymentError, parseContractPayment, readPaymentContext, recordContractPayment,requireContractPaymentSwap } from "./contract-payments";
 import { queueContractNotification } from "./contract-notifications";
 import { withMobileData, withMobileReadData } from "./mobile-context";
 import { himotoPool } from "./himoto-database";
@@ -25,8 +25,8 @@ export function requireMobileFinance(user: SessionUser, writing = false) {
     : !hasPermission(user, "finance.read") && !hasPermission(user, "finance.write")))
     throw new MobileError("Tài khoản không có quyền xem hoặc ghi thu/chi hợp đồng.", 403, "FORBIDDEN");
 }
-async function transaction<T>(user: SessionUser, writing: boolean, task: (client: PoolClient) => Promise<T>, scope?: "read_all" | "collection") {
-  requireMobileFinance(user, writing);
+async function transaction<T>(user: SessionUser, writing: boolean, task: (client: PoolClient) => Promise<T>, scope?: "read_all" | "collection" | "swap_fee") {
+  if(scope==='swap_fee')requireMobileSwapFee(user);else requireMobileFinance(user, writing);
   const run = !writing && scope === "read_all" ? withMobileReadData : withMobileData;
   return run(user, "", async () => {
     const client = await himotoPool.connect();
@@ -45,6 +45,10 @@ async function transaction<T>(user: SessionUser, writing: boolean, task: (client
     } finally { client.release(); }
   }, scope === "collection" ? "finance.write" : undefined);
 }
+function requireMobileSwapFee(user:SessionUser){
+  if(!hasPermission(user,'contracts.read')||!hasPermission(user,'contracts.return'))
+    throw new MobileError('Tài khoản không có quyền ghi phí đổi xe.',403,'FORBIDDEN');
+}
 function purposes(context: PaymentContext, refundInScope: boolean): MobilePaymentPurpose[] {
   const result: MobilePaymentPurpose[] = [], active = canAddExtraReceipt(context.status);
   const amounts = context.total_amount !== null && context.paid_amount !== null && context.remaining !== null;
@@ -56,15 +60,15 @@ function purposes(context: PaymentContext, refundInScope: boolean): MobilePaymen
   if (refundInScope && active && (context.rental_refundable ?? 0) > 0) result.push("rental_refund");
   return result;
 }
-function project(context: PaymentContext, user: SessionUser): MobileFinanceContext {
+function project(context: PaymentContext, user: SessionUser,swapFee=false): MobileFinanceContext {
   const result: MobileFinanceContext = {
     id: context.id, code: context.code, status: context.status, storeId: context.store_id,
-    revision: context.revision, canWrite: hasPermission(user, "finance.write"),
+    revision: context.revision, canWrite: swapFee||hasPermission(user, "finance.write"),
     totalAmount: context.total_amount, rentalPaid: context.paid_amount, rentalRemaining: context.remaining,
     depositPaid: context.deposit_paid, depositRefunded: context.deposit_refunded, depositHeld: context.deposit_held,
     depositRemaining: context.deposit_remaining ?? 0, rentalRefundable: context.rental_refundable ?? 0,
     holdActive: context.hold_active === true, completedFromHold: context.completed_from_hold === true,
-    purposes: purposes(context, !canOperateAcrossStores(user, "finance.write") || user.scope_all === true || user.store_id === context.store_id),
+    purposes: purposes(context, !canOperateAcrossStores(user, "finance.write") || user.scope_all === true || user.store_id === context.store_id).filter(purpose=>!swapFee||purpose==='extra'),
     renewalItems:context.items.map(item=>({id:item.id,vehicleId:item.vehicle_id,name:item.name,license:item.license,revision:item.revision,returnAt:item.return_at,dailyPrice:item.daily_price,renewalAmount:item.renewal_amount})),
     accounts: (["cash", "transfer", "company_transfer"] as const).flatMap((method) =>
       paymentAccounts(context, method).map((row) => ({ id: row.id, method, label: row.label }))),
@@ -88,19 +92,27 @@ function project(context: PaymentContext, user: SessionUser): MobileFinanceConte
   return result;
 }
 export async function readMobileFinance(user: SessionUser, value: string, request: NextRequest) {
-  requireMobileFinance(user);
   const id = mobileFinanceId(value), params = request.nextUrl.searchParams;
-  if ([...params.keys()].some((key) => key !== "page") || params.getAll("page").length > 1 || !/^[1-9]\d{0,5}$/.test(params.get("page") ?? "1") || Number(params.get("page") ?? 1) > 100000)
+  const swapFee=params.get('swap_fee');
+  if ([...params.keys()].some((key) => !['page','swap_fee'].includes(key)) || params.getAll('swap_fee').length>1 || params.getAll("page").length > 1 || !/^[1-9]\d{0,5}$/.test(params.get("page") ?? "1") || Number(params.get("page") ?? 1) > 100000)
     throw new MobileError("Trang lịch sử thu/chi không hợp lệ.", 400, "INVALID_PAGE");
+  if(swapFee!==null){
+    const swapId=mobileFinanceId(swapFee);
+    return transaction(user,false,async client=>{
+      await requireContractPaymentSwap(client,id,swapId);
+      const context=await readPaymentContext(client,id,{page:1,size:0});
+      return project({...context,history:[],history_total:0,history_page:1,history_pages:1},user,true);
+    },'swap_fee');
+  }
   return transaction(user, false, async (client) => project(await readPaymentContext(client, id, { page: Number(params.get("page") ?? 1), size: 25 }), user), "read_all");
 }
-async function receipt(client: PoolClient, user: SessionUser, key: string): Promise<MobilePaymentReceipt | null> {
+async function receipt(client: PoolClient, user: SessionUser, key: string,swapFee=false): Promise<MobilePaymentReceipt | null> {
   const row = (await client.query(
     `SELECT r.operation,r.resource_id,r.resource_revision,p.transaction_id FROM himoto.management_mobile_requests r
     LEFT JOIN himoto.management_contract_payments p ON p.request_id=r.request_id AND p.actor_id=r.user_id AND p.order_id=r.resource_id
     WHERE r.user_id=$1 AND r.request_id=$2`, [user.id, key],
   )).rows[0];
-  if (!row || row.resource_id == null || !/^payment\.record:[1-9]\d{0,14}$/.test(String(row.operation))) return null;
+  if (!row || row.resource_id == null || !(swapFee?/^payment\.swap_fee:[1-9]\d{0,14}$/:/^payment\.record:[1-9]\d{0,14}$/).test(String(row.operation))) return null;
   const id = Number(row.resource_id), transactionId = Number(row.transaction_id);
   if (!Number.isSafeInteger(id) || id <= 0 || !String(row.operation).endsWith(`:${id}`))
     throw new MobileError("Kết quả thu/chi cần được đối chiếu.", 409, "INVALID_WRITE_RECEIPT");
@@ -114,20 +126,22 @@ async function receipt(client: PoolClient, user: SessionUser, key: string): Prom
   if (!isMobilePaymentReceipt(found)) throw new MobileError("Phiên bản phiếu thu/chi cần đối chiếu.", 409, "INVALID_WRITE_RECEIPT");
   return found;
 }
-export async function readMobilePaymentReceipt(user: SessionUser, key: string) {
-  requireMobileFinance(user, true);
+export async function readMobilePaymentReceipt(user: SessionUser, key: string,swapFee=false) {
+  if(!swapFee)requireMobileFinance(user, true);
   mobileRequestKey(key);
-  return transaction(user, false, async (client) => ({ receipt: await receipt(client, user, key) }), "collection");
+  return transaction(user, false, async (client) => ({ receipt: await receipt(client, user, key,swapFee) }), swapFee?'swap_fee':'collection');
 }
 export async function recordMobilePayment(user: SessionUser, value: string, request: NextRequest): Promise<MobilePaymentReceipt> {
-  requireMobileFinance(user, true);
   const id = mobileFinanceId(value), key = mobileRequestKey(request.headers.get("idempotency-key")), body = await mobileBody(request, 16384);
-  if (Object.keys(body).some((key) => !["revision", "expected_total", "expected_remaining", "purpose", "amount", "method", "account_id", "paid_at", "note", "items", "acknowledge_overpayment"].includes(key)) ||
+  const swapId=body.vehicle_swap_id;
+  if(swapId===undefined)requireMobileFinance(user,true);else requireMobileSwapFee(user);
+  if (Object.keys(body).some((key) => !["revision", "expected_total", "expected_remaining", "purpose", "amount", "method", "account_id", "paid_at", "note", "items", "acknowledge_overpayment","vehicle_swap_id"].includes(key)) ||
+      (swapId!==undefined&&(!Number.isSafeInteger(swapId)||Number(swapId)<=0||body.purpose!=='extra')) ||
       !validPaymentRevision(body.revision) || ![body.expected_total, body.expected_remaining].every((v) => v === null || (typeof v === "number" && Number.isSafeInteger(v) && v >= 0)) ||
       !MOBILE_PAYMENT_PURPOSES.includes(body.purpose as MobilePaymentPurpose) || ("acknowledge_overpayment" in body && body.acknowledge_overpayment !== true))
     throw new MobileError("Thông tin thu/chi không hợp lệ.", 400, "INVALID_PAYMENT");
   try {
-    const { purpose, expected_total, expected_remaining, acknowledge_overpayment: acknowledgement, ...fields } = body;
+    const { purpose, expected_total, expected_remaining, acknowledge_overpayment: acknowledgement,vehicle_swap_id:_, ...fields } = body;void _;
     if(purpose!=='renewal'&&'items'in fields)throw new MobileError('Chỉ chọn xe khi ghi thu tiền và gia hạn.',400,'INVALID_PAYMENT');
     const input = parseContractPayment({ ...fields, request_id: key, ...(purpose === "debt" ? {} : { purpose }) });
     // Fingerprints use the shared parser's trimmed/normalized values.
@@ -135,9 +149,10 @@ export async function recordMobilePayment(user: SessionUser, value: string, requ
       method: input.method, account_id: input.account_id, paid_at: input.paid_at, note: input.note,
       ...(acknowledgement === true ? { acknowledge_overpayment: true } : {}),
       ...(input.items?{items:input.items}:{}),
+      ...(swapId===undefined?{}:{vehicle_swap_id:Number(swapId)}),
     };
     return await transaction(user, true, async (client) => {
-      const saved = await idempotentMobileWrite(client, user.id, key, `payment.record:${id}`, { id, input: normalized }, async () => {
+      const saved = await idempotentMobileWrite(client, user.id, key, `payment.${swapId===undefined?'record':'swap_fee'}:${id}`, { id, input: normalized }, async () => {
         // Freeze installment accrual at one server time for validation and the
         // domain write. A month/day boundary must not change a reviewed total
         // between these calls, even if PostgreSQL xmin stays the same.
@@ -150,7 +165,7 @@ export async function recordMobilePayment(user: SessionUser, value: string, requ
         const impact = paymentImpact({ totalAmount: context.total_amount, rentalRemaining: context.remaining }, normalized.purpose, Number(input.amount));
         if (impact.overpayment && acknowledgement !== true)
           throw new MobileError("Số tiền thu vượt số còn thiếu. Xác nhận tác động tới tổng hợp đồng trước khi ghi.", 409, "OVERPAYMENT_ACK_REQUIRED");
-        const result = await recordContractPayment(client, id, user.id, input, readOptions);
+        const result = await recordContractPayment(client, id, user.id, input, readOptions,swapId===undefined?{}:{vehicleSwapId:Number(swapId)});
         if (!Number.isSafeInteger(result.transaction_id) || result.transaction_id <= 0)
           throw new MobileError("Chưa xác nhận được phiếu thu/chi. Giữ mã để đối chiếu.", 503, "INVALID_WRITE_RECEIPT");
         if (normalized.purpose === "renewal" && !result.replayed) {
@@ -159,10 +174,10 @@ export async function recordMobilePayment(user: SessionUser, value: string, requ
         }
         return { id, revision: result.context.revision };
       });
-      const found = await receipt(client, user, key);
+      const found = await receipt(client, user, key,swapId!==undefined);
       if (!found) throw new MobileError("Chưa tìm thấy phiếu thu/chi đã ghi. Giữ mã để đối chiếu.", 503, "INVALID_WRITE_RECEIPT");
       return { ...found, replayed: saved.replayed };
-    }, purpose === "deposit_refund" || purpose === "rental_refund" ? undefined : "collection");
+    }, swapId!==undefined?'swap_fee':purpose === "deposit_refund" || purpose === "rental_refund" ? undefined : "collection");
   } catch (error) {
     if (error instanceof ContractPaymentError) throw new MobileError(error.message, error.status, "INVALID_PAYMENT");
     throw error;

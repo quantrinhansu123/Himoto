@@ -29,8 +29,9 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
       const client = await himotoPool.connect();
       try {
         await client.query(writing ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-        if (writing && swapId !== null && !(await client.query('SELECT 1 FROM himoto.management_contract_vehicle_swaps WHERE id=$1 AND order_id=$2', [swapId, id])).rowCount) throw new ContractPaymentError('Không tìm thấy lượt đổi xe của hợp đồng.', 404);
-    const data = input && user ? await recordContractPayment(client, Number(id), user.id, input) : await readPaymentContext(client, Number(id));
+        const data = input && user
+          ? await recordContractPayment(client, Number(id), user.id, input, undefined, swapId === null ? {} : {vehicleSwapId:Number(swapId)})
+          : await readPaymentContext(client, Number(id));
         if(input?.purpose==='renewal'&&user&&'transaction_id' in data&&'replayed' in data&&!data.replayed) {
           const row=(await client.query('SELECT renewal_payload FROM himoto.management_contract_payments WHERE transaction_id=$1 AND order_id=$2',[data.transaction_id,Number(id)])).rows[0];
           await queueContractNotification(client,Number(id),'renewal',`renewal-receipt:${id}:${data.transaction_id}`,user.id,`renewal-receipt-${data.transaction_id}`,{...row.renewal_payload,transaction_id:data.transaction_id});

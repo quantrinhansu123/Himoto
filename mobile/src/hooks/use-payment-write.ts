@@ -7,14 +7,14 @@ import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
 import { ApiError } from "@/lib/api";
 
-export function usePaymentWrite(id: string, dirty: boolean) {
+export function usePaymentWrite(id: string, dirty: boolean,swapFee=false) {
   const { api, session } = useSession(), cache = useQueryClient();
   const [checked, setChecked] = useState(false), [busy, setBusy] = useState(false), [checking, setChecking] = useState(false);
   const [key, setKey] = useState<string | null>(null), [receipt, setReceipt] = useState<MobilePaymentReceipt | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [exit, setExit] = useState<(() => void) | null>(null);
   const alive = useRef(true), running = useRef(false), token = useRef(session?.token);
-  const operation = `payment.record:${id}`;
+  const operation = `payment.${swapFee?'swap_fee':'record'}:${id}`;
   const scope = useMemo(() => api && session ? {
     origin: api.origin, userId: session.user.id,
     storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores,
@@ -39,7 +39,7 @@ export function usePaymentWrite(id: string, dirty: boolean) {
         if (cancelled || !current(original)) return;
         setKey(previous);
         if (!previous) return;
-        const found = await api.paymentReceipt(previous);
+        const found = await api.paymentReceipt(previous,swapFee);
         if (cancelled || !current(original)) return;
         if (found.receipt) accept(found.receipt);
         else setNotice("Có yêu cầu chưa rõ kết quả. Đối chiếu với máy chủ trước khi sửa hoặc ghi khoản khác.");
@@ -80,7 +80,7 @@ export function usePaymentWrite(id: string, dirty: boolean) {
       const result = await api.resolveWrite(previous, operation);
       if (!current(original)) return;
       if (result.status === "committed") {
-        const found = await api.paymentReceipt(previous);
+        const found = await api.paymentReceipt(previous,swapFee);
         if (!current(original)) return;
         if (!found.receipt) throw Error("Máy chủ đã ghi nhưng chưa trả được phiếu thu/chi. Giữ mã và kiểm tra lại.");
         accept(found.receipt);

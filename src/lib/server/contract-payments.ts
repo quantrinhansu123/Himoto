@@ -157,18 +157,30 @@ export async function readPaymentContext(client: Database, id: number, options?:
       renewal: row.renewal_payload || null })) };
 }
 
+export async function requireContractPaymentSwap(client:Database,id:number,swapId:number){
+  if(!(await client.query('SELECT 1 FROM himoto.management_contract_vehicle_swaps WHERE id=$1 AND order_id=$2',[swapId,id])).rowCount)
+    throw new ContractPaymentError('Không tìm thấy lượt đổi xe của hợp đồng.',404);
+}
+
 // Caller owns BEGIN/COMMIT. The receipt, income and paid total are atomic.
-export async function recordContractPayment(client: Database, id: number, actorId: number, input: PaymentInput, options?: PaymentReadOptions, validation: {allowFutureTime?:boolean;contractSettlement?:boolean;vehicleReturn?:boolean;batterySwap?:boolean} = {}) {
+export async function recordContractPayment(client: Database, id: number, actorId: number, input: PaymentInput, options?: PaymentReadOptions, validation: {allowFutureTime?:boolean;contractSettlement?:boolean;vehicleReturn?:boolean;batterySwap?:boolean;vehicleSwapId?:number} = {}) {
   input = parseContractPayment(input, validation);
   if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(actorId) || actorId <= 0) throw new ContractPaymentError('Hợp đồng hoặc người thực hiện không hợp lệ.');
   const renewal = input.purpose === 'renewal', extra = input.purpose === 'extra', deposit=input.purpose==='deposit', rentalRefund=input.purpose==='rental_refund', refund = input.purpose === 'deposit_refund'||rentalRefund;
   const actor=dataAccess.getStore();
+  const vehicleSwapId=validation.vehicleSwapId;
+  if(vehicleSwapId!==undefined){
+    if(!extra||!Number.isSafeInteger(vehicleSwapId)||vehicleSwapId<=0)throw new ContractPaymentError('Khoản thu đổi xe không hợp lệ.');
+    if(actor&&(actor.id!==actorId||!hasPermission(actor,'contracts.return')))throw new ContractPaymentError('Tài khoản chưa có quyền ghi phí đổi xe.',403);
+    await requireContractPaymentSwap(client,id,vehicleSwapId);
+  }
   const batterySwap=validation.batterySwap===true;
   if(batterySwap&&(Number(input.amount)!==BATTERY_SWAP_FEE||input.purpose||input.renewal_version!==undefined))throw new ContractPaymentError('Phiếu thu phí đổi pin không hợp lệ.');
   if(batterySwap&&actor&&(actor.id!==actorId||!hasPermission(actor,'contracts.renew')))throw new ContractPaymentError('Tài khoản chưa có quyền thu phí đổi pin.',403);
   const mayCollectDebt = validation.contractSettlement ? canSettleContract(actor) : canCollectContractDebt(actor);
   if(!batterySwap&&!renewal&&!extra&&!deposit&&!refund&&input.renewal_version===undefined&&actor&&((!validation.vehicleReturn&&!mayCollectDebt)||actor.id!==actorId))throw new ContractPaymentError('Tài khoản chưa được cấp quyền thu công nợ hợp đồng.',403);
   const fingerprint = createHash('sha256').update(JSON.stringify({ id, actorId, amount: input.amount, method: input.method, account_id: input.account_id, paid_at: input.paid_at, note: input.note,
+    ...(vehicleSwapId===undefined?{}:{vehicle_swap_id:vehicleSwapId}),
     ...(input.renewal_version !== undefined ? { renewal_version: input.renewal_version } : {}),
     ...(renewal ? { purpose: input.purpose, ...(input.items ? { items: input.items.map(item => [item.item_id, item.return_at, item.amount]) } : { item_id: input.item_id, return_at: input.return_at }) }
       : extra || refund || deposit ? { purpose: input.purpose } : batterySwap ? { purpose: 'battery_swap' } : {}) })).digest('hex');
@@ -250,8 +262,8 @@ export async function recordContractPayment(client: Database, id: number, actorI
         ...(expected!==null?{expected_amount:expected}:{}),...(warning?{warning,amount_shortfall:true}:{}) });
     }
     const totals = { amount, before_total: context.total_amount, total: context.total_amount + amount, before_paid: context.paid_amount, paid: context.paid_amount + amount };
-    renewalPayload = renewed.length === 1 ? { ...renewed[0], ...totals }
-      : { ...totals, items: renewed, license: renewed.map(item => item.license || item.vehicle_name).join(', '), vehicle_name: renewed.map(item => item.vehicle_name).join(', '),
+    renewalPayload = renewed.length === 1 ? { ...renewed[0], ...totals, actor_id:actorId }
+      : { ...totals, actor_id:actorId, items: renewed, license: renewed.map(item => item.license || item.vehicle_name).join(', '), vehicle_name: renewed.map(item => item.vehicle_name).join(', '),
         return_at: renewed.map(item => item.return_at).sort().at(-1) };
   }
   // Lock and recheck the chosen account so concurrent edits cannot change its ownership/scope.
@@ -270,7 +282,7 @@ export async function recordContractPayment(client: Database, id: number, actorI
       cash ? null : account.id, cash ? account.id : null,
       cash ? 1 : 2, cash ? null : (input.method === 'company_transfer' ? 'company' : 'personal'),
       renewal ? 'order:renewal' : extra ? 'order:extra' : deposit?'order:deposit':rentalRefund?'order:rental_refund':refund ? DEPOSIT_REFUND_NAME : batterySwap ? 'order:battery_swap' : 'order:payment',
-      singleItem ? 'line_item_id' : 'order', singleItem ?? id, singleItem, refund ? 'out' : 'in']);
+      vehicleSwapId!==undefined?'vehicle_swap':singleItem?'line_item_id':'order', vehicleSwapId??singleItem??id, singleItem, refund ? 'out' : 'in']);
   const transactionId = Number(transaction.rows[0].id);
   if (rentalRefund && amount > rentalRefundLimit) {
     await client.query(`INSERT INTO himoto.management_contract_anomalies

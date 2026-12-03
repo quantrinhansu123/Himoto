@@ -30,7 +30,7 @@ export interface DepositRefundState {
   blocked_reason: string;
   review_reason: string;
   accounts: { id: number; method: PaymentMethod; label: string }[];
-  vouchers: { id: number; revision: string; amount: number; paid_at: string; method: string; account: string }[];
+  vouchers: { id: number; revision: string; amount: number; paid_at: string; method: string; account: string; account_id?:number }[];
   requests: DepositRefundRequest[];
 }
 
@@ -77,7 +77,7 @@ export function isDepositRefundState(value: unknown): value is DepositRefundStat
       object(voucher) && id(voucher.id) && id(voucher.amount) &&
       typeof voucher.revision === 'string' && /^\d{1,20}$/.test(voucher.revision) &&
       typeof voucher.paid_at === 'string' && Number.isFinite(Date.parse(voucher.paid_at)) &&
-      text(voucher.method) && text(voucher.account)) &&
+      text(voucher.method) && text(voucher.account) && (voucher.account_id===undefined||id(voucher.account_id))) &&
     Array.isArray(value.requests) && value.requests.every(isDepositRefundRequest);
 }
 

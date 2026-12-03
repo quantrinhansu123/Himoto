@@ -84,17 +84,19 @@ export function PaymentEditor({
   backfill = false,
   initialPurpose,
   fromSwap = false,
+  swapId,
 }: {
   id: string;
   backfill?: boolean;
   initialPurpose?: MobilePaymentPurpose;
   fromSwap?: boolean;
+  swapId?:number;
 }) {
   const { session } = useSession();
   if (
     !/^[1-9]\d{0,14}$/.test(id) ||
     !session?.user.permissions.includes("contracts.read") ||
-    !session.user.permissions.includes("finance.write")
+    !session.user.permissions.includes(swapId===undefined?'finance.write':'contracts.return')
   )
     return (
       <StateView
@@ -104,11 +106,12 @@ export function PaymentEditor({
     );
   return (
     <PaymentForm
-      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}`}
+      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}:${swapId??''}`}
       id={id}
       backfill={backfill}
       initialPurpose={initialPurpose}
       fromSwap={fromSwap}
+      swapId={swapId}
     />
   );
 }
@@ -118,11 +121,13 @@ function PaymentForm({
   backfill,
   initialPurpose,
   fromSwap,
+  swapId,
 }: {
   id: string;
   backfill: boolean;
   initialPurpose?: MobilePaymentPurpose;
   fromSwap: boolean;
+  swapId?:number;
 }) {
   const theme = useTheme(),
     { api, session } = useSession();
@@ -161,7 +166,7 @@ function PaymentForm({
     renewalDays !== "1" ||
     !!Object.keys(renewalPicks || {}).length;
 
-  const action = usePaymentWrite(id, dirty);
+  const action = usePaymentWrite(id, dirty,swapId!==undefined);
   const form = useRef<ScrollViewInstance>(null),
     reducedMotion = useReducedMotion();
 
@@ -181,8 +186,9 @@ function PaymentForm({
       session?.user.allStores,
       id,
       "editor",
+      swapId,
     ],
-    queryFn: ({ signal }) => api!.finance(id, 1, signal),
+    queryFn: ({ signal }) => api!.finance(id, 1, signal,swapId),
     enabled: !!api,
     staleTime: 0,
     gcTime: 0,
@@ -302,6 +308,7 @@ function PaymentForm({
         account_id: destination.id,
         paid_at: paidAt,
         note: effectiveNote.trim(),
+        ...(swapId===undefined?{}:{vehicle_swap_id:swapId}),
         ...(lines ? { items: lines } : {}),
         ...(impact.overpayment ? { acknowledge_overpayment: true } : {}),
       });
@@ -386,13 +393,13 @@ function PaymentForm({
                 <Button secondary label="Quay lại phiếu đổi xe" loading={action.checking}
                   onPress={() => void action.openReceipt(() => router.dismissTo({ pathname: "/swap/[id]", params: { id } }))} />
               )}
-              <Button
+              {(swapId===undefined||session?.user.permissions.includes('finance.read')||session?.user.permissions.includes('finance.write'))&&<Button
                 label="Xem lịch sử thu/chi"
                 loading={action.checking}
                 onPress={() => {
                   void action.openReceipt();
                 }}
-              />
+              />}
               <Button
                 secondary
                 loading={action.checking}
@@ -402,7 +409,7 @@ function PaymentForm({
                   void action.openReceipt(() =>
                     router.replace({
                       pathname: "/contract-telegram/[id]",
-                      params: { id },
+                      params: { id,...(swapId===undefined?{}:{event:`vehicle-swap:${id}:${swapId}`}) },
                     }),
                   );
                 }}

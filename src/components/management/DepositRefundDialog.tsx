@@ -59,7 +59,12 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
   function selectVoucher(id: string) {
     const voucher=state?.vouchers.find(row=>String(row.id)===id);
     setReplaceId(id); setAmount(voucher?String(voucher.amount):undefined); setAccountId('');
-    if(voucher){setMethod(voucher.method==='Tiền mặt'?'cash':voucher.method==='CK tài khoản công ty'?'company_transfer':'transfer'); setPaidAt(vietnamPaymentTime(new Date(voucher.paid_at)));}
+    if(voucher){
+      const previousMethod=voucher.method==='Tiền mặt'?'cash':voucher.method==='CK tài khoản công ty'?'company_transfer':'transfer';
+      setMethod(previousMethod);
+      setPaidAt(vietnamPaymentTime(new Date(voucher.paid_at)));
+      if(state?.accounts.some(account=>account.id===voucher.account_id&&account.method===previousMethod))setAccountId(String(voucher.account_id));
+    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {

@@ -105,8 +105,8 @@ function Recovery({id}:{id:string}) {
           <Text style={{color:theme.muted,fontSize:16,lineHeight:25}}>Lượt đổi xe giữ nguyên kỳ thuê, giá, tiền cọc và các khoản đã thu/hoàn.</Text>
         </Card>
         <Button label="Xác nhận đã kiểm tra phiếu đổi xe" loading={busy} onPress={()=>{void acknowledge();}}/>
-        {session?.user.permissions.includes('finance.write')&&<Button secondary label="Phí thêm" disabled={busy}
-          onPress={()=>router.push({pathname:'/payment/[id]',params:{id,purpose:'extra',fromSwap:'1'}})}/>}
+        {session?.user.permissions.includes('contracts.return')&&<Button secondary label="Phí thêm" disabled={busy}
+          onPress={()=>router.push({pathname:'/payment/[id]',params:{id,purpose:'extra',fromSwap:'1',swap:String(receipt.swapId)}})}/>}
         <Button secondary label="Gửi Telegram đổi xe" disabled={busy} onPress={()=>{void acknowledge('telegram');}}/>
         <Button secondary label="Ảnh & video đổi xe" disabled={busy} onPress={()=>{void acknowledge('media');}}/>
         <Button label="Tải lại phiếu đổi xe" secondary loading={busy} onPress={()=>{void load();}}/>

@@ -17,6 +17,7 @@ export interface MobilePaymentInput {
   account_id: number;
   paid_at: string;
   note: string;
+  vehicle_swap_id?:number;
   acknowledge_overpayment?: true;
   items?: {item_id:number;item_revision:string;return_at:string;amount:string}[];
 }

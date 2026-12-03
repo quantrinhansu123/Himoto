@@ -37,9 +37,9 @@ function Result({requestKey}:{requestKey:string}){
         <Card style={{gap:10}}>
           <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
             <Text accessibilityRole="header" style={{color:theme.success,fontSize:20,fontWeight:'800',flexShrink:1}}>Máy chủ đã ghi nhận yêu cầu Telegram</Text>
-            <StatusBadge label={{send:'Xếp gửi',resume:'Gửi tiếp',retry_confirmed_absent:'Gửi lại',retract:'Thu hồi'}[value.action]} tone="info"/>
+            <StatusBadge label={{send:'Xếp gửi',resume:'Gửi tiếp',retry_confirmed_absent:'Gửi lại',retract:'Thu hồi',update_summary:'Cập nhật nội dung'}[value.action]} tone="info"/>
           </View>
-          <KeyValueRow label="Thao tác" value={{send:'Xếp gửi',resume:'Gửi tiếp phần còn thiếu',retry_confirmed_absent:'Gửi lại sau khi đối chiếu',retract:'Thu hồi lần gửi'}[value.action]}/>
+          <KeyValueRow label="Thao tác" value={{send:'Xếp gửi',resume:'Gửi tiếp phần còn thiếu',retry_confirmed_absent:'Gửi lại sau khi đối chiếu',retract:'Thu hồi lần gửi',update_summary:'Cập nhật nội dung tin đã gửi'}[value.action]}/>
           <Text selectable style={{color:theme.muted,fontSize:12}}>Mã gốc: {requestKey}</Text>
           <InfoBanner tone="info" message="Đây là xác nhận máy chủ nhận yêu cầu; trạng thái Telegram bên dưới là hiện tại. Cần Telegram xác nhận đầy đủ trước khi coi là đã gửi hoặc đã thu hồi."/>
         </Card>

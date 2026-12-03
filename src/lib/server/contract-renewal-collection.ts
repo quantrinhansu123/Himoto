@@ -18,6 +18,9 @@ export async function renewContractAndCollect(db:Pick<PoolClient,'query'>,id:num
   if (!order) throw new ContractRenewalError('Không tìm thấy hợp đồng.',404);
   const saved = order.draft_payload?.management_composer?.versions;
   const versions:RenewalVersion[] = Array.isArray(saved) ? saved : [];
+  const archived=order.draft_payload?.management_composer?.archived_renewal_versions;
+  if(Array.isArray(archived)&&archived.some(v=>v?.request_id===input.request_id))
+    throw new ContractRenewalError('Lần gia hạn này đã được đưa vào lịch sử.',409);
   const previous = versions.find(v=>v.kind==='renewal'&&v.request_id===input.request_id);
   if (previous && previous.request_hash!==hash) throw new ContractRenewalError('Mã lần gia hạn đã dùng cho nội dung khác. Tải lại hợp đồng để kiểm tra.',409);
   const result:RenewalResult = previous

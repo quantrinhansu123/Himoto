@@ -15,7 +15,7 @@ import {mobileBody,mobileRequestKey,idempotentMobileWrite} from './mobile-writes
 import {isTelegramOperation,isMobileContractTelegram,isMobileTransferTelegram,isMobileTelegramResult,type MobileTelegramAction,type MobileTransferTelegram,type MobileTelegramResult} from '../../../shared/mobile-telegram';
 import type {MobileWriteResolution} from '../../../shared/mobile-write-recovery';
 
-const actions:MobileTelegramAction[]=['send','resume','retry_confirmed_absent','retract'];
+const actions:MobileTelegramAction[]=['send','resume','retry_confirmed_absent','retract','update_summary'];
 const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 function id(raw:string){if(!/^[1-9]\d{0,14}$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw new MobileError('Mã hồ sơ Telegram chưa hợp lệ.');return Number(raw);}
 function permission(user:SessionUser,transfer=false){if(!hasPermission(user,transfer?'vehicles.read':'contracts.read'))throw new MobileError('Không có quyền xem Telegram của hồ sơ này.',403,'FORBIDDEN');}
@@ -29,7 +29,7 @@ export function readMobilePendingTelegram(user:SessionUser,params:URLSearchParam
 export function readMobileTransferTelegram(user:SessionUser,rawId:string,rawEvent:string){permission(user,true);const vehicleId=id(rawId),eventId=id(rawEvent);return transaction(user,true,false,db=>transfer(db,user,vehicleId,eventId));}
 async function result(db:PoolClient,user:SessionUser,key:string,row:Record<string,unknown>,replayed=true):Promise<MobileTelegramResult>{
   const operation=String(row.operation),target=id(String(row.resource_id)),code=String(row.resource_revision),action=actions[Number(code)-1];
-  if(!isTelegramOperation(operation)||operation.split(':')[1]!==String(target)||!/^[1-4]$/.test(code)||!action)throw new MobileError('Xác nhận Telegram cần đối chiếu mã gốc.',409,'INVALID_WRITE_RECEIPT');
+  if(!isTelegramOperation(operation)||operation.split(':')[1]!==String(target)||!action||code!==String(actions.indexOf(action)+1))throw new MobileError('Xác nhận Telegram cần đối chiếu mã gốc.',409,'INVALID_WRITE_RECEIPT');
   let value:MobileTelegramResult;
   if(operation.startsWith('telegram.contract:'))value={key,operation,receipt:{id:target,revision:code,replayed},action,id:target,eventId:null,contract:await contract(db,user,target),transfer:null};
   else{permission(user,true);const e=(await db.query('SELECT vehicle_id FROM himoto.vehicle_location_events WHERE id=$1',[target])).rows[0];if(!e)throw new MobileError('Lượt điều chuyển không còn trong phạm vi.',404,'NOT_FOUND');value={key,operation,receipt:{id:target,revision:code,replayed},action,id:Number(e.vehicle_id),eventId:target,contract:null,transfer:await transfer(db,user,Number(e.vehicle_id),target)};}

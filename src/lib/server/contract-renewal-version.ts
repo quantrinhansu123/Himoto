@@ -22,7 +22,11 @@ async function references(db: Pick<PoolClient, 'query'>, orderId: number) {
       THEN split_part(COALESCE(root_event_key,event_key),':',3) END AS version
       FROM himoto.management_contract_notifications WHERE order_id=$1
     UNION ALL SELECT renewal_payload->>'version' AS version
-      FROM himoto.management_contract_payments WHERE order_id=$1)
+      FROM himoto.management_contract_payments WHERE order_id=$1
+    UNION ALL SELECT archived.version FROM himoto.orders o
+      CROSS JOIN LATERAL jsonb_to_recordset(CASE WHEN jsonb_typeof(o.draft_payload::jsonb#>'{management_composer,archived_renewal_versions}')='array'
+        THEN o.draft_payload::jsonb#>'{management_composer,archived_renewal_versions}' ELSE '[]'::jsonb END) AS archived(version text)
+      WHERE o.id=$1)
     SELECT refs.version,presence.mobile_ledger_present FROM presence LEFT JOIN refs ON true`, [orderId]);
   // Keep existing web installations working before the optional mobile migration.
   // Metadata is branch-readable for numbering; receipt APIs remain actor-bound.

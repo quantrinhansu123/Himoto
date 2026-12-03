@@ -2,7 +2,7 @@ import type {ContractTelegramState} from './contract-telegram';
 import type {VehicleTransferTelegramState} from '../src/lib/management/vehicle-transfer-telegram';
 import type {MobileWriteReceipt} from './mobile-contract';
 export type {ContractTelegramState,ContractTelegramEvent,ContractTelegramDelivery,ContractTelegramAttachment} from './contract-telegram';
-export type MobileTelegramAction='send'|'resume'|'retry_confirmed_absent'|'retract';
+export type MobileTelegramAction='send'|'resume'|'retry_confirmed_absent'|'retract'|'update_summary';
 export type MobileTelegramCommand={action:MobileTelegramAction;event_key:string;hash?:string;notice_id?:string;confirmed_absent?:true;reason?:string;confirmed?:true};
 export type MobileTransferTelegram=VehicleTransferTelegramState&{review:string;kind:'transfer'|'receive'};
 export interface MobileTelegramResult {key:string;operation:string;receipt:MobileWriteReceipt;action:MobileTelegramAction;id:number;eventId:number|null;contract:ContractTelegramState|null;transfer:MobileTransferTelegram|null}
@@ -20,7 +20,7 @@ export function isMobileContractTelegram(v:unknown):v is ContractTelegramState {
 }
 export function isMobileTransferTelegram(v:unknown):v is MobileTransferTelegram {return object(v)&&integer(v.vehicle_id,1)&&integer(v.event_id,1)&&['transfer','receive'].includes(String(v.kind))&&typeof v.eligible==='boolean'&&text(v.destination_label,4000)&&text(v.text)&&(v.status===null||text(v.status,60))&&typeof v.can_send==='boolean'&&integer(v.message_count)&&hash(v.review);}
 export function isMobileTelegramResult(v:unknown):v is MobileTelegramResult {
-  if(!object(v)||!uuid(v.key)||!isTelegramOperation(v.operation)||!object(v.receipt)||!integer(v.receipt.id,1)||typeof v.receipt.revision!=='string'||!/^[1-4]$/.test(v.receipt.revision)||typeof v.receipt.replayed!=='boolean'||!['send','resume','retry_confirmed_absent','retract'].includes(String(v.action))||!integer(v.id,1))return false;
-  if(['send','resume','retry_confirmed_absent','retract'][Number(v.receipt.revision)-1]!==v.action)return false;
+  if(!object(v)||!uuid(v.key)||!isTelegramOperation(v.operation)||!object(v.receipt)||!integer(v.receipt.id,1)||typeof v.receipt.revision!=='string'||!/^[1-5]$/.test(v.receipt.revision)||typeof v.receipt.replayed!=='boolean'||!integer(v.id,1))return false;
+  if(['send','resume','retry_confirmed_absent','retract','update_summary'][Number(v.receipt.revision)-1]!==v.action)return false;
   return v.operation.startsWith('telegram.contract:')?v.eventId===null&&v.transfer===null&&v.operation===`telegram.contract:${v.id}`&&v.receipt.id===v.id&&isMobileContractTelegram(v.contract):integer(v.eventId,1)&&v.contract===null&&v.operation===`telegram.transfer:${v.eventId}`&&v.receipt.id===v.eventId&&v.action==='send'&&isMobileTransferTelegram(v.transfer)&&v.transfer.vehicle_id===v.id&&v.transfer.event_id===v.eventId;
 }

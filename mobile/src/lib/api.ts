@@ -500,15 +500,15 @@ export function createApi(
     renewalCollectionReceipt: (key: string) =>
       request<{ receipt: MobileRenewalCollectionReceipt | null }>(`/renewal-collections/requests/${encodeURIComponent(key)}`,
         (value): value is { receipt: MobileRenewalCollectionReceipt | null } => !!value && typeof value === "object" && "receipt" in value && (value.receipt === null || isMobileRenewalCollectionReceipt(value.receipt))),
-    finance: (id: string, page = 1, signal?: AbortSignal) =>
-      request<MobileFinanceContext>(`/contracts/${encodeURIComponent(id)}/finance?page=${page}`,
+    finance: (id: string, page = 1, signal?: AbortSignal,swapId?:number) =>
+      request<MobileFinanceContext>(`/contracts/${encodeURIComponent(id)}/finance?page=${page}${swapId===undefined?'':`&swap_fee=${swapId}`}`,
         (value): value is MobileFinanceContext => isMobileFinanceContext(value) && String(value.id) === id, { signal }),
     recordPayment: (id: string, input: MobilePaymentInput, key: string) =>
       request<MobilePaymentReceipt>(`/contracts/${encodeURIComponent(id)}/payments`,
         (value): value is MobilePaymentReceipt => isMobilePaymentReceipt(value) && String(value.id) === id,
         { method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": key } }),
-    paymentReceipt: (key: string) =>
-      request<{ receipt: MobilePaymentReceipt | null }>(`/payments/requests/${encodeURIComponent(key)}`,
+    paymentReceipt: (key: string,swapFee=false) =>
+      request<{ receipt: MobilePaymentReceipt | null }>(`/payments/requests/${encodeURIComponent(key)}${swapFee?'?swap_fee=1':''}`,
         (value): value is { receipt: MobilePaymentReceipt | null } => !!value && typeof value === "object" && "receipt" in value && (value.receipt === null || isMobilePaymentReceipt(value.receipt))),
     operations: (params:URLSearchParams,signal?:AbortSignal)=>request<MobileOperations>(`/operations?${params}`,isMobileOperations,{signal}),
     integrations: (signal?:AbortSignal)=>request<IntegrationSettings>('/integrations?view=config',isIntegrationSettings,{signal}),
