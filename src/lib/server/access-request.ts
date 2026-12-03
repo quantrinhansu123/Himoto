@@ -68,7 +68,7 @@ export function requestPermission(path:string,method:string,action='',summary?:s
     if(path.endsWith('/renewal-payments'))return 'contracts.renew';
     if(path.endsWith('/lifecycle'))return read?'contracts.read':'contracts.return';
     if(path.endsWith('/refund-qr'))return 'contracts.return';
-    if(path.endsWith('/payments'))return read?'contracts.read':'finance.write';
+    if(path.endsWith('/payments'))return read?'contracts.read':action==='swap_fee'?'contracts.return':'finance.write';
     if(path.endsWith('/finalize')||path.endsWith('/handover'))return 'contracts.finalize';
     if(path.endsWith('/profile')&&!read)return 'contracts.draft';
     if(path.endsWith('/renewals'))return 'contracts.renew';
@@ -111,7 +111,7 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
     // Fleet / GPS reads unlock every store's vehicles for the request only.
     // Never flip scope_all: contracts, customers and money stay branch-scoped.
     if(request.method==='GET'&&(!user.branch_scoped||request.nextUrl.pathname==='/api/auth/vehicles/transfers')&&(request.nextUrl.pathname==='/api/auth/vehicle/vehicles'||request.nextUrl.pathname==='/api/auth/vehicles/transfers'||request.nextUrl.pathname==='/api/auth/vehicles/inventory'||request.nextUrl.pathname==='/api/auth/gps'||/^\/api\/auth\/vehicles\/[1-9]\d{0,14}\/history$/.test(request.nextUrl.pathname)))operation='fleet_read';
-    const permission=requestPermission(request.nextUrl.pathname,request.method,request.nextUrl.pathname==='/api/auth/photo-ocr'?request.headers.get('x-photo-kind')||'':operation,request.nextUrl.searchParams.get('summary'));
+    const permission=requestPermission(request.nextUrl.pathname,request.method,request.nextUrl.pathname==='/api/auth/photo-ocr'?request.headers.get('x-photo-kind')||'':request.nextUrl.pathname.endsWith('/payments')&&request.nextUrl.searchParams.has('swap_fee')?'swap_fee':operation,request.nextUrl.searchParams.get('summary'));
     const revenueRead=request.method==='GET'&&permission==='revenue.read';
     // Own branch option list is required for every workspace role; mutation remains an admin setting.
     const branchOptions=request.method==='GET'&&request.nextUrl.pathname==='/api/auth/stores';

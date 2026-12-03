@@ -100,8 +100,8 @@ export function paymentAccounts(context: PaymentContext, method: PaymentMethod) 
 export function findPaymentAccount(context: PaymentContext, method: PaymentMethod, accountId: number) {
   return paymentAccounts(context, method).find(account => account.id === accountId);
 }
-async function paymentRequest<T>(id: number, input?: PaymentInput, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/auth/order/car-rental/${id}/payments`, {
+async function paymentRequest<T>(id: number, input?: PaymentInput, signal?: AbortSignal, swapId?: number): Promise<T> {
+  const response = await fetch(`/api/auth/order/car-rental/${id}/payments${swapId === undefined ? '' : `?swap_fee=${swapId}`}`, {
     method: input ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', signal,
     headers: { Accept: 'application/json', ...(input ? { 'Content-Type': 'application/json' } : {}) },
     ...(input ? { body: JSON.stringify(input) } : {}),
@@ -116,4 +116,4 @@ async function paymentRequest<T>(id: number, input?: PaymentInput, signal?: Abor
   return result.data as T;
 }
 export const loadPaymentContext = (id: number, signal?: AbortSignal) => paymentRequest<PaymentContext>(id, undefined, signal);
-export const saveContractPayment = (id: number, input: PaymentInput) => paymentRequest<PaymentResult>(id, input);
+export const saveContractPayment = (id: number, input: PaymentInput, swapId?: number) => paymentRequest<PaymentResult>(id, input, undefined, swapId);
