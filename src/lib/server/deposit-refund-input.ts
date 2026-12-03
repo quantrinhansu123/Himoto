@@ -34,7 +34,7 @@ export async function readDepositRefundSubmission(request: Request): Promise<Dep
   } catch {
     throw new ContractPaymentError('Thông tin và ảnh chứng từ hoàn cọc chưa hợp lệ.');
   }
-  const allowed = ['id', 'item_id', 'amount', 'method', 'account_id', 'paid_at', 'reason', 'evidence', 'replaces_id', 'replaces_revision'];
+  const allowed = ['id', 'item_id', 'amount', 'method', 'account_id', 'paid_at', 'reason', 'evidence', 'replaces_id', 'replaces_revision', 'transfer_part'];
   if ([...form.keys()].some(key => !allowed.includes(key) || form.getAll(key).length !== 1)) {
     throw new ContractPaymentError('Thông tin hoàn cọc bị trùng hoặc chưa hợp lệ.');
   }
@@ -47,6 +47,16 @@ export async function readDepositRefundSubmission(request: Request): Promise<Dep
   const replaces = form.get('replaces_id');
   const replacesRevision = String(form.get('replaces_revision') || '');
   if (replaces && !/^\d{1,20}$/.test(replacesRevision)) throw new ContractPaymentError('Tải lại phiếu chi cần sửa.');
+  const transferValue=form.get('transfer_part');
+  let transfer_part:DepositRefundSubmission['transfer_part'];
+  if(transferValue!==null){
+    let part;
+    try { part=typeof transferValue==='string'&&transferValue.length<256?JSON.parse(transferValue):null; } catch { part=null; }
+    if(!part||form.get('method')!=='cash'||Object.keys(part).length!==4||
+      (part.method!=='transfer'&&part.method!=='company_transfer')||typeof part.amount!=='string'||!/^[1-9]\d{0,12}$/.test(part.amount)||
+      !Number.isSafeInteger(part.account_id)||part.account_id<=0||typeof part.paid_at!=='string')throw new ContractPaymentError('Nhập đủ phần chuyển khoản, ngày giờ và tài khoản chi.');
+    transfer_part={method:part.method,amount:part.amount,account_id:part.account_id,paid_at:part.paid_at};
+  }
   let evidence: Buffer;
   try {
     evidence = await sharp(Buffer.from(await file.arrayBuffer()), { limitInputPixels: 8_000_000 })
@@ -62,6 +72,7 @@ export async function readDepositRefundSubmission(request: Request): Promise<Dep
     account_id: Number(form.get('account_id')), paid_at: String(form.get('paid_at') || ''),
     reason, evidence, replaces_id: replaces ? refundItemId(replaces) : null,
     replaces_revision: replaces ? replacesRevision : null,
+    ...(transfer_part?{transfer_part}:{}),
   };
 }
 

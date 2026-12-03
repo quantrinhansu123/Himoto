@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),path=require('node:path');
 const {load,root}=require('./lib/load-typescript.cjs');
-const {withContractOverdue}=load(path.join(root,'lib/management/contract-overdue'));
+const {withContractOverdue,withContractMonitoring}=load(path.join(root,'lib/management/contract-overdue'));
 const {formatValue,EMPTY_QUERY}=load(path.join(root,'lib/management/table-utils'));
 const {projectManagementTable,managementTableQuery}=load(path.join(root,'lib/management/management-table'));
 const {readManagementTable,parseManagementTable}=load(path.join(root,'lib/server/management-table'));
@@ -26,6 +26,15 @@ async function main(){
   assert.equal(view([]).overdue_minutes,undefined);
   assert.equal(withContractOverdue({...row,paid_amount:undefined},now).rental_debt_amount,undefined);
   checks.push('Missing day prices or dates stay visibly unconfirmed rather than becoming zero; hourly-only estimates remain valid');
+  const local=withContractMonitoring({...row,status:'renting',end_date:'2026-10-20T19:00'},now);
+  assert.equal(local.overdue_minutes,1440);assert.equal(local.overdue_due_at,'2026-10-20T12:00:00.000Z');assert.equal(local.status,'overdue');
+  const later=withContractMonitoring({...row,end_date:at(1440),overdue_items_json:JSON.stringify([{return_at:at(-60),daily_price:130000}])},now);
+  assert.equal(later.status,'renting');assert.equal(later.overdue_days,0);
+  const first=withContractMonitoring({...row,status:'renting',end_date:at(-120),overdue_items_json:JSON.stringify([
+    {return_at:at(-120),daily_price:130000},{return_at:at(2880),daily_price:1000000,reviewed_late_daily_price:'50000'},
+  ])},now);
+  assert.equal(first.status,'overdue');assert.equal(first.overdue_due_at,at(2880));assert.equal(first.overdue_days,2);assert.equal(first.overdue_fee_estimate,100000);
+  checks.push('Vietnam wall-clock times use UTC+7; active vehicle deadlines override stale status, and reviewed rates affect estimates only');
   const rows=[{...row,id:1,overdue_items_json:JSON.stringify([{return_at:at(120),daily_price:140000}])},{...row,id:2,overdue_items_json:JSON.stringify([{return_at:at(180),daily_price:140000}])}];
   assert.deepEqual(projectManagementTable(rows,{...input,size:1},false,now).rows.map(row=>row.id),[2]);
   assert.equal(projectManagementTable(rows,{...input,query:{...EMPTY_QUERY,overdueDays:'0',overdueCompare:'eq'}},true,now).total,2);
@@ -56,17 +65,17 @@ async function main(){
     const pool=load(path.join(root,'lib/server/himoto-database')).himotoPool,client=await pool.connect();
     try{
       await client.query('BEGIN READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
-      const started=performance.now(),result=await readManagementTable(client,'contracts',managementTableQuery(input));
+      const started=performance.now(),result=await readManagementTable(client,'contracts',managementTableQuery({...input,query:{...input.query,status:'overdue',overdueBucket:'traditional-overdue'}}));
       for(const row of result.rows){assert(Array.isArray(JSON.parse(row.overdue_items_json)));assert(row.overdue_fee_estimate===undefined||row.overdue_fee_estimate>=0);}
       checks.push(`READ ONLY: live overdue list hydrated ${result.rows.length}/${result.total} rows in ${Math.round(performance.now()-started)}ms without writing fees or receipts`);
       const {loadContractReturnableItems}=load(path.join(root,'lib/server/contract-returns'));
       for(const row of result.rows){
         const returned=await loadContractReturnableItems(client,row.id);
         const expected=returned.filter(item=>!item.completed_at).map(item=>[Date.parse(item.scheduled_return_at),item.daily_price]).sort();
-        const actual=JSON.parse(row.overdue_items_json).map(item=>[Date.parse(item.return_at),Number(item.daily_price)>0?Number(item.daily_price):null]).sort();
-        assert.deepEqual(actual,expected,'List day price and timestamp must match the actual return screen');
+        const actual=JSON.parse(row.overdue_items_json).map(item=>[Date.parse(item.return_at),item.fee_price_source!=='reference_day'&&Number(item.daily_price)>0?Number(item.daily_price):null]).sort();
+        assert.deepEqual(actual,expected,`Open rental ${row.code}: list day price and timestamp must match the actual return screen`);
       }
-      checks.push('READ ONLY: every visible vehicle deadline/timezone and day price matches the existing return screen');
+      checks.push('READ ONLY: visible vehicle deadlines and stored day prices match the return screen; marked estimates are excluded from the price comparison');
       await client.query('ROLLBACK');
     }finally{client.release();await globalThis.himotoPool?.end();}
   }

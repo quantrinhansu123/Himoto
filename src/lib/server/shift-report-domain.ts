@@ -2,11 +2,13 @@ import 'server-only';
 import type { PoolClient } from 'pg';
 import type { DataAccess } from './access-context';
 import { hasPermission } from '@/lib/management/permissions';
-import { parseShiftInput,shiftReportTypeLabel,type ShiftReport } from '@/lib/management/shift-reports';
+import { parseShiftInput,type ShiftReport } from '@/lib/management/shift-reports';
 import { ShiftRequestError,shiftRequestHash,readShiftReceipt,writeShiftReceipt } from './shift-report-requests';
 import { readShiftSnapshot } from './shift-audits';
 import { readOwnershipReport } from './ownership-report';
-import { ownershipReportText,validateOwnershipSubmission } from '@/lib/management/ownership-report';
+import { validateOwnershipSubmission } from '@/lib/management/ownership-report';
+import { shiftTelegramText } from '@/lib/management/shift-telegram-text';
+import { readShiftTransfers } from './shift-transfers';
 import { queueReportTelegram,shiftTelegramAttachments } from './report-telegram';
 import { compareShiftStock,unexplainedShiftStock,isShiftStockDay,SHIFT_STOCK_CATEGORY,type ShiftStockCapture,type ShiftStockVehicle } from '../../../shared/shift-stock-check';
 import { expectedShiftStock,storedShiftStock } from './shift-stock-photos';
@@ -171,18 +173,8 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
         await client.query('UPDATE himoto.management_shift_reports SET submitted_at=now(),app_snapshot=NULL WHERE id=$1',[saved.id]);
       }
       await client.query('RELEASE SAVEPOINT shift_snapshot');
-      const text = input.ownership_report ? ownershipReportText(input.date,input.ownership_report,input.transfers) : [
-        `BÁO CÁO ${shiftReportTypeLabel(input.report_type).toUpperCase()} · PGD #${input.store_id}`,
-        `Ngày: ${input.date}`,
-        `Nhân sự: ${input.staff}`,
-        `Xe tại cơ sở: ${input.vehicles}`,
-        `Xe điều chuyển: ${input.transfers}`,
-        `Pin: ${input.batteries}`,
-        `Tiền mặt: ${input.cash.toLocaleString('vi-VN')} đ`,
-        `TK cá nhân: ${input.personal.toLocaleString('vi-VN')} đ`,
-        `TK công ty: ${input.company.toLocaleString('vi-VN')} đ`,
-        input.notes,
-      ].join('\n').slice(0,3900);
+      const transfers = input.report_type === 'mid_shift' ? [] : await readShiftTransfers(client, input.store_id, input.date);
+      const text = shiftTelegramText(input, transfers);
       const stockPlatePhotoIds = verifyStock ? stockCaptures.map(capture => capture.plate_photo_id) : [];
       const attachments = await shiftTelegramAttachments(client,saved.id,'pgd',stockPlatePhotoIds);
       await queueReportTelegram(client,`shift:${saved.id}`,input.store_id,text,input.ownership_report?'ownership_new':'store',attachments);

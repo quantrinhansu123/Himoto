@@ -14,7 +14,7 @@ export function legacyOwnershipFeeReader(db:Pick<PoolClient,'query'>,includeRefe
   const itemsOf=(row:ManagementRow):Record<string,unknown>[]=>{
     try{const parsed=JSON.parse(String(row.overdue_items_json||'[]'));return Array.isArray(parsed)?parsed.filter(item=>item&&typeof item==='object'):[];}catch{return [];}
   };
-  const needsReference=(row:ManagementRow)=>includeReferencePrices&&!row.billing_plan_json&&itemsOf(row).some(item=>!(Number(item.daily_price)>0));
+  const needsReference=(row:ManagementRow)=>includeReferencePrices&&!row.billing_plan_json&&itemsOf(row).some(item=>!(Number(item.reviewed_late_daily_price??item.daily_price)>0));
   return async (rows:ManagementRow[])=>{
     if(!rows.some(row=>usesLegacyOwnershipFees(row)||needsReference(row)))return rows;
     prices??=db.query('SELECT id,type,price_type,price FROM himoto.pricing ORDER BY id').then(result=>{
@@ -34,7 +34,7 @@ export function legacyOwnershipFeeReader(db:Pick<PoolClient,'query'>,includeRefe
           if(fallback!==undefined)referenceUsed=true;
           return {...item,legacy_fee_policy:true,legacy_daily_price:original??fallback??null,legacy_hourly_rate:legacyOwnershipHourlyRate(item.vehicle_type),legacy_fixed_total:Number(item.handler_price)>0};
         }
-        if(Number(item.daily_price)>0)return item;
+        if(Number(item.reviewed_late_daily_price??item.daily_price)>0)return item;
         // A week/month/package price is never treated as a daily rate. This is
         // read-only list estimation, not the fee charged on return or a receipt.
         const price=values.get(`${item.vehicle_type}:day`);

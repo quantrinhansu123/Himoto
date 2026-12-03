@@ -112,6 +112,7 @@ function contractPageStatusClause(status:string) {
 function overdueDetailsSql(sql:string) {
   return `SELECT listing.*, (SELECT COALESCE(json_agg(json_build_object(
     'return_at',d.return_at,'daily_price',${dailyPriceSql()},'vehicle_type',v.type,'price_type',d.type,
+    'reviewed_late_daily_price',o.draft_payload::jsonb #>> ARRAY['overdue_daily_rate_review',d.id::text,'amount'],
     'substitute_unit_price',d.substitute_unit_price,'handler_price',d.handler_price ) ORDER BY d.id),'[]'::json)
     FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id
     LEFT JOIN ${contractVehicleLabelSource()} v ON v.id=d.vehicle_id
@@ -132,6 +133,8 @@ export async function readCallDueIndex(client:Pick<PoolClient,'query'>,storeId:n
     AND (o.order_status IN ('overdue','bad_debt') OR (${BAD_DEBT_CLOSED_AT_SQL}) IS NOT NULL
       OR o.order_status IN ('renting','wait_payment') AND (
         o.return_at IS NULL OR o.return_at<=now()+interval '2 days'
+        OR EXISTS(SELECT 1 FROM himoto.order_vehicle_details due_line WHERE due_line.order_id=o.id AND due_line.deleted_at IS NULL
+          AND due_line.completed_at IS NULL AND due_line.return_at<=now()+interval '2 days')
         OR o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL
       ))`,false);
   const result = await client.query(`SELECT b.*, f.contact_status, f.handling_status, f.customer_condition,

@@ -20,6 +20,15 @@ export interface DepositRefundRequest {
   review_note: string;
   replaces_id: number | null;
   transaction_id: number | null;
+  payment_parts?: DepositRefundPaymentPart[];
+}
+
+export interface DepositRefundPaymentPart {
+  transaction_id: number;
+  amount: number;
+  method: PaymentMethod;
+  account_label: string;
+  paid_at: string;
 }
 
 export interface DepositRefundState {
@@ -64,6 +73,10 @@ export function isDepositRefundRequest(value: unknown): value is DepositRefundRe
     id(value.amount) && method(value.method) && validDraftTime(value.paid_at) &&
     (value.replaces_id === null || id(value.replaces_id)) &&
     (value.status === 'posted' || value.status === 'approved' ? id(value.transaction_id) : value.transaction_id === null) &&
+    (value.payment_parts===undefined||Array.isArray(value.payment_parts)&&value.payment_parts.length===2&&
+      value.payment_parts.every(part=>object(part)&&id(part.transaction_id)&&id(part.amount)&&method(part.method)&&text(part.account_label)&&validDraftTime(part.paid_at))&&
+      value.payment_parts[0].transaction_id===value.transaction_id&&value.payment_parts[0].method==='cash'&&value.payment_parts[1].method!=='cash'&&
+      value.payment_parts[0].transaction_id!==value.payment_parts[1].transaction_id&&value.payment_parts[0].amount+value.payment_parts[1].amount===value.amount) &&
     ['code', 'store', 'actor', 'reviewer', 'account_label', 'reason', 'review_reason', 'review_note'].every(key => text(value[key]));
 }
 

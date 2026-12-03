@@ -69,6 +69,9 @@ async function main() {
     const migration = fs.readFileSync('docs/sql/2026-11-22-deposit-refund-requests.sql', 'utf8').replace(/^BEGIN;|^COMMIT;/gm, '');
     await db.query(migration);
     await db.query(migration);
+    const splitMigration=fs.readFileSync('docs/sql/2026-12-04-deposit-refund-payment-parts.sql','utf8').replace(/^BEGIN;|^COMMIT;/gm,'');
+    await db.query(splitMigration);
+    await db.query(splitMigration);
     const { today, paid_at: paidAt } = (await db.query(`SELECT (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text today,
       to_char(now() AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD"T"HH24:MI') paid_at`)).rows[0];
     const input = { id: randomUUID(), item_id: 1001, amount: '2000000', method: 'cash', account_id: 99,
@@ -142,6 +145,28 @@ async function main() {
         refund: { request_id: randomUUID(), amount: '300000', method: 'cash', account_id: 99, paid_at: paidAt } } };
     await assert.rejects(() => correctReturn(db, staff.id, legacyEdit, { useDepositRefundWorkflow: true }), predicate(409));
     assert.equal(await transactionCount(1), 2);
+    const split={...input,id:randomUUID(),amount:'120000',transfer_part:{amount:'180000',method:'transfer',account_id:97,paid_at:`${yesterday}T13:00`}};
+    await assert.rejects(()=>submitDepositRefund(db,staff,{...split,transfer_part:{...split.transfer_part,amount:'180001'}}),predicate(409));
+    await assert.rejects(()=>submitDepositRefund(db,staff,{...split,transfer_part:{...split.transfer_part,account_id:999}}),predicate(409));
+    assert.equal(await transactionCount(1),2);
+    const splitSaved=await submitDepositRefund(db,staff,split);
+    const {isDepositRefundRequest}=load(path.resolve('shared/deposit-refunds'));
+    assert(isDepositRefundRequest(splitSaved));
+    assert.equal(splitSaved.amount,300000);
+    assert.deepEqual(splitSaved.payment_parts.map(v=>[v.method,v.amount,v.paid_at]),[['cash',120000,paidAt],['transfer',180000,split.transfer_part.paid_at]]);
+    assert.deepEqual(await submitDepositRefund(db,staff,split),splitSaved);
+    assert.equal(await transactionCount(1),4);
+    assert.equal((await readDepositRefundState(db,staff,1001)).held,0);
+    assert.match(await preview(1,1001),/Hoàn cọc theo hình thức: Tiền mặt: 1\.820\.000 đ · CK TK cá nhân: 180\.000 đ/);
+    const current=(await readDepositRefundState(db,staff,1001)).vouchers.find(row=>row.id===splitSaved.transaction_id);
+    await db.query('SAVEPOINT split_replacement');
+    try {
+      const replacing={...split,id:randomUUID(),amount:'80000',transfer_part:{...split.transfer_part,amount:'40000'},replaces_id:current.id,replaces_revision:current.revision};
+      assert.equal((await submitDepositRefund(db,staff,replacing)).payment_parts.length,2);
+      assert.equal((await ledger(1)).find(row=>Number(row.id)===current.id).status,'cancelled');
+      assert.equal((await readDepositRefundState(db,staff,1001)).held,0);
+    } finally { await db.query('ROLLBACK TO SAVEPOINT split_replacement; RELEASE SAVEPOINT split_replacement'); }
+    console.log('Pass: split refunds validate the combined cap and both accounts, retain both dates, replay once and update Telegram totals; replacement cancels only the selected voucher (rolled back).');
     console.log('Pass: direct cash and bank refunds, closed shift and backdated replacement, immutable evidence, duplicate prevention, legacy handling, Telegram and web edit guard (rolled back).');
 
     const descriptor = Object.getOwnPropertyDescriptor(himotoPool, 'connect');

@@ -1,8 +1,8 @@
 import 'server-only';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
-  findPaymentAccount, paymentAccountMatchesMethod, paymentAccounts, PAYMENT_METHODS, vietnamPaymentTime, type PaymentContext, type PaymentMethod,
+  findPaymentAccount, paymentAccountMatchesMethod, paymentAccounts, MAX_PAYMENT_AMOUNT, PAYMENT_METHODS, vietnamPaymentTime, type PaymentContext, type PaymentMethod,
 } from '@/lib/management/contract-payments';
 import { hasPermission, canRecordContractPayment } from '@/lib/management/permissions';
 import { isDepositRefundRequestId, type DepositRefundRequest, type DepositRefundState } from '@/lib/management/deposit-refunds';
@@ -20,7 +20,7 @@ const requestSelect = `SELECT r.id,r.order_id,r.item_id,r.store_id,r.created_by,
   COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||r.order_id::text) AS code,
   COALESCE(s.store_name,'') AS store,COALESCE(author.name,'') AS actor,COALESCE(reviewer.name,'') AS reviewer,
   r.status,r.amount,r.method,r.account_id,r.account_label,to_char(r.paid_at,'YYYY-MM-DD"T"HH24:MI') AS paid_at,
-  r.reason,r.review_reason,r.review_note,r.replaces_id,r.transaction_id
+  r.reason,r.review_reason,r.review_note,r.replaces_id,r.transaction_id,to_jsonb(r)->'payment_parts' AS payment_parts
   FROM ${TABLE} r LEFT JOIN himoto.orders o ON o.id=r.order_id
   LEFT JOIN himoto.stores s ON s.id=r.store_id
   LEFT JOIN himoto.users author ON author.id=r.created_by LEFT JOIN himoto.users reviewer ON reviewer.id=r.reviewed_by`;
@@ -68,6 +68,7 @@ function mapRequest(row: Record<string, unknown>): DepositRefundRequest {
     paid_at: String(row.paid_at), reason: String(row.reason), review_reason: String(row.review_reason),
     review_note: String(row.review_note || ''), replaces_id: row.replaces_id == null ? null : Number(row.replaces_id),
     transaction_id: row.transaction_id == null ? null : Number(row.transaction_id),
+    ...(Array.isArray(row.payment_parts)?{payment_parts:row.payment_parts}:{}),
   };
 }
 
@@ -145,10 +146,13 @@ export async function readDepositRefundRequest(db: Database, actor: Actor, id: s
   return mapRequest(row);
 }
 
-function validAmountAndAccount(context: PaymentContext, payment: ReturnType<typeof paymentFor>, previous?: Voucher) {
-  if (Number(payment.amount) > context.deposit_held + (previous?.amount ?? 0)) {
+function validateRefundAmount(context: PaymentContext, amount: number, previous?: Voucher) {
+  if (amount > MAX_PAYMENT_AMOUNT || amount > context.deposit_held + (previous?.amount ?? 0)) {
     return fail('Số tiền hoàn vượt số cọc còn giữ sau khi đối chiếu phiếu hiện tại.');
   }
+}
+
+function refundAccountLabel(context: PaymentContext, payment: ReturnType<typeof paymentFor>) {
   const account = findPaymentAccount(context, payment.method, payment.account_id);
   if (!account || !paymentAccountMatchesMethod(account, payment.method)) {
     return fail('Chọn đúng két hoặc tài khoản chi đang hoạt động của cơ sở.');
@@ -156,8 +160,8 @@ function validAmountAndAccount(context: PaymentContext, payment: ReturnType<type
   return account.label;
 }
 
-async function postRefund(db: Database, order: Order, actor: Actor, payment: ReturnType<typeof paymentFor>, previous?: Voucher) {
-  const dates = new Set([payment.paid_at.slice(0, 10)]);
+async function postRefund(db: Database, order: Order, actor: Actor, payments: ReturnType<typeof paymentFor>[], previous?: Voucher) {
+  const dates = new Set(payments.map(payment=>payment.paid_at.slice(0,10)));
   if (previous) dates.add(vietnamPaymentTime(new Date(previous.paid_at)).slice(0, 10));
   for (const day of [...dates].sort()) await lockShiftClose(db, order.store_id, day);
   const unresolved = await db.query(`SELECT 1 FROM himoto.management_contract_notifications
@@ -171,21 +175,25 @@ async function postRefund(db: Database, order: Order, actor: Actor, payment: Ret
       WHERE id=$1 AND order_id=$2 AND status='approved' AND xmin::text=$3`, [previous.id, order.id, previous.revision]);
     if (!stopped.rowCount) return fail('Phiếu chi gốc đã thay đổi. Tải lại để đối chiếu.');
   }
-  const saved = await recordContractPayment(db, order.id, actor.id, {
-    ...payment, note: `Bổ sung hoàn cọc · ${payment.note}`,
-  }, { page: 1, size: 0 });
   const linked = previous && (await db.query(`SELECT s->'item_ids' AS ids FROM himoto.orders o
     CROSS JOIN LATERAL jsonb_array_elements(CASE
       WHEN jsonb_typeof(o.draft_payload::jsonb #> '{management_composer,return_settlements}')='array'
       THEN o.draft_payload::jsonb #> '{management_composer,return_settlements}' ELSE '[]'::jsonb END) WITH ORDINALITY a(s,n)
     WHERE o.id=$1 AND s->>'refund_transaction_id'=$2 ORDER BY n DESC LIMIT 1`, [order.id, String(previous.id)])).rows[0]?.ids;
   const itemId = previous?.item_id ?? (Array.isArray(linked) && linked.length ? Number(linked[0]) : order.item_id);
-  await db.query('UPDATE himoto.transactions SET order_item_id=$2 WHERE id=$1', [saved.transaction_id, itemId]);
+  const transactionIds: number[] = [];
+  let revision=payments[0].revision;
+  for(const payment of payments){
+    const saved=await recordContractPayment(db,order.id,actor.id,{...payment,revision,note:`Bổ sung hoàn cọc · ${payment.note}`},{page:1,size:0});
+    transactionIds.push(saved.transaction_id);
+    revision=saved.context.revision;
+  }
+  await db.query('UPDATE himoto.transactions SET order_item_id=$2 WHERE id=ANY($1::bigint[])', [transactionIds, itemId]);
   if(linked)await db.query(`UPDATE himoto.orders SET draft_payload=jsonb_set(draft_payload::jsonb,'{management_composer,return_settlements}',
     (SELECT jsonb_agg(CASE WHEN entry->>'refund_transaction_id'=$2::text THEN jsonb_set(entry,'{refund_transaction_id}',to_jsonb($3::bigint)) ELSE entry END ORDER BY position)
     FROM jsonb_array_elements(draft_payload::jsonb #> '{management_composer,return_settlements}') WITH ORDINALITY AS s(entry,position)))::json
-    WHERE id=$1`,[order.id,previous!.id,saved.transaction_id]);
-  return saved.transaction_id;
+    WHERE id=$1`,[order.id,previous!.id,transactionIds[0]]);
+  return transactionIds;
 }
 
 export type DepositRefundSubmission = {
@@ -199,6 +207,7 @@ export type DepositRefundSubmission = {
   evidence: Buffer;
   replaces_id: number | null;
   replaces_revision: string | null;
+  transfer_part?: { amount: string; method: 'transfer' | 'company_transfer'; account_id: number; paid_at:string };
 };
 
 export async function submitDepositRefund(db: Database, actor: Actor, input: DepositRefundSubmission, orderId?: number) {
@@ -217,19 +226,28 @@ export async function submitDepositRefund(db: Database, actor: Actor, input: Dep
   const pending = await db.query(`SELECT 1 FROM ${TABLE} WHERE order_id=$1 AND status='pending'`, [order.id]);
   if (pending.rowCount) return fail('Hợp đồng còn yêu cầu hoàn cọc cũ chưa ghi phiếu. Hãy xử lý yêu cầu đó trước.');
   const payment = paymentFor(context, input);
+  const payments=[payment];
+  if(input.transfer_part){
+    if(payment.method!=='cash'||!['transfer','company_transfer'].includes(input.transfer_part.method))return fail('Chọn một phần tiền mặt và một phần chuyển khoản.',400);
+    payments.push(paymentFor(context,{...input.transfer_part,id:randomUUID(),reason:input.reason}));
+  }
   const existing = await vouchers(db, order.id);
   const previous = existing.find(row => row.id === input.replaces_id);
   if (input.replaces_id !== null && (!previous || previous.revision !== input.replaces_revision)) {
     return fail('Phiếu chi cần sửa đã thay đổi. Tải lại để đối chiếu trước khi gửi yêu cầu.');
   }
-  const label = validAmountAndAccount(context, payment, previous);
-  const transactionId = await postRefund(db, order, actor, payment, previous);
+  const total=payments.reduce((sum,part)=>sum+Number(part.amount),0);
+  validateRefundAmount(context,total,previous);
+  const labels=payments.map(part=>refundAccountLabel(context,part));
+  const transactionIds=await postRefund(db,order,actor,payments,previous);
+  const split=payments.length>1;
   await db.query(`INSERT INTO ${TABLE} (id,order_id,item_id,store_id,created_by,request_hash,amount,method,
-    account_id,account_label,paid_at,reason,evidence,replaces_id,replaces_revision,refund_snapshot,review_reason,status,transaction_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamp,$12,$13,$14,$15,$16,'','posted',$17)`, [
-    input.id, order.id, order.item_id, order.store_id, actor.id, hash, payment.amount, payment.method,
-    payment.account_id, label, payment.paid_at, input.reason, evidence, input.replaces_id, input.replaces_revision,
-    voucherSnapshot(existing), transactionId,
+    account_id,account_label,paid_at,reason,evidence,replaces_id,replaces_revision,refund_snapshot,review_reason,status,transaction_id${split?',payment_parts':''})
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamp,$12,$13,$14,$15,$16,'','posted',$17${split?',$18::jsonb':''})`, [
+    input.id, order.id, order.item_id, order.store_id, actor.id, hash, total, payment.method,
+    payment.account_id, labels.join(' · '), payment.paid_at, input.reason, evidence, input.replaces_id, input.replaces_revision,
+    voucherSnapshot(existing), transactionIds[0],
+    ...(split?[JSON.stringify(payments.map((part,index)=>({transaction_id:transactionIds[index],amount:Number(part.amount),method:part.method,account_label:labels[index],paid_at:part.paid_at})))]:[]),
   ]);
   return mapRequest(await findRequest(db, input.id));
 }
@@ -265,8 +283,9 @@ export async function decideDepositRefund(db: Database, actor: Actor, id: string
     if (request.replaces_id !== null && (!previous || previous.revision !== request.replaces_revision)) {
       return fail('Phiếu chi gốc đã thay đổi. Từ chối yêu cầu này và đối chiếu lại.');
     }
-    validAmountAndAccount(context, payment, previous);
-    transactionId = await postRefund(db, order, actor, payment, previous);
+    validateRefundAmount(context,Number(payment.amount),previous);
+    refundAccountLabel(context,payment);
+    [transactionId] = await postRefund(db, order, actor, [payment], previous);
   }
   await db.query(`UPDATE ${TABLE}
     SET status=$2,reviewed_by=$3,reviewed_at=now(),review_note=$4,transaction_id=$5 WHERE id=$1`,

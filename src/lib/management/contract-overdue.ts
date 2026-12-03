@@ -31,10 +31,14 @@ export function matchesOverdueBucket(row:ManagementRow,bucket:string){
   }
 }
 
-interface OverdueItem {return_at?:unknown;completed_at?:unknown;daily_price?:unknown;legacy_fee_policy?:boolean;legacy_daily_price?:number|null;legacy_hourly_rate?:number|null;legacy_fixed_total?:boolean}
+interface OverdueItem {return_at?:unknown;completed_at?:unknown;daily_price?:unknown;reviewed_late_daily_price?:unknown;legacy_fee_policy?:boolean;legacy_daily_price?:number|null;legacy_hourly_rate?:number|null;legacy_fixed_total?:boolean}
 function itemsFrom(value:unknown):OverdueItem[]|undefined {
   if(typeof value!=='string'||!value)return;
   try {const items=JSON.parse(value);return Array.isArray(items)?items.filter(item=>item&&typeof item==='object'):undefined;}catch{return;}
+}
+function returnDeadline(value:unknown) {
+  const date=String(value??'');
+  return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(date)?`${date}+07:00`:date);
 }
 /** Read-only estimate for vehicles still on hire. It never changes contract totals or receipts. */
 export function withContractOverdue(row:ManagementRow,now=Date.now()):ManagementRow {
@@ -43,24 +47,25 @@ export function withContractOverdue(row:ManagementRow,now=Date.now()):Management
   const vehicles=itemsFrom(row.vehicles_json);
   const dated=vehicles?.filter(item=>item.return_at);
   const items=saved??(dated?.length?dated:[{return_at:row.end_date}]);
-  let minutes:number|undefined,fee=0,unknownFee=false;
+  let minutes:number|undefined,earliestDue:number|undefined,fee=0,unknownFee=false;
   for(const item of items){
     if(item.completed_at)continue;
-    const due=Date.parse(String(item.return_at||''));
+    const due=returnDeadline(item.return_at);
     if(!Number.isFinite(due)){unknownFee=true;continue;}
+    earliestDue=earliestDue===undefined?due:Math.min(earliestDue,due);
     if(clock===undefined){unknownFee=true;continue;}
     const elapsed=Math.max(clock-due,0);
     minutes=Math.max(minutes??0,Math.floor(elapsed/60000));
     if(!elapsed)continue;
     if(usesLegacyOwnershipFees(row)&&!item.legacy_fee_policy){unknownFee=true;continue;}
-    const price=Number(item.daily_price);
+    const price=Number(item.reviewed_late_daily_price??item.daily_price);
     const estimate=usesLegacyOwnershipFees(row)&&item.legacy_fee_policy
       ?legacyOwnershipLateFee(Math.floor(elapsed/60000),item.legacy_daily_price??null,item.legacy_hourly_rate??null,item.legacy_fixed_total)
       :lateReturnFee(Math.ceil(elapsed/60000),DEFAULT_LATE_HOURLY_RATE,Number.isSafeInteger(price)&&price>0?price:null);
     if(estimate.amount===null)unknownFee=true;else fee+=estimate.amount;
   }
   const total=row.total_amount,paid=row.paid_amount;
-  return {...row,overdue_minutes:minutes,overdue_days:minutes===undefined?0:Math.floor(minutes/1440),
+  return {...row,overdue_due_at:earliestDue===undefined?undefined:new Date(earliestDue).toISOString(),overdue_minutes:minutes,overdue_days:minutes===undefined?0:Math.floor(minutes/1440),
     overdue_fee_estimate:minutes===undefined||unknownFee?undefined:fee,
     rental_debt_amount:total===undefined||total===''||paid===undefined||paid===''?undefined:Math.max(Number(total)-Number(paid),0)};
 }
@@ -71,7 +76,13 @@ export function withContractMonitoring(row:ManagementRow,now=Date.now()):Managem
   if(row.status==='completed'&&row.bad_debt_closed_at)return {...base,contract_signed_at:row.signed_on||row.start_date,collection_overdue:0,overdue_fee_estimate:undefined,monitoring_amount:base.rental_debt_amount};
   if(row.status==='bad_debt')return {...base,contract_signed_at:row.signed_on||row.start_date,overdue_basis:'return',collection_overdue:0,monitoring_amount:base.rental_debt_amount};
   const owner=isOwnershipContract(row);
-  if(!owner||!row.billing_plan_json)return {...base,contract_signed_at:row.signed_on||row.start_date,overdue_basis:'return',collection_overdue:row.status==='overdue'?1:0,monitoring_amount:base.overdue_fee_estimate};
+  if(!owner||!row.billing_plan_json){
+    const active=['renting','overdue','wait_payment'].includes(row.status);
+    const due=returnDeadline(base.overdue_due_at);
+    const late=active&&(Number.isFinite(due)?due<now:row.status==='overdue');
+    const status=active&&row.status!=='wait_payment'&&Number.isFinite(due)?late?'overdue':'renting':row.status;
+    return {...base,status,contract_signed_at:row.signed_on||row.start_date,overdue_basis:'return',collection_overdue:late?1:0,monitoring_amount:base.overdue_fee_estimate};
+  }
   if(row.billing_error||row.billing_due_amount===undefined||row.billing_due_amount==='')return {...base,contract_signed_at:row.signed_on||row.start_date,overdue_basis:'payment',overdue_minutes:undefined,overdue_days:0,overdue_fee_estimate:undefined,collection_overdue:row.status==='overdue'?1:0,monitoring_amount:undefined};
   const due=String(row.billing_overdue_at||'');
   const dueAt=Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(due)?`${due}:00+07:00`:due);

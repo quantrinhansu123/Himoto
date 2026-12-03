@@ -38,6 +38,8 @@ async function main(){
       CREATE TABLE himoto.management_shift_media(id uuid PRIMARY KEY,report_id bigint,store_id bigint,category text,stage text,filename text,mime_type text,data bytea,cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version text,created_by bigint,created_at timestamptz DEFAULT now(),object_bucket text,object_key text,object_etag text);
       CREATE TABLE himoto.management_shift_audits(report_id bigint PRIMARY KEY,store_id bigint,input jsonb,app_snapshot jsonb,status text,result text,revision int DEFAULT 1,reviewer_id bigint,reviewer_name text,updated_at timestamptz DEFAULT now(),confirmed_at timestamptz);
       CREATE TABLE himoto.management_report_deliveries(delivery_key text PRIMARY KEY,store_id bigint,route text,text text,status text DEFAULT 'pending',message_id bigint,error_code text);
+      CREATE TABLE himoto.vehicle_location_events(id bigint PRIMARY KEY,vehicle_id bigint,event_type text,ref_type text,ref_id bigint,from_store_id bigint,to_store_id bigint,created_at timestamp,audit_snapshot jsonb);
+      CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,name text,license text,store_id bigint,current_store_id bigint,status text,deleted_at timestamptz);
       INSERT INTO himoto.stores VALUES(23,'Cơ sở ca QA','rental'),(24,'Cơ sở khác QA','rental');INSERT INTO himoto.users VALUES(7,'KTNB QA');`);
     await sql.exec(`ALTER TABLE himoto.management_shift_media ADD COLUMN storage_sha256 text,ADD COLUMN storage_bytes bigint,ALTER COLUMN cloudinary_version TYPE bigint USING cloudinary_version::bigint;
       ALTER TABLE himoto.management_shift_photos ADD COLUMN object_bucket text,ADD COLUMN object_key text,ADD COLUMN object_etag text;
@@ -53,7 +55,18 @@ async function main(){
     checks.push('CAS/branch/permission validation rejects stale and foreign changes before business commit; cancellation permanently blocks a late save key');
     const image=await evidence(1,'pgd',2);assert.equal(image.response.status,200);const imageResult=await image.response.json();assert.equal(imageResult.data.revision,3);assert.equal((await api.readMobileShiftResult(actor,image.key)).receipt.revision,'3');
     const replay=await evidence(1,'pgd',2,image.key,'PUT',image.file);assert.equal(replay.response.status,200);assert.equal((await api.readMobileShift(actor,'1')).revision,3);
-    await assert.rejects(save({id:1,revision:3,payload:base,status:'submitted'}),e=>e.status===400);snapshotFails=true;const submitted=await save({id:1,revision:3,payload:{...base,electricity_off:true},status:'submitted'});snapshotFails=false;assert.equal(submitted.receipt.revision,'4');assert.equal((await api.readMobileShift(actor,'1')).status,'submitted');
+    await sql.exec(`INSERT INTO himoto.vehicles VALUES(99,'QA Transfer','29A1-001.99',23,24,'ready',NULL);
+      INSERT INTO himoto.vehicle_location_events VALUES
+        (1,99,'manual_transfer',NULL,NULL,23,24,'2026-11-03 07:00','{}'),
+        (2,99,'manual_transfer_receive','vehicle_location_events',1,23,24,'2026-11-03 09:00','{}'),
+        (3,99,'manual_transfer',NULL,NULL,24,23,'2026-11-04 00:01','{}'),
+        (4,100,'manual_transfer',NULL,NULL,24,23,'2026-11-03 22:00','{"license":"29A1-003.99","from_store_name":"Kho QA","to_store_name":"Cơ sở ca QA"}');`);
+    await assert.rejects(save({id:1,revision:3,payload:base,status:'submitted'}),e=>e.status===400);snapshotFails=true;const submitted=await save({id:1,revision:3,payload:{...base,electricity_off:true,external_vehicles:[{plate:'29A1-002.99',reason:'Sửa phanh'}]},status:'submitted'});snapshotFails=false;assert.equal(submitted.receipt.revision,'4');assert.equal((await api.readMobileShift(actor,'1')).status,'submitted');
+    const finalText=(await query("SELECT text FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0].text;
+    assert.match(finalText,/Cơ sở ca QA → Cơ sở khác QA: 29A1-001\.99/);
+    assert.match(finalText,/Kho QA → Cơ sở ca QA: 29A1-003\.99/);
+    assert.doesNotMatch(finalText,/Cơ sở khác QA → Cơ sở ca QA/);
+    assert.match(finalText,/Ghi chú xe ngoài PGD\n• 29A1-002\.99: Sửa phanh/);
     assert.equal((await evidence(1,'pgd',4)).response.status,409);await assert.rejects(save({id:1,revision:4,payload:base,status:'draft'}),e=>e.status===409);
     checks.push('Actual shared evidence handler stores one image/receipt and replays without revision bump; submission requires safety, survives analytics snapshot outage exactly as web, and locks PGD editing/evidence');
     const shot=await api.readMobileShiftSnapshot(actor,'1');assert(dto.isShiftSnapshot(shot));const audit={...dto.emptyAuditInput(),book:{...values},actual:{...values}},auditBody={input:audit,revision:0,report_revision:4,status:'draft',fingerprint:shot.fingerprint},auditKey=randomUUID();
@@ -75,7 +88,6 @@ async function main(){
       CREATE FUNCTION himoto.access_store(target bigint) RETURNS boolean LANGUAGE sql STABLE AS
         $$ SELECT target = NULLIF(current_setting('himoto.store_id',true),'')::bigint $$;
       ALTER TABLE himoto.management_shift_media ADD CONSTRAINT management_shift_media_category_check CHECK (category IN ('vehicles','batteries','cash','personal','company','door'));
-      CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,name text,license text,store_id bigint,current_store_id bigint,status text,deleted_at timestamptz);
       INSERT INTO himoto.vehicles VALUES
       (1,'QA xe 1','29A1-000.01',24,23,'ready',NULL),(2,'QA xe 2','29A1-000.02',23,23,'ready',NULL),
       (3,'QA cơ sở khác','29A1-000.03',23,24,'ready',NULL),(4,'QA xe đã xóa','29A1-000.04',23,23,'ready',now()),
@@ -108,7 +120,8 @@ async function main(){
       else singleScans++;
       return {fields:{license:bytes[3]===0?'':`29 A1 0000${bytes[3]}`}};
     };
-    await sql.exec(`CREATE TABLE himoto.gps_devices(id bigserial PRIMARY KEY,vehicle_id bigint,management_status text,provider_status text,last_latitude numeric,last_longitude numeric,position_recorded_at timestamptz,sync_received_at timestamptz);
+    await sql.exec(`CREATE TABLE himoto.management_gps_accounts(id uuid PRIMARY KEY,last_success_at timestamptz);
+      CREATE TABLE himoto.gps_devices(id bigserial PRIMARY KEY,vehicle_id bigint,management_status text,provider_status text,last_latitude numeric,last_longitude numeric,position_recorded_at timestamptz,sync_received_at timestamptz,source_account_id uuid,heartbeat_at timestamptz,provider_reported_at timestamptz,last_ignition boolean,provider text);
       INSERT INTO himoto.gps_devices(vehicle_id,management_status,provider_status,last_latitude,last_longitude,position_recorded_at,sync_received_at) VALUES
         (1,'online','online',21.0201,105.8201,now(),now()),
         (2,'online','online',21.0500,105.8500,now(),now());`);
