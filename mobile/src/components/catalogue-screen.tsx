@@ -47,6 +47,7 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { CatalogueFilters } from "@/components/catalogue-filters";
+import { OverdueRateReviews } from "@/components/overdue-rate-reviews";
 import { catalogueConfig, catalogueStatuses, catalogueAllLabel, activeRentalCount, contextualStatusLabel } from "@/lib/catalogue-config";
 import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
@@ -698,6 +699,7 @@ export function CatalogueScreen({
           <Text style={{ color: theme.success, fontSize: 13, fontWeight: "600" }}>{blacklistNotice}</Text>
         </View>
       )}
+      {kind === "contracts" && !scope && !customerId && !operationsCatalogue && isAdminAccount(session?.user) && <OverdueRateReviews />}
       {/* Compact Primary CTA Row */}
       {kind === "contracts" && session?.user.permissions.includes("contracts.draft") && (
         <View style={{ flexDirection: "row", gap: 8 }}>

@@ -21,13 +21,14 @@ async function main() {
   for (const patch of [{staff_id:0},{staff_id:'1'},{store_id:-1},{work_date:'2026-02-30'},{work_date:'2101-01-01'},{shift_code:'X'},{shift_code:''},{revision:'0'},{revision:1},{revision:undefined},{actor_id:1}]) assert.throws(() => server.parseRegistration({...base,...patch}));
   assert.equal(server.parseRegistration({...base,shift_code:null,revision:'2'}).shift_code,null);
   const access = load(path.resolve('src/lib/server/access-request'));
-  assert.equal(access.requestPermission('/api/auth/duty-roster/registrations','GET'),'hr.read');
-  assert.equal(access.requestPermission('/api/auth/duty-roster/registrations','PUT'),'hr.write');
+  for (const method of ['GET','PUT','PATCH']) {
+    assert.equal(access.requestPermission('/api/auth/duty-roster/registrations',method),null);
+  }
   assert.equal(access.requestPermission('/api/auth/attendance/shift-registration','GET'),null);
   assert.equal(access.requestPermission('/api/auth/attendance/shift-registration','PUT'),null);
   assert.deepEqual(self.selfRegistrationDates('2026-11-02','2026-11-03'),['2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-07','2026-11-08']);
   for (const week of ['2026-10-26','2026-11-03','2026-02-30']) assert.throws(()=>self.selfRegistrationDates(week,'2026-11-03'));
-  console.log('PASS: month boundaries, shift credits, strict input validation, HR read/write permissions');
+  console.log('PASS: month boundaries, shift credits, strict input validation, registration route delegates authorization to the handler');
   const isolatedModule = process.env.HIMOTO_QA_PGLITE;
   if (!process.argv.includes('--live-temp') && !isolatedModule) return;
   const c = isolatedModule ? new (require(isolatedModule).PGlite)() : await (async () => {

@@ -1,6 +1,20 @@
 import 'server-only';
 import type {PoolClient} from 'pg';
+import type {OverdueRateReview} from '../../../shared/overdue-rate-reviews';
+import {ownerDatabase} from './himoto-database';
 type Database=Pick<PoolClient,'query'>;
+
+export async function readOverdueRateReviews() {
+  const {rows}=await ownerDatabase.query<Omit<OverdueRateReview,'occurred_at'> & {order_id:string;occurred_at:Date}>(
+    `SELECT r.id::text AS id,r.order_id::text AS order_id,r.previous_rate::text AS previous_rate,
+      r.new_rate::text AS new_rate,r.occurred_at,
+      COALESCE(NULLIF(o.contract_number,''),'#'||r.order_id::text) AS code,s.store_name,u.name AS actor
+      FROM himoto.management_overdue_rate_reviews r
+      JOIN himoto.orders o ON o.id=r.order_id LEFT JOIN himoto.stores s ON s.id=r.store_id
+      LEFT JOIN himoto.users u ON u.id=r.actor_id ORDER BY r.occurred_at DESC,r.id DESC LIMIT 20`
+  );
+  return {rows:rows.map(row=>({...row,occurred_at:row.occurred_at.toISOString()}))};
+}
 
 function rate(value:unknown):number|null {
   if(value==null||String(value).trim()==='')return null;

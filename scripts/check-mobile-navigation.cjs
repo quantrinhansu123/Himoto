@@ -180,8 +180,15 @@ async function main() {
   reset(); const { CatalogueScreen } = load('mobile/src/components/catalogue-screen.tsx', {
     './vehicle-thumbnail': { VehicleThumbnail: 'Thumbnail' }, '@/lib/record-preview': { rememberRecordPreview() {} },
     '@/components/catalogue-filters': { CatalogueFilters: 'Filters' }, '@/components/management-drawer': { ManagementDrawer: 'Drawer' },
+    '@/components/overdue-rate-reviews': { OverdueRateReviews: 'OverdueRateReviews' },
     '@/components/record-actions-modal': { RecordActionsModal: 'Actions' },
   });
+  for (const [role, initialScope, expected] of [['staff','',false],['admin','',true],['admin','overdue',false]]) {
+    reset(); user.role = role;
+    const list = nodes(CatalogueScreen({ kind: 'contracts', initialScope })).find(n => n.type === 'FlatList');
+    assert.equal(nodes(list.props.ListHeaderComponent).some(n => n.type === 'OverdueRateReviews'),expected);
+  }
+  reset();
   let tree = CatalogueScreen({ kind: 'contracts', initialStatus: 'draft', initialCustomerId: '101', customerName: 'Same Name', initialStore: 'all' });
   assert(text(tree).includes('Tất cả (10)')); assert(text(tree).includes('Đang thuê (7)'));
   assert(!text(tree).includes('Tổng HĐ:'), 'Contracts catalogue must match web and omit top total contract summary banner');

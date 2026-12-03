@@ -101,11 +101,15 @@ export default function CallQueueScreen() {
   );
 
   const allowed = Boolean(api && session?.user && canWorkCallQueue(session.user));
-  const accessScope = JSON.stringify([session?.user.role,session?.user.storeId,session?.user.allStores,session?.user.allStoresRead,
-    session?.user.allContractsRead,session?.user.permissions]);
-  const [mode, setMode] = useState<'sale' | 'manage'>('sale');
+  const canWorkDue = canWorkDueCallQueue(session?.user);
+  const canManage = canManageCallQueue(session?.user);
+  const accessScope = JSON.stringify([api?.origin,session?.user.id,session?.user.role,
+    session?.user.storeId,session?.user.allStores,session?.user.allStoresRead,session?.user.allContractsRead,session?.user.permissions]);
+  const [requestedMode, setMode] = useState<'sale' | 'manage'>('sale');
   const [tab, setTab] = useState<CallQueueTab | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const mode = canManage ? requestedMode : 'sale';
+  const requestedTab = tab === 'due' && !canWorkDue ? undefined : tab;
 
   // Dial & outcome state keyed to current customer (avoids useEffect setState)
   type CallFormDraft = {
@@ -157,8 +161,8 @@ export default function CallQueueScreen() {
   const [playingId,setPlayingId]=useState<number|null>(null);
 
   const queueQuery = useQuery({
-    queryKey: ['call-queue', api?.origin, session?.user.id, accessScope, selectedStore, tab || 'auto'],
-    queryFn: ({ signal }) => api!.callQueueWorkspace({ tab, store: selectedStore }, signal),
+    queryKey: ['call-queue', api?.origin, session?.user.id, accessScope, selectedStore, requestedTab ?? 'auto'],
+    queryFn: ({ signal }) => api!.callQueueWorkspace({ tab: requestedTab, store: selectedStore }, signal),
     enabled: allowed && mode === 'sale',
     retry: false,
   });
@@ -172,9 +176,10 @@ export default function CallQueueScreen() {
 
   const denied = queueQuery.isError && [401,403].includes((queueQuery.error as {status?:number}).status||0);
   const cached = queueQuery.data;
-  const data = !denied && (!tab || cached?.tab===tab) ? cached : undefined;
-  const activeTab: CallQueueTab = tab ?? data?.tab ?? 'winback';
-  const availableTabs = data?.available_tabs ?? (canWorkDueCallQueue(session?.user) ? ['winback','due'] as const : ['winback'] as const);
+  const data = !denied && (!requestedTab || cached?.tab===requestedTab) ? cached : undefined;
+  const activeTab: CallQueueTab = data?.tab ?? requestedTab ?? 'winback';
+  const availableTabs = canWorkDue ? ['winback','due'] as const : ['winback'] as const;
+  const title = mode === 'manage' ? 'Quản lý gọi khách hàng' : activeTab === 'due' ? 'Call đến hạn' : 'Chăm khách cũ';
 
   const currentItem: CallQueueItem | null = useMemo(() => {
     if (!data) return null;
@@ -526,7 +531,7 @@ export default function CallQueueScreen() {
   const selectedDue=managerQuery.data?.due_assignments?.find(row=>String(row.id)===dueOrder);
   return (
     <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <Stack.Screen options={{ title: activeTab === 'due' ? 'Call đến hạn' : 'Chăm khách cũ' }} />
+      <Stack.Screen options={{ title }} />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.container}
@@ -546,7 +551,7 @@ export default function CallQueueScreen() {
         <View style={styles.hero}>
           <View style={styles.rowBetween}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.heroTitle}>HIMOTO · {activeTab === 'due' ? 'Call đến hạn' : 'Chăm khách cũ'}</Text>
+              <Text style={styles.heroTitle}>HIMOTO · {title}</Text>
               <Text style={styles.heroSubtitle}>
                 {(data?.restricted_role || isRestrictedCallRole(session?.user))
                   ? 'Telesale bảo mật · Chỉ hiện khách được giao'
@@ -556,6 +561,9 @@ export default function CallQueueScreen() {
           </View>
           <View style={styles.heroButtons}>
             <Pressable
+              disabled={actionPending}
+              accessibilityRole="button"
+              accessibilityState={{selected: mode === 'sale', disabled: actionPending}}
               onPress={() => {playback.pause();setPlayingId(null);setMode('sale');}}
               style={[styles.heroPill, mode === 'sale' && styles.heroPillActive]}
             >
@@ -564,9 +572,11 @@ export default function CallQueueScreen() {
                 Màn hình sale
               </Text>
             </Pressable>
-            {(data?.can_manage || canManageCallQueue(session?.user)) && (
+            {canManage && (
               <Pressable
                 disabled={actionPending}
+                accessibilityRole="button"
+                accessibilityState={{selected: mode === 'manage', disabled: actionPending}}
                 onPress={() => setMode('manage')}
                 style={[styles.heroPill, mode === 'manage' && styles.heroPillActive]}
               >
@@ -591,7 +601,7 @@ export default function CallQueueScreen() {
                       key={itemTab}
                       disabled={actionPending}
                       accessibilityRole="tab"
-                      accessibilityState={{selected}}
+                      accessibilityState={{selected, disabled: actionPending}}
                       onPress={() => {
                         if (itemTab===activeTab) return;
                         haptics.selection();

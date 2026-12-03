@@ -1,11 +1,11 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {formatDateTime,formatMoney} from '@/lib/formatters';
+import {isOverdueRateReviewList,type OverdueRateReview} from '../../../shared/overdue-rate-reviews';
 
-type Review={id:string;code:string;previous_rate:string|null;new_rate:string|null;actor:string;store_name:string;occurred_at:string};
 const money=(amount:string|null)=>amount===null?'Chưa ghi nhận':formatMoney(Number(amount));
 export function OverdueRateReviews() {
-  const [rows,setRows]=useState<Review[]>([]);
+  const [rows,setRows]=useState<OverdueRateReview[]>([]);
   const [error,setError]=useState(false);
   const [retry,setRetry]=useState(0);
   useEffect(()=>{
@@ -18,6 +18,7 @@ export function OverdueRateReviews() {
         const response=await fetch('/api/auth/order/car-rental/rate-reviews',{cache:'no-store',signal:controller.signal});
         if(!response.ok)throw Error();
         const data=await response.json();
+        if(!isOverdueRateReviewList(data))throw Error();
         if(!controller.signal.aborted){setRows(data.rows);setError(false);}
       }catch{if(!controller.signal.aborted)setError(true);}
       finally{running=false;}
