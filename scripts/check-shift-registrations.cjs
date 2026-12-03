@@ -67,7 +67,7 @@ async function main() {
       CREATE TEMP TABLE qa_registration_staff_shift_registration_week_audit(week_start date,mode text,actor_id bigint,reason text) ON COMMIT DROP;
       CREATE TEMP TABLE qa_registration_staff_shift_registration_grants(id bigint GENERATED ALWAYS AS IDENTITY,staff_id bigint,store_id bigint,week_start date,work_date date,confirmed_by text,channel text,note text,granted_by bigint,expires_at timestamptz DEFAULT now()+interval '24 hours',used_at timestamptz,used_by bigint,used_work_date date,used_revision bigint,revoked_at timestamptz,revoked_by bigint) ON COMMIT DROP;
       CREATE TEMP TABLE qa_registration_staff_profiles(id bigint,full_name text,position text,store_id bigint,status text) ON COMMIT DROP;
-      INSERT INTO qa_registration_staff_profiles VALUES(1,'QA Active','PT',23,'active'),(2,'QA Inactive','PT',23,'inactive'),(3,'QA No store','PT',null,'active');
+      INSERT INTO qa_registration_staff_profiles VALUES(1,'QA Active','PT',23,'active'),(2,'QA Inactive','PT',23,'inactive'),(3,'QA No store','PT',null,'active'),(4,'QA Closed','PT',24,'active');
       CREATE TEMP TABLE qa_registration_stores(id bigint,store_name text,status text,store_address text) ON COMMIT DROP;
       INSERT INTO qa_registration_stores VALUES(23,'QA Store','opening'),(24,'QA Closed','inactive');
       CREATE TEMP TABLE qa_registration_staff_shift_registrations(staff_id bigint,work_date date,store_id bigint,shift_code text,revision bigint DEFAULT 1,created_by bigint,updated_by bigint,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),PRIMARY KEY(staff_id,work_date)) ON COMMIT DROP;
@@ -114,7 +114,7 @@ async function main() {
     await assert.rejects(atomic(()=>self.saveSelfRegistrationWeek(db,employee,{week,days:[{work_date:'2026-11-05',shift_code:'F',revision:null},{work_date:'2026-11-06',shift_code:'S',revision:'9'}]},today)),e=>e.status===409);
     assert.equal((await self.readSelfRegistrationWeek(db,employee,week,today)).registrations.length,beforePartial);
     const managerMonth=await server.readRegistrationMonth(db,'2026-11');assert(managerMonth.registrations.some(row=>row.work_date===today&&row.shift_code==='G1'));
-    assert.deepEqual(managerMonth.staff.map(row=>row.id).sort(), [1,3]);
+    assert.deepEqual(managerMonth.staff.map(row=>row.id).sort(), [1,3,4]);
     const employeeMonth = await server.readRegistrationMonth(db, '2026-11', employee.id);
     assert.deepEqual(employeeMonth.staff.map(row=>row.id), [1]);
     assert.deepEqual(employeeMonth.stores.map(row=>row.id), [23]);

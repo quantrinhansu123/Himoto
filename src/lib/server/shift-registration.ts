@@ -123,7 +123,8 @@ export async function saveRegistration(db: Database, actorId: number, raw: unkno
   await db.query("SET LOCAL statement_timeout='15s'");
   const staff = await db.query("SELECT id FROM himoto.staff_profiles WHERE id=$1 AND store_id=$2 AND status='active' FOR SHARE", [input.staff_id, input.store_id]);
   if (!staff.rowCount) throw new DutyError('Nhân viên đã đổi cơ sở hoặc ngừng hoạt động. Làm mới bảng.', 409);
-  const store = await db.query("SELECT id FROM himoto.stores WHERE id=$1 AND status IN ('opening','active') FOR SHARE", [input.store_id]);
+  // HR can read stores. PostgreSQL row locks also apply the store UPDATE policy.
+  const store = await db.query("SELECT id FROM himoto.stores WHERE id=$1 AND status IN ('opening','active')", [input.store_id]);
   if (!store.rowCount) throw new DutyError('Cơ sở không còn hoạt động.', 409);
   const previous = await db.query('SELECT shift_code,revision::text FROM himoto.staff_shift_registrations WHERE staff_id=$1 AND work_date=$2::date FOR UPDATE', [input.staff_id, input.work_date]);
   if ((previous.rows[0]?.revision ?? null) !== input.revision) throw new DutyError('Ô đăng ký đã được người khác thay đổi. Làm mới để xem ca mới nhất.', 409);
