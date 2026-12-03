@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, usePreventRemove } from 'expo-router';
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { usePreventRemove } from 'expo-router';
+import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { REGISTRATION_SHIFTS, registrationDates, registrationMonthRange, registrationCredit, type RegistrationGrant, type RegistrationInput, type RegisteredStaff, type ShiftRegistration } from '../../../shared/mobile-shift-registration';
 import { dutyToday, dutyWeekStart, dutyAddDays } from '../../../shared/mobile-duty-roster';
@@ -32,10 +32,7 @@ function grantState(grant: RegistrationGrant, now = Date.now()) {
 
 function Board() {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient(), running = useRef(false);
-  const validInitialDate = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : undefined;
-  const [month, setMonth] = useState(() => (validInitialDate || dutyToday()).slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(initialStaff || ''), [day, setDay] = useState(() => validInitialDate || dutyToday());
-  const [viewMode, setViewMode] = useState<'day' | 'matrix'>('day');
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [month, setMonth] = useState(() => dutyToday().slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(''), [day, setDay] = useState(dutyToday);
   const [range,setRange]=useState(()=>registrationMonthRange(month)),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
   const [pending, setPending] = useState<{ input: RegistrationInput; staff: RegisteredStaff } | null>(null), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState('');
   const [reason,setReason]=useState(''),[confirmedBy,setConfirmedBy]=useState(''),[channel,setChannel]=useState(''),[note,setNote]=useState('');
@@ -153,7 +150,7 @@ function Board() {
         {!person.store_id && <Text style={{ color: theme.muted }}>Cần gán cơ sở trong hồ sơ nhân viên trước khi đăng ký.</Text>}
       </Card>;
     }}
-    ListEmptyComponent={query.isPending ? <SkeletonList count={4} lines={3} /> : query.isError ? <StateView title="Chưa tải được đăng ký ca" message={query.error.message} retry={() => void reload()} /> : <StateView title="Chưa có nhân sự phù hợp." />}
+    ListEmptyComponent={query.isPending ? <StateView title="Đang tải đăng ký ca…" loading /> : query.isError ? <StateView title="Chưa tải được đăng ký ca" message={query.error.message} retry={() => void reload()} /> : <StateView title="Chưa có nhân sự phù hợp." />}
     ListFooterComponent={<Card style={{gap:12}}>
       <Text accessibilityRole="header" style={{color:theme.text,fontSize:20,fontWeight:'700'}}>Ký hiệu ca làm việc</Text>
       {REGISTRATION_SHIFTS.map(shift=><Text key={shift.code} style={{color:theme.text,lineHeight:23}}>{shift.code} · {shift.name}{shift.start?`: ${shift.start}–${shift.end}`:''}{shift.code==='G1+G3'?' (nghỉ giữa 12:00–17:00)':''} · {shiftCreditLabel(shift.credit)} công</Text>)}
@@ -185,10 +182,4 @@ function Board() {
       </KeyboardFormScrollView>
     </EditorSheet>}</SafeAreaView>;
 }
-export default function Route() {
-  const { api, session } = useSession();
-  const { date, staff } = useLocalSearchParams<{ date?: string; staff?: string }>();
-  return !api || !session || !session.user.permissions.includes('hr.read')
-    ? <StateView title="Không có quyền xem đăng ký ca" />
-    : <Board key={`${api.origin}:${session.token}:${session.user.permissions.join(',')}:${date || ''}:${staff || ''}`} initialDate={typeof date === 'string' ? date : undefined} initialStaff={typeof staff === 'string' ? staff : undefined} />;
-}
+export default function Route() { const { api, session } = useSession(); return !api || !session ? <StateView title="Không có quyền xem đăng ký ca" /> : <Board key={`${api.origin}:${session.token}:${session.user.permissions.join(',')}`} />; }

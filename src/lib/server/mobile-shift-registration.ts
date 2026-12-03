@@ -2,9 +2,9 @@ import 'server-only';
 import type { NextRequest } from 'next/server';
 import type { PoolClient } from 'pg';
 import type { SessionUser } from './management-session';
-import { hasPermission } from '@/lib/management/permissions';
-import { withMobileData } from './mobile-context';
+import { canLockShiftRegistration, canManageShiftRegistration } from '@/lib/management/permissions';
 import { himotoPool, ownerDatabase } from './himoto-database';
+import { withMobileData } from './mobile-context';
 import { MobileError } from './mobile-session';
 import { mobileBody } from './mobile-writes';
 import { DutyError } from './duty-roster';
@@ -28,6 +28,11 @@ async function transaction<T>(user: SessionUser, self: boolean, write: boolean, 
       throw error;
     } finally { db.release(); }
   });
+}
+function registrationStore(user: SessionUser) {
+  if (!canManageShiftRegistration(user) || canLockShiftRegistration(user) || user.scope_all === true) return undefined;
+  if (!user.store_id) throw new MobileError('Tài khoản chưa được gắn cơ sở quản lý.',403,'FORBIDDEN');
+  return user.store_id;
 }
 export async function mobileShiftRegistration(user: SessionUser, request: NextRequest, self: boolean) {
   if (!self && request.method === 'PATCH') {
@@ -54,4 +59,3 @@ function saveScopedRegistration(db: PoolClient,user:SessionUser,body:unknown,sto
 export function readMobileRegistrationRange(user:SessionUser,from:string,to:string){
   return transaction(user,false,false,db=>readRegistrationRange(db,from,to,canManageShiftRegistration(user)?undefined:user.id,registrationStore(user)));
 }
-export function readMobileRegistrationRange(user:SessionUser,from:string,to:string){return transaction(user,false,false,db=>readRegistrationRange(db,from,to));}

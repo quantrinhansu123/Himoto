@@ -16,7 +16,7 @@ export type PermissionAccount = {
   scope_all_operations?: boolean;
 };
 
-export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','revenue.read','shift.review','calls.work','calls.due','calls.manage','settings.write','accounts.manage'] as const;
+export const ACCESS_PERMISSIONS = ['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete','contracts.settle','customers.read','customers.write','vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write','hr.read','hr.write','finance.read','finance.write','revenue.read','shift.review','calls.work','calls.due','calls.manage','settings.write','attendance.settings','shift_registration.manage','accounts.manage'] as const;
 // Settlement is an individual grant for the designated administrator. Creating
 // another administrator must not copy that entitlement.
 export const ADMIN_PERMISSIONS = ACCESS_PERMISSIONS.filter(permission => permission !== 'contracts.settle');
@@ -33,6 +33,8 @@ export const ACCESS_PERMISSION_LABELS:Record<AccessPermission,string>={
   'revenue.read':'Xem doanh thu',
   'shift.review':'KTNB đối soát và xác nhận báo cáo cuối ca',
   'calls.work':'Gọi khách hàng theo danh sách',
+  'attendance.settings':'Cài đặt chấm công',
+  'shift_registration.manage':'Quản lý đăng ký ca',
   'calls.due':'Gọi hợp đồng đến hạn được giao',
   'calls.manage':'Quản lý chia danh sách gọi và kiểm soát mở số',
 };

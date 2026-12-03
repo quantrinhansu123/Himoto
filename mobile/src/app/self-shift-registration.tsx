@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { usePreventRemove } from 'expo-router';
+import { router, usePreventRemove } from 'expo-router';
 import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { REGISTRATION_SHIFTS, registrationCredit, type SelfRegistrationWeek } from '../../../shared/mobile-shift-registration';
@@ -8,17 +8,12 @@ import { dutyAddDays, dutyToday, dutyWeekStart } from '../../../shared/mobile-du
 import { shiftCreditLabel } from '../../../shared/attendance-shifts';
 import { useSession } from '@/providers/session';
 import { useTheme } from '@/theme';
-import { Button, Card, InfoBanner, InlineError, KeyValueRow, SkeletonList, StateView } from '@/components/ui';
+import { Button, Card, InlineError, StateView } from '@/components/ui';
 import { ChoiceField } from '@/components/form-fields';
 import { ConfirmEdit } from '@/components/editor-sheet';
 import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 
-const WEEKDAYS = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
-const labelDate = (date: string) => {
-  const d = new Date(`${date}T00:00:00Z`);
-  const wd = Number.isFinite(d.getTime()) ? WEEKDAYS[d.getUTCDay()] : '';
-  return `${wd ? wd + ' · ' : ''}${date.split('-').reverse().join('/')}`;
-};
+const labelDate = (date: string) => date.split('-').reverse().join('/');
 function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWeek: (week: string) => void }) {
   const { api, session } = useSession(), cache = useQueryClient(), theme = useTheme(), running = useRef(false);
   const [data, setData] = useState(initial), [draft, setDraft] = useState(() => Object.fromEntries(initial.dates.map(date => [date, initial.registrations.find(row => row.work_date === date)?.shift_code || ''])));
@@ -27,7 +22,7 @@ function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWe
   const prevent = usePreventRemove(!leaving && (busy || changed.length > 0), ({ repeat }) => { if (!running.current) setExit(() => repeat); });
   function apply(value: SelfRegistrationWeek) { setData(value); setDraft(Object.fromEntries(value.dates.map(date => [date, value.registrations.find(row => row.work_date === date)?.shift_code || '']))); }
   async function save() {
-    if (running.current || !changed.length) return;
+    if (running.current || data.locked || !changed.length) return;
     running.current = true; setBusy(true); setConfirm(false); setError(''); setMessage('');
     try {
       const result = await api!.saveSelfRegistration({ week: data.week, days: changed.map(date => ({ work_date: date, shift_code: draft[date] || null, revision: data.registrations.find(row => row.work_date === date)?.revision || null })) });
@@ -60,5 +55,8 @@ function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWe
 export default function Route() {
   const { api, session } = useSession(), [week, setWeek] = useState(() => dutyAddDays(dutyWeekStart(dutyToday()),7));
   const query = useQuery({ queryKey: ['self-shift-registration', session?.user.id, week], queryFn: ({ signal }) => api!.selfRegistration(week, signal), enabled: !!api && !!session, retry: false, refetchOnReconnect: false, refetchOnWindowFocus: false });
-  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>{query.isPending ? <View style={{ padding: 16 }}><SkeletonList count={4} lines={2} /></View> : query.isError ? <StateView title="Chưa mở được đăng ký ca" message={query.error.message} retry={() => void query.refetch()} /> : <WeekForm key={`${api!.origin}:${session!.token}:${week}`} initial={query.data} moveWeek={setWeek} />}</SafeAreaView>;
+  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1 }}>
+    {session && <View style={{ marginHorizontal: 20, marginTop: 12 }}><Button secondary label="Xem lịch trực chung" onPress={() => router.push('/duty-roster')} /></View>}
+    {query.isPending ? <StateView title="Đang tải đăng ký ca…" loading /> : query.isError ? <StateView title="Chưa mở được đăng ký ca" message={query.error.message} retry={() => void query.refetch()} /> : <WeekForm key={`${api!.origin}:${session!.token}:${week}`} initial={query.data} moveWeek={setWeek} />}
+  </SafeAreaView>;
 }

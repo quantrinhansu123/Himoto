@@ -33,7 +33,11 @@ function adjacentMonth(month: string, offset: number) {
 }
 
 export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: string; focusStaff?: string }) {
-  const { can, notify } = useManagement();
+  const { accessUser, notify } = useManagement();
+  const canLock = canLockShiftRegistration(accessUser);
+  const writable = canManageShiftRegistration(accessUser);
+  const [selfOpen, setSelfOpen] = useState(false);
+  const [chosenWeek, setChosenWeek] = useState(() => weekStart(vietnamDate()));
   const [month, setMonth] = useState(() => (focusDate ?? vietnamDate()).slice(0, 7));
   const [range, setRange] = useState(() => focusDate ? { from: focusDate, to: focusDate } : registrationMonthRange(month));
   const [from, setFrom] = useState(range.from);
@@ -41,7 +45,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
   const [filterError, setFilterError] = useState('');
   const [fitMonth, setFitMonth] = useState(!focusDate);
   const [store, setStore] = useState('all');
-  const [search, setSearch] = useState('');
   const [staffFilter, setStaffFilter] = useState(focusStaff);
   const [data, setData] = useState<RegistrationRange | null>(null);
   const [loading, setLoading] = useState(true);
@@ -93,13 +96,11 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
       setRange(next); setFrom(next.from); setTo(next.to); setFilterError(''); setFitMonth(nextDates.length <= 31);
     } catch (cause) { setFilterError(cause instanceof Error ? cause.message : 'Khoảng ngày không hợp lệ.'); }
   }
-  const deferredSearch = useDeferredValue(search);
   const cells = useMemo(() => new Map(data?.registrations.map(row => [keyOf(row.staff_id, row.work_date), row])), [data]);
   const people = useMemo(() => (data?.staff || []).filter(person =>
-    (!staffFilter || String(person.id) === staffFilter) &&
-    (store === 'all' || (store === 'none' ? person.store_id === null : String(person.store_id) === store)) &&
-    `${person.name} ${person.position}`.toLocaleLowerCase('vi').includes(deferredSearch.trim().toLocaleLowerCase('vi')),
-  ), [data, staffFilter, store, deferredSearch]);
+    !writable || ((!staffFilter || String(person.id) === staffFilter) &&
+    (store === 'all' || (store === 'none' ? person.store_id === null : String(person.store_id) === store))),
+  ), [data, staffFilter, store, writable]);
   const groups = useMemo(() => {
     const result = new Map<string, RegisteredStaff[]>();
     for (const person of people) { const key = String(person.store_id ?? 'none'); result.set(key, [...(result.get(key) || []), person]); }
@@ -194,11 +195,17 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
       <div className={styles.month}><button type="button" className="mg-button" disabled={Boolean(pending) || month === '2000-01'} aria-label="Tháng trước" onClick={() => chooseMonth(adjacentMonth(month, -1))}><ChevronLeft size={18} /></button>
         <label>Tháng đăng ký<input type="month" min="2000-01" max="2100-12" value={month} disabled={Boolean(pending)} onChange={event => chooseMonth(event.target.value)} /></label>
         <button type="button" className="mg-button" disabled={Boolean(pending) || month === '2100-12'} aria-label="Tháng sau" onClick={() => chooseMonth(adjacentMonth(month, 1))}><ChevronRight size={18} /></button>
-        <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={() => chooseMonth(month)}>Đủ ngày trong tháng</button>
-        <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={() => chooseMonth(vietnamDate().slice(0, 7))}>Tháng này</button></div>
-      <label>Cơ sở<select value={store} onChange={event => setStore(event.target.value)}><option value="all">Tất cả cơ sở</option>{data?.stores.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}<option value="none">Chưa có cơ sở</option></select></label>
-      <label>Tìm nhân viên<input type="search" placeholder="Họ tên, chức vụ…" value={search} onChange={event => setSearch(event.target.value)} /></label>
-      {staffFilter && <button type="button" className="mg-button" onClick={() => setStaffFilter(undefined)}>Bỏ lọc nhân viên chấm công</button>}
+        <div className={styles.monthShortcuts}>
+          <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={() => chooseMonth(month)}>Đủ ngày trong tháng</button>
+          <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={() => chooseMonth(vietnamDate().slice(0, 7))}>Tháng này</button>
+        </div>
+      </div>
+      {writable && <><label>Cơ sở<select value={store} onChange={event => setStore(event.target.value)}><option value="all">Tất cả cơ sở</option>{data?.stores.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}<option value="none">Chưa có cơ sở</option></select></label>
+      <label>Tìm nhân viên<select value={staffFilter ?? ''} disabled={loading || !data} onChange={event => setStaffFilter(event.target.value || undefined)}>
+        <option value="">Tất cả nhân viên</option>
+        {staffFilter && !data?.staff.some(person => String(person.id) === staffFilter) && <option value={staffFilter}>Nhân viên từ chấm công</option>}
+        {data?.staff.map(person => <option key={person.id} value={person.id}>{person.name} · {person.store_name}</option>)}
+      </select></label></>}
       <div className={styles.range} role="group" aria-label="Bộ lọc ngày đăng ký ca">
         <label>Từ ngày<input type="date" min="2000-01-01" max="2100-12-31" value={from} disabled={Boolean(pending)} onChange={event => setFrom(event.target.value)} /></label>
         <label>Đến ngày<input type="date" min="2000-01-01" max="2100-12-31" value={to} disabled={Boolean(pending)} onChange={event => setTo(event.target.value)} /></label>

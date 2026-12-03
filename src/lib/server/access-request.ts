@@ -1,6 +1,6 @@
 import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
-import { hasPermission, hasWebRevenueAccess, canViewAllRevenueOnWeb, canSettleContract, isRestrictedCallRole, type AccessPermission } from '@/lib/management/permissions';
+import { canLockShiftRegistration, canManageShiftRegistration, hasPermission, hasWebRevenueAccess, canViewAllRevenueOnWeb, canSettleContract, isRestrictedCallRole, type AccessPermission } from '@/lib/management/permissions';
 import { dataAccess, withCrossStoreOperation } from './access-context';
 import { SESSION_COOKIE, sameOrigin, userFromSession, readSessionUser, type SessionUser } from './management-session';
 import { failureResponse } from './public-failure';
@@ -49,6 +49,7 @@ export function requestPermission(path:string,method:string,action='',summary?:s
   if(path.includes('/bulk-delete/')||path.includes('/import')||path.includes('/match-stores')||path.includes('/backups')||path.includes('/reset')||path.includes('/contract-types'))return read?'contracts.read':'settings.write';
   if(path.includes('/stores/managers'))return 'contracts.read';
   if(path.includes('/stores'))return read?'contracts.read':'settings.write';
+  if(path==='/api/auth/duty-roster/registrations')return null;
   if(path.includes('/hr/staff')||path.includes('/duty-roster'))return read?'hr.read':'hr.write';
   if(path.includes('/cashbook')||path.includes('/banks')||path.includes('/cash'))return read?'finance.read':'finance.write';
   if(path.includes('/customers/'))return read?'customers.read':'customers.write';
@@ -128,6 +129,8 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
       // only, allow assigned HR users to work across branches instead of
       // silently filtering stores and staff to their account's home branch.
       const dutyRoster=!user.branch_scoped&&request.nextUrl.pathname.startsWith('/api/auth/duty-roster');
+      const registrations=request.nextUrl.pathname==='/api/auth/duty-roster/registrations';
+      const allDutyStores=registrations ? canLockShiftRegistration(user) || !canManageShiftRegistration(user) : dutyRoster;
       const leaderContractRead = user.scope_all_contracts_read === true && permission === 'contracts.read' &&
         /^\/api\/auth\/order\/car-rental(?:\/|$)/.test(request.nextUrl.pathname);
       const crossStoreRead = request.method === 'GET' && !user.scope_all && (revenueRead
@@ -136,7 +139,7 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
           !/\/(?:refresh|backups|import|telegram)(?:\/|$)/.test(request.nextUrl.pathname));
       const crossStoreNote = request.method === 'PATCH' && request.nextUrl.pathname === '/api/auth/order/car-rental/followups' && canWriteCrossStoreCollectionFollowup(user);
       if(crossStoreNote)operation='collection_note';
-      return await dataAccess.run({...user,store_id:dutyRoster?null:user.store_id??null,scope_all:dutyRoster||user.scope_all===true||crossStoreRead||crossStoreNote,cross_store_read:crossStoreRead,operation:dutyRoster?'duty_roster':operation,transfer_vehicle_id},()=>
+      return await dataAccess.run({...user,store_id:allDutyStores?null:user.store_id??null,scope_all:allDutyStores||user.scope_all===true||crossStoreRead||crossStoreNote,cross_store_read:crossStoreRead,operation:(dutyRoster||registrations)?'duty_roster':operation,transfer_vehicle_id},()=>
         withCrossStoreOperation(crossStoreOperation(request.nextUrl.pathname,request.method),()=>handler(request,context,user)));
     } catch (error) {
       return failureResponse('Không thực hiện được thao tác.', error);
