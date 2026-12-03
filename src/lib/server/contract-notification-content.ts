@@ -22,6 +22,7 @@ export interface NotificationPayload {
   vehicle_names?:string;days?:number|null;deposit?:number|null;rental_fee?:number|null;grand_total?:number|null;
   refunded?:number;rental_refunded?:number;method?:string;deposit_method?:string;renewal?:RenewalNotice;
   payment_amounts?:NotificationPaymentAmounts;
+  renewal_vat?:number;
   ownership_renewal_note?:string;
   rental_correction?:{request_id:string;start_at:string;end_at:string};
   contract_edit?:{at:string;previous_code:string;code:string};
@@ -120,7 +121,8 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
   if(kind==='vehicle_transfer'||kind==='vehicle_receive')return withTelegramFooter([`${kind==='vehicle_receive'?'ĐÃ NHẬN XE':'ĐIỀU CHUYỂN XE'}${p.transfer?.ownership===false?'':' SỞ HỮU'}`,`Bsx: ${p.vehicles}`,`Loại xe: ${p.vehicle_names||'—'}`,`Cơ sở chuyển đi: ${p.transfer?.from||'—'}`,`Cơ sở nhận: ${p.transfer?.to||'—'}`,`Trạng thái: ${kind==='vehicle_receive'?'Đã nhận · Lưu kho':'Chờ cơ sở đích xác nhận nhận xe'}`,`Người thực hiện: ${p.actor}`,`Mã lượt: ${p.code}`,...(p.transfer?.note?[`Ghi chú: ${p.transfer.note}`]:[])].join('\n'),p.actor,p.at,sentAt);
   const method=p.method||'Chưa ghi nhận thanh toán';
   const vehicle=[`Bsx: ${p.renewal?.license||p.vehicles||'—'}`,`Loại xe: ${p.renewal?.vehicle_name||p.vehicle_names||'—'}`];
-  const vat=p.renewal?renewalVatFromNote(p.renewal.note,p.renewal.amount):0;
+  const recordedVat=p.renewal_vat??0;
+  const vat=p.renewal&&Number.isSafeInteger(recordedVat)&&recordedVat>0&&recordedVat<=p.renewal.amount?recordedVat:0;
   const refundedAmount=Number(p.refunded||0);
   const depositAmount=Number(p.deposit||0);
   const pendingRecipient=[p.refund_pending?.bank,p.refund_pending?.account,p.refund_pending?.name].filter(Boolean).join(' · ')
@@ -183,6 +185,7 @@ export function notificationContentMatches(kind:ContractEventType,current:Notifi
   const legacy={...current};
   if(!Object.hasOwn(saved,'payment_amounts'))delete legacy.payment_amounts;
   if(!Object.hasOwn(saved,'source_staff'))delete legacy.source_staff;
+  if(!Object.hasOwn(saved,'renewal_vat'))delete legacy.renewal_vat;
   return notificationHash(kind,legacy)===expected;
 }
 export interface CachedPhotoRow extends Attachment {
@@ -394,9 +397,11 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   const pendingAmount=pendingReturnRefund(heldDeposit,rentalRefundable,remaining);
   const pendingRefund=kind==='return'&&settlement?.refund_deferred&&pendingAmount>0
     ?{...(settlement.recipient||{}),amount:pendingAmount}:undefined;
+  const vat=kind==='renewal'&&renewal?renewalVatFromNote(renewal.note,renewal.amount):0;
   return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor,contract_staff:o.contract_staff||'',...(['rental','renewal'].includes(kind)?{source_staff:o.source_staff||''}:{}),vehicles:o.vehicles||'',vehicle_names:o.vehicle_names||'',total:o.total,
     at:new Date().toISOString(),photos:await notificationPhotos(db,orderId,phases,cache),days:Number.isFinite(duration)&&duration>0?duration:null,
     payment_amounts:paymentAmounts,
+    ...(vat?{renewal_vat:vat}:{}),
     ...(['rental','reservation','handover'].includes(kind)&&lastEdit?{contract_edit:{at:String(lastEdit.at),previous_code:String(previousCode),code:String(o.code)}}:{}),
     ...(!['return','renewal','battery_swap'].includes(kind)&&composer?.rental_terms_history?.length?{rental_correction:{request_id:composer.rental_terms_history.at(-1).request_id,start_at:requireTelegramTimestamp(start,'Ngày thuê trong hồ sơ hợp đồng'),end_at:requireTelegramTimestamp(end,'Ngày trả trong hồ sơ hợp đồng')}}:{}),
     ...(renewalNote?{ownership_renewal_note:renewalNote}:{}),

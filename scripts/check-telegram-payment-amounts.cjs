@@ -49,9 +49,10 @@ async function main(){
   const renewed=await content.notificationPayload(db(),1,'renewal',143,['renewal-2'],renewal);
   assert.deepEqual(renewed.payment_amounts,{renewal:[{method:personal,amount:1200000}]});
   assert(content.contractNotificationText('renewal',renewed).includes('Đã thu gia hạn: CK TK cá nhân: 1.200.000 đ'));
-  const renewalWithVat=content.contractNotificationText('renewal',{...renewed,renewal:{...renewal,amount:691200,note:'Ghi chú\nPhí khác: Phí VAT 51.200 đ'}});
+  const markedVat=await content.notificationPayload(db(),1,'renewal',143,['renewal-2'],{...renewal,amount:691200,note:'Ghi chú\nPhí khác: Phí VAT 51.200 đ'});
+  const renewalWithVat=content.contractNotificationText('renewal',markedVat);
   assert.match(renewalWithVat,/^Phí gia hạn: 640\.000 đ\nVAT: 51\.200 đ$/m);
-  assert.doesNotMatch(content.contractNotificationText('renewal',{...renewed,renewal:{...renewal,note:'Phí khác: Vận chuyển 51.200 đ'}}),/^VAT:/m);
+  assert.doesNotMatch(content.contractNotificationText('renewal',{...markedVat,renewal_vat:undefined}),/^VAT:/m);
   const unpaid=await content.notificationPayload(db(),1,'renewal',143,['renewal-4'],{...renewal,version:4});
   assert.deepEqual(unpaid.payment_amounts.renewal,[]);assert(!content.contractNotificationText('renewal',unpaid).includes('Đã thu gia hạn:'));
   const oldReceipt=await content.notificationPayload(db(),1,'renewal',143,['renewal-receipt-105'],{...renewal,transaction_id:105});assert.deepEqual(oldReceipt.payment_amounts.renewal,renewed.payment_amounts.renewal);

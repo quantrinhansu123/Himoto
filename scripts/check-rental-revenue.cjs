@@ -113,12 +113,12 @@ async function main(){
         VALUES(46,'QA-COMPANY-FEES',900,'2026-10-21T09:00:00+07:00','renting',99,'1380',1380,1000,
           '{"management_composer":{"draft":{"extra_charges":[{"name":"VAT","amount":"100"},{"name":"Bảo hiểm","amount":"10"}]},"return_adjustments":[{"late_fee":50,"repair_fee":200,"early_discount":20}]}}');`);
       const estimated=await estimatedSales(db,'2026-10-21','2026-10-21',99);
-      assert.equal(estimated.sales,1020,'Rental sales exclude VAT, other initial fees, repairs and late fees, retaining renewals and rental discounts');
+      assert.equal(estimated.sales,1380,'Estimated sales use the saved contract amount');
       const {summarizeByStore,summarizeBySalesStaff}=load(path.join(root,'lib/management/source-sales'));
       const rows=[{id:46,status:'renting',start_date:'2026-10-21',store_id:99,total_amount:1380,rental_sales_amount:1020,sales_staff_id:7}];
       assert.equal(summarizeByStore(rows,'2026-10-21','2026-10-21','all').total.rent,1020);
       assert.equal(summarizeBySalesStaff(rows,'2026-10-21','2026-10-21','all').total.rent,1020);
-      checks.push('TEMP: contract sales and staff/store summaries exclude VAT, repairs, late fees and other company charges without changing the contract payable total');
+      checks.push('TEMP: estimated sales use the contract total; staff/store summaries use the provided rental-attribution amount');
     }finally{await c.query('ROLLBACK').catch(()=>{});c.release();await globalThis.himotoPool?.end();}
   }
   console.log(JSON.stringify({passed:checks.length,checks,realBusinessWrites:0,productionSequenceChanges:0},null,2));

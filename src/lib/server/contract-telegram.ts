@@ -140,7 +140,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
     const payload=baseline?{...baseline,code:fresh.code,contract_staff:fresh.contract_staff,photos:fresh.photos,method:fresh.method,deposit_method:fresh.deposit_method,payment_amounts:fresh.payment_amounts,
       // Cross-branch stock is invisible under vehicle RLS; backfill empty plates from a scoped label read.
       vehicles:baseline.vehicles||fresh.vehicles||'',vehicle_names:baseline.vehicle_names||fresh.vehicle_names||'',
-      ...(event.kind==='renewal'&&(event.renewal||fresh.renewal)?{renewal:fresh.renewal}:{}),
+      ...(event.kind==='renewal'&&(event.renewal||fresh.renewal)?{renewal:fresh.renewal,renewal_vat:fresh.renewal_vat}:{}),
       ...(event.kind==='vehicle_swap'?{vehicle_swap:fresh.vehicle_swap}:{}),
       ...(fresh.rental_correction?{rental_correction:fresh.rental_correction,total:fresh.total,days:fresh.days,rental_fee:fresh.rental_fee,deposit:fresh.deposit,grand_total:fresh.grand_total}:{}),
       ...(fresh.ownership_renewal_note?{ownership_renewal_note:fresh.ownership_renewal_note}:{}),
