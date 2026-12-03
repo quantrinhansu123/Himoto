@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import {
   findPaymentAccount, paymentAccountMatchesMethod, paymentAccounts, MAX_PAYMENT_AMOUNT, PAYMENT_METHODS, vietnamPaymentTime, type PaymentContext, type PaymentMethod,
 } from '@/lib/management/contract-payments';
-import { hasPermission, canRecordContractPayment } from '@/lib/management/permissions';
+import { hasPermission, canRecordContractPayment, type PermissionAccount } from '@/lib/management/permissions';
 import { isDepositRefundRequestId, type DepositRefundRequest, type DepositRefundState } from '@/lib/management/deposit-refunds';
 import type { DataAccess } from './access-context';
 import { VEHICLE_ORDER_SQL } from './contract-classification';
@@ -16,7 +16,8 @@ type Actor = Pick<DataAccess, 'id' | 'role' | 'access_role' | 'role_slug' | 'per
 type Order = { id: number; item_id: number; store_id: number };
 type Voucher = DepositRefundState['vouchers'][number] & { item_id: number | null };
 const TABLE = 'himoto.management_deposit_refund_requests';
-const requestSelect = `SELECT r.id,r.order_id,r.item_id,r.store_id,r.created_by,r.request_hash,r.replaces_revision,r.refund_snapshot,
+export const DEPOSIT_REFUND_APPROVAL_RETIRED = 'Đã bỏ bước duyệt hoàn cọc. Vào hồ sơ trả xe để ghi phiếu trực tiếp.';
+const requestSelect = `SELECT r.id,r.order_id,r.item_id,r.store_id,r.created_by,r.request_hash,
   COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||r.order_id::text) AS code,
   COALESCE(s.store_name,'') AS store,COALESCE(author.name,'') AS actor,COALESCE(reviewer.name,'') AS reviewer,
   r.status,r.amount,r.method,r.account_id,r.account_label,to_char(r.paid_at,'YYYY-MM-DD"T"HH24:MI') AS paid_at,
@@ -63,7 +64,8 @@ async function returnedOrder(db: Database, actor: Actor, itemId: number, lock = 
 function mapRequest(row: Record<string, unknown>): DepositRefundRequest {
   return {
     id: String(row.id), order_id: Number(row.order_id), item_id: Number(row.item_id), code: String(row.code), store: String(row.store),
-    actor_id: Number(row.created_by), actor: String(row.actor), reviewer: String(row.reviewer), status: row.status as DepositRefundRequest['status'],
+    actor_id: Number(row.created_by), actor: String(row.actor), reviewer: String(row.reviewer),
+    status: (row.status === 'retired' || row.status === 'pending' ? 'rejected' : row.status) as DepositRefundRequest['status'],
     amount: Number(row.amount), method: row.method as PaymentMethod, account_label: String(row.account_label),
     paid_at: String(row.paid_at), reason: String(row.reason), review_reason: String(row.review_reason),
     review_note: String(row.review_note || ''), replaces_id: row.replaces_id == null ? null : Number(row.replaces_id),
@@ -72,8 +74,8 @@ function mapRequest(row: Record<string, unknown>): DepositRefundRequest {
   };
 }
 
-async function findRequest(db: Database, id: string, lock = false) {
-  return (await db.query(`${requestSelect} WHERE r.id=$1 ${lock ? 'FOR UPDATE OF r' : ''}`, [id])).rows[0];
+async function findRequest(db: Database, id: string) {
+  return (await db.query(`${requestSelect} WHERE r.id=$1`, [id])).rows[0];
 }
 
 async function vouchers(db: Database, orderId: number): Promise<Voucher[]> {
@@ -105,7 +107,7 @@ export async function readDepositRefundState(db: Database, actor: Actor, itemId:
   const context = await readPaymentContext(db, order.id, { page: 1, size: 0 });
   const existing = await vouchers(db, order.id);
   const { rows } = await db.query(`${requestSelect} WHERE r.order_id=$1 AND r.store_id=$2
-    ORDER BY (r.status='pending') DESC,r.created_at DESC,r.id DESC LIMIT 12`, [order.id, order.store_id]);
+    ORDER BY r.created_at DESC,r.id DESC LIMIT 12`, [order.id, order.store_id]);
   return {
     code: context.code, held: context.deposit_held, can_submit: canSubmit(actor, order.store_id),
     can_send_telegram: hasPermission(actor, 'contracts.return'),
@@ -118,11 +120,9 @@ export async function readDepositRefundState(db: Database, actor: Actor, itemId:
   };
 }
 
-export async function listDepositRefundRequests(db: Database, actor: Actor, page: number) {
+export function closedDepositRefundQueue(actor: PermissionAccount) {
   if (!canRecordContractPayment(actor)) return fail('Tài khoản chưa có quyền xem danh sách yêu cầu hoàn cọc cũ.', 403);
-  const { rows } = await db.query(`${requestSelect} WHERE r.status='pending' AND ($1::boolean OR r.store_id=$2)
-    ORDER BY r.created_at,r.id LIMIT 26 OFFSET $3`, [actor.scope_all, actor.store_id, (page - 1) * 25]);
-  return { rows: rows.slice(0, 25).map(mapRequest), has_more: rows.length > 25 };
+  return { rows: [], has_more: false };
 }
 
 export async function readDepositRefundEvidence(db: Database, actor: Actor, id: string): Promise<Buffer> {
@@ -223,8 +223,6 @@ export async function submitDepositRefund(db: Database, actor: Actor, input: Dep
   const context = await readPaymentContext(db, order.id, { page: 1, size: 0 });
   const blocked = eligibility(context);
   if (blocked) return fail(blocked);
-  const pending = await db.query(`SELECT 1 FROM ${TABLE} WHERE order_id=$1 AND status='pending'`, [order.id]);
-  if (pending.rowCount) return fail('Hợp đồng còn yêu cầu hoàn cọc cũ chưa ghi phiếu. Hãy xử lý yêu cầu đó trước.');
   const payment = paymentFor(context, input);
   const payments=[payment];
   if(input.transfer_part){
@@ -250,45 +248,4 @@ export async function submitDepositRefund(db: Database, actor: Actor, input: Dep
     ...(split?[JSON.stringify(payments.map((part,index)=>({transaction_id:transactionIds[index],amount:Number(part.amount),method:part.method,account_label:labels[index],paid_at:part.paid_at})))]:[]),
   ]);
   return mapRequest(await findRequest(db, input.id));
-}
-
-export async function decideDepositRefund(db: Database, actor: Actor, id: string, decision: 'approve' | 'reject', note: string) {
-  const first = await findRequest(db, id);
-  if (!first || !(canSubmit(actor, Number(first.store_id)) || canReview(actor, Number(first.store_id)))) {
-    return fail('Yêu cầu không thuộc cơ sở được phép xử lý.', 404);
-  }
-  // Match submission lock order. Discarding a legacy request also works after archiving.
-  const order = decision === 'approve' ? await returnedOrder(db, actor, Number(first.item_id), true) : null;
-  const request = await findRequest(db, id, true);
-  const targetStatus = decision === 'approve' ? 'approved' : 'rejected';
-  if (request.status === targetStatus) return mapRequest(request);
-  if (request.status !== 'pending') return fail('Yêu cầu đã được xử lý. Tải lại danh sách để xem kết quả.');
-  let transactionId: number | null = null;
-  if (order) {
-    if (order.id !== Number(request.order_id) || order.store_id !== Number(request.store_id)) {
-      return fail('Hợp đồng đã đổi cơ sở hoặc lượt trả. Từ chối yêu cầu này và đối chiếu lại.');
-    }
-    const context = await readPaymentContext(db, order.id, { page: 1, size: 0 });
-    const blocked = eligibility(context);
-    if (blocked) return fail(blocked);
-    const payment = paymentFor(context, {
-      id, amount: String(request.amount), method: request.method, account_id: Number(request.account_id),
-      paid_at: request.paid_at, reason: request.reason,
-    });
-    const existing = await vouchers(db, order.id);
-    if (request.refund_snapshot !== voucherSnapshot(existing)) {
-      return fail('Các phiếu hoàn cọc đã thay đổi sau khi gửi yêu cầu. Từ chối yêu cầu này để nhân viên đối chiếu lại.');
-    }
-    const previous = existing.find(row => row.id === Number(request.replaces_id));
-    if (request.replaces_id !== null && (!previous || previous.revision !== request.replaces_revision)) {
-      return fail('Phiếu chi gốc đã thay đổi. Từ chối yêu cầu này và đối chiếu lại.');
-    }
-    validateRefundAmount(context,Number(payment.amount),previous);
-    refundAccountLabel(context,payment);
-    [transactionId] = await postRefund(db, order, actor, [payment], previous);
-  }
-  await db.query(`UPDATE ${TABLE}
-    SET status=$2,reviewed_by=$3,reviewed_at=now(),review_note=$4,transaction_id=$5 WHERE id=$1`,
-    [id, targetStatus, actor.id, note, transactionId]);
-  return mapRequest(await findRequest(db, id));
 }

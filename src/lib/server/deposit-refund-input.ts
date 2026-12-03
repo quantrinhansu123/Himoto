@@ -1,6 +1,5 @@
 import 'server-only';
 import sharp from 'sharp';
-import type { DepositRefundDecision } from '@/lib/management/deposit-refunds';
 import { MAX_PHOTO_BYTES } from '@/lib/management/record-photos';
 import { ContractPaymentError } from './contract-payments';
 import { refundItemId, refundRequestId, type DepositRefundSubmission } from './deposit-refunds';
@@ -74,14 +73,4 @@ export async function readDepositRefundSubmission(request: Request): Promise<Dep
     replaces_revision: replaces ? replacesRevision : null,
     ...(transfer_part?{transfer_part}:{}),
   };
-}
-
-export function parseDepositRefundDecision(raw: unknown): { decision: DepositRefundDecision; note: string } {
-  const input = raw as { decision?: unknown; note?: unknown } | null;
-  const decision = input?.decision;
-  const note = typeof input?.note === 'string' ? input.note.trim() : '';
-  if (decision !== 'approve' && decision !== 'reject' || note.length > 500 || decision === 'reject' && !note) {
-    throw new ContractPaymentError('Chọn ghi phiếu hoặc bỏ yêu cầu. Khi bỏ, nhập lý do tối đa 500 ký tự.');
-  }
-  return { decision, note };
 }

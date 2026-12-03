@@ -17,9 +17,9 @@ export async function GET(request: NextRequest, { params }: Context) {
   } catch (error) { return mobileRefundFailure(error); }
 }
 
-export async function PATCH(request: NextRequest, { params }: Context) {
+export async function PATCH(request: NextRequest) {
   try {
     const { user } = await requireMobileSession(request);
-    return mobileJson(await decideMobileDepositRefund(user, (await params).id, request));
+    return decideMobileDepositRefund(user);
   } catch (error) { return mobileRefundFailure(error); }
 }

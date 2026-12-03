@@ -4,11 +4,11 @@ import { dataAccess } from '@/lib/server/access-context';
 import { himotoPool } from '@/lib/server/himoto-database';
 import { ContractPaymentError } from '@/lib/server/contract-payments';
 import {
-  decideDepositRefund, listDepositRefundRequests, readDepositRefundEvidence, readDepositRefundState,
+  closedDepositRefundQueue, DEPOSIT_REFUND_APPROVAL_RETIRED, readDepositRefundEvidence, readDepositRefundState,
   refundItemId, refundRequestId, submitDepositRefund,
 } from '@/lib/server/deposit-refunds';
 import { failureResponse } from '@/lib/server/public-failure';
-import { parseDepositRefundDecision, readDepositRefundSubmission } from '@/lib/server/deposit-refund-input';
+import { readDepositRefundSubmission } from '@/lib/server/deposit-refund-input';
 
 export const runtime = 'nodejs';
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -19,9 +19,14 @@ async function handle(request: NextRequest) {
   const read = request.method === 'GET';
   let client;
   try {
+    if (request.method === 'PATCH') throw new ContractPaymentError(DEPOSIT_REFUND_APPROVAL_RETIRED, 410);
     const input = request.method === 'POST' ? await readDepositRefundSubmission(request) : null;
-    const review = request.method === 'PATCH' ? await request.json() : null;
     const evidenceId = read ? params.get('evidence') : null;
+    if (read && evidenceId === null && !params.has('item_id')) {
+      const page = Number(params.get('page') ?? '1');
+      if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) throw new ContractPaymentError('Trang yêu cầu hoàn cọc không hợp lệ.');
+      return NextResponse.json({ status: 'success', data: closedDepositRefundQueue(actor) }, { headers });
+    }
     client = await himotoPool.connect();
     await client.query(read ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
     await client.query("SET LOCAL lock_timeout='5s'");
@@ -31,18 +36,8 @@ async function handle(request: NextRequest) {
       await client.query('COMMIT');
       return new NextResponse(new Uint8Array(proof), { headers: { ...headers, 'Content-Type': 'image/jpeg' } });
     }
-    let data;
-    if (input) data = await submitDepositRefund(client, actor, input);
-    else if (!read) {
-      const { decision, note } = parseDepositRefundDecision(review);
-      data = await decideDepositRefund(client, actor, refundRequestId(review.id), decision, note);
-    } else if (params.has('item_id')) {
-      data = await readDepositRefundState(client, actor, refundItemId(params.get('item_id')));
-    } else {
-      const page = Number(params.get('page') ?? '1');
-      if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) throw new ContractPaymentError('Trang chờ duyệt không hợp lệ.');
-      data = await listDepositRefundRequests(client, actor, page);
-    }
+    const data = input ? await submitDepositRefund(client, actor, input)
+      : await readDepositRefundState(client, actor, refundItemId(params.get('item_id')));
     await client.query('COMMIT');
     return NextResponse.json({ status: 'success', data }, { headers });
   } catch (error) {

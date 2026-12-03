@@ -5,9 +5,9 @@ import type { NextRequest } from 'next/server';
 import { canRecordContractPayment, hasPermission } from '@/lib/management/permissions';
 import type { DataAccess } from './access-context';
 import { ContractPaymentError } from './contract-payments';
-import { parseDepositRefundDecision, readDepositRefundSubmission } from './deposit-refund-input';
+import { readDepositRefundSubmission } from './deposit-refund-input';
 import {
-  decideDepositRefund, listDepositRefundRequests, readDepositRefundEvidence, readDepositRefundRequest,
+  closedDepositRefundQueue, DEPOSIT_REFUND_APPROVAL_RETIRED, readDepositRefundEvidence, readDepositRefundRequest,
   readDepositRefundState, refundItemId, refundRequestId, submitDepositRefund,
 } from './deposit-refunds';
 import { himotoPool } from './himoto-database';
@@ -15,7 +15,7 @@ import type { SessionUser } from './management-session';
 import { withMobileData } from './mobile-context';
 import { mobileFailure } from './mobile-response';
 import { MobileError } from './mobile-session';
-import { idempotentMobileWrite, mobileBody, mobileRequestKey } from './mobile-writes';
+import { idempotentMobileWrite, mobileRequestKey } from './mobile-writes';
 
 type Actor = Omit<DataAccess, 'operation'>;
 
@@ -89,9 +89,9 @@ export function mobileDepositRefundQueue(user: SessionUser, params: URLSearchPar
   const page = Number(params.get('page') ?? '1');
   if ([...params.keys()].some(key => key !== 'page' || params.getAll(key).length > 1)
       || !Number.isSafeInteger(page) || page < 1 || page > 10_000) {
-    throw new MobileError('Trang chờ duyệt không hợp lệ.');
+    throw new MobileError('Trang yêu cầu hoàn cọc không hợp lệ.');
   }
-  return refundData(user, false, (db, actor) => listDepositRefundRequests(db, actor, page));
+  return closedDepositRefundQueue(user);
 }
 
 export function mobileDepositRefundRequest(user: SessionUser, rawId: string, params: URLSearchParams) {
@@ -108,11 +108,7 @@ export function mobileDepositRefundRequest(user: SessionUser, rawId: string, par
   });
 }
 
-export async function decideMobileDepositRefund(user: SessionUser, rawId: string, request: NextRequest) {
+export function decideMobileDepositRefund(user: SessionUser) {
   requireRefundAccess(user, 'read');
-  const id = refundRequestId(rawId);
-  const input = await mobileBody(request, 4096);
-  if (Object.keys(input).some(key => key !== 'decision' && key !== 'note')) throw new MobileError('Thông tin xử lý hoàn cọc không hợp lệ.');
-  const { decision, note } = parseDepositRefundDecision(input);
-  return refundData(user, true, (db, actor) => decideDepositRefund(db, actor, id, decision, note));
+  throw new MobileError(DEPOSIT_REFUND_APPROVAL_RETIRED, 410, 'REFUND_APPROVAL_RETIRED');
 }
