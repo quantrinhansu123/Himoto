@@ -15,7 +15,6 @@ import { OfflineBanner } from '@/components/offline-banner';
 import { BiometricGate } from '@/components/biometric-gate';
 import { AppUpdateBridge } from '@/components/app-update-bridge';
 import { ErrorReporterBridge } from '@/components/error-reporter-bridge';
-import { SePayNotice } from '@/components/sepay-notice';
 import { reportMobileError } from '@/lib/error-reporter';
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -64,7 +63,6 @@ function Navigator() {
       <ErrorReporterBridge />
       <NotificationBridge />
       <SafeAreaProvider style={{ flex: 1 }}>
-      <SePayNotice />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: theme.surface },

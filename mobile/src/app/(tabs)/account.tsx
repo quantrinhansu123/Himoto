@@ -3,7 +3,6 @@ import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  AlarmClock,
   BookOpen,
   CloudOff,
   KeyRound,
@@ -219,13 +218,6 @@ export default function Account() {
 
         {/* Grouped Enterprise Settings List */}
         <Card style={{ paddingVertical: 4, paddingHorizontal: 14 }}>
-          <ListActionRow
-            title="Chấm công vào / ra ca"
-            subtitle="Ghi nhận ca trực hôm nay bằng ảnh & GPS"
-            icon={<AlarmClock size={18} color={theme.primary} accessible={false} />}
-            iconBg={theme.tint}
-            onPress={() => router.push("/attendance")}
-          />
           <ListActionRow
             title="Đổi mật khẩu tài khoản"
             subtitle="Cập nhật mật khẩu đăng nhập hệ thống"

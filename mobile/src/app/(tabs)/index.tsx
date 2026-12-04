@@ -1,9 +1,8 @@
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
   Alert,
-  ActivityIndicator,
   Keyboard,
   Modal,
   Pressable,
@@ -27,7 +26,6 @@ import {
   Clock3,
   FilePenLine,
   FilePlus2,
-  Files,
   History,
   MapPin,
   Menu,
@@ -36,11 +34,9 @@ import {
   RotateCcw,
   Search,
   TrendingUp,
-  UsersRound,
   Wallet,
   X,
 } from "lucide-react-native";
-import type { CatalogueKind } from "@himoto/mobile-contract";
 import { Brand, Button, Card, InlineError } from "@/components/ui";
 import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
@@ -49,30 +45,6 @@ import { cardShadow, money, useTheme, roles } from "@/theme";
 import { ManagementDrawer } from "@/components/management-drawer";
 import { backfillActions } from "../../../../shared/mobile-backfill";
 import { vietnamDate } from "../../../../shared/vietnam-date";
-
-const modules = [
-  {
-    kind: "vehicles" as CatalogueKind,
-    title: "Danh sách xe",
-    description: "Biển số, tình trạng và cơ sở",
-    icon: CarFront,
-    href: "/(tabs)/vehicles" as const,
-  },
-  {
-    kind: "contracts" as CatalogueKind,
-    title: "Danh sách hợp đồng",
-    description: "Khách thuê, thời hạn và số tiền",
-    icon: Files,
-    href: "/(tabs)/contracts" as const,
-  },
-  {
-    kind: "customers" as CatalogueKind,
-    title: "Khách hàng",
-    description: "Hồ sơ và thông tin liên hệ",
-    icon: UsersRound,
-    href: "/(tabs)/customers" as const,
-  },
-];
 
 export default function Overview() {
   const theme = useTheme();
@@ -86,26 +58,6 @@ export default function Overview() {
     ? String(session.user.storeId)
     : "all";
   const { selectedStore, selectStore: setSelectedStore } = useGlobalBranch(initialStore);
-
-  const available = modules.filter((item) =>
-    session?.user.permissions.includes(`${item.kind}.read`),
-  );
-
-  const queries = useQueries({
-    queries: available.map((item) => ({
-      queryKey: [
-        "overview",
-        session?.user.id,
-        selectedStore,
-        item.kind,
-      ],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api!.catalogue(item.kind, `size=1&store=${selectedStore}`, signal),
-      enabled: !!api,
-      staleTime: 60_000,
-      gcTime: 300_000,
-    })),
-  });
 
   const operationsParams = useMemo(() => {
     const params = new URLSearchParams();
@@ -137,17 +89,42 @@ export default function Overview() {
 
   const canViewRevenue = Boolean(session?.user.permissions.includes("revenue.read"));
   const todayDate = vietnamDate();
-  const todayDashboardFilters = useMemo(() => {
-    const storeParam = session?.user.allStores
-      ? selectedStore || "all"
-      : String(session?.user.storeId || "all");
-    return new URLSearchParams({ from: todayDate, to: todayDate, store_id: storeParam }).toString();
-  }, [todayDate, selectedStore, session?.user.allStores, session?.user.storeId]);
+  const monthStartDate = `${todayDate.slice(0, 7)}-01`;
+  const revenueStoreParam = session?.user.allStores
+    ? selectedStore || "all"
+    : String(session?.user.storeId || "all");
+  const monthDashboardFilters = useMemo(
+    () =>
+      new URLSearchParams({
+        from: monthStartDate,
+        to: todayDate,
+        store_id: revenueStoreParam,
+      }).toString(),
+    [monthStartDate, todayDate, revenueStoreParam],
+  );
+  const todayDashboardFilters = useMemo(
+    () =>
+      new URLSearchParams({
+        from: todayDate,
+        to: todayDate,
+        store_id: revenueStoreParam,
+      }).toString(),
+    [todayDate, revenueStoreParam],
+  );
+
+  const monthKpiQuery = useQuery({
+    queryKey: ["home-month-kpi", session?.user.id, monthDashboardFilters],
+    queryFn: ({ signal }) => api!.dashboard(monthDashboardFilters, signal),
+    enabled: !!api && canViewRevenue && typeof api.dashboard === "function",
+    staleTime: 60_000,
+    gcTime: 180_000,
+    retry: false,
+  });
 
   const todayKpiQuery = useQuery({
     queryKey: ["home-today-kpi", session?.user.id, todayDashboardFilters],
     queryFn: ({ signal }) => api!.dashboard(todayDashboardFilters, signal),
-    enabled: !!api && canViewRevenue,
+    enabled: !!api && canViewRevenue && typeof api.dashboard === "function",
     staleTime: 60_000,
     gcTime: 180_000,
     retry: false,
@@ -161,14 +138,17 @@ export default function Overview() {
     void workspace.refetch();
     void operationsQuery.refetch();
     void notificationsQuery.refetch();
-    if (canViewRevenue) void todayKpiQuery.refetch();
-    queries.forEach((query) => {
-      void query.refetch();
-    });
+    if (canViewRevenue) {
+      void monthKpiQuery.refetch();
+      void todayKpiQuery.refetch();
+    }
   };
   const refreshLight = () => {
     void notificationsQuery.refetch();
-    if (canViewRevenue) void todayKpiQuery.refetch();
+    if (canViewRevenue) {
+      void monthKpiQuery.refetch();
+      void todayKpiQuery.refetch();
+    }
   };
   const refreshLightRef = useRef(refreshLight);
   useEffect(() => {
@@ -223,9 +203,9 @@ export default function Overview() {
         refreshControl={
           <RefreshControl
             refreshing={
-              queries.some((query) => query.isRefetching) ||
               workspace.isRefetching ||
-              operationsQuery.isRefetching
+              operationsQuery.isRefetching ||
+              monthKpiQuery.isRefetching
             }
             onRefresh={refresh}
             tintColor={theme.primary}
@@ -364,11 +344,13 @@ export default function Overview() {
           )}
         </Pressable>
 
-        {/* Compact Today KPI Card for Manager / Admin */}
-        {canViewRevenue && todayKpiQuery.data?.total && typeof todayKpiQuery.data.total.revenue === "number" && (
+        {/* Thẻ Tổng quan doanh thu dành cho Quản lý / Admin (khớp 100% Dashboard Tháng này) */}
+        {canViewRevenue &&
+          (typeof monthKpiQuery.data?.total?.revenue === "number" ||
+            typeof todayKpiQuery.data?.total?.revenue === "number") && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Mở Tổng quan giao dịch hôm nay"
+            accessibilityLabel="Mở Tổng quan giao dịch tháng này"
             onPress={() => router.push("/dashboard")}
             style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
           >
@@ -388,7 +370,7 @@ export default function Overview() {
                     <TrendingUp size={16} color={theme.primary} />
                   </View>
                   <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
-                    Tổng quan hôm nay
+                    Tổng quan doanh thu
                   </Text>
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
@@ -399,40 +381,39 @@ export default function Overview() {
                 </View>
               </View>
               <View style={{ flexDirection: "row", gap: 10 }}>
-                <View style={{ flex: 1.4, gap: 2 }}>
+                <View style={{ flex: 1.35, gap: 2 }}>
+                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Doanh thu tháng này</Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                    style={{ color: theme.text, fontSize: 16.5, fontWeight: "800" }}
+                  >
+                    {typeof monthKpiQuery.data?.total?.revenue === "number"
+                      ? money(monthKpiQuery.data.total.revenue)
+                      : "—"}
+                  </Text>
+                </View>
+                <View style={{ flex: 1.05, gap: 2 }}>
                   <Text style={{ color: theme.muted, fontSize: 11.5 }}>Doanh thu hôm nay</Text>
                   <Text
                     numberOfLines={1}
                     adjustsFontSizeToFit
-                    minimumFontScale={0.75}
-                    style={{ color: theme.text, fontSize: 17, fontWeight: "800" }}
+                    minimumFontScale={0.72}
+                    style={{ color: theme.success, fontSize: 16.5, fontWeight: "800" }}
                   >
-                    {money(todayKpiQuery.data.total.revenue)}
+                    {typeof todayKpiQuery.data?.total?.revenue === "number"
+                      ? money(todayKpiQuery.data.total.revenue)
+                      : "—"}
                   </Text>
                 </View>
-                <View style={{ flex: 0.85, gap: 2 }}>
-                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>HĐ đang thuê</Text>
-                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: "800" }}>
-                    {(operationsQuery.data?.active ?? todayKpiQuery.data.total.contracts).toLocaleString("vi-VN")}
+                <View style={{ flex: 0.72, gap: 2 }}>
+                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>HĐ mới tháng</Text>
+                  <Text style={{ color: theme.text, fontSize: 16.5, fontWeight: "800" }}>
+                    {typeof monthKpiQuery.data?.total?.contracts === "number"
+                      ? monthKpiQuery.data.total.contracts.toLocaleString("vi-VN")
+                      : "—"}
                   </Text>
-                </View>
-                <View style={{ flex: 0.75, gap: 2 }}>
-                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Quá hạn</Text>
-                  {(() => {
-                    const liveOverdue =
-                      operationsQuery.data?.overdue ?? todayKpiQuery.data.total.overdue_contracts;
-                    return (
-                      <Text
-                        style={{
-                          color: liveOverdue > 0 ? theme.danger : theme.text,
-                          fontSize: 17,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {liveOverdue.toLocaleString("vi-VN")}
-                      </Text>
-                    );
-                  })()}
                 </View>
               </View>
             </Card>
@@ -956,91 +937,7 @@ export default function Overview() {
             </View>
           )}
 
-        {/* Khối Danh mục quản lý (Đội xe, Hợp đồng, Khách hàng) */}
-        <View style={{ gap: 12 }}>
-          <Text
-            accessibilityRole="header"
-            style={{ color: theme.text, fontSize: 17, fontWeight: "700" }}
-          >
-            Danh mục quản lý
-          </Text>
-          <View style={{ gap: 10 }}>
-            {available.map((item, index) => {
-              const Icon = item.icon;
-              const query = queries[index];
-              return (
-                <Pressable
-                  key={item.kind}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Mở ${item.title}`}
-                  onPress={() => router.push(item.href)}
-                  style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
-                >
-                  <Card style={{ padding: 16 }}>
-                    <View style={styles.row}>
-                      <View
-                        style={[styles.icon, { backgroundColor: theme.tint }]}
-                      >
-                        <Icon
-                          size={22}
-                          color={theme.primary}
-                          accessible={false}
-                        />
-                      </View>
-                      <View style={{ gap: 4, flex: 1 }}>
-                        <Text
-                          style={{
-                            color: theme.text,
-                            fontSize: 16,
-                            fontWeight: "700",
-                          }}
-                        >
-                          {item.title}
-                        </Text>
-                        <Text
-                          style={{
-                            color: theme.muted,
-                            fontSize: 13,
-                            lineHeight: 18,
-                          }}
-                        >
-                          {item.description}
-                        </Text>
-                      </View>
-                      {query.isPending ? (
-                        <ActivityIndicator
-                          color={theme.primary}
-                          accessibilityLabel={`Đang tải ${item.title}`}
-                        />
-                      ) : (
-                        <Text
-                          style={{
-                            color: theme.text,
-                            fontSize: 22,
-                            fontWeight: "800",
-                          }}
-                        >
-                          {query.data
-                            ? query.data.total.toLocaleString("vi-VN")
-                            : "—"}
-                        </Text>
-                      )}
-                      <ChevronRight
-                        size={18}
-                        color={theme.muted}
-                        accessible={false}
-                      />
-                    </View>
-                  </Card>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {(queries.some((query) => query.isError) ||
-          workspace.isError ||
-          operationsQuery.isError) && (
+        {(workspace.isError || operationsQuery.isError) && (
             <InlineError message="Một số dữ liệu chưa tải được. Kéo xuống để thử lại." />
           )}
 
@@ -1216,13 +1113,6 @@ const styles = StyleSheet.create({
     gap: 12,
     ...cardShadow,
   },
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-  },
-  icon: { padding: 10, borderRadius: 10 },
   searchBox: {
     flex: 1,
     borderWidth: 1,

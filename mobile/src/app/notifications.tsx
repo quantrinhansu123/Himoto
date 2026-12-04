@@ -499,6 +499,57 @@ export default function Notifications() {
           </Card>
         )}
 
+        {/* Compact Pending Work Count Strip (1-tap jump to full queue without duplicating bottom cards) */}
+        {activeGroups.length > 0 && (
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700' }}>
+              CÔNG VIỆC ĐANG TỒN ĐỌNG
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {activeGroups.map(group => {
+                const isUrgent = group.kind === 'gps_alert' || group.kind === 'overdue';
+                return (
+                  <Pressable
+                    key={group.kind}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${NOTIFICATION_LABELS[group.kind]}: ${group.count}`}
+                    onPress={() => router.push({ pathname: '/notification-list/[kind]', params: { kind: group.kind } })}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: isUrgent ? theme.danger : theme.border,
+                      backgroundColor: isUrgent ? theme.dangerBackground : theme.surface,
+                      opacity: pressed ? 0.75 : 1,
+                    })}
+                  >
+                    {group.kind === 'gps_alert' && <AlertTriangle size={14} color={theme.danger} />}
+                    <Text style={{ color: isUrgent ? theme.danger : theme.text, fontSize: 13, fontWeight: '700' }}>
+                      {NOTIFICATION_LABELS[group.kind]}
+                    </Text>
+                    <View
+                      style={{
+                        backgroundColor: isUrgent ? theme.danger : theme.primary,
+                        borderRadius: 999,
+                        paddingHorizontal: 7,
+                        paddingVertical: 1.5,
+                      }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+                        {group.count}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
         {/* Category Filter Chips */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           <Chip
@@ -622,65 +673,6 @@ export default function Notifications() {
               title="Chưa có thông báo mới"
               message="Khi có lịch ca làm, điều chuyển xe, hợp đồng đến hạn hoặc hoàn cọc, chi tiết sẽ hiển thị ngay tại đây."
             />
-          )}
-        </View>
-
-        {/* Pending Work Groups Summary */}
-        <View style={{ gap: 8, marginTop: 6 }}>
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>
-            Công việc đang tồn đọng
-          </Text>
-          {summaryQuery.isPending ? (
-            <SkeletonList count={2} lines={1} />
-          ) : summaryQuery.error ? (
-            <InlineError message={summaryQuery.error.message} />
-          ) : activeGroups.length ? (
-            activeGroups.map(group => {
-              const isGps = group.kind === 'gps_alert';
-              const hasAlert = isGps && group.count > 0;
-              return (
-                <Pressable
-                  key={group.kind}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${NOTIFICATION_LABELS[group.kind]}: ${group.count}`}
-                  onPress={() => router.push({ pathname: '/notification-list/[kind]', params: { kind: group.kind } })}
-                >
-                  <Card
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 12,
-                      padding: 13,
-                      ...(hasAlert ? { borderColor: theme.danger, borderWidth: 1.5, backgroundColor: theme.dangerBackground } : {}),
-                    }}
-                  >
-                    {isGps && <AlertTriangle size={18} color={hasAlert ? theme.danger : theme.muted} />}
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={{ color: hasAlert ? theme.danger : theme.text, fontSize: 15, fontWeight: '700' }}>
-                        {NOTIFICATION_LABELS[group.kind]}
-                      </Text>
-                      <Text style={{ color: theme.muted, fontSize: 12.5 }}>
-                        {isGps
-                          ? group.count
-                            ? `${group.count} cảnh báo lệch GPS (Chỉ quản trị thấy)`
-                            : 'Chưa phát hiện bất thường GPS trong 7 ngày qua'
-                          : `${group.count} công việc cần xử lý`}
-                      </Text>
-                    </View>
-                    {group.count > 0 && (
-                      <StatusBadge status={isGps || group.kind === 'overdue' ? 'overdue' : 'pending'} label={String(group.count)} />
-                    )}
-                    <ChevronRight size={18} color={theme.muted} />
-                  </Card>
-                </Pressable>
-              );
-            })
-          ) : (
-            <Card style={{ padding: 13 }}>
-              <Text style={{ color: theme.muted, fontSize: 13.5 }}>
-                Hiện không còn đầu việc tồn đọng nào cần xử lý.
-              </Text>
-            </Card>
           )}
         </View>
 
