@@ -223,8 +223,8 @@ async function loadDueCandidateOrders(
       ? meta.last_outcome || meta.contact_status || 'uncontacted' : meta.contact_status || 'uncontacted') as keyof typeof CONTACT_STATUSES,
     handling_status: (meta.handling_status || 'branch') as keyof typeof HANDLING_STATUSES,
     customer_condition: String(meta.customer_condition || (collection
-      ? row.status === 'completed' ? '?? ??ng ? c?n c?ng n?' : row.customer_status === 'blacklist' || row.status === 'bad_debt' ? 'N? x?u' : 'B?nh th??ng'
-      : installment ? '??n h?n ??ng ti?n' : 'S?p ??n h?n gia h?n')),
+      ? row.status === 'completed' ? 'Đã đóng · còn công nợ' : row.customer_status === 'blacklist' || row.status === 'bad_debt' ? 'Nợ xấu' : 'Bình thường'
+      : installment ? 'Đến hạn đóng tiền' : 'Sắp đến hạn gia hạn')),
     followup_revision: Number(meta.followup_revision || 0),
     followup_updated_at: isoOrNull(meta.followup_updated_at),
     lock: meta,

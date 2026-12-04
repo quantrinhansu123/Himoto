@@ -25,6 +25,7 @@ export default function GpsScreen() {
   const [syncing, setSyncing] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [requestedAt, setRequestedAt] = useState<string | null>(null);
   const syncState = useGpsSyncState(!!requestedAt), currentRead = mode === 'devices' ? query : history, refreshCurrent = currentRead.refetch;
   const alive = useRef(true), syncBusy = useRef(false), visible = useRef(false);
+  const listRef = useRef<FlatList<MobileGpsRow | MobileGpsEvent>>(null);
   const syncBaseline = useRef<{ finished: string | null; success: string | null }>({ finished: null, success: null });
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const data = query.isPlaceholderData ? undefined : query.data, [now, setNow] = useState(() => Date.now()), [filtersOpen, setFiltersOpen] = useState(false), [helpOpen, setHelpOpen] = useState(false);
@@ -98,7 +99,7 @@ export default function GpsScreen() {
   if (!session?.user.permissions.includes('vehicles.read')) return <StateView title="Chưa có quyền xem GPS" />;
   const activeFilterCount = Number(filters.store !== 'all') + Number(filters.vehicle_status !== 'all') + Number(filters.provider !== 'all');
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
-    <FlatList<MobileGpsRow | MobileGpsEvent> data={mode === 'devices' ? data?.rows || [] : history.isPlaceholderData ? [] : history.data?.events || []} keyExtractor={r => `${mode}:${r.id}`} keyboardShouldPersistTaps="handled" initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} contentContainerStyle={{ padding: 16, gap: 11, paddingBottom: 36, maxWidth: 760, width: '100%', alignSelf: 'center' }}
+    <FlatList<MobileGpsRow | MobileGpsEvent> ref={listRef} data={mode === 'devices' ? data?.rows || [] : history.isPlaceholderData ? [] : history.data?.events || []} keyExtractor={r => `${mode}:${r.id}`} keyboardShouldPersistTaps="handled" initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} contentContainerStyle={{ padding: 16, gap: 11, paddingBottom: 36, maxWidth: 760, width: '100%', alignSelf: 'center' }}
       ListHeaderComponent={<View style={{ gap: 11 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <View style={{ flex: 1, gap: 2 }}>
@@ -158,7 +159,7 @@ export default function GpsScreen() {
       </View>}
       renderItem={({ item }) => 'displayState' in item ? device(item) : event(item)}
       ListEmptyComponent={(currentRead.isPending || currentRead.isPlaceholderData) && !currentRead.error ? <SkeletonList count={4} lines={3} /> : <StateView title={mode === 'events' ? 'Chưa có sự kiện phù hợp' : 'Không có GPS phù hợp'} message={currentRead.error?.message} retry={currentRead.error ? () => void refreshCurrent({ cancelRefetch: false }) : undefined} />}
-      ListFooterComponent={mode === 'devices' && data ? <PaginationBar page={data.page} pages={Math.max(1, Math.ceil(data.total / 25))} total={data.total} unit="thiết bị" hasNext={data.hasMore} disabled={query.isFetching} onChange={page => setFilters(old => ({ ...old, page }))} /> : undefined}
+      ListFooterComponent={mode === 'devices' && data ? <PaginationBar page={data.page} pages={Math.max(1, Math.ceil(data.total / 25))} total={data.total} unit="thiết bị" hasNext={data.hasMore} disabled={query.isFetching} onChange={page => { setFilters(old => ({ ...old, page })); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} /> : undefined}
     />
   </SafeAreaView>;
 }

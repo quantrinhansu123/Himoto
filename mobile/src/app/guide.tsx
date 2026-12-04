@@ -61,9 +61,10 @@ function FaqList({onZoom}:{onZoom:(uri:string,headers?:Record<string,string>)=>v
   const {api,session}=useSession(),theme=useTheme();
   const [category,setCategory]=useState(''),[status,setStatus]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[editor,setEditor]=useState<{row:GuideFaq|null}|null>(null);
   const debounced=useDebouncedValue(search,300);
+  const listRef=useRef<FlatList<GuideFaq>>(null);
   const query=useQuery({queryKey:['guide-faq',session!.user.id,category,status,debounced,page],queryFn:({signal})=>api!.guideFaq(new URLSearchParams({category,status,search:debounced,page:String(page)}).toString(),signal)});
   return <>
-    <FlatList data={query.data?.rows||[]} keyExtractor={row=>String(row.id)} contentContainerStyle={{padding:20,gap:16,maxWidth:800,width:'100%',alignSelf:'center'}} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={()=>{void query.refetch();}} tintColor={theme.primary}/>}
+    <FlatList ref={listRef} data={query.data?.rows||[]} keyExtractor={row=>String(row.id)} contentContainerStyle={{padding:20,gap:16,maxWidth:800,width:'100%',alignSelf:'center'}} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={()=>{void query.refetch();}} tintColor={theme.primary}/>}
       ListHeaderComponent={<View style={{gap:16}}>
         <Button label="Đặt câu hỏi" onPress={()=>setEditor({row:null})}/>
         <FormField label="Tìm câu hỏi" value={search} onChangeText={value=>{setSearch(value);setPage(1);}} maxLength={120} placeholder="Câu hỏi, câu trả lời, người hỏi…"/>
@@ -85,7 +86,7 @@ function FaqList({onZoom}:{onZoom:(uri:string,headers?:Record<string,string>)=>v
         {query.data?.can_answer&&<Button size="sm" secondary label={row.answer||row.images.length?'Sửa trả lời':'Trả lời câu hỏi'} onPress={()=>setEditor({row})}/>}
       </Card>}
       ListEmptyComponent={!query.isPending&&!query.isError?<StateView title="Chưa có câu hỏi phù hợp" />:undefined}
-      ListFooterComponent={query.data?<PaginationBar page={query.data.page} total={query.data.total} unit="câu hỏi" hasNext={query.data.hasMore} disabled={query.isFetching} onChange={setPage} />:undefined}/>
+      ListFooterComponent={query.data?<PaginationBar page={query.data.page} total={query.data.total} unit="câu hỏi" hasNext={query.data.hasMore} disabled={query.isFetching} onChange={nextPage=>{setPage(nextPage);listRef.current?.scrollToOffset({offset:0,animated:true});}} />:undefined}/>
     {editor&&<FaqEditor row={editor.row} name={query.data?.user_name||session!.user.name} onClose={()=>setEditor(null)} onSaved={()=>{setEditor(null);void query.refetch();}}/>}
   </>;
 }

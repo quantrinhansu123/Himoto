@@ -67,7 +67,7 @@ export async function updateContractProfile(client:Pick<PoolClient,'query'>,id:n
   if(!profile.sales_staff_id)attribution.NVKD={staff_id:null,name:profile.sales_staff_name};
   const payload=previous.draft_payload||{},composer=payload.management_composer||{},at=new Date().toISOString();
   const previousTerm=composer.profile?.ownership_term_months??composer.draft?.ownership_term_months??'custom';
-  if(scope&&profile.ownership_term_months!==undefined&&profile.ownership_term_months!==previousTerm&&!canAdjustIssuedRentalWindow(scope))throw new ContractProfileError('Ch? qu?n l? ???c s?a th?i h?n h?p ??ng ?? ph?t h?nh.',403);
+  if(scope&&profile.ownership_term_months!==undefined&&profile.ownership_term_months!==previousTerm&&!canAdjustIssuedRentalWindow(scope))throw new ContractProfileError('Chỉ quản lý được sửa thời hạn hợp đồng đã phát hành.',403);
   const nextNotes=notes??previous.note;
   const beforeCreatedOn=typeof composer.profile?.created_on==='string'?composer.profile.created_on:typeof composer.draft?.created_on==='string'?composer.draft.created_on:null;
   const edit={at,actor_id:actor,before:{contract_number:previous.contract_number,notes:previous.note,status:previous.order_status,created_on:beforeCreatedOn,profile:composer.profile||composer.draft||null},after:{contract_number:code,notes:nextNotes,status:nextStatus,created_on:profile.created_on??beforeCreatedOn,profile}};

@@ -1,5 +1,5 @@
 import { FilteredListExport } from '@/components/filtered-list-export';
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
@@ -23,6 +23,7 @@ function TransferHistory() {
   const [from, setFrom] = useState(dutyToday), [to, setTo] = useState(dutyToday), [page, setPage] = useState(1);
   const [store, setStore] = useState("all"), [fromStore, setFromStore] = useState(""), [toStore, setToStore] = useState(""), [action, setAction] = useState("");
   const [input, setInput] = useState(""), [filters, setFilters] = useState(false), search = useDebouncedValue(input);
+  const listRef = useRef<FlatList<NonNullable<typeof query.data>["rows"][number]>>(null);
   const validDates = !!from && !!to && from <= to, allowed = session!.user.permissions.includes("vehicles.read");
   const query = useQuery({
     queryKey: ["transfer-history", session!.user.id, from, to, page, store, fromStore, toStore, action, search],
@@ -37,6 +38,7 @@ function TransferHistory() {
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <FlatList
+        ref={listRef}
         data={query.data?.rows || []}
         keyExtractor={row => String(row.id)}
         keyboardShouldPersistTaps="handled"
@@ -119,7 +121,7 @@ function TransferHistory() {
           </View>
         </Card>}
         ListEmptyComponent={!validDates ? <StateView title="Kiểm tra khoảng ngày" /> : query.isPending ? <SkeletonList count={4} lines={3} /> : query.isError ? <StateView title="Chưa tải được điều chuyển" retry={() => { void query.refetch(); }} /> : <StateView title="Không có điều chuyển phù hợp" />}
-        ListFooterComponent={query.data && validDates ? <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="sự kiện" disabled={query.isFetching} onChange={setPage} /> : undefined}
+        ListFooterComponent={query.data && validDates ? <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="sự kiện" disabled={query.isFetching} onChange={nextPage => { setPage(nextPage); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} /> : undefined}
       />
     </SafeAreaView>
   );

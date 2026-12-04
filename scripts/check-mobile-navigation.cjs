@@ -126,6 +126,7 @@ async function main() {
 
   const { ManagementDrawer } = load('mobile/src/components/management-drawer.tsx', { '../../../shared/mobile-managed-accounts': { canManageAccounts: () => false } });
   user.permissions.push('hr.read','settings.write');
+  user.has_hr_position = true;
   hookValues = {};
   const renderDrawer = () => { hookIndex = 0; return nodes(ManagementDrawer({ visible: true, onClose() {} })); };
   const sectionButtons = tree => tree.filter(n => n.type === 'Pressable' && typeof n.props.accessibilityState?.expanded === 'boolean');
@@ -156,10 +157,18 @@ async function main() {
   for (const title of sectionButtons(drawer).map(n => n.props.accessibilityLabel)) {
     for (const item of openSection(title).filter(n => n.type === 'Pressable' && n.key)) { item.props.onPress(); assert(exists(pushed.pop()), 'Missing route for ' + item.key); }
   }
+  user.has_hr_position = false;
+  assert(!sectionButtons(renderDrawer()).some(n => n.props.accessibilityLabel === 'HCNS'));
+  user.has_hr_position = true;
   user.role='ownership_manager';
   assert(!openSection('HỆ THỐNG').some(n=>n.key==='integrations'));
   user.role='admin';
   assert(openSection('HỆ THỐNG').some(n=>n.key==='integrations'));
+  user.role='telesale_queue';
+  const callOnlySections = sectionButtons(renderDrawer()).map(n => n.props.accessibilityLabel);
+  assert.deepEqual(callOnlySections, ['TỔNG QUAN & CHẤM CÔNG', 'HỆ THỐNG']);
+  assert(openSection('TỔNG QUAN & CHẤM CÔNG').some(n => n.key === 'call-queue'));
+  assert(!openSection('TỔNG QUAN & CHẤM CÔNG').some(n => n.key === 'operations'));
   user.role='staff';user.permissions=user.permissions.filter(p=>p!=='contracts.read');
   assert(!sectionButtons(renderDrawer()).some(n=>n.props.accessibilityLabel==='BÁO CÁO'));
   assert(openSection('TỔNG QUAN & CHẤM CÔNG').some(n=>n.key==='attendance'));

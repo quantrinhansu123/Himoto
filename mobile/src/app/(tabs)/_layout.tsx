@@ -25,12 +25,9 @@ export default function TabLayout() {
       screenListeners={({ route }) => ({
         tabPress: () => {
           haptics.selection();
-          notifyTabPress(route.name);
           requestAnimationFrame(() => {
-            setTimeout(() => {
-              notifyTabPress(route.name);
-              void refreshTabLookups(cache, route.name);
-            }, 0);
+            notifyTabPress(route.name);
+            void refreshTabLookups(cache, route.name);
           });
         },
       })}

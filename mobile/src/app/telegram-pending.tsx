@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -15,6 +15,7 @@ function Pending() {
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
   const [store, setStore] = useState(session!.user.allStores ? 'all' : String(session!.user.storeId || 'all'));
   const [page, setPage] = useState(1);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const query = useQuery({
     queryKey: ['telegram', 'pending', api!.origin, session!.user.id, session!.user.storeId, session!.user.allStores, store, page],
     queryFn: ({ signal }) => api!.pendingTelegram(new URLSearchParams({ store, page: String(page) }).toString(), signal),
@@ -24,7 +25,8 @@ function Pending() {
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView
-        contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
+        ref={scrollRef}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
@@ -56,7 +58,7 @@ function Pending() {
               </Card>
             ))}
             {!query.data.rows.length && <StateView title="Không có giao dịch chờ gửi" message="Mọi giao dịch trong bộ lọc này đều đã hoàn tất." />}
-            <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="giao dịch" disabled={query.isFetching} onChange={setPage} />
+            <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="giao dịch" disabled={query.isFetching} onChange={nextPage => { setPage(nextPage); scrollRef.current?.scrollTo({ y: 0, animated: true }); }} />
           </>
         )}
       </ScrollView>

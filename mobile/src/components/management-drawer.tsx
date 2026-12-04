@@ -44,7 +44,7 @@ import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { roles, useTheme } from "@/theme";
 import { canManageAccounts } from "../../../shared/mobile-managed-accounts";
-import { canWorkCallQueue, isAdminAccount } from "../../../shared/access-permissions";
+import { canWorkCallQueue, isAdminAccount, isRestrictedCallRole } from "../../../shared/access-permissions";
 import { Brand } from "./ui";
 
 interface DrawerItem {
@@ -164,8 +164,20 @@ export function ManagementDrawer({
   );
 
   const hasAccess = (item: DrawerItem) => {
+    if (isRestrictedCallRole(session?.user)) {
+      return (
+        item.id === "call-queue" ||
+        item.id === "attendance" ||
+        item.id === "attendance-history" ||
+        item.id === "notifications" ||
+        item.id === "guide"
+      );
+    }
     if (item.id === "integrations" || item.id === "client-errors") return isAdminAccount(session?.user);
     if (item.id === "call-queue") return canWorkCallQueue(session?.user);
+    if (item.id === "staff" || item.id === "shift-registrations" || item.id === "duty-roster") {
+      return session?.user.has_hr_position === true && permissions.includes("hr.read");
+    }
     if (item.permission === null) return true;
     if (item.id === "accounts") return canManageAccounts(session?.user);
     if (!item.permission) return true;
@@ -189,9 +201,7 @@ export function ManagementDrawer({
 
   const handleNavigate = (route: Href & string) => {
     onClose();
-    setTimeout(() => {
-      router.push(route);
-    }, 100);
+    router.push(route);
   };
 
   const handleLogout = async () => {

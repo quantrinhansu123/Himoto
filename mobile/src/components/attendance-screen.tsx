@@ -258,6 +258,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
     }
   }
   const copy = (text: string) => <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>{text}</Text>;
+  const listRef = useRef<FlatList<AttendanceEntry>>(null);
   const shiftSummaryLabel = query.data
     ? query.data.shift_code === 'G1+G3' && !query.data.latest
       ? 'G1+G3 (08:00–12:00 · 17:00–21:00)'
@@ -268,7 +269,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
           : 'Chưa đăng ký ca hôm nay'
     : 'Đang tải…';
   return <>
-    <FlatList data={historyOnly ? query.data?.rows || [] : []} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
+    <FlatList ref={listRef} keyboardShouldPersistTaps="handled" data={historyOnly ? query.data?.rows || [] : []} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 12 }}>
         {!historyOnly && <>
           {liveClockLabel ? (
@@ -388,7 +389,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
         {evidence === String(row.id) && (['in', 'out'] as const).map(side => { const hasSide = side === 'in' || Boolean(row.clock_out_at); if (!hasSide) return null; const loc = side === 'in' ? row.in_location : row.out_location; const nearest = side === 'in' ? row.in_nearest_store : row.out_nearest_store; const hasPhoto = side === 'in' || row.has_out_photo !== false; const photoSource = hasPhoto ? api!.supportPhoto('attendance', String(row.id), side) : null; return <View key={side} style={{ gap: 8 }}><Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>{side === 'in' ? 'Ảnh vào ca' : 'Ảnh ra ca'}</Text>{photoSource ? <Image cachePolicy="memory" source={{ ...photoSource, cacheKey: JSON.stringify([session!.user.id, session!.user.storeId, session!.user.allStores, session!.sessionId || session!.expiresAt, photoSource.uri]) }} style={{ width: '100%', aspectRatio: 4 / 3, borderRadius: 10 }} contentFit="contain" accessibilityLabel={`Ảnh ${side === 'in' ? 'vào' : 'ra'} ca #${row.id}`} /> : copy('Chưa có ảnh chấm công.')}{loc ? <>{nearest ? <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Cơ sở gần nhất: {nearest.store_name} · {Math.round(nearest.distance_m).toLocaleString('vi-VN')} m</Text> : nearest === null ? copy('Chưa có cơ sở được cấu hình tọa độ để đối chiếu.') : null}{!!loc.note && copy(`Ghi chú: ${loc.note}`)}{copy(`GPS ${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)} · sai số ${Math.round(loc.accuracy)} m`)}<Button size="sm" secondary label="Mở vị trí trên Google Maps" onPress={() => void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${loc.latitude},${loc.longitude}`)}`)} /></> : copy('Chưa ghi nhận GPS')}</View>; })}
       </Card>}
       ListEmptyComponent={historyOnly && !query.isPending && !query.isError ? <StateView title="Chưa có chấm công" message="Không có lượt chấm công trong khoảng ngày đã chọn." /> : undefined}
-      ListFooterComponent={historyOnly && query.data && query.data.total > 50 ? <PaginationBar page={query.data.page} pages={Math.max(1, Math.ceil(query.data.total / 50))} total={query.data.total} unit="lượt" disabled={query.isFetching} onChange={setPage} /> : undefined} />
+      ListFooterComponent={historyOnly && query.data && query.data.total > 50 ? <PaginationBar page={query.data.page} pages={Math.max(1, Math.ceil(query.data.total / 50))} total={query.data.total} unit="lượt" disabled={query.isFetching} onChange={nextPage => { setPage(nextPage); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} /> : undefined} />
     {editing && <AttendanceEdit row={editing} onClose={() => setEditing(null)} onReload={() => { setEditing(null); void query.refetch(); }} />}
     {deleting && (
       <ConfirmEdit
@@ -401,7 +402,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
       />
     )}
     {action && <EditorSheet title={action === 'in' ? 'Chấm công vào ca' : 'Chấm công ra ca'} onClose={() => { if (!busy) { clockSessionRef.current++; initialLocationRef.current = null; setLocating(false); setAction(null); if (!pending) { photo?.dispose(); setPhoto(null); setLocation(null); } } }}>
-      <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
         {copy(locating ? 'Đang tự động lấy vị trí GPS… Nếu thiết bị hỏi quyền vị trí, hãy chọn Cho phép. Bạn có thể chụp ảnh ngay trong lúc chờ.' : 'Chụp ảnh hiện tại để xác nhận chấm công. Vị trí gần nhất (trong 60 giây) sẽ được dùng ngay khi xác nhận.')}
         {(pending?.photo || photo) && <Image cachePolicy="none" source={{ uri: (pending?.photo || photo)!.uri }} style={{ width: '100%', aspectRatio: 4 / 3, borderRadius: 12 }} contentFit="contain" accessibilityLabel="Ảnh chấm công vừa chụp" />}
         <Button secondary label={photo ? 'Chụp lại ảnh' : 'Chụp ảnh'} disabled={busy || !!pending} onPress={() => { void run(async () => { const controller = new AbortController(); camera.current = controller; const next = await captureAttendancePhoto(controller.signal); if (next) { if (!alive.current) { next.dispose(); return; } photo?.dispose(); setPhoto(next); } }); }} />

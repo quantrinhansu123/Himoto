@@ -1,4 +1,4 @@
-import React from "react";
+import React, { type ComponentRef, useEffect, useRef } from "react";
 import {
   Pressable,
   ScrollView,
@@ -32,10 +32,26 @@ export function SectionTabs<T extends string = string>({
   compact = false,
 }: SectionTabsProps<T>) {
   const theme = useTheme();
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const containerWidth = useRef(0);
+  const layouts = useRef<Record<string, { x: number; width: number }>>({});
+
+  useEffect(() => {
+    const item = layouts.current[active];
+    if (!item || !containerWidth.current) return;
+    const targetX = Math.max(0, item.x + item.width / 2 - containerWidth.current / 2);
+    scrollRef.current?.scrollTo({ x: targetX, animated: true });
+  }, [active]);
 
   return (
-    <View style={[styles.wrapper, { borderColor: theme.border, backgroundColor: theme.surface }, style]}>
+    <View
+      onLayout={(event) => {
+        containerWidth.current = event.nativeEvent.layout.width;
+      }}
+      style={[styles.wrapper, { borderColor: theme.border, backgroundColor: theme.surface }, style]}
+    >
       <ScrollView
+        ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={[styles.container, compact && styles.compactContainer]}
@@ -45,6 +61,12 @@ export function SectionTabs<T extends string = string>({
           return (
             <Pressable
               key={section.id}
+              onLayout={(event) => {
+                layouts.current[section.id] = {
+                  x: event.nativeEvent.layout.x,
+                  width: event.nativeEvent.layout.width,
+                };
+              }}
               accessibilityRole="tab"
               accessibilityState={{ selected: isSelected }}
               accessibilityLabel={section.label}

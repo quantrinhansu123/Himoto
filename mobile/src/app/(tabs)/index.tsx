@@ -166,9 +166,13 @@ export default function Overview() {
       void query.refetch();
     });
   };
-  const refreshRef = useRef(refresh);
+  const refreshLight = () => {
+    void notificationsQuery.refetch();
+    if (canViewRevenue) void todayKpiQuery.refetch();
+  };
+  const refreshLightRef = useRef(refreshLight);
   useEffect(() => {
-    refreshRef.current = refresh;
+    refreshLightRef.current = refreshLight;
   });
   useEffect(() => {
     const host = globalThis as { __himotoTabPressListeners?: Map<string, Set<() => void>> };
@@ -178,7 +182,7 @@ export default function Overview() {
     if (!set) { set = new Set(); map.set("index", set); }
     const listener = () => {
       scrollRef.current?.scrollTo({ y: 0, animated: true });
-      refreshRef.current();
+      refreshLightRef.current();
     };
     set.add(listener);
     return () => { set?.delete(listener); };
@@ -396,7 +400,7 @@ export default function Overview() {
               </View>
               <View style={{ flexDirection: "row", gap: 10 }}>
                 <View style={{ flex: 1.4, gap: 2 }}>
-                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Doanh thu thực thu</Text>
+                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Doanh thu hôm nay</Text>
                   <Text
                     numberOfLines={1}
                     adjustsFontSizeToFit
@@ -406,26 +410,29 @@ export default function Overview() {
                     {money(todayKpiQuery.data.total.revenue)}
                   </Text>
                 </View>
-                <View style={{ flex: 0.8, gap: 2 }}>
-                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>HĐ mở</Text>
+                <View style={{ flex: 0.85, gap: 2 }}>
+                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>HĐ đang thuê</Text>
                   <Text style={{ color: theme.text, fontSize: 17, fontWeight: "800" }}>
-                    {todayKpiQuery.data.total.contracts.toLocaleString("vi-VN")}
+                    {(operationsQuery.data?.active ?? todayKpiQuery.data.total.contracts).toLocaleString("vi-VN")}
                   </Text>
                 </View>
-                <View style={{ flex: 0.8, gap: 2 }}>
+                <View style={{ flex: 0.75, gap: 2 }}>
                   <Text style={{ color: theme.muted, fontSize: 11.5 }}>Quá hạn</Text>
-                  <Text
-                    style={{
-                      color:
-                        todayKpiQuery.data.total.overdue_contracts > 0
-                          ? theme.danger
-                          : theme.text,
-                      fontSize: 17,
-                      fontWeight: "800",
-                    }}
-                  >
-                    {todayKpiQuery.data.total.overdue_contracts.toLocaleString("vi-VN")}
-                  </Text>
+                  {(() => {
+                    const liveOverdue =
+                      operationsQuery.data?.overdue ?? todayKpiQuery.data.total.overdue_contracts;
+                    return (
+                      <Text
+                        style={{
+                          color: liveOverdue > 0 ? theme.danger : theme.text,
+                          fontSize: 17,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {liveOverdue.toLocaleString("vi-VN")}
+                      </Text>
+                    );
+                  })()}
                 </View>
               </View>
             </Card>

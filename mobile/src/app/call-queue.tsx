@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Keyboard,
   Platform,
   Pressable,
   RefreshControl,
@@ -15,6 +16,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router } from 'expo-router';
 import * as Linking from 'expo-linking';
 import * as DocumentPicker from 'expo-document-picker';
+import { File as ExpoFile } from 'expo-file-system';
+import { fetch as expoFetch } from 'expo/fetch';
 import { uuid } from 'expo';
 import {
   RecordingPresets,
@@ -54,6 +57,7 @@ import {
 import { canManageCallQueue, canWorkCallQueue, canWorkDueCallQueue, isRestrictedCallRole } from '../../../shared/access-permissions';
 import { Button, Card, InfoBanner, InlineError, StateView } from '@/components/ui';
 import { ChoiceField } from '@/components/form-fields';
+import { ApiError } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
 import { useGlobalBranch } from '@/providers/branch';
 import { useSession } from '@/providers/session';
@@ -91,6 +95,65 @@ function formatMoneyVi(amount: number | null): string {
   return `${amount.toLocaleString('vi-VN')} đ`;
 }
 
+function normalizeNativeUri(uri: string): string {
+  if (/^(file|content|https?):\/\//i.test(uri)) return uri;
+  return uri.startsWith('/') ? `file://${uri}` : uri;
+}
+
+const QueueItemRow = memo(function QueueItemRow({
+  item,
+  isCurrent,
+  disabled,
+  surfaceColor,
+  borderColor,
+  textColor,
+  mutedColor,
+  onSelect,
+}: {
+  item: CallQueueItem;
+  isCurrent: boolean;
+  disabled: boolean;
+  surfaceColor: string;
+  borderColor: string;
+  textColor: string;
+  mutedColor: string;
+  onSelect: (id: number) => void;
+}) {
+  return (
+    <Pressable
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ selected: isCurrent }}
+      onPress={() => onSelect(item.id)}
+      style={({ pressed }) => [
+        styles.queueItem,
+        {
+          backgroundColor: isCurrent ? '#FFF5F5' : surfaceColor,
+          borderColor: isCurrent ? '#C8102E' : borderColor,
+          opacity: item.locked_by_other ? 0.65 : pressed ? 0.85 : 1,
+        },
+      ]}
+    >
+      <View style={styles.rowBetween}>
+        <Text style={{ color: textColor, fontSize: 15.5, fontWeight: '800', flex: 1 }}>
+          {item.customer_name}
+        </Text>
+        <Text style={{ color: isCurrent ? '#B91C1C' : mutedColor, fontSize: 12.5, fontWeight: '700' }}>
+          {item.locked_by_other
+            ? `${item.locked_by_name} đang gọi`
+            : formatOutcomeLabel(item.queue_status)}
+        </Text>
+      </View>
+      <Text style={{ color: mutedColor, fontSize: 13.5, marginTop: 4 }}>
+        {item.phone_masked}
+        {item.target_kind === 'due'
+          ? ` · ${item.contract_code}${item.overdue_days > 0 ? ` · Quá hạn ${item.overdue_days} ngày` : ' · Đến hạn'}`
+          : ` · ${item.rental_type_label}`}
+      </Text>
+    </Pressable>
+  );
+});
+
 export default function CallQueueScreen() {
   const theme = useTheme();
   const cache = useQueryClient();
@@ -103,8 +166,36 @@ export default function CallQueueScreen() {
   const allowed = Boolean(api && session?.user && canWorkCallQueue(session.user));
   const canWorkDue = canWorkDueCallQueue(session?.user);
   const canManage = canManageCallQueue(session?.user);
-  const accessScope = JSON.stringify([api?.origin,session?.user.id,session?.user.role,
-    session?.user.storeId,session?.user.allStores,session?.user.allStoresRead,session?.user.allContractsRead,session?.user.permissions]);
+  const accessScope = useMemo(
+    () =>
+      JSON.stringify([
+        api?.origin,
+        session?.user.id,
+        session?.user.role,
+        session?.user.storeId,
+        session?.user.allStores,
+        session?.user.allStoresRead,
+        session?.user.allContractsRead,
+        session?.user.permissions,
+      ]),
+    [
+      api?.origin,
+      session?.user.id,
+      session?.user.role,
+      session?.user.storeId,
+      session?.user.allStores,
+      session?.user.allStoresRead,
+      session?.user.allContractsRead,
+      session?.user.permissions,
+    ],
+  );
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const focusCardY = useRef(0);
+  const scrollToFocusCard = useCallback(() => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, focusCardY.current - 12), animated: true });
+    });
+  }, []);
   const [requestedMode, setMode] = useState<'sale' | 'manage'>('sale');
   const [tab, setTab] = useState<CallQueueTab | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -275,43 +366,80 @@ export default function CallQueueScreen() {
     }
   }
 
+  const handleSelectQueueItem = useCallback(
+    (id: number) => {
+      haptics.selection();
+      Keyboard.dismiss();
+      setSelectedId(id);
+      scrollToFocusCard();
+    },
+    [scrollToFocusCard],
+  );
+
   async function toggleVoiceNote() {
     if (!api || !currentItem || voiceBusy || voiceStarting || dialBusy || saveBusy) return;
-    patchForm({ actionError: '' });
 
     if (recording) {
       const controller = voiceAbortRef.current;
       setRecordingTarget('');
       setVoiceBusy(true);
+      patchForm({ actionError: '', actionNotice: 'Đang gửi giọng nói cho AI phân tích…' });
       try {
         await recorder.stop();
-        await setAudioModeAsync({ allowsRecording:false }).catch(()=>{});
-        const uri = recorder.uri;
-        if (!uri) throw new Error('Không lấy được tệp ghi âm. Vui lòng thử lại.');
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+        const rawUri = recorder.uri;
+        if (!rawUri) throw new Error('Không lấy được tệp ghi âm. Vui lòng thử lại.');
 
-        const formData = new FormData();
+        let bytes: ArrayBuffer;
+        let mimeType = 'audio/mp4';
         if (Platform.OS === 'web') {
-          const blob = await (await fetch(uri)).blob();
-          formData.append('audio', blob, 'voice-note.webm');
-          formData.append('mime_type', blob.type || 'audio/webm');
+          const blob = await (await fetch(rawUri)).blob();
+          bytes = await blob.arrayBuffer();
+          mimeType = blob.type || 'audio/webm';
         } else {
-          formData.append('audio', {
-            uri,
-            name: 'voice-note.m4a',
-            type: 'audio/mp4',
-          } as unknown as Blob);
-          formData.append('mime_type', 'audio/mp4');
+          const file = new ExpoFile(normalizeNativeUri(rawUri));
+          if (!file.exists || file.size <= 0) {
+            throw new Error('Đoạn ghi âm quá ngắn hoặc chưa lưu được. Nói rõ 1–2 câu rồi bấm Dừng đọc.');
+          }
+          const rawBytes = await file.bytes();
+          bytes = rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength);
         }
-        formData.append('target_kind', currentItem.target_kind);
-        formData.append('customer_name', currentItem.customer_name);
-        formData.append('contract_code', currentItem.contract_code);
-        if (currentItem.due_amount != null) {
-          formData.append('due_amount', String(currentItem.due_amount));
+        if (!bytes.byteLength) {
+          throw new Error('Đoạn ghi âm rỗng. Nói rõ 1–2 câu rồi bấm Dừng đọc.');
         }
 
-        if (controller?.signal.aborted || activeTargetRef.current!==currentKey) return;
-        const aiResult = await api.callVoiceNote(formData,controller?.signal);
-        if (controller?.signal.aborted || activeTargetRef.current!==currentKey) return;
+        const sendVoice = () =>
+          api.callVoiceNote(
+            {
+              bytes,
+              mimeType,
+              targetKind: currentItem.target_kind,
+              customerName: currentItem.customer_name,
+              contractCode: currentItem.contract_code,
+              dueAmount: currentItem.due_amount,
+            },
+            controller?.signal,
+          );
+
+        if (controller?.signal.aborted || activeTargetRef.current !== currentKey) return;
+        let aiResult: CallVoiceNoteDraft;
+        try {
+          aiResult = await sendVoice();
+        } catch (firstCause) {
+          if (
+            !(firstCause instanceof ApiError) ||
+            firstCause.status !== 0 ||
+            firstCause.code !== 'NETWORK' ||
+            controller?.signal.aborted
+          ) {
+            throw firstCause;
+          }
+          // Android can drop idle keep-alive sockets after audio capture; retry once cleanly.
+          await new Promise<void>((resolve) => setTimeout(resolve, 450));
+          if (controller?.signal.aborted || activeTargetRef.current !== currentKey) return;
+          aiResult = await sendVoice();
+        }
+        if (controller?.signal.aborted || activeTargetRef.current !== currentKey) return;
         patchForm({
           aiDraft: aiResult,
           outcome: aiResult.outcome_status,
@@ -326,18 +454,25 @@ export default function CallQueueScreen() {
             ? { nextCallAt: `${aiResult.next_call_date}T${aiResult.next_call_time || '09:00'}:00+07:00` }
             : {}),
           ...(aiResult.note ? { note: aiResult.note } : {}),
+          actionError: '',
           actionNotice: 'Đã điền sẵn kết quả từ giọng nói. Kiểm tra nhanh rồi bấm Lưu.',
         });
         haptics.success();
       } catch (cause) {
         haptics.error();
-        if (!controller?.signal.aborted && activeTargetRef.current===currentKey) patchForm({ actionError: (cause as Error).message || 'AI chưa xử lý được ghi chú giọng nói.' });
+        if (!controller?.signal.aborted && activeTargetRef.current === currentKey) {
+          patchForm({
+            actionNotice: '',
+            actionError: (cause as Error).message || 'AI chưa xử lý được ghi chú giọng nói.',
+          });
+        }
       } finally {
         setVoiceBusy(false);
       }
       return;
     }
 
+    patchForm({ actionError: '', actionNotice: '' });
     const controller=new AbortController();
     voiceAbortRef.current=controller;
     setVoiceStarting(true);
@@ -345,7 +480,7 @@ export default function CallQueueScreen() {
       const perm = await requestRecordingPermissionsAsync();
       if (controller.signal.aborted || activeTargetRef.current!==currentKey) return;
       if (!perm.granted) {
-        patchForm({ actionError: 'Cần cấp quyền Micro để dùng tính năng đọc giọng nói AI điền form.' });
+        patchForm({ actionNotice: '', actionError: 'Cần cấp quyền Micro để dùng tính năng đọc giọng nói AI điền form.' });
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -358,10 +493,10 @@ export default function CallQueueScreen() {
       recorder.record();
       haptics.light();
       setRecordingTarget(currentKey);
-      patchForm({ actionNotice: 'Đang nghe… Đọc ngắn gọn kết quả cuộc gọi rồi bấm Dừng đọc.' });
+      patchForm({ actionError: '', actionNotice: 'Đang nghe… Đọc ngắn gọn kết quả cuộc gọi rồi bấm Dừng đọc.' });
     } catch (cause) {
       await setAudioModeAsync({allowsRecording:false}).catch(()=>{});
-      if (!controller.signal.aborted) patchForm({ actionError: (cause as Error).message || 'Không khởi động được micro.' });
+      if (!controller.signal.aborted) patchForm({ actionNotice: '', actionError: (cause as Error).message || 'Không khởi động được micro.' });
     } finally {
       setVoiceStarting(false);
     }
@@ -408,12 +543,36 @@ export default function CallQueueScreen() {
         const body=new FormData();
         body.append('audio',file.file||({uri:file.uri,name:file.name,type:CALL_RECORDING_TYPES[extension]} as unknown as Blob),file.file?file.name:undefined);
         body.append('consent','confirmed');
-        await api.uploadCallRecording(savedId,body);
+        try {
+          await api.uploadCallRecording(savedId,body);
+        } catch (uploadCause) {
+          if (Platform.OS === 'web' || !(uploadCause instanceof ApiError) || uploadCause.status !== 0 || uploadCause.code !== 'NETWORK') {
+            throw uploadCause;
+          }
+          const nativeFile = new ExpoFile(normalizeNativeUri(file.uri));
+          if (!nativeFile.exists || nativeFile.size <= 0) throw uploadCause;
+          const retryForm = new FormData();
+          retryForm.append('audio', nativeFile, file.name);
+          retryForm.append('consent', 'confirmed');
+          const authHeaders = api.supportPhoto('attendance', '1').headers || {};
+          const res = await expoFetch(`${api.origin}/api/mobile/v1/call-queue/recording/${savedId}`, {
+            method: 'POST',
+            body: retryForm,
+            headers: { Accept: 'application/json', ...authHeaders },
+            credentials: 'omit',
+            redirect: 'error',
+          });
+          if (!res.ok) {
+            const errJson = await res.json().catch(() => null);
+            throw new ApiError(typeof errJson?.message === 'string' ? errJson.message : 'Không tải lên được bản ghi cuộc gọi.', res.status, 'REQUEST_FAILED');
+          }
+        }
       }
       haptics.success();
       if (activeTargetRef.current===currentKey) {
         setSelectedId(null);
         setFormState(null);
+        scrollToFocusCard();
       }
       void cache.invalidateQueries({ queryKey: ['collection-report'] });
       await cache.invalidateQueries({ queryKey: ['call-queue',api.origin,session?.user.id] });
@@ -533,6 +692,7 @@ export default function CallQueueScreen() {
     <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
       <Stack.Screen options={{ title }} />
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.container}
         refreshControl={
@@ -666,6 +826,7 @@ export default function CallQueueScreen() {
                 </View>
 
                 {/* Focus Customer Card */}
+                <View onLayout={(event) => { focusCardY.current = event.nativeEvent.layout.y; }}>
                 {!currentItem ? (
                   <Card style={{ gap: 8 }}>
                     <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>
@@ -951,6 +1112,7 @@ export default function CallQueueScreen() {
                     />
                   </Card>
                 )}
+                </View>
 
                 {/* Upcoming Queue List (Top 30) */}
                 <View style={{ gap: 10 }}>
@@ -958,46 +1120,19 @@ export default function CallQueueScreen() {
                     Cần gọi tiếp ({data.queue.length}
                     {data.total_in_queue > data.queue.length ? ` / ${data.total_in_queue}` : ''})
                   </Text>
-                  {data.queue.map((item) => {
-                    const isCurrent = currentItem?.id === item.id;
-                    return (
-                      <Pressable
-                        key={item.id}
-                        disabled={actionPending}
-                        accessibilityRole="button"
-                        accessibilityState={{selected:isCurrent}}
-                        onPress={() => {
-                          haptics.selection();
-                          setSelectedId(item.id);
-                        }}
-                        style={[
-                          styles.queueItem,
-                          {
-                            backgroundColor: isCurrent ? '#FFF5F5' : theme.surface,
-                            borderColor: isCurrent ? '#C8102E' : theme.border,
-                            opacity: item.locked_by_other ? 0.65 : 1,
-                          },
-                        ]}
-                      >
-                        <View style={styles.rowBetween}>
-                          <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '800', flex: 1 }}>
-                            {item.customer_name}
-                          </Text>
-                          <Text style={{ color: isCurrent ? '#B91C1C' : theme.muted, fontSize: 12.5, fontWeight: '700' }}>
-                            {item.locked_by_other
-                              ? `${item.locked_by_name} đang gọi`
-                              : formatOutcomeLabel(item.queue_status)}
-                          </Text>
-                        </View>
-                        <Text style={{ color: theme.muted, fontSize: 13.5, marginTop: 4 }}>
-                          {item.phone_masked}
-                          {item.target_kind === 'due'
-                            ? ` · ${item.contract_code}${item.overdue_days > 0 ? ` · Quá hạn ${item.overdue_days} ngày` : ' · Đến hạn'}`
-                            : ` · ${item.rental_type_label}`}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                  {data.queue.map((item) => (
+                    <QueueItemRow
+                      key={item.id}
+                      item={item}
+                      isCurrent={currentItem?.id === item.id}
+                      disabled={actionPending}
+                      surfaceColor={theme.surface}
+                      borderColor={theme.border}
+                      textColor={theme.text}
+                      mutedColor={theme.muted}
+                      onSelect={handleSelectQueueItem}
+                    />
+                  ))}
                 </View>
               </>
             ) : null}

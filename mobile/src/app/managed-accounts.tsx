@@ -1,5 +1,5 @@
 import { FilteredListExport } from '@/components/filtered-list-export';
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
@@ -17,6 +17,7 @@ function List() {
   const { api, session } = useSession(), theme = useTheme();
   const [store, setStore] = useState(''), [search, setSearch] = useState(''), debounced = useDebouncedValue(search, 300), [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const allowed = canManageAccounts(session?.user);
   const params = new URLSearchParams({ page: String(page) });
   if (store) params.set('store_id', store);
@@ -28,6 +29,7 @@ function List() {
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
@@ -79,7 +81,7 @@ function List() {
               </Pressable>
             ))}
             {!query.data.rows.length && <StateView title="Không có tài khoản phù hợp" />}
-            <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="tài khoản" disabled={query.isFetching} onChange={setPage} />
+            <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="tài khoản" disabled={query.isFetching} onChange={nextPage => { setPage(nextPage); scrollRef.current?.scrollTo({ y: 0, animated: true }); }} />
           </>
         )}
       </ScrollView>

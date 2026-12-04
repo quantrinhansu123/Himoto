@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { FlatList, Keyboard, RefreshControl, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
@@ -39,6 +39,7 @@ export default function ContractHistoryScreen() {
 function ContractHistoryView({ id, mode }: { id: string; mode: 'changes' | 'cashflow' }) {
   const { api, session } = useSession(), theme = useTheme(), [search, setSearch] = useState(''), [filter, setFilter] = useState(''), [page, setPage] = useState(1);
   const [expandedVersion, setExpandedVersion] = useState<string | null>(null);
+  const listRef = useRef<FlatList<{ key: string; change?: MobileHistoryChange; cashflow?: MobileHistoryCashflow }>>(null);
   const isCashflow = mode === 'cashflow';
   const query = useQuery({
     queryKey: ['contract-history', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, mode, filter, page], gcTime: 0, staleTime: 0, retry: false,
@@ -53,7 +54,7 @@ function ContractHistoryView({ id, mode }: { id: string; mode: 'changes' | 'cash
   function applySearch() { Keyboard.dismiss(); setFilter(search.trim()); setPage(1); }
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title: isCashflow ? 'Lịch sử thu chi' : 'Lịch sử chỉnh sửa' }} />
-    <FlatList data={rows} keyExtractor={r => r.key} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 36 }}
+    <FlatList ref={listRef} data={rows} keyExtractor={r => r.key} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 36 }}
       refreshControl={<RefreshControl refreshing={query.isFetching && !query.isPending} onRefresh={() => void query.refetch()} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 14, marginBottom: 4 }}>
         <View style={{ gap: 4 }}>
@@ -135,7 +136,7 @@ function ContractHistoryView({ id, mode }: { id: string; mode: 'changes' | 'cash
         {item.cashflow.status_code !== 'approved' && <Text style={muted}>Phiếu này không cộng vào tổng tiền đã duyệt.</Text>}
       </> : null}</Card>}
       ListEmptyComponent={!query.isPending && !query.isError ? <StateView title={isCashflow ? 'Chưa có phiếu thu / chi nào cho hợp đồng này' : 'Chưa có lần chỉnh sửa nào'} /> : undefined}
-      ListFooterComponent={data && data.pages > 1 ? <PaginationBar page={data.page} pages={data.pages} total={data.total} unit={isCashflow ? 'phiếu' : 'lần chỉnh sửa'} loading={query.isFetching} onPrev={() => setPage(data.page - 1)} onNext={() => setPage(data.page + 1)} /> : undefined}
+      ListFooterComponent={data && data.pages > 1 ? <PaginationBar page={data.page} pages={data.pages} total={data.total} unit={isCashflow ? 'phiếu' : 'lần chỉnh sửa'} loading={query.isFetching} onPrev={() => { setPage(data.page - 1); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} onNext={() => { setPage(data.page + 1); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} /> : undefined}
     />
   </SafeAreaView>;
 }

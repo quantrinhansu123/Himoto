@@ -1044,13 +1044,59 @@ export function createApi(
       {method:'POST',body},45_000),
     callRecording: (id:number) => request<{url:string}>(`/call-queue/recording/${id}`, (v):v is {url:string} =>
       !!v && typeof v==='object' && 'url' in v && typeof v.url==='string' && v.url.startsWith('https://s3.cloudfly.vn/')),
-    callVoiceNote: (body: FormData, signal?: AbortSignal) =>
-      request<CallVoiceNoteDraft>(
+    callVoiceNote: (
+      body:
+        | FormData
+        | {
+            bytes: ArrayBuffer;
+            mimeType: string;
+            targetKind: CallQueueTab;
+            customerName?: string;
+            contractCode?: string;
+            dueAmount?: number | null;
+          },
+      signal?: AbortSignal,
+    ) => {
+      if (typeof FormData !== 'undefined' && body instanceof FormData) {
+        return request<CallVoiceNoteDraft>(
+          '/call-queue/voice-note',
+          isCallVoiceNoteDraft,
+          { method: 'POST', body, signal },
+          45000,
+        );
+      }
+      const payload = body as {
+        bytes: ArrayBuffer;
+        mimeType: string;
+        targetKind: CallQueueTab;
+        customerName?: string;
+        contractCode?: string;
+        dueAmount?: number | null;
+      };
+      const mime = payload.mimeType || 'audio/mp4';
+      return request<CallVoiceNoteDraft>(
         '/call-queue/voice-note',
         isCallVoiceNoteDraft,
-        { method: 'POST', body, signal },
+        {
+          method: 'POST',
+          body: payload.bytes,
+          signal,
+          headers: {
+            'Content-Type': mime,
+            'x-audio-mime': mime,
+            'x-target-kind': payload.targetKind,
+            ...(payload.customerName
+              ? { 'x-customer-name': encodeURIComponent(payload.customerName.slice(0, 120)) }
+              : {}),
+            ...(payload.contractCode
+              ? { 'x-contract-code': encodeURIComponent(payload.contractCode.slice(0, 80)) }
+              : {}),
+            ...(payload.dueAmount != null ? { 'x-due-amount': String(payload.dueAmount) } : {}),
+          },
+        },
         45000,
-      ),
+      );
+    },
     callManagerDashboard: (params?: { store?: string; staff_id?: number }, signal?: AbortSignal) => {
       const qs = new URLSearchParams();
       if (params?.store && params.store !== 'all') qs.set('store', params.store);

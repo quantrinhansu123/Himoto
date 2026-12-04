@@ -1,5 +1,5 @@
 import { FilteredListExport } from '@/components/filtered-list-export';
-import { useState } from "react";
+import { type ComponentRef, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
@@ -24,6 +24,7 @@ function List({ source }: { source: string }) {
   const search = useDebouncedValue(input);
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const allowed = session!.user.permissions.includes('contracts.read');
   const options = useQuery({ queryKey: ['battery-options', session!.user.id], queryFn: ({ signal }) => api!.batteryOptions(signal), enabled: allowed });
   const params = new URLSearchParams({ ...source ? { vehicle_contract_id: source } : store ? { store_id: store } : {}, status, search, page: String(page) }).toString();
@@ -34,6 +35,7 @@ function List({ source }: { source: string }) {
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
@@ -127,7 +129,7 @@ function List({ source }: { source: string }) {
         )}
 
         {query.data && (
-          <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="hợp đồng" disabled={query.isFetching} onChange={setPage} />
+          <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit="hợp đồng" disabled={query.isFetching} onChange={nextPage => { setPage(nextPage); scrollRef.current?.scrollTo({ y: 0, animated: true }); }} />
         )}
       </ScrollView>
     </SafeAreaView>

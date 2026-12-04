@@ -1,5 +1,5 @@
 import { FilteredListExport } from '@/components/filtered-list-export';
-import { useState } from "react";
+import { type ComponentRef, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
@@ -34,6 +34,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
   const [page, setPage] = useState(1);
   const [input, setInput] = useState(""), search = useDebouncedValue(input);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [selection, setSelection] = useState<Record<string, MobileRecord>>({});
   const [batch, setBatch] = useState<number[] | null>(null);
   const options = useQuery({ queryKey: ["reminder-options", session!.user.id], queryFn: ({ signal }) => api!.reminderOptions(signal), enabled: allowed });
@@ -55,6 +56,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: "100%", alignSelf: "center" }}
         refreshControl={<RefreshControl refreshing={current.isRefetching} tintColor={theme.primary} onRefresh={() => { void current.refetch(); }} />}
@@ -148,7 +150,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
         {!current.isPending && !current.isError && !total && (
           <StateView title={tab === "history" ? "Chưa có lịch sử nhắc nợ" : "Không có hợp đồng đến hạn phù hợp"} />
         )}
-        <PaginationBar page={page} pages={pages} total={total} unit={tab === "history" ? "lần gửi" : "hợp đồng"} disabled={current.isFetching} onChange={setPage} />
+        <PaginationBar page={page} pages={pages} total={total} unit={tab === "history" ? "lần gửi" : "hợp đồng"} disabled={current.isFetching} onChange={nextPage => { setPage(nextPage); scrollRef.current?.scrollTo({ y: 0, animated: true }); }} />
         {batch && <ReminderBatch ids={batch} onClose={() => setBatch(null)} onSent={sent} onOpenHistory={() => { setBatch(null); setTab("history"); setPage(1); }} />}
       </ScrollView>
     </SafeAreaView>

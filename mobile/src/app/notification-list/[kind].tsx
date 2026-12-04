@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
@@ -12,6 +12,7 @@ import { Button, Card, InlineError, PaginationBar, SkeletonList, StateView, Stat
 export default function NotificationList() {
   const {kind: raw} = useLocalSearchParams<{kind:string}>(), kind = raw as MobileNotificationKind;
   const {api,session} = useSession(), theme = useTheme(), [page,setPage] = useState(1);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const valid = NOTIFICATION_KINDS.includes(kind);
   const query = useQuery({queryKey:['notifications',session?.user.id,kind,page],queryFn:({signal})=>api!.notificationList(kind,page,signal),enabled:!!api&&valid});
   if (!valid) return <StateView title="Không tìm thấy nhóm thông báo"/>;
@@ -25,7 +26,7 @@ export default function NotificationList() {
     if (kind === 'transfer') router.push({pathname:'/vehicle-transfer/[id]',params:{id:row.id}});
     else router.push({pathname:'/record/[kind]/[id]',params:{kind:'contracts',id:row.id}});
   };
-  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><Stack.Screen options={{ title: NOTIFICATION_LABELS[kind] }} /><ScrollView contentContainerStyle={{padding:16,paddingBottom:32,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={()=>{void query.refetch();}} tintColor={theme.primary}/> }>
+  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><Stack.Screen options={{ title: NOTIFICATION_LABELS[kind] }} /><ScrollView ref={scrollRef} contentContainerStyle={{padding:16,paddingBottom:32,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={()=>{void query.refetch();}} tintColor={theme.primary}/> }>
     {isGps && <Text style={{color:theme.muted,fontSize:13}}>Cảnh báo ngầm chỉ hiển thị cho quản trị viên (phạm vi chuẩn ≤ 200 m trong 7 ngày gần nhất).</Text>}
     {query.isPending ? <SkeletonList count={4} lines={2}/> : query.error ? <><InlineError message={query.error.message}/><Button secondary label="Thử lại" onPress={()=>{void query.refetch();}}/></> : <>
       <Text style={{color:theme.muted,fontSize:13}}>{query.data.total} {isGps ? 'cảnh báo' : 'công việc'} · Trang {query.data.page}/{query.data.pages}</Text>
@@ -45,7 +46,7 @@ export default function NotificationList() {
         </Card>
       </Pressable>)}
       {!query.data.rows.length && <StateView title={isGps ? 'Không có cảnh báo GPS' : 'Không còn công việc cần xử lý'} message={isGps ? 'Tất cả lượt chấm công và kiểm kê ca 7 ngày qua đều trong phạm vi cơ sở.' : 'Danh sách sẽ cập nhật theo nghiệp vụ đã lưu.'}/>}
-      {query.data.pages > 1 && <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit={isGps ? 'cảnh báo' : 'mục'} disabled={query.isFetching} onChange={setPage} />}
+      {query.data.pages > 1 && <PaginationBar page={query.data.page} pages={query.data.pages} total={query.data.total} unit={isGps ? 'cảnh báo' : 'mục'} disabled={query.isFetching} onChange={nextPage => { setPage(nextPage); scrollRef.current?.scrollTo({ y: 0, animated: true }); }} />}
     </>}
   </ScrollView></SafeAreaView>;
 }
