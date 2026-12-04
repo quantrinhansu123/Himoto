@@ -18,7 +18,7 @@ Lưu nháp giữ số liệu, tệp và các mục còn trống. Khi bấm **Ch�
 
 Mở báo cáo của PGD, chọn **Thu hồi Telegram và mở lại báo cáo**, nhập lý do và xác nhận. Sau khi kết quả thu hồi được xác nhận, báo cáo trở về bản nháp. Sửa nội dung, kiểm tra rồi **Chốt báo cáo** để gửi bản mới. Hệ thống giữ lịch sử bản chốt, lượt gửi và đối soát trước khi mở lại. Báo cáo đã được KTNB xác nhận cần tài khoản có quyền phù hợp mở lại, sau đó KTNB đối soát bản mới.
 
-Nếu bot không còn xác minh được nhóm cũ hoặc hết thời hạn thu hồi, quản trị nhóm xử lý tin và tệp trong Telegram. Kế toán hoặc quản trị viên dùng tùy chọn xác nhận đã xử lý trong nhóm để mở lại. Mở lại báo cáo cũng giữ mốc đã chốt của ca khi phân luồng hoàn cọc.
+Nhân viên có quyền chốt ca tại PGD có thể tự mở lại báo cáo khi Telegram chưa trả kết quả hoặc bot không thu hồi được. Kiểm tra nhóm, gỡ nội dung của lượt gửi cũ nếu có, rồi đánh dấu xác nhận ngay trong báo cáo. Mở lại báo cáo giữ mốc đã chốt của ca khi phân luồng hoàn cọc.
 
 Khi chốt, hệ thống thử lưu ảnh chụp số kho app tại thời điểm đó, độc lập với truy vấn tài chính. Lỗi chụp kho không làm mất / hoàn tác bản kiểm kê và minh chứng đã xác nhận; KTNB sẽ thấy thiếu nguồn kho nếu không có bản chụp. Không lấy tồn kho hiện tại làm số tồn quá khứ.
 

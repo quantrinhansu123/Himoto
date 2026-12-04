@@ -28,6 +28,13 @@ const canWrite = (actor: Actor) => hasPermission(actor, 'contracts.draft') || ha
 const bad = (message: string, status = 409): never => { throw new ShiftRequestError(message, status); };
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
 
+function shiftDeliveryState(deliveries: {status:string;updated_at:Date}[]) {
+  const staleBefore = Date.now() - 360_000;
+  const active = deliveries.some(row => row.status === 'sending' && new Date(row.updated_at).getTime() > staleBefore);
+  const requiresManual = !active && deliveries.some(row => row.status === 'unknown' || row.status === 'sending');
+  return {active,requiresManual};
+}
+
 export async function readShiftReopen(db: Database, actor: Actor, id: number) {
   const report = (await db.query(`SELECT r.status,r.revision,r.store_id,r.reopen_request,
     (SELECT status FROM himoto.management_shift_audits WHERE report_id=r.id) AS audit_status
@@ -39,10 +46,15 @@ export async function readShiftReopen(db: Database, actor: Actor, id: number) {
     : report.audit_status === 'confirmed' && !finance && !hasPermission(actor, 'shift.review')
       ? 'Báo cáo đã được KTNB xác nhận. Cần quản trị hoặc kế toán mở lại để đối soát lại.' : '';
   const request = report.reopen_request as ReopenRequest | null;
+  const delivery = report.status === 'submitted' && !blocked
+    ? shiftDeliveryState((await db.query(`SELECT status,updated_at FROM himoto.management_report_deliveries
+      WHERE delivery_key=ANY($1::text[])`, [keysFor(id)])).rows)
+    : null;
   const history = (await db.query(`SELECT h.revision,h.reason,h.reopened_at,h.manual_retraction,
     COALESCE(u.name,'') AS actor FROM himoto.management_shift_report_revisions h
     LEFT JOIN himoto.users u ON u.id=h.actor_id WHERE h.report_id=$1 ORDER BY revision DESC LIMIT 20`, [id])).rows;
-  return { status: String(report.status), revision: Number(report.revision), can_manual: allowed && finance,
+  return { status: String(report.status), revision: Number(report.revision),
+    can_manual: Boolean(delivery && !delivery.active), requires_manual: delivery?.requiresManual ?? false,
     blocked_reason: blocked, history,
     request: request ? { state: request.state, reason: request.reason, error: request.error,
       retry_at: request.attempt_at ? new Date(Date.parse(request.attempt_at) + 120_000).toISOString() : null } : null };
@@ -60,7 +72,6 @@ export async function queueShiftReopen(db: Database, actor: Actor, id: number, r
     FROM himoto.management_shift_reports WHERE id=$1 FOR UPDATE`, [id])).rows[0];
   if (!report || !actor.scope_all && actor.store_id !== Number(report.store_id)) return bad('Báo cáo nằm ngoài phạm vi PGD được giao.', 404);
   if (!canWrite(actor)) return bad('Tài khoản chưa có quyền mở lại báo cáo.', 403);
-  if (input.manual && !hasPermission(actor, 'finance.write')) return bad('Kế toán hoặc quản trị viên cần xác nhận thu hồi thủ công.', 403);
   if (report.status !== 'submitted') {
     if ((await db.query('SELECT 1 FROM himoto.management_shift_report_revisions WHERE report_id=$1 AND request_id=$2 AND actor_id=$3',
       [id,input.request_id,actor.id])).rowCount) return null;
@@ -77,10 +88,10 @@ export async function queueShiftReopen(db: Database, actor: Actor, id: number, r
   const keys=keysFor(id);
   const deliveries=(await db.query(`SELECT status,updated_at FROM himoto.management_report_deliveries
     WHERE delivery_key=ANY($1::text[]) ORDER BY delivery_key FOR UPDATE`,[keys])).rows;
-  const active=deliveries.some(row=>row.status==='sending' && Date.parse(row.updated_at)>Date.now()-360_000);
-  if (active) return bad('Báo cáo đang gửi Telegram. Chờ phản hồi trước khi thu hồi và mở lại.');
-  if (!input.manual && deliveries.some(row=>['sending','unknown'].includes(row.status))) {
-    return bad('Kết quả gửi chưa rõ. Cần quản trị nhóm kiểm tra và gỡ tin, sau đó kế toán xác nhận thu hồi thủ công.');
+  const delivery = shiftDeliveryState(deliveries);
+  if (delivery.active) return bad('Báo cáo đang gửi Telegram. Chờ phản hồi trước khi thu hồi và mở lại.');
+  if (delivery.requiresManual && !input.manual) {
+    return bad('Telegram chưa trả kết quả. Kiểm tra nhóm và xác nhận đã xử lý tin, ảnh và video của lượt gửi này nếu có, rồi mở lại báo cáo.');
   }
   const pending:ReopenRequest={request_id:input.request_id.toLowerCase(),actor_id:actor.id,revision:Number(report.revision),
     reason:input.reason.trim(),manual:input.manual,state:'pending'};

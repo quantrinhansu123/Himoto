@@ -2,14 +2,10 @@
 import { useEffect,useRef,useState } from 'react';
 import { shiftApi,UnconfirmedSaveError } from '@/lib/management/shift-report-client';
 import type { ShiftReport } from '@/lib/management/shift-reports';
+import { SHIFT_REOPEN_TELEGRAM_CHECK,type ShiftReopenState } from '../../../shared/mobile-shift-reports';
 import { Dialog } from './Dialog';
 
-type Status={
-  status:string; revision:number; can_manual:boolean; blocked_reason:string;
-  request:{state:'pending'|'running'|'failed';reason:string;error?:string;retry_at:string|null}|null;
-  history:{revision:number;reopened_at:string;reason:string;manual_retraction:boolean;actor:string}[];
-  report?:ShiftReport;
-};
+type Status=ShiftReopenState & {report?:ShiftReport};
 export function ShiftReopenPanel({id,onReopened}:{id:number;onReopened:(report:ShiftReport)=>void}) {
   const [open,setOpen]=useState(false),[status,setStatus]=useState<Status>(),[reason,setReason]=useState('');
   const [manual,setManual]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -44,7 +40,9 @@ export function ShiftReopenPanel({id,onReopened}:{id:number;onReopened:(report:S
     if(!status||status.blocked_reason||lock.current)return;
     const nextReason=reason.trim()||status.request?.reason||'';
     if(!nextReason){setError('Nhập lý do mở lại báo cáo.');return;}
-    const body={revision:status.revision,reason:nextReason,manual};
+    const manualRetraction=manual&&status.can_manual;
+    if(status.requires_manual&&!inFlight&&!manualRetraction)return;
+    const body={revision:status.revision,reason:nextReason,manual:manualRetraction};
     const fingerprint=JSON.stringify(body);
     if(attempt.current?.fingerprint!==fingerprint)attempt.current={key:crypto.randomUUID(),fingerprint};
     lock.current=true;setBusy(true);setError('');
@@ -60,12 +58,17 @@ export function ShiftReopenPanel({id,onReopened}:{id:number;onReopened:(report:S
   }
   const inFlight=status?.request&&status.request.state!=='failed';
   const recoverable=!inFlight||!status?.request?.retry_at||Date.parse(status.request.retry_at)<=Date.now();
+  const needsCheck=status?.requires_manual&&!inFlight;
+  const telegramCheck=<label className="mg-checkbox"><input type="checkbox" checked={manual} disabled={busy} onChange={event=>setManual(event.target.checked)}/>
+    {SHIFT_REOPEN_TELEGRAM_CHECK}
+  </label>;
 
   return <>
-    <button type="button" className="mg-button" onClick={()=>{setError('');setOpen(true);}}>Thu hồi Telegram và mở lại báo cáo</button>
+    <button type="button" className="mg-button" onClick={()=>{setError('');setManual(false);setOpen(true);}}>Thu hồi Telegram và mở lại báo cáo</button>
     {open&&<Dialog title="Thu hồi Telegram và mở lại báo cáo" dismissOnBackdrop={false} onClose={()=>{if(!busy)setOpen(false);}}>
       <div className="mg-dialog-body">
-        <p>Hệ thống thu hồi tin và tệp của phiên bản này. Sau khi mở lại, chỉnh nội dung và chốt lại để gửi bản mới.</p>
+        <p>{needsCheck?'Telegram chưa trả kết quả gửi. Kiểm tra nhóm trước khi mở lại để tránh gửi trùng.':
+          'Hệ thống thu hồi tin và tệp của phiên bản này. Sau khi mở lại, chỉnh nội dung và chốt lại để gửi bản mới.'}</p>
         {!status&&!error&&<p role="status">Đang đọc trạng thái báo cáo…</p>}
         {status?.blocked_reason&&<p role="status">{status.blocked_reason}</p>}
         {inFlight&&<p role="status">Đang xác nhận thu hồi với Telegram. Trạng thái sẽ tự cập nhật.</p>}
@@ -76,10 +79,9 @@ export function ShiftReopenPanel({id,onReopened}:{id:number;onReopened:(report:S
             <textarea maxLength={500} value={reason} placeholder={status.request?.reason||'Ví dụ: cần sửa số tiền đã kiểm kê'}
               onChange={event=>setReason(event.target.value)} disabled={busy||Boolean(inFlight)}/>
           </label>
-          {status.can_manual&&!inFlight&&<details><summary>Xác nhận đã xử lý trong nhóm Telegram</summary>
-            <label className="mg-checkbox"><input type="checkbox" checked={manual} disabled={busy} onChange={event=>setManual(event.target.checked)}/>
-              Đã kiểm tra nhóm và gỡ toàn bộ tin, ảnh và video của lần gửi này nếu có.
-            </label>
+          {status.can_manual&&needsCheck&&telegramCheck}
+          {status.can_manual&&!inFlight&&!needsCheck&&<details><summary>Xác nhận đã xử lý trong nhóm Telegram</summary>
+            {telegramCheck}
           </details>}
         </>}
         {!!status?.history.length&&<details><summary>Lịch sử mở lại ({status.history.length})</summary>
@@ -88,10 +90,10 @@ export function ShiftReopenPanel({id,onReopened}:{id:number;onReopened:(report:S
       </div>
       <div className="mg-dialog-footer">
         <button type="button" className="mg-button" disabled={busy} onClick={()=>setOpen(false)}>Đóng</button>
-        {(!status||inFlight)&&<button type="button" className="mg-button" disabled={busy} onClick={()=>setReload(value=>value+1)}>Kiểm tra tiến độ</button>}
-        {status&&!status.blocked_reason&&<button type="button" className="mg-button mg-button-primary" disabled={busy||!recoverable}
+        {(!status||inFlight||error)&&<button type="button" className="mg-button" disabled={busy} onClick={()=>setReload(value=>value+1)}>Kiểm tra tiến độ</button>}
+        {status&&!status.blocked_reason&&<button type="button" className="mg-button mg-button-primary" disabled={busy||!recoverable||Boolean(needsCheck&&!manual)}
           title={!recoverable?'Đang chờ gửi kết quả thu hồi từ Telegram.':undefined} onClick={()=>void submit()}>
-          {busy?'Đang xử lý…':manual?'Xác nhận đã gỡ tin và mở lại':status.request?'Thử lại thu hồi và mở báo cáo':'Thu hồi và mở lại'}
+          {busy?'Đang xử lý…':needsCheck?'Mở lại báo cáo':manual?'Xác nhận đã gỡ tin và mở lại':status.request?'Thử lại thu hồi và mở báo cáo':'Thu hồi và mở lại'}
         </button>}
       </div>
     </Dialog>}

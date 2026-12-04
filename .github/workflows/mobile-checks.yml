@@ -385,6 +385,7 @@ jobs:
       - run: npm run lint
       - run: npm run test:release
       - run: npm run test:login
+      - run: npm ci --prefix mobile
       - run: npm run test:mobile
       - run: npm run test:mobile:parity
       - run: npm run test:mobile:offline
@@ -455,7 +456,6 @@ jobs:
           node scripts/check-mobile-finance-sql.cjs --return-corrections-only --pglite-path .backups/mobile-sql-qa/node_modules/@electric-sql/pglite
           node scripts/check-mobile-finance-sql.cjs --pglite-path .backups/mobile-sql-qa/node_modules/@electric-sql/pglite --renewal-parity-only
           node scripts/check-mobile-finance-sql.cjs --pglite-path .backups/mobile-sql-qa/node_modules/@electric-sql/pglite --backfill-only
-      - run: npm ci --prefix mobile
       - run: node scripts/check-mobile-login-config.cjs
       - run: npm run mobile:typecheck
       - run: npm run mobile:lint

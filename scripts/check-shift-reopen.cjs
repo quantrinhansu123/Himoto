@@ -60,18 +60,39 @@ async function main(){
     const capture={vehicle:{id:17,name:'QA FELIZ',license:'00AA-000.00'},plate:'00AA-000.00',
       vehicle_photo_id:null,plate_photo_id:randomUUID(),captured_at:new Date().toISOString(),actor_name:'QA',distance_m:5};
     await db.query(`INSERT INTO himoto.management_shift_reports(id,store_id,report_date,payload,status,revision,updated_at,submitted_at,app_snapshot)
-      SELECT i,41,$1,$2::jsonb,'submitted',15,now(),now(),'{"fixture":true}' FROM generate_series(5,8) i`,
+      SELECT i,41,$1,$2::jsonb,'submitted',15,now(),now(),'{"fixture":true}' FROM generate_series(5,9) i`,
       [testDate,JSON.stringify({...shift,stock_captures:[capture]})]);
     await db.query("INSERT INTO himoto.management_shift_audits VALUES(5,'confirmed','matched',7,now(),now())");
     const target={chat_id:'-123456',thread_id:4,bot_id:telegramBotIdentity(token),started_at:new Date(Date.now()-240_000).toISOString()};
     await db.query(`INSERT INTO himoto.management_report_deliveries(delivery_key,store_id,route,text,status,message_id,media_ids,text_sent,delivery_target)
       VALUES('shift:5',41,'store','QA','sent',31,'[29,30]',true,$1::jsonb),('shift-audit:5',41,'store','QA audit','sent',32,'[]',true,NULL),
         ('shift:6',41,'store','QA retry','sent',45,'[]',true,$1::jsonb),('shift:7',41,'store','QA sending','sending',NULL,'[]',false,$1::jsonb),
-        ('shift:8',41,'store','QA unsent','pending',NULL,'[]',false,NULL)`,[JSON.stringify(target)]);
+        ('shift:8',41,'store','QA unsent','pending',NULL,'[]',false,NULL),
+        ('shift:9',41,'store','QA timed out','unknown',NULL,'[]',false,$1::jsonb)`,[JSON.stringify(target)]);
     const request=()=>({request_id:randomUUID(),revision:15,reason:'QA fix count',manual:false});
     await assert.rejects(()=>queueShiftReopen(db,{...staff,store_id:42},5,request()),e=>e.status===404);
     await assert.rejects(()=>queueShiftReopen(db,staff,5,request()),e=>e.status===403);
     await assert.rejects(()=>queueShiftReopen(db,staff,7,request()),e=>e.status===409);
+    await assert.rejects(()=>queueShiftReopen(db,staff,7,{...request(),manual:true}),e=>e.status===409);
+    const sending=await readShiftReopen(db,staff,7);
+    assert.equal(sending.can_manual,false);
+    assert.equal(sending.requires_manual,false);
+    await db.query("UPDATE himoto.management_report_deliveries SET updated_at=now()-interval '7 minutes' WHERE delivery_key='shift:7'");
+    assert.equal((await readShiftReopen(db,staff,7)).requires_manual,true);
+    const unknown=await readShiftReopen(db,staff,9);
+    assert.equal(unknown.can_manual,true);
+    assert.equal(unknown.requires_manual,true);
+    assert.equal((await readShiftReopen(db,{...staff,store_id:42},9)).can_manual,false);
+    await assert.rejects(()=>queueShiftReopen(db,staff,9,request()),e=>e.status===409);
+    const selfConfirmed={...request(),manual:true};
+    const unknownKey=await queueShiftReopen(db,staff,9,selfConfirmed);
+    assert.equal(unknownKey,selfConfirmed.request_id);
+    await runShiftReopen(9,unknownKey,db,()=>assert.fail('Self-confirmation must not call Telegram'));
+    const reopened=await readShiftReopen(db,staff,9);
+    assert.equal(reopened.status,'draft');
+    assert.equal(reopened.history[0].actor,'QA staff');
+    assert.equal(reopened.history[0].manual_retraction,true);
+    assert.equal(await queueShiftReopen(db,staff,9,selfConfirmed),null);
     const first=request(),key=await queueShiftReopen(db,finance,5,first);
     assert.equal(await queueShiftReopen(db,finance,5,first),key);
     const calls=[];
@@ -96,7 +117,7 @@ async function main(){
     assert.deepEqual(await expectedShiftStock(db,41,row.payload),[capture.vehicle]);
     assert.deepEqual((await db.query('SELECT status,result FROM himoto.management_shift_audits WHERE report_id=5')).rows[0],{status:'draft',result:'pending'});
     assert.equal((await db.query("SELECT audit->>'status' AS v FROM himoto.management_shift_report_revisions WHERE report_id=5")).rows[0].v,'confirmed');
-    assert.equal((await db.query("SELECT count(*)::int AS n FROM himoto.management_report_deliveries WHERE delivery_key LIKE '%:previous:15' AND retracted_at IS NOT NULL")).rows[0].n,2);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM himoto.management_report_deliveries WHERE delivery_key IN ('shift:5:previous:15','shift-audit:5:previous:15') AND retracted_at IS NOT NULL")).rows[0].n,2);
     await queueReportTelegram(db,'shift:5',41,'QA new version','store');
     await deliverReportTelegram('shift:5',db,async (url,options)=>{
       assert.equal(new URL(url).pathname.endsWith('/sendMessage'),true);
@@ -110,15 +131,21 @@ async function main(){
 
     const failure=request(),failedKey=await queueShiftReopen(db,staff,6,failure);
     await runShiftReopen(6,failedKey,db,async()=>Response.json({ok:false,error_code:403},{status:403}));
-    assert.equal((await readShiftReopen(db,staff,6)).request.state,'failed');
-    await assert.rejects(()=>queueShiftReopen(db,staff,6,{...request(),manual:true}),e=>e.status===403);
+    const failed=await readShiftReopen(db,staff,6);
+    assert.equal(failed.request.state,'failed');
+    assert.equal(failed.can_manual,true);
+    assert.equal(failed.requires_manual,false);
     const manual={...request(),manual:true};
-    await runShiftReopen(6,await queueShiftReopen(db,finance,6,manual),db,()=>assert.fail('Manual confirmation must not call Telegram'));
-    assert.equal((await readShiftReopen(db,finance,6)).status,'draft');
-    assert.equal((await readShiftReopen(db,finance,6)).history[0].manual_retraction,true);
+    await assert.rejects(()=>queueShiftReopen(db,{...staff,permissions:['contracts.read']},6,manual),e=>e.status===403);
+    await assert.rejects(()=>queueShiftReopen(db,{...staff,store_id:42},6,manual),e=>e.status===404);
+    await runShiftReopen(6,await queueShiftReopen(db,staff,6,manual),db,()=>assert.fail('Manual confirmation must not call Telegram'));
+    const selfReopened=await readShiftReopen(db,staff,6);
+    assert.equal(selfReopened.status,'draft');
+    assert.equal(selfReopened.history[0].actor,'QA staff');
+    assert.equal(selfReopened.history[0].manual_retraction,true);
     await runShiftReopen(8,await queueShiftReopen(db,staff,8,request()),db,()=>assert.fail('Unsent report has no Telegram IDs'));
     assert.equal((await readShiftReopen(db,staff,8)).status,'draft');
-    console.log('Pass: incomplete drafts, linked validation, branch permissions, confirmed audit, exact Telegram IDs, retry, manual and unsent reopening, frozen stock, and new delivery (all rolled back).');
+    console.log('Pass: branch permissions, confirmed audit, exact Telegram IDs, self-service after timeout and failed retraction, unsent reopening, frozen stock, and new delivery (all rolled back).');
   }finally{await client.query('ROLLBACK').catch(()=>{});client.release();await globalThis.himotoPool?.end();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

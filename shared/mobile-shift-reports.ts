@@ -7,11 +7,13 @@ export { OWNERSHIP_REPORT_GROUPS,blankOwnershipReport,ownershipKeys,validateOwne
 export { SHIFT_AUTOFILL_SECTIONS } from "./shift-autofill";
 export type { ShiftReport,ShiftInput,ShiftReportType,ShiftSnapshot,AuditInput };
 export interface ShiftTelegramState {status:string;message_id:number|null;error_code:string|null;attachment_count?:number;media_count?:number;suppressed?:boolean}
+export const SHIFT_REOPEN_TELEGRAM_CHECK = "Đã kiểm tra nhóm Telegram và gỡ tin, ảnh, video của lượt gửi này nếu có.";
 export interface ShiftReopenInput {request_id:string;revision:number;reason:string;manual:boolean}
 export interface ShiftReopenState {
   status:"draft"|"submitted";
   revision:number;
   can_manual:boolean;
+  requires_manual?:boolean;
   blocked_reason:string;
   request:{state:"pending"|"running"|"failed";reason:string;error?:string;retry_at:string|null}|null;
   history:{revision:number;reason:string;reopened_at:string;manual_retraction:boolean;actor:string}[];
@@ -26,7 +28,7 @@ const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&
 const integer=(v:unknown)=>Number.isSafeInteger(v)&&Number(v)>0;
 export function isShiftReopenState(v:unknown):v is ShiftReopenState {
   return object(v)&&(v.status==="draft"||v.status==="submitted")&&integer(v.revision)&&
-    typeof v.can_manual==="boolean"&&typeof v.blocked_reason==="string"&&
+    typeof v.can_manual==="boolean"&&(v.requires_manual===undefined||typeof v.requires_manual==="boolean")&&typeof v.blocked_reason==="string"&&
     (v.request===null||object(v.request)&&["pending","running","failed"].includes(String(v.request.state))&&
       typeof v.request.reason==="string"&&(v.request.error===undefined||typeof v.request.error==="string")&&
       (v.request.retry_at===null||typeof v.request.retry_at==="string"))&&

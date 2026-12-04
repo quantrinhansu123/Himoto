@@ -5,10 +5,55 @@ type State={status:string;message_id:number|null;error_code:string|null;attachme
 const labels:Record<string,string>={pending:'Chờ gửi',sending:'Đang gửi',sent:'Đã gửi',failed:'Gửi thất bại',unknown:'Chưa rõ kết quả gửi',awaiting_config:'Chưa cấu hình nhóm / bot'};
 export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:boolean;stage?:'pgd'|'audit'}){
   const [state,setState]=useState<State>(null),[error,setError]=useState(''),[version,setVersion]=useState(0),[busy,setBusy]=useState(false);
-  useEffect(()=>{const controller=new AbortController();let timer:ReturnType<typeof setTimeout>;
-    async function read(){try{const value=await shiftApi<State>(`/api/auth/shift-reports/${id}/telegram${stage==='audit'?'?stage=audit':''}`,{signal:controller.signal});if(controller.signal.aborted)return;setState(value);setError('');if(value&&['pending','sending'].includes(value.status))timer=setTimeout(()=>void read(),4000);}catch(e){if(!controller.signal.aborted)setError((e as Error).message);}}
-    void read();return()=>{controller.abort();clearTimeout(timer);};
-  },[id,version,stage]);
-  async function retry(){setBusy(true);setError('');try{await shiftApi(`/api/auth/shift-reports/${id}/telegram${stage==='audit'?'?stage=audit':''}`,{method:'POST'});setVersion(v=>v+1);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  return <div className="shift-autofill" role="status"><strong>Telegram {stage==='audit'?'KTNB':'PGD'}: {state?.suppressed?'Tạm khóa gửi để mở lại báo cáo':state?labels[state.status]||state.status:'Đang kiểm tra…'}</strong>{state?.message_id&&<small> · Mã tin {state.message_id}</small>}{state&&<p>Đã gửi {state.media_count??0}/{state.attachment_count??0} ảnh / video.</p>}{state?.status==='unknown'&&<p>Kiểm tra nhóm trước khi gửi thêm; hệ thống giữ nguyên báo cáo và không tự gửi lại tin chưa rõ kết quả.</p>}{canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config'].includes(state.status)&&<button type="button" className="mg-button" disabled={busy} onClick={()=>void retry()}>Thử gửi Telegram</button>}{error&&<p role="alert">{error}</p>}<button type="button" className="mg-button" onClick={()=>setVersion(v=>v+1)}>Kiểm tra trạng thái</button></div>;
+  const [checking,setChecking]=useState(true),[lastChecked,setLastChecked]=useState('');
+  const url=`/api/auth/shift-reports/${id}/telegram${stage==='audit'?'?stage=audit':''}`;
+  useEffect(()=>{
+    const controller=new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    async function read(showFeedback=false){
+      try{
+        const value=await shiftApi<State>(url,{signal:controller.signal});
+        if(controller.signal.aborted)return;
+        setState(value);
+        setError('');
+        if(showFeedback)setLastChecked(new Date().toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}));
+        if(value&&!value.suppressed&&['pending','sending'].includes(value.status)){
+          timer=setTimeout(()=>void read(),4000);
+        }
+      }catch(e){
+        if(!controller.signal.aborted)setError((e as Error).message);
+      }finally{
+        if(!controller.signal.aborted&&showFeedback)setChecking(false);
+      }
+    }
+    void read(true);
+    return()=>{controller.abort();clearTimeout(timer);};
+  },[url,version]);
+
+  function refresh(){
+    setChecking(true);
+    setVersion(v=>v+1);
+  }
+  async function retry(){
+    setBusy(true);
+    setError('');
+    try{await shiftApi(url,{method:'POST'});refresh();}
+    catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+
+  const status=state?.suppressed?'Tạm khóa gửi để mở lại báo cáo':state?labels[state.status]||state.status:
+    error?'Chưa đọc được trạng thái':checking?'Đang kiểm tra…':'Chưa có lượt gửi';
+  return <div className="shift-autofill">
+    <div role="status">
+      <strong>Telegram {stage==='audit'?'KTNB':'PGD'}: {status}</strong>
+      {state?.message_id&&<small> · Mã tin {state.message_id}</small>}
+      {state&&<p>Đã gửi {state.media_count??0}/{state.attachment_count??0} ảnh / video.</p>}
+      {state?.status==='unknown'&&<p>Kiểm tra nhóm trước khi gửi thêm; hệ thống giữ nguyên báo cáo và không tự gửi lại tin chưa rõ kết quả.</p>}
+      {checking?state&&<p>Đang kiểm tra trạng thái…</p>:lastChecked&&!error&&<p>Đã kiểm tra lúc {lastChecked}.</p>}
+    </div>
+    {canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config'].includes(state.status)&&<button type="button" className="mg-button" disabled={busy||checking} onClick={()=>void retry()}>Thử gửi Telegram</button>}
+    {error&&<p role="alert">{error}</p>}
+    <button type="button" className="mg-button" disabled={checking||busy} onClick={refresh}>Kiểm tra trạng thái</button>
+  </div>;
 }
