@@ -1,6 +1,9 @@
 import type { PaymentMethod, PaymentResult } from './contract-payments';
 import { validBackfillTime } from './contract-backfill';
 
+export interface RenewalRevenueSource { id: number; name: string; code?: string }
+export const STORE_RENEWAL_SOURCE: RenewalRevenueSource = { id: 0, name: 'Cửa hàng' };
+
 /** Renewal dates may be backdated or scheduled ahead. */
 export function validRenewalTime(value:string) {
   return validBackfillTime(value,Number.POSITIVE_INFINITY);
@@ -21,6 +24,7 @@ export interface RenewalInput {
   /** Suggested fee from contract unit price × duration; mismatch still saves with a warning. */
   expected_amount?: string;
   request_id?: string;
+  source_staff_id?: number;
   receipt?: { method: PaymentMethod; account_id: number; paid_at: string };
 }
 export interface RenewalVersion {
@@ -33,6 +37,7 @@ export interface RenewalVersion {
   outside_amount?: number; outside_name?: string; outside_transaction_id?:number;
   expected_amount?: number; amount_mismatch?: boolean; warning?: string;
   request_id?: string; request_hash?: string;
+  revenue_source?: RenewalRevenueSource;
 }
 export interface RenewalResult { order_id: number; code: string; version: number; return_at: string; total_amount: number | null; amount: number; outside_amount?: number; outside_collected?: boolean; outside_transaction_id?:number; payment?: PaymentResult; replayed?: boolean }
 
@@ -76,8 +81,8 @@ export async function saveContractRenewal(orderId: number, input: RenewalInput):
   return result.data as RenewalResult;
 }
 
-export async function loadRenewalPhotoVersion(orderId: number, signal?: AbortSignal): Promise<number> {
-  const response = await fetch(`/api/auth/order/car-rental/${orderId}/renewals`, {
+export async function loadRenewalFormContext(orderId: number, signal?: AbortSignal) {
+  const response = await fetch(`/api/auth/order/car-rental/${orderId}/renewals?sources=1`, {
     cache: 'no-store', credentials: 'same-origin', signal,
   });
   const result = await response.json().catch(() => null);
@@ -85,5 +90,6 @@ export async function loadRenewalPhotoVersion(orderId: number, signal?: AbortSig
   if (!response.ok || result?.status !== 'success' || !Number.isSafeInteger(version) || version < 2) {
     throw new Error(result?.message || 'Không tải được mục ảnh gia hạn. Vui lòng thử lại.');
   }
-  return version;
+  const source = result?.data?.revenue_source as { selected: RenewalRevenueSource; options: RenewalRevenueSource[] } | undefined;
+  return { version:version as number, source:source ?? { selected:STORE_RENEWAL_SOURCE, options:[STORE_RENEWAL_SOURCE] } };
 }

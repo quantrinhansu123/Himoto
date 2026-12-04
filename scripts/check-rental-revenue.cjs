@@ -76,6 +76,17 @@ async function main(){
       assert(!report.staff.some(row=>row.key==='7'),'PKD never gets renewals or repeat-contract revenue; branch totals retain them');
       assert.equal(report.staff.find(row=>row.key==='8').renewal,300);
       assert.equal(report.staff.find(row=>row.key==='company').renewal,100);
+      await c.query('SAVEPOINT source_attribution');
+      await c.query(`UPDATE pg_temp.management_contract_payments SET renewal_payload=renewal_payload||'{"revenue_source":{"id":7,"name":"Nguồn QA"}}'::jsonb WHERE transaction_id=3`);
+      const attributed=await rentalRevenue(db,'2026-10-21','2026-10-21',23);
+      assert.deepEqual(attributed.total,report.total);
+      assert.equal(attributed.staff.find(row=>row.key==='7').renewal,300);
+      assert(!attributed.staff.some(row=>row.key==='8'));
+      await c.query(`UPDATE pg_temp.management_contract_payments SET renewal_payload=jsonb_set(renewal_payload,'{revenue_source}','{"id":0,"name":"Cửa hàng"}') WHERE transaction_id=3`);
+      const storeSource=(await rentalRevenue(db,'2026-10-21','2026-10-21',23)).staff.find(row=>row.key==='store');
+      assert.deepEqual([storeSource.name,storeSource.renewal],['Cửa hàng',300]);
+      await c.query('ROLLBACK TO SAVEPOINT source_attribution');
+      checks.push('TEMP: new saved sources override the renewal operator, unknown sources use Cửa hàng, and old receipt attribution and period totals stay intact');
       await c.query("UPDATE pg_temp.staff_profiles SET position='Quản lý cơ sở' WHERE id=7");
       const otherDepartment=await rentalRevenue(db,'2026-10-21','2026-10-21',23);
       assert.equal(otherDepartment.staff.find(row=>row.key==='company').renewal,100);

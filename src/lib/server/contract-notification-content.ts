@@ -11,7 +11,7 @@ import { requireTelegramTimestamp, telegramTimestamp, TelegramPreparationError }
 import { renewalVatFromNote } from '../../../shared/renewal-note';
 
 export interface Attachment {slot:string;mime_type:string;bytes:string|null;cloudinary_public_id:string|null;cloudinary_cloud_name:string|null;cloudinary_version:number|null;object_bucket?:string|null;object_key?:string|null;object_etag?:string|null}
-export interface RenewalNotice {version?:number;item_id?:number;created_at?:string;amount:number;before_return_at:string|null;return_at:string;license:string;vehicle_name:string;transaction_id?:number;outside_amount?:number;outside_name?:string;note?:string;items?:RenewalNotice[]}
+export interface RenewalNotice {version?:number;item_id?:number;created_at?:string;amount:number;before_return_at:string|null;return_at:string;license:string;vehicle_name:string;transaction_id?:number;outside_amount?:number;outside_name?:string;note?:string;revenue_source?:{id:number;name:string};items?:RenewalNotice[]}
 export interface PaymentAmount {method:string;amount:number}
 export interface NotificationPaymentAmounts {
   rental?:PaymentAmount[];deposit?:PaymentAmount[];renewal?:PaymentAmount[];
@@ -345,9 +345,10 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   const depositTx=tx.filter(t=>['in','addon'].includes(t.type)&&isDeposit(t.name));
   const refunds=tx.filter(t=>t.type==='out'&&/^(order:deposit_refund$|order:complete:)/.test(t.name));
   const settlement=kind==='return'&&Array.isArray(composer?.return_settlements)?composer.return_settlements.findLast((entry:{item_ids:number[]})=>Array.isArray(entry.item_ids)&&entry.item_ids.length===returnIds.length&&entry.item_ids.every(id=>returnIds.includes(String(id)))):undefined;
-  const linkedRefund=refunds.find(t=>Number(t.id)===Number(settlement?.refund_transaction_id));
+  const linkedRefunds = new Set([settlement?.refund_transaction_id,...(settlement?.refund_transaction_ids || [])].map(Number));
+  const linkedRefund = refunds.some(t=>linkedRefunds.has(Number(t.id)));
   // New correction vouchers keep the return item even when the original voucher is cancelled.
-  const eventRefunds=refunds.filter(t=>t===linkedRefund||returnIds.includes(String(t.order_item_id))||
+  const eventRefunds=refunds.filter(t=>linkedRefunds.has(Number(t.id))||returnIds.includes(String(t.order_item_id))||
     settlement?.refund_transaction_id==null&&t.order_item_id==null);
   const rentalRefunds=kind==='return'?tx.filter(t=>t.type==='out'&&t.name==='order:rental_refund'):[];
   const eventRentalRefunds=rentalRefunds.filter(t=>o.return_covers_order||Number(t.id)===Number(settlement?.rental_refund_transaction_id)
@@ -398,7 +399,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   const pendingRefund=kind==='return'&&settlement?.refund_deferred&&pendingAmount>0
     ?{...(settlement.recipient||{}),amount:pendingAmount}:undefined;
   const vat=kind==='renewal'&&renewal?renewalVatFromNote(renewal.note,renewal.amount):0;
-  return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor,contract_staff:o.contract_staff||'',...(['rental','renewal'].includes(kind)?{source_staff:o.source_staff||''}:{}),vehicles:o.vehicles||'',vehicle_names:o.vehicle_names||'',total:o.total,
+  return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor,contract_staff:o.contract_staff||'',...(['rental','renewal'].includes(kind)?{source_staff:renewal?.revenue_source?.name||o.source_staff||''}:{}),vehicles:o.vehicles||'',vehicle_names:o.vehicle_names||'',total:o.total,
     at:new Date().toISOString(),photos:await notificationPhotos(db,orderId,phases,cache),days:Number.isFinite(duration)&&duration>0?duration:null,
     payment_amounts:paymentAmounts,
     ...(vat?{renewal_vat:vat}:{}),

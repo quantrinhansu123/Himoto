@@ -6,7 +6,7 @@ export interface ReturnCorrectionLine extends ReturnableContractItem {
 }
 export interface ReturnCorrectionContext {
   order_id:number; code:string; customer:string; revision:string; event_key:string;
-  lines:ReturnCorrectionLine[]; payment:PaymentContext; settlement:ReturnSettlement;
+  lines:ReturnCorrectionLine[]; payment:PaymentContext; settlement:ReturnSettlement; deposit_refunded_in_return?:number;
   previous_adjustment:number; note:string; blocked_reason:string;
 }
 export interface ReturnCorrectionInput {

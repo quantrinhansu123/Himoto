@@ -23,6 +23,13 @@ async function main() {
   const base = { item_id: 101, item_revision: '1', order_revision: '2', return_at: '2026-01-20T10:00', amount: '300', note: ' QA ' };
   assert.equal(server.parseRenewalInput(base).note, 'QA');
   assert.equal(server.parseRenewalInput({ ...base, amount: '0' }).amount, '0');
+  assert.equal(server.parseRenewalInput({ ...base, source_staff_id: 0 }).source_staff_id, 0);
+  assert.throws(()=>server.parseRenewalInput({ ...base, source_staff_id:'12' }));
+  const {renewalRevenueSources}=load(path.join(root,'lib/server/renewal-revenue-source'));
+  const staffDb={query:async()=>({rows:[{id:7,full_name:'Kiều Phương Anh',staff_code:'QA-7',position:'NVKD'},{id:8,full_name:'Người lập khác',staff_code:'QA-8',position:'QLCN'}]})};
+  assert.deepEqual((await renewalRevenueSources(staffDb,{store_id:23,customer_source:'Kiều Phương Anh'})).selected,{id:7,name:'Kiều Phương Anh'});
+  assert.equal((await renewalRevenueSources(staffDb,{store_id:23,customer_source:'chưa xác minh'})).selected.name,'Cửa hàng');
+  assert.equal((await renewalRevenueSources(staffDb,{store_id:23,customer_source:'TLS',draft_payload:{management_composer:{draft:{tls_staff_id:'7'}}}})).selected.id,7);
   assert.equal(server.parseRenewalInput({ ...base, expected_amount: '280' }).expected_amount, '280');
   assert.equal(shared.renewalDurationUnits('2026-10-29T18:09','2026-11-02T18:09'),4);
   assert.equal(shared.renewalDurationUnits('2026-10-29T11:09:00Z','2026-10-29T20:09','hour'),2);

@@ -1,13 +1,15 @@
 import 'server-only';
 import type { PoolClient } from 'pg';
 import { hasRenewalVersion, nextRenewalVersion } from '@/lib/management/contract-renewals';
+import { renewalRevenueSources } from './renewal-revenue-source';
 
 // The upload form only needs the next version, not Telegram messages or media.
-export async function readRenewalPhotoContext(db: Pick<PoolClient, 'query'>, orderId: number) {
-  const order = (await db.query(`SELECT draft_payload #> '{management_composer,versions}' AS versions
+export async function readRenewalPhotoContext(db: Pick<PoolClient, 'query'>, orderId: number, includeSources = false) {
+  const order = (await db.query(`SELECT draft_payload #> '{management_composer,versions}' AS versions${includeSources?',store_id,customer_source,draft_payload':''}
     FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL`, [orderId])).rows[0];
   if (!order) return null;
-  return { next_renewal_version: await nextContractRenewalVersion(db, orderId, order.versions) };
+  return { next_renewal_version: await nextContractRenewalVersion(db, orderId, order.versions),
+    ...(includeSources?{revenue_source:await renewalRevenueSources(db,order,true)}:{}) };
 }
 
 // Imported/reconciled contracts may no longer have every version in their JSON.

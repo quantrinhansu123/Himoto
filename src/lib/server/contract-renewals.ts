@@ -7,6 +7,7 @@ import { nextContractRenewalVersion } from './contract-renewal-version';
 import { rentalPaid } from './contract-deposits';
 import { parseContractPayment, ContractPaymentError } from './contract-payments';
 import { extendContractVehicleLine } from './contract-renewal-line';
+import { renewalRevenueSources } from './renewal-revenue-source';
 
 type Database = Pick<PoolClient, 'query'>;
 export class ContractRenewalError extends Error { constructor(message: string, public status = 400) { super(message); } }
@@ -17,7 +18,7 @@ const iso = (value: unknown) => value instanceof Date ? value.toISOString() : va
 export function parseRenewalInput(body: unknown): RenewalInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ContractRenewalError('Thông tin gia hạn không hợp lệ.');
   const input = body as Record<string, unknown>;
-  if (Object.keys(input).some(key => !['item_id', 'item_revision', 'order_revision', 'return_at', 'amount', 'expected_amount', 'note', 'request_id', 'receipt','occurred_at','outside_amount','outside_name'].includes(key)) ||
+  if (Object.keys(input).some(key => !['item_id', 'item_revision', 'order_revision', 'return_at', 'amount', 'expected_amount', 'note', 'request_id', 'receipt','occurred_at','outside_amount','outside_name','source_staff_id'].includes(key)) ||
       !Number.isSafeInteger(input.item_id) || Number(input.item_id) <= 0 ||
       typeof input.item_revision !== 'string' || !/^\d{1,20}$/.test(input.item_revision) ||
       typeof input.order_revision !== 'string' || !/^\d{1,20}$/.test(input.order_revision) ||
@@ -36,6 +37,10 @@ export function parseRenewalInput(body: unknown): RenewalInput {
   const result: RenewalInput = { item_id: Number(input.item_id), item_revision: input.item_revision, order_revision: input.order_revision, return_at: input.return_at, amount: input.amount, note: input.note.trim(),...(input.occurred_at?{occurred_at:input.occurred_at as string}:{}),
     ...(outsideAmount > 0 ? { outside_amount: String(outsideAmount), outside_name: String(input.outside_name).trim() } : {}),
     ...(input.expected_amount === undefined ? {} : { expected_amount: input.expected_amount }) };
+  if (input.source_staff_id !== undefined) {
+    if (!Number.isSafeInteger(input.source_staff_id) || Number(input.source_staff_id)<0) throw new ContractRenewalError('Chọn nguồn khách hợp lệ.');
+    result.source_staff_id = Number(input.source_staff_id);
+  }
   if (input.request_id !== undefined) {
     if (typeof input.request_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.request_id)) throw new ContractRenewalError('Mã lần gia hạn không hợp lệ.');
     result.request_id = input.request_id.toLowerCase();
@@ -60,7 +65,7 @@ export async function recordContractRenewal(client: Database, orderId: number, a
   await client.query("SET LOCAL lock_timeout = '5s'");
   await client.query("SET LOCAL statement_timeout = '15s'");
   const locked = await client.query(`SELECT d.id,d.vehicle_id,d.rent_at,d.return_at,d.completed_at,d.xmin::text AS item_revision,
-      o.total,o.pid,o.order_status,o.draft_payload,o.xmin::text AS order_revision,
+      o.total,o.pid,o.order_status,o.store_id,to_jsonb(o)->>'customer_source' AS customer_source,o.draft_payload,o.xmin::text AS order_revision,
       COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text) AS code,v.name AS vehicle_name,v.license
     FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id LEFT JOIN ${contractVehicleReadSource()} v ON v.id=d.vehicle_id
     WHERE d.id=$1 AND d.order_id=$2 AND d.deleted_at IS NULL AND (d.completed_at IS NULL OR $3::boolean OR o.order_status='bad_debt') AND o.deleted_at IS NULL
@@ -101,8 +106,11 @@ export async function recordContractRenewal(client: Database, orderId: number, a
   const recordedAt = new Date().toISOString();
   const effectiveTime = input.occurred_at || input.receipt?.paid_at;
   const voucherAt = effectiveTime ? `${effectiveTime}:00+07:00` : recordedAt;
+  const sources = await renewalRevenueSources(client,item,input.source_staff_id!==undefined);
+  const source = input.source_staff_id===undefined ? sources.selected : sources.options.find(person=>person.id===input.source_staff_id);
+  if (!source) throw new ContractRenewalError('Nguồn khách đã chọn không còn khả dụng. Mở lại màn gia hạn để chọn.',409);
   const version: RenewalVersion = { version: await nextContractRenewalVersion(client,orderId,versions), kind: 'renewal', created_at: voucherAt, actor_id: actorId,
-    recorded_at: recordedAt,
+    recorded_at: recordedAt, revenue_source:{id:source.id,name:source.name},
     ...(occurred?{occurred_at:occurred}:{}),
     item_id: input.item_id, vehicle_id: Number(item.vehicle_id), vehicle_name: String(item.vehicle_name || ''), license: String(item.license || ''),
     rent_at: iso(item.rent_at), before_return_at: beforeReturn, return_at: newReturn, overdue_minutes: overdueMinutes,

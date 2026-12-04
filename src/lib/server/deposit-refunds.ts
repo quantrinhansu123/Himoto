@@ -179,7 +179,7 @@ async function postRefund(db: Database, order: Order, actor: Actor, payments: Re
     CROSS JOIN LATERAL jsonb_array_elements(CASE
       WHEN jsonb_typeof(o.draft_payload::jsonb #> '{management_composer,return_settlements}')='array'
       THEN o.draft_payload::jsonb #> '{management_composer,return_settlements}' ELSE '[]'::jsonb END) WITH ORDINALITY a(s,n)
-    WHERE o.id=$1 AND s->>'refund_transaction_id'=$2 ORDER BY n DESC LIMIT 1`, [order.id, String(previous.id)])).rows[0]?.ids;
+    WHERE o.id=$1 AND (s->>'refund_transaction_id'=$2::text OR s->'refund_transaction_ids' @> jsonb_build_array($2::bigint)) ORDER BY n DESC LIMIT 1`, [order.id, String(previous.id)])).rows[0]?.ids;
   const itemId = previous?.item_id ?? (Array.isArray(linked) && linked.length ? Number(linked[0]) : order.item_id);
   const transactionIds: number[] = [];
   let revision=payments[0].revision;
@@ -190,9 +190,12 @@ async function postRefund(db: Database, order: Order, actor: Actor, payments: Re
   }
   await db.query('UPDATE himoto.transactions SET order_item_id=$2 WHERE id=ANY($1::bigint[])', [transactionIds, itemId]);
   if(linked)await db.query(`UPDATE himoto.orders SET draft_payload=jsonb_set(draft_payload::jsonb,'{management_composer,return_settlements}',
-    (SELECT jsonb_agg(CASE WHEN entry->>'refund_transaction_id'=$2::text THEN jsonb_set(entry,'{refund_transaction_id}',to_jsonb($3::bigint)) ELSE entry END ORDER BY position)
+    (SELECT jsonb_agg(CASE WHEN entry->>'refund_transaction_id'=$2::text OR entry->'refund_transaction_ids' @> jsonb_build_array($2::bigint)
+      THEN entry || jsonb_build_object('refund_transaction_id',CASE WHEN entry->>'refund_transaction_id'=$2::text THEN to_jsonb($3::bigint) ELSE entry->'refund_transaction_id' END,
+        'refund_transaction_ids',COALESCE((SELECT jsonb_agg(value) FROM jsonb_array_elements(COALESCE(entry->'refund_transaction_ids','[]'::jsonb)) WHERE value<>to_jsonb($2::bigint)),'[]'::jsonb)||$4::jsonb)
+      ELSE entry END ORDER BY position)
     FROM jsonb_array_elements(draft_payload::jsonb #> '{management_composer,return_settlements}') WITH ORDINALITY AS s(entry,position)))::json
-    WHERE id=$1`,[order.id,previous!.id,transactionIds[0]]);
+    WHERE id=$1`,[order.id,previous!.id,transactionIds[0],JSON.stringify(transactionIds)]);
   return transactionIds;
 }
 

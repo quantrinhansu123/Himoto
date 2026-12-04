@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarPlus, LoaderCircle, Wallet } from 'lucide-react';
 import { loadContractReturnableItems, ReturnableContractItem } from '@/lib/management/contract-returns';
-import { overdueParts, saveContractRenewal, renewalDurationUnits, renewalItemVisible, validRenewalTime, renewalFeeWarning, loadRenewalPhotoVersion } from '@/lib/management/contract-renewals';
+import { overdueParts, saveContractRenewal, renewalDurationUnits, renewalItemVisible, validRenewalTime, renewalFeeWarning, loadRenewalFormContext, STORE_RENEWAL_SOURCE } from '@/lib/management/contract-renewals';
 import {
   cashbookPaymentPath, loadPaymentContext, PAYMENT_METHODS, paymentAccountKey, paymentAccounts,
   paymentMethodLabel, PaymentContext, PaymentMethod,
@@ -27,7 +27,7 @@ function defaultRate(row: ReturnableContractItem | null, unit: 'day' | 'hour', f
 }
 
 export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfill=false, onClose }: { orderId: number; contractCode: string; unitPrice?: number;backfill?:boolean; onClose: () => void }) {
-  const { notify, reload, canPayContracts, can, acceptContractPayment, selectStore, accessUser } = useManagement();
+  const { notify, reload, canPayContracts, can, acceptContractPayment, selectStore } = useManagement();
   const canReceiveRenewal = can('contracts.renew');
   const requestId = useRef<string | null>(null);
   const router = useRouter();
@@ -50,6 +50,8 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [renewalVersion, setRenewalVersion] = useState<number | null>(null);
+  const [revenueSource, setRevenueSource] = useState({ selected:STORE_RENEWAL_SOURCE, options:[STORE_RENEWAL_SOURCE] });
+  const [sourceChoice, setSourceChoice] = useState('');
   const [photoContextError, setPhotoContextError] = useState('');
   const [photoContextAttempt, setPhotoContextAttempt] = useState(0);
   const [photosPending, setPhotosPending] = useState(false);
@@ -63,10 +65,11 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
   useEffect(() => {
     const controller = new AbortController();
     setRenewalVersion(null);
+    setSourceChoice('');
     setPhotoContextError('');
     setHasPaymentEvidence(false);
-    void loadRenewalPhotoVersion(orderId, controller.signal).then(version => {
-      if (!controller.signal.aborted) setRenewalVersion(version);
+    void loadRenewalFormContext(orderId, controller.signal).then(({version,source}) => {
+      if (!controller.signal.aborted) {setRenewalVersion(version);setRevenueSource(source);}
     }).catch(cause => {
       if (!controller.signal.aborted) setPhotoContextError(cause instanceof Error ? cause.message : 'Không tải được mục ảnh gia hạn.');
     });
@@ -185,6 +188,7 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
         request_id: requestId.current ??= crypto.randomUUID(),
         item_id: selected.item_id, item_revision: selected.item_revision, order_revision: selected.order_revision,
         return_at: returnAt, amount: String(fee), note: combinedNote,
+        ...(sourceChoice!==''?{source_staff_id:Number(sourceChoice)}:{}),
         ...(outsideFee > 0 ? { outside_amount: String(outsideFee), outside_name: outsideName.trim() } : {}),
         occurred_at:occurredAt,
         ...(expectedFee !== null ? { expected_amount: String(expectedFee + otherFee) } : {}),
@@ -232,7 +236,12 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
   return <Dialog dismissOnBackdrop={false} title={`${backfill?'Nhập bổ sung gia hạn':'Gia hạn'} · ${contractCode}`} subtitle={backfill?'Ghi đúng ngày giao dịch thực tế; xe đã trả chỉ bổ sung lịch sử và phí, không đổi kho hiện tại.':'Lưu sẽ tạo phiên bản hợp đồng mới với ngày trả và tiền hợp đồng mới'} className="mg-renewal-dialog" onClose={close}>
     <form onSubmit={submit}>
       <div className="mg-dialog-body">
-        {accessUser?.name && <p className="mg-renewal-attribution">Ghi nhận doanh thu gia hạn cho <strong>{accessUser.name}</strong> khi có phiếu thu.</p>}
+        {!done&&renewalVersion!==null&&<label className="mg-field mg-renewal-attribution">Nguồn khách ghi nhận doanh số gia hạn
+          <select value={sourceChoice} onChange={event=>setSourceChoice(event.target.value)} disabled={saving}>
+            <option value="">Tự động · {revenueSource.selected.name}</option>
+            {revenueSource.options.map(source=><option key={source.id} value={source.id}>{source.name}{source.code?` · ${source.code}`:''}</option>)}
+          </select>
+        </label>}
         {done ? <div className="mg-cashbook-followup" role="status">
           <p>Đã lưu gia hạn {done.code}{done.fee > 0 ? ` · phí hợp đồng ${formatMoney(done.fee)}` : ''}{done.outside > 0 ? ` · thu ngoài ${formatMoney(done.outside)}` : ''}{done.collected ? ' · đã ghi phiếu Thu vào sổ quỹ.' : '.'}</p>
           {done.mismatch && done.expected != null && <p className="mg-field-error" role="status">Cảnh báo đã ghi: chi phí gia hạn {formatMoney(done.fee)} khác gợi ý theo hợp đồng {formatMoney(done.expected)}.</p>}

@@ -195,8 +195,8 @@ export function ContractRowReturnDialog({ contractId, contractCode = '',initialQ
       if (orderId) setDone({
         orderId, code, telegramEvents:[...new Set(lines.map(line=>line.row.order_id))].map(id=>({orderId:id,key:`return:${id}:${lines.filter(line=>line.row.order_id===id).map(line=>line.row.item_id).sort((a,b)=>a-b).join(',')}`})),
         due: summary?.due===null||summary?.due===undefined?null:summary.due-chosen.flatMap(row=>row.receipts).reduce((sum,row)=>sum+Number(row.amount),0)+chosen.reduce((sum,row)=>sum+Number(row.rental_refund?.amount||0),0),
-        depositHeld: Math.max((summary?.depositHeld ?? 0)-chosen.reduce((sum,row)=>sum+Number(row.refund?.amount||0),0),0),
-        depositRefunded:chosen.reduce((sum,row)=>sum+Number(row.refund?.amount||0),0),rentalRefunded:chosen.reduce((sum,row)=>sum+Number(row.rental_refund?.amount||0),0),
+        depositHeld: Math.max((summary?.depositHeld ?? 0)-chosen.reduce((sum,row)=>sum+Number(row.refund?.amount||0)+Number(row.refund_transfer?.amount||0),0),0),
+        depositRefunded:chosen.reduce((sum,row)=>sum+Number(row.refund?.amount||0)+Number(row.refund_transfer?.amount||0),0),rentalRefunded:chosen.reduce((sum,row)=>sum+Number(row.rental_refund?.amount||0),0),
         closes: summary?.closes ?? false,
       });
       else onClose();

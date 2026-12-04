@@ -65,7 +65,7 @@ async function readState(db:Database,itemId:number,lock=false) {
   if(lock)await db.query('SELECT id FROM himoto.order_vehicle_details WHERE id=ANY($1::bigint[]) ORDER BY id FOR UPDATE',[itemIds]);
   const relevant=notices.filter(n=>{const references=noticeItems(n);return !references.length||references.some(id=>itemIds.includes(id));});
   const blocked=relevant.some(n=>n.retraction?.state!=='done'&&(n.retraction||['pending','sending','unknown'].includes(n.status)||n.status==='failed'&&n.message_ids?.length));
-  const linked=settlement?[...new Set(idsOf([...(settlement.transaction_ids||[]),settlement.refund_transaction_id,settlement.rental_refund_transaction_id]))]:[];
+  const linked=settlement?[...new Set(idsOf([...(settlement.transaction_ids||[]),...(settlement.refund_transaction_ids||[]),settlement.refund_transaction_id,settlement.rental_refund_transaction_id]))]:[];
   const linkedTransactions=linked.length?(await db.query(`SELECT id,name,type,value,cash_id,bank_id,bank_owner_type,created_at,status,xmin::text AS revision
     FROM himoto.transactions WHERE order_id=$1 AND id=ANY($2::bigint[]) ORDER BY id ${lock?'FOR UPDATE':''}`,[order.id,linked])).rows:[];
   if(linkedTransactions.some(t=>!['approved','cancelled'].includes(t.status)||!['order:return_late','order:return_repair','order:payment','order:deposit_refund','order:rental_refund'].includes(t.name)))throw new ContractReturnError('Phiếu thu/hoàn của lượt trả đã thay đổi. Cần đối chiếu lịch sử trước khi sửa.',409);
@@ -79,16 +79,18 @@ async function readState(db:Database,itemId:number,lock=false) {
   const refunded=transactions.filter(t=>t.name==='order:deposit_refund').reduce((sum,t)=>sum+Number(t.value),0);
   const receipt=(t:typeof transactions[number])=>({request_id:'',amount:String(t.value),method:t.cash_id!=null?'cash' as const:t.bank_owner_type==='company'?'company_transfer' as const:'transfer' as const,account_id:Number(t.cash_id??t.bank_id),paid_at:local(t.created_at)});
   const recipient=settlement?.recipient||{};
-  const refund=transactions.find(t=>t.name==='order:deposit_refund'),rentalRefund=transactions.find(t=>t.name==='order:rental_refund');
+  const refund=transactions.find(t=>t.name==='order:deposit_refund');
+  const rentalRefund=transactions.find(t=>t.name==='order:rental_refund');
+  const depositReceipt=(t:typeof transactions[number])=>({...receipt(t),recipient_bank:recipient.bank||'',recipient_account:recipient.account||'',recipient_name:recipient.name||''});
   const currentSettlement:ReturnSettlement={order_id:Number(order.id),revision:order.revision,receipts:transactions.filter(t=>t.type!=='out').map(t=>({...receipt(t),kind:t.name==='order:return_late'?'late_fee':t.name==='order:return_repair'?'repair_fee':'rental_debt'})),
-    ...(refund?{refund:{...receipt(refund),recipient_bank:recipient.bank||'',recipient_account:recipient.account||'',recipient_name:recipient.name||''}}:{}),
+    ...(refund?{refund:depositReceipt(refund)}:{}),
     ...(rentalRefund?{rental_refund:{...receipt(rentalRefund),recipient_bank:settlement?.rental_refund_recipient?.bank||'',recipient_account:settlement?.rental_refund_recipient?.account||'',recipient_name:settlement?.rental_refund_recipient?.name||''}}:{}),
     ...(!refund&&settlement?.refund_deferred?{refund_deferred:true as const,refund_recipient:recipient}:{})};
   const revision=hash({order:order.revision,lines:lines.map(l=>[l.item_id,l.item_revision]),transactions:linkedTransactions.map(t=>[t.id,t.revision]),itemIds});
   const context:ReturnCorrectionContext={order_id:Number(order.id),code:payment.code,customer:lines[0].customer_name,revision,event_key:notice?.root_event_key||notice?.event_key||`return:${order.id}:${itemIds.join(',')}`,
     lines:lines.map(line=>{const a=existing.find((a:{item_id:number})=>Number(a.item_id)===line.item_id);return {...line,late_fee:Number(a?.late_fee??Math.max(Number(a?.fee||0)+Number(a?.early_discount||0)-Number(a?.repair_fee||0),0)),repair_fee:Number(a?.repair_fee||0),repair_note:String(a?.repair_note||''),early_discount:Number(a?.early_discount||0),hourly_rate:Number(a?.hourly_rate??20000)};}),
     payment:{...payment,paid_amount:payment.paid_amount===null?null:payment.paid_amount-signed,deposit_held:payment.deposit_held+refunded,deposit_refunded:payment.deposit_refunded-refunded},
-    settlement:currentSettlement,previous_adjustment:previousAdjustment,note:String(settlement?.note||''),blocked_reason:composer.lifecycle?.hold_completion?'Hợp đồng đã hoàn thành sau bảo lưu; không sửa lại quyết toán đã chốt.':blocked?'Lượt này đang gửi, gửi dở hoặc thu hồi Telegram. Đối chiếu và hoàn tất trước khi sửa.':''};
+    settlement:currentSettlement,deposit_refunded_in_return:refunded,previous_adjustment:previousAdjustment,note:String(settlement?.note||''),blocked_reason:composer.lifecycle?.hold_completion?'Hợp đồng đã hoàn thành sau bảo lưu; không sửa lại quyết toán đã chốt.':blocked?'Lượt này đang gửi, gửi dở hoặc thu hồi Telegram. Đối chiếu và hoàn tất trước khi sửa.':''};
   return {order,composer,context,itemIds,transactions,existing,signed,settlement};
 }
 
@@ -115,9 +117,9 @@ export async function correctReturn(db:Database,actor:number,raw:unknown,{useDep
   if(context.blocked_reason)throw new ContractReturnError(context.blocked_reason,409);
   if(context.revision!==input.revision||input.settlement.revision!==order.revision)throw new ContractReturnError('Hồ sơ hoặc tiền đã thay đổi. Mở lại lượt trả để đối chiếu trước khi lưu.',409);
   if(input.settlement.order_id!==Number(order.id)||!sameIds(idsOf(input.items.map(i=>i.item_id)),itemIds))throw new ContractReturnError('Chỉ sửa đúng các xe và khoản tiền trong lượt trả đã chọn.',403);
-  if(useDepositRefundWorkflow&&input.settlement.refund)throw new ContractReturnError('Dùng Bổ sung hoàn cọc trong hồ sơ trả xe để ghi hoặc yêu cầu sửa phiếu hoàn cọc.',409);
-  const retainedDeposit=useDepositRefundWorkflow?state.transactions.find(t=>t.name==='order:deposit_refund'):undefined;
-  const receiptKeys=[...input.settlement.receipts,...[input.settlement.refund,input.settlement.rental_refund].filter(r=>r!==undefined)].map(r=>r.request_id);
+  if(useDepositRefundWorkflow&&(input.settlement.refund||input.settlement.refund_transfer))throw new ContractReturnError('Dùng Bổ sung hoàn cọc trong hồ sơ trả xe để ghi hoặc sửa phiếu hoàn cọc.',409);
+  const retainedDeposit=useDepositRefundWorkflow?state.transactions.filter(t=>t.name==='order:deposit_refund'):[];
+  const receiptKeys=[...input.settlement.receipts,...[input.settlement.refund,input.settlement.refund_transfer,input.settlement.rental_refund].filter(r=>r!==undefined)].map(r=>r.request_id);
   if(receiptKeys.length&&(await db.query('SELECT request_id FROM himoto.management_contract_payments WHERE request_id=ANY($1::uuid[])',[receiptKeys])).rowCount)throw new ContractReturnError('Mã phiếu thu/hoàn đã được dùng. Mở lại lượt sửa để đối chiếu.',409);
   const planValue=composer.installment_plan,plan=planValue?parseInstallmentPlan(planValue):null;
   if(planValue&&!plan)throw new ContractReturnError('Lịch đóng tiền chưa hợp lệ. Cần đối chiếu trước khi sửa.',409);
@@ -157,7 +159,7 @@ export async function correctReturn(db:Database,actor:number,raw:unknown,{useDep
     const status=(await db.query('SELECT count(*) FILTER(WHERE completed_at IS NULL)::int AS remaining,max(completed_at) AS latest FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL',[order.id])).rows[0];
     if(!Number(status.remaining))nextComposer.installment_plan={...plan,stopped_at:local(status.latest)<plan.end?local(status.latest):plan.end};
   }
-  const cancelled=state.transactions.filter(t=>t!==retainedDeposit).map(t=>Number(t.id));
+  const cancelled=state.transactions.filter(t=>!retainedDeposit.includes(t)).map(t=>Number(t.id));
   if(cancelled.length)await db.query("UPDATE himoto.transactions SET status='cancelled',updated_at=now() WHERE order_id=$1 AND id=ANY($2::bigint[])",[order.id,cancelled]);
   const nextPid=Number(order.pid)-state.signed;
   if(order.pid==null||!Number.isSafeInteger(nextPid)||nextPid<0)throw new ContractReturnError('Tổng tiền đã thu chưa hợp lệ để sửa phiếu.',409);
@@ -165,7 +167,7 @@ export async function correctReturn(db:Database,actor:number,raw:unknown,{useDep
   await db.query('UPDATE himoto.orders SET total=$2,pid=$3,draft_payload=$4::json,updated_at=now() WHERE id=$1',[order.id,String(nextTotal),nextPid,JSON.stringify(payload)]);
   const payment=await readPaymentContext(db,Number(order.id));
   await settleReturnedItems(db,actor,{...input.settlement,revision:payment.revision},itemIds,results,
-    retainedDeposit?{id:Number(retainedDeposit.id),recipient:state.settlement?.recipient}:undefined);
+    retainedDeposit.length?{ids:retainedDeposit.map(t=>Number(t.id)),recipient:state.settlement?.recipient}:undefined);
   const saved=(await db.query('SELECT draft_payload FROM himoto.orders WHERE id=$1',[order.id])).rows[0].draft_payload;
   const after=await readPaymentContext(db,Number(order.id));
   const snapshot=saved.management_composer.return_settlements.at(-1);snapshot.note=input.note;

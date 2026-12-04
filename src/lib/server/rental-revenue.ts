@@ -52,9 +52,10 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
 )
 `;
 export const RENTAL_REVENUE_SQL=`${RENTAL_REVENUE_CTE}SELECT to_char(a.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD') AS day,category,
-  CASE WHEN category='renewal' THEN COALESCE(renewing_staff.id::text,'user:'||renewing_user.id)
+  CASE WHEN category='renewal' THEN CASE renewal_payment.renewal_payload #>> '{revenue_source,id}'
+    WHEN '0' THEN 'store' ELSE COALESCE(renewal_payment.renewal_payload #>> '{revenue_source,id}',renewing_staff.id::text,'user:'||renewing_user.id) END
     WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_id END AS staff_id,
-  CASE WHEN category='renewal' THEN COALESCE(renewing_staff.full_name,renewing_user.name)
+  CASE WHEN category='renewal' THEN COALESCE(renewal_payment.renewal_payload #>> '{revenue_source,name}',renewing_staff.full_name,renewing_user.name)
     WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_name END AS staff_name,
   CASE WHEN category='rental' THEN GREATEST(regular_total-initial_fees,0)-GREATEST(regular_total-value-initial_fees,0) ELSE value END AS amount
 FROM allocated a

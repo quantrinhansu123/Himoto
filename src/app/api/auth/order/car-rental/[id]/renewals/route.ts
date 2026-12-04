@@ -12,7 +12,7 @@ import { readRenewalPhotoContext } from '@/lib/server/contract-renewal-version';
 export const runtime = 'nodejs';
 type Params = { params: Promise<{ id: string }> };
 
-async function GETHandler(_request: NextRequest, { params }: Params) {
+async function GETHandler(request: NextRequest, { params }: Params) {
   let client;
   try {
     const { id } = await params;
@@ -20,7 +20,7 @@ async function GETHandler(_request: NextRequest, { params }: Params) {
     client = await himotoPool.connect();
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query("SET LOCAL statement_timeout='15s'");
-    const data = await readRenewalPhotoContext(client, Number(id));
+    const data = await readRenewalPhotoContext(client, Number(id),request.nextUrl.searchParams.get('sources')==='1');
     await client.query('COMMIT');
     if (!data) return NextResponse.json({ status: 'error', message: 'Không tìm thấy hợp đồng.' }, { status: 404 });
     return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'private, no-store' } });
