@@ -11,7 +11,7 @@ const pool=load(path.join(root,'lib/server/himoto-database')).ownerDatabase;
 global.fetch=async()=>{throw Error('No provider/Telegram requests in this test');};
 const checks=[];
 async function main(){const c=await pool.connect();
-const tables=['orders','order_vehicle_details','vehicles','banks','cash','transactions','management_contract_payments','management_contract_notifications','stores','users','management_record_photos','customers','staff_profiles','staff_account_attribution'];
+const tables=['orders','order_vehicle_details','vehicles','banks','cash','transactions','management_contract_payments','management_contract_notifications','management_mobile_renewals','stores','users','management_record_photos','customers','staff_profiles','staff_account_attribution'];
 const db={query:(sql,args)=>{for(const table of tables)sql=sql.replaceAll(`himoto.${table}`,`pg_temp.qa_atomic_${table}`);assert(!sql.includes('himoto.'),`Only TEMP business SQL: ${[...sql.matchAll(/himoto\.\w+/g)].map(m=>m[0]).join(',')}`);return c.query(sql,args);}};
 const atomic=async(fn)=>{await c.query('SAVEPOINT action');try{const value=await fn();await c.query('RELEASE SAVEPOINT action');return value;}catch(e){await c.query('ROLLBACK TO SAVEPOINT action');await c.query('RELEASE SAVEPOINT action');throw e;}};
 const local=ms=>new Date(ms+7*3600000).toISOString().slice(0,16);
@@ -34,8 +34,10 @@ try{
  const putEvidence=async(version=2)=>db.query(`INSERT INTO himoto.management_record_photos(entity_type,entity_id,slot,mime_type,data,updated_by) VALUES('contracts',1,$1,'image/jpeg',decode('ffd8ff','hex'),153)`,[`renewal-${version}-document-1`]);
  assert.equal(requestPermission('/api/auth/order/car-rental/1/renewals','POST'),'contracts.renew');
  assert.equal(requestPermission('/api/auth/order/car-rental/1/payments','POST'),'finance.write');
- for(const patch of [{receipt:{...body.receipt,amount:'1'}},{receipt:{...body.receipt,purpose:'deposit_refund'}},{receipt:{...body.receipt,paid_at:local(Date.now()+86400_000)}},{amount:'0'},{request_id:undefined}])assert.throws(()=>parseRenewalInput({...body,...patch}));
- checks.push('Renewal permission stays distinct from generic finance; receipt amount is derived from the exact fee and forged purposes/extra fields/future dates are rejected');
+ for(const patch of [{receipt:{...body.receipt,amount:'1'}},{receipt:{...body.receipt,purpose:'deposit_refund'}},{amount:'0'},{request_id:undefined}])assert.throws(()=>parseRenewalInput({...body,...patch}));
+ const futurePaidAt=local(Date.now()+86400_000);
+ assert.equal(parseRenewalInput({...body,receipt:{...body.receipt,paid_at:futurePaidAt}}).receipt.paid_at,futurePaidAt);
+ checks.push('Renewal permission stays distinct from generic finance; receipt amount is derived from the exact fee, forged purposes/fields are rejected, and scheduled dates remain supported');
  await c.query('SAVEPOINT baseline');
  const missingPhoto=await snapshot();
  await assert.rejects(()=>atomic(async()=>renewContractAndCollect(db,1,153,{...body,...await revisions(),request_id:randomUUID()})),e=>e.status===409&&/bill|tiền mặt|ảnh/i.test(e.message));
@@ -47,13 +49,14 @@ try{
  let tx=(await db.query('SELECT value,bank_id,bank_owner_type FROM himoto.transactions WHERE id=$1',[paid.payment.transaction_id])).rows[0];
  assert.deepEqual([Number(tx.value),Number(tx.bank_id),tx.bank_owner_type],[140000,15,'personal']);
  const linked=(await db.query('SELECT renewal_payload FROM himoto.management_contract_payments WHERE request_id=$1',[body.request_id])).rows[0].renewal_payload;assert.equal(linked.version,2);
+ assert.equal(linked.actor_id,153);assert.deepEqual(linked.revenue_source,{id:0,name:'Cửa hàng'});
  checks.push('Paid renewal extends to the new date and records one linked 140000-VND personal-bank receipt atomically; total and paid become 420000 with zero debt');
  const version=(await db.query('SELECT draft_payload FROM himoto.orders WHERE id=1')).rows[0].draft_payload.management_composer.versions[0];
  const receiptTime=(await db.query('SELECT created_at FROM himoto.transactions WHERE id=$1',[paid.payment.transaction_id])).rows[0].created_at;
- assert.equal(new Date(receiptTime).getTime(),Date.parse(`${occurredAt}:00+07:00`));
+ assert.equal(new Date(receiptTime).getTime(),Date.parse(`${paidAt}:00+07:00`));
  assert.equal(Date.parse(version.created_at),Date.parse(`${occurredAt}:00+07:00`));
  assert(Date.parse(version.recorded_at)>Date.parse(version.created_at));
- checks.push('Entering yesterday as the actual renewal time dates the receipt and revenue to yesterday while preserving the later app-entry timestamp');
+ checks.push('The renewal occurrence, actual collection and app-entry timestamps remain distinct');
  const notice=await notificationPayload(db,1,'renewal',153,['renewal-2'],version);
  assert.equal(notice.method,'CK TK cá nhân');assert(contractNotificationText('renewal',notice).includes('Hình thức thanh toán: CK TK cá nhân'));
  checks.push('The renewal Telegram preview sees the linked approved personal-bank receipt in the same transaction, before commit; no message is sent');
@@ -107,4 +110,4 @@ try{
   checks.push('Outside fee is its own receipt and does not change the contract total or rental paid balance');
 }finally{await c.query('ROLLBACK').catch(()=>{});c.release();await globalThis.himotoPool?.end();}
 console.log(JSON.stringify({passed:checks.length,checks,realBusinessWrites:0,productionSequenceChanges:0,realTelegramRequests:0},null,2));}
-main().catch(e=>{console.error(e.name,e.code||'',e.message);process.exitCode=1;});
+main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});

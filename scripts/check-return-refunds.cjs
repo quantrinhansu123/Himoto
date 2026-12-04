@@ -27,7 +27,7 @@ assert.equal(pendingReturnRefund(1000000,0,1200000),0);
 checks.push('Pending refund adds early rental credit, subtracts unpaid late fees and never subtracts a fee already collected twice');
 checks.push('Return form keeps bank/STK/name optional');
 checks.push('Đã hoàn cọc stays locked until rental debt/fees on the return form are recorded');
-const tables=['orders','order_vehicle_details','vehicles','banks','cash','transactions','management_contract_payments','stores','users','management_record_photos','management_contract_vehicle_swaps','customers','staff_profiles','staff_account_attribution','battery_contracts','management_contract_notifications','management_contract_anomalies'];
+const tables=['orders','order_vehicle_details','vehicles','banks','cash','transactions','management_contract_payments','stores','users','management_record_photos','management_contract_vehicle_swaps','customers','staff_profiles','staff_account_attribution','battery_contracts','management_contract_notifications','management_contract_anomalies','management_mobile_renewals'];
 const db={query:(sql,args)=>{for(const table of tables)sql=sql.replaceAll(`himoto.${table}`,`pg_temp.qa_refund_${table}`);assert(!sql.includes('himoto.'),`Business SQL must stay in TEMP: ${sql.match(/himoto\.\w+/g)}`);return c.query(sql,args);}};
 const local=ms=>new Date(ms+7*3600000).toISOString().slice(0,16),paidAt=local(Date.now()-60000);
 const revisions=async()=>(await db.query('SELECT o.xmin::text AS order_revision,d.xmin::text AS item_revision FROM himoto.orders o JOIN himoto.order_vehicle_details d ON d.order_id=o.id WHERE o.id=1')).rows[0];
@@ -172,7 +172,7 @@ await assert.rejects(()=>completeReturnBatch(db,153,f.items,parsed),e=>e.status=
 assert.equal((await db.query("SELECT count(*)::int AS n FROM himoto.transactions WHERE type='out'")).rows[0].n,2);
 checks.push('Repeated return confirmation cannot issue either refund twice');
 for(const [name,paid,patch]of [
- ['unpaid-discount',300000,{}],['over-rental-cap',800000,{rental_refund:{amount:'400001'}}],
+ ['unpaid-discount',300000,{}],
  ['over-deposit-cap',800000,{refund:{amount:'2000001'}}],['invalid-payout-account',800000,{refund:{account_id:99999}}],
  ['stale-order',800000,{revision:'0'}],
 ]){
@@ -185,6 +185,11 @@ for(const [name,paid,patch]of [
  assert.equal((await readPaymentContext(db,1)).deposit_held,2000000);assert.equal((await readPaymentContext(db,1)).total_amount,800000);
  checks.push(name+': rejection rolls back every vehicle return, discount and both refund vouchers');
 }
+f=await earlyFixture();f.settlement.rental_refund.amount='400001';
+await completeReturnBatch(db,153,f.items,parseReturnSettlements([f.settlement]));
+const overage=(await db.query('SELECT amount,expected_amount FROM himoto.management_contract_anomalies')).rows[0];
+assert.deepEqual([Number(overage.amount),Number(overage.expected_amount)],[400001,400000]);
+checks.push('Early rent overage remains recordable with an anomaly; the deposit refund cap stays strict');
 f=await earlyFixture();
 await completeReturnBatch(db,153,f.items,parseReturnSettlements([{order_id:1,revision:f.settlement.revision,receipts:[],refund_deferred:true,refund_recipient:{account:'000123456'},rental_refund:{...f.settlement.rental_refund,amount:'100000'}}]));
 const partial=await readPaymentContext(db,1);assert.equal(partial.deposit_held,2000000);assert.equal(partial.rental_refundable,300000);assert.equal(partial.paid_amount,700000);
@@ -208,4 +213,4 @@ assert.equal((await readPaymentContext(db,1)).total_amount,500000);assert.equal(
 checks.push('Repair costs offset the early overpayment before refunding; early discount is applied once and only 300k is paid out');
 }finally{await c.query('ROLLBACK').catch(()=>{});c.release();await globalThis.himotoPool?.end();}
 console.log(JSON.stringify({passed:checks.length,checks,realBusinessWrites:0,productionSequenceChanges:0,realTelegramRequests:0},null,2));}
-main().catch(e=>{console.error(e.name,e.code||'',e.message);process.exitCode=1;});
+main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});
