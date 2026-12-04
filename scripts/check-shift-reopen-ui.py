@@ -26,12 +26,12 @@ def mock(route):
     if path == '/api/auth/shift-reports/501/reopen':
         if req.method == 'POST':
             raw = req.post_data_json
-            assert raw['reason'] == 'QA sửa báo cáo' and raw['revision'] == 9 and not raw['manual']
+            assert raw['reason'] == 'QA sửa báo cáo' and raw['revision'] == 9 and raw['manual']
             state['writes'].append('reopen')
             state['report'].update(status='draft', revision=10)
             state['report']['payload']['draft_missing'] = ['cash']
         route.fulfill(json=dict(data=dict(status=state['report']['status'], revision=state['report']['revision'],
-            blocked_reason='', request=None, history=[], can_manual=True, report=state['report'])))
+            blocked_reason='', request=None, history=[], can_manual=True, requires_manual=True, report=state['report'])))
         return
     if path == '/api/auth/shift-reports':
         if req.method == 'POST':
@@ -60,7 +60,7 @@ def mock(route):
         return
     if path == '/api/auth/shift-reports/501/telegram':
         assert req.method == 'GET'
-        route.fulfill(json=dict(data=dict(status='sent', message_id=120, error_code=None, attachment_count=0, media_count=0)))
+        route.fulfill(json=dict(data=dict(status='unknown', message_id=None, error_code='TELEGRAM_TIMEOUT', attachment_count=45, media_count=0)))
         return
     assert req.method == 'GET', path
     stores = [dict(id=34, store_name='PGD QA', status='opening')]
@@ -86,7 +86,10 @@ with sync_playwright() as pw:
         page.get_by_role('button', name='Thu hồi Telegram và mở lại báo cáo', exact=True).click()
         modal = page.get_by_role('dialog', name='Thu hồi Telegram và mở lại báo cáo', exact=True)
         modal.get_by_role('textbox', name='Lý do mở lại').fill('QA sửa báo cáo')
-        modal.get_by_role('button', name='Thu hồi và mở lại', exact=True).click()
+        reopen = modal.get_by_role('button', name='Mở lại báo cáo', exact=True)
+        expect(reopen).to_be_disabled()
+        modal.get_by_role('checkbox', name='Đã kiểm tra nhóm Telegram', exact=False).check()
+        reopen.click()
         expect(page.get_by_role('button', name='Tiếp tục soạn báo cáo')).to_be_visible()
         page.get_by_role('button', name='Chốt báo cáo', exact=True).click()
         issues = page.locator('.shift-missing-fields')

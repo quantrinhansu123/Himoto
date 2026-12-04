@@ -5,7 +5,7 @@ import { uuid } from "expo";
 import { useSession } from "@/providers/session";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { dateTime,useTheme } from "@/theme";
-import type { ShiftReopenInput,ShiftReport } from "../../../shared/mobile-shift-reports";
+import { SHIFT_REOPEN_TELEGRAM_CHECK,type ShiftReopenInput,type ShiftReport } from "../../../shared/mobile-shift-reports";
 import { ConfirmEdit } from "./editor-sheet";
 import { ChoiceField,FormField } from "./form-fields";
 import { Button,Card,InlineError,KeyValueRow } from "./ui";
@@ -23,6 +23,7 @@ export function ShiftReopen({report}:{report:ShiftReport}){
     refetchInterval:q=>active&&["pending","running"].includes(q.state.data?.request?.state??"")?4000:false,
   });
   const state=query.data,request=state?.request;
+  const needsCheck=state?.requires_manual===true;
   const waiting=request?.state==="pending"||request?.state==="running";
   const canResume=waiting&&(!request.retry_at||query.dataUpdatedAt>=Date.parse(request.retry_at));
   const refreshReport=useCallback(()=>{
@@ -39,6 +40,7 @@ export function ShiftReopen({report}:{report:ShiftReport}){
     const text=(resume?request?.reason:reason)?.trim();
     if(!text)return;
     const manualRetraction=!resume&&manual&&state.can_manual;
+    if(!resume&&needsCheck&&!manualRetraction)return;
     const previous=last.current;
     const input=previous&&previous.reason===text&&previous.revision===state.revision&&previous.manual===manualRetraction
       ?previous:{request_id:uuid.v4().toLowerCase(),reason:text,revision:state.revision,manual:manualRetraction};
@@ -67,15 +69,17 @@ export function ShiftReopen({report}:{report:ShiftReport}){
     {canResume&&!state?.blocked_reason&&<Button size="sm" secondary label="Tiếp tục yêu cầu thu hồi" loading={busy} onPress={()=>{void submit(true);}}/>}
     {request?.state==="failed"&&<InlineError message={request.error||"Chưa thu hồi được Telegram. Kiểm tra tiến độ rồi thử lại."}/>}
     {state?.status==="submitted"&&!state.blocked_reason&&!waiting&&(!open
-      ?<Button size="sm" secondary label="Thu hồi Telegram và mở lại báo cáo" onPress={()=>{setReason(request?.reason??"");setOpen(true);}}/>
+      ?<Button size="sm" secondary label="Thu hồi Telegram và mở lại báo cáo" onPress={()=>{setReason(request?.reason??"");setManual(false);setOpen(true);}}/>
       :<>
+        {needsCheck&&<Text style={{color:theme.muted,fontSize:13}}>Telegram chưa trả kết quả gửi. Kiểm tra nhóm trước khi mở lại để tránh gửi trùng.</Text>}
         <FormField label="Lý do mở lại báo cáo" value={reason} onChangeText={setReason} editable={!busy} multiline maxLength={500}/>
-        {state.can_manual&&<ChoiceField label="Cách thu hồi Telegram" value={manual?"manual":"automatic"} choices={[
-          {value:"automatic",label:"Hệ thống thu hồi tin"},
-          {value:"manual",label:"Tôi xác nhận đã gỡ hết tin trong nhóm"},
+        {state.can_manual&&<ChoiceField label={needsCheck?"Kiểm tra nhóm Telegram":"Cách thu hồi Telegram"} value={manual?"manual":"automatic"} choices={[
+          {value:"automatic",label:needsCheck?"Chưa kiểm tra":"Hệ thống thu hồi tin"},
+          {value:"manual",label:SHIFT_REOPEN_TELEGRAM_CHECK},
         ]} disabled={busy} onChange={v=>setManual(v==="manual")}/>}
         <View style={{flexDirection:"row",gap:8}}>
-          <Button size="sm" equalWidth label="Xác nhận mở lại" loading={busy} disabled={!reason.trim()} onPress={()=>setConfirm(true)}/>
+          <Button size="sm" equalWidth label={needsCheck?"Mở lại báo cáo":"Xác nhận mở lại"} loading={busy} disabled={!reason.trim()||needsCheck&&!manual}
+            onPress={()=>{if(needsCheck)void submit();else setConfirm(true);}}/>
           <Button size="sm" equalWidth secondary label="Đóng phần mở lại" disabled={busy} onPress={()=>{setOpen(false);setManual(false);}}/>
         </View>
       </>)}
