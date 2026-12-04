@@ -9,6 +9,7 @@ import { MobileError } from './mobile-session';
 import { mobileBody } from './mobile-writes';
 import { DutyError } from './duty-roster';
 import { manageRegistrationGrant, parseRegistration, readRegistrationMonth, readRegistrationRange, saveRegistration, setRegistrationWeekLock } from './shift-registration';
+import { notifyShiftRegistrationUpdated } from './mobile-notification-events';
 import { readSelfRegistrationWeek, saveSelfRegistrationWeek } from './self-shift-registration';
 import { dutyAddDays, dutyToday, dutyWeekStart } from '../../../shared/mobile-duty-roster';
 
@@ -47,9 +48,21 @@ export async function mobileShiftRegistration(user: SessionUser, request: NextRe
   const body = write ? await mobileBody(request, 8192) : null;
   const storeScope = self ? undefined : registrationStore(user);
   const ownUserId = canManageShiftRegistration(user) ? undefined : user.id;
-  return transaction(user, self, write, async db => self
+  const result = await transaction(user, self, write, async db => self
     ? write ? saveSelfRegistrationWeek(db, user, body) : readSelfRegistrationWeek(db, user, params.get('week') || dutyAddDays(dutyWeekStart(dutyToday()),7))
     : write ? saveScopedRegistration(db,user,body,storeScope) : params.has('from')?readRegistrationRange(db,params.get('from')!,params.get('to')!,ownUserId,storeScope):readRegistrationMonth(db, params.get('month') || dutyToday().slice(0, 7),ownUserId,storeScope));
+  if (!self && write && result && typeof result === 'object' && 'staff_id' in result && 'work_date' in result) {
+    const reg = result as { staff_id: number; store_id: number; work_date: string; shift_code: string | null; revision: string };
+    notifyShiftRegistrationUpdated({
+      staffId: reg.staff_id,
+      storeId: reg.store_id,
+      workDate: reg.work_date,
+      shiftCode: reg.shift_code,
+      revision: reg.revision,
+      actorId: user.id,
+    });
+  }
+  return result;
 }
 function saveScopedRegistration(db: PoolClient,user:SessionUser,body:unknown,storeScope?:number) {
   const input = parseRegistration(body);

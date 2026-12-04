@@ -13,6 +13,7 @@ import type { SessionUser } from './management-session';
 import { MobileError } from './mobile-session';
 import { idempotentMobileWrite, mobileBody, mobileRequestKey } from './mobile-writes';
 import { mobileContractId } from './mobile-contracts';
+import { notifyOwnershipApproved } from './mobile-notification-events';
 
 function requireApproval(user: SessionUser, write = false) {
   if (!hasPermission(user, 'contracts.read') || write && !canApproveOwnershipContract(user))
@@ -62,7 +63,7 @@ export async function writeMobileContractApproval(user: SessionUser, value: stri
   const id = mobileContractId(value), key = mobileRequestKey(request.headers.get('idempotency-key')), body = await mobileBody(request, 1024);
   if (Object.keys(body).some(name => name !== 'revision') || typeof body.revision !== 'string' || !/^[1-9]\d{0,19}$/.test(body.revision))
     throw new MobileError('Phiên bản hợp đồng chưa hợp lệ.', 400, 'INVALID_APPROVAL');
-  return transaction(user, true, async client => {
+  const out = await transaction(user, true, async client => {
     // Replay still checks the actor's current scope and the web eligibility rules.
     await readContractApproval(client, id, user);
     const receipt = await idempotentMobileWrite(client, user.id, key, `contract.approve:${id}`, { id, revision: body.revision }, async () => {
@@ -73,4 +74,14 @@ export async function writeMobileContractApproval(user: SessionUser, value: stri
     if (!found) throw new MobileError('Chưa xác nhận được kết quả duyệt. Giữ mã để đối chiếu.', 503, 'INVALID_WRITE_RECEIPT');
     return { ...found, receipt: { ...found.receipt, replayed: receipt.replayed } };
   });
+  if (!out.receipt.replayed && out.approval?.approved_at) {
+    notifyOwnershipApproved({
+      orderId: out.approval.id,
+      code: out.approval.code,
+      storeName: out.approval.store_name,
+      approverName: out.approval.approved_by || user.name || `#${user.id}`,
+      actorId: user.id,
+    });
+  }
+  return out;
 }

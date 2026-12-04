@@ -5,6 +5,7 @@ import { dispatchContractNotifications } from '@/lib/server/contract-notificatio
 import { TELEGRAM_DISPATCH_BUDGET_MS } from '@/lib/server/telegram-delivery';
 import { runIntegrationJob } from '@/lib/server/integration-jobs';
 import { dispatchMobilePush } from '@/lib/server/mobile-push';
+import { dispatchShiftReminders } from '@/lib/server/mobile-notification-events';
 import { failureResponse } from '@/lib/server/public-failure';
 export const runtime='nodejs';
 export const maxDuration=300;
@@ -17,7 +18,10 @@ export async function POST(request:NextRequest) {
     // and installed workers. GPS has independent endpoints and schedules.
     after(async()=>{const results=await Promise.allSettled([
       runIntegrationJob('telegram',270_000,()=>dispatchContractNotifications(undefined,2,undefined,undefined,undefined,deadline)),
-      runIntegrationJob('push',75_000,()=>dispatchMobilePush(15_000))]);
+      runIntegrationJob('push',75_000,async()=>{
+        await dispatchMobilePush(25_000);
+        await dispatchShiftReminders().catch(()=>console.error('Shift reminder dispatch failed.'));
+      })]);
       if(results[0].status==='rejected')console.error('Telegram background dispatch failed.');
       if(results[1].status==='rejected')console.error('Mobile push dispatch failed.');});
     return NextResponse.json({status:'success',gps:{separate:true},telegram:{queued:true}},{headers:{'Cache-Control':'no-store'}});}

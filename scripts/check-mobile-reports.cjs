@@ -8,7 +8,7 @@ async function main(){
   const db=load(path.join(root,'lib/server/himoto-database')),reports=load(path.join(root,'lib/server/mobile-reports')),exportsApi=load(path.join(root,'lib/server/mobile-report-export'));
   const {dataAccess}=load(path.join(root,'lib/server/access-context')),{withMobileData}=load(path.join(root,'lib/server/mobile-context'));
   const dto=load(path.resolve('shared/mobile-reports')),fileDto=load(path.resolve('shared/mobile-export'));
-  const actor={id:7,name:'QA Report',access_role:'custom',role:'staff',store_id:23,scope_all:false,permissions:['contracts.read']};
+  const actor={id:7,name:'QA Report',access_role:'branch_manager',role:'staff',store_id:23,scope_all:false,permissions:['contracts.read','revenue.read']};
   const entitled={...actor,id:145,access_role:'admin'},unauthorizedAdmin={...entitled,id:99};
   let expectedActor=actor,ownerConnections=0,ordinaryConnections=0;
   const originals=[db.himotoPool,db.ownerDatabase].map(pool=>({pool,descriptor:Object.getOwnPropertyDescriptor(pool,'connect')}));
@@ -26,7 +26,7 @@ async function main(){
       CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text);
       CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text);
       CREATE TABLE himoto.customers(id bigint PRIMARY KEY,name text,phone text,id_card text);
-      CREATE TABLE himoto.staff_profiles(id bigint PRIMARY KEY,full_name text,position text);
+      CREATE TABLE himoto.staff_profiles(id bigint PRIMARY KEY,full_name text,position text,user_id bigint,store_id bigint,status text DEFAULT 'active');
       CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,name text,license text,type text,year int,store_id bigint,current_store_id bigint,deleted_at timestamptz);
       CREATE FUNCTION himoto.vehicle_inventory() RETURNS SETOF himoto.vehicles LANGUAGE SQL AS 'SELECT * FROM himoto.vehicles';
       CREATE TABLE himoto.orders(id bigint PRIMARY KEY,customer_id bigint,customer_name text,store_id bigint,rent_at timestamptz,return_at timestamptz,created_at timestamptz,updated_at timestamptz,deleted_at timestamptz,order_status text,order_type text,contract_number text,draft_reference text,draft_payload jsonb,total text,pid numeric,total_rental_fees numeric,first_deposit_amount numeric,additional_deposit_amount numeric,customer_source text);
@@ -35,9 +35,9 @@ async function main(){
       CREATE TABLE himoto.banks(id bigint PRIMARY KEY,bank_name text,owner_name text,account_number text);
       CREATE TABLE himoto.cash(id bigint PRIMARY KEY,name text);
       CREATE TABLE himoto.battery_contracts(id bigint PRIMARY KEY,code text);
-      CREATE TABLE himoto.management_contract_payments(transaction_id bigint,renewal_payload jsonb);
+      CREATE TABLE himoto.management_contract_payments(transaction_id bigint,order_id bigint,actor_id bigint,renewal_payload jsonb);
       INSERT INTO himoto.stores VALUES(23,'Cơ sở QA'),(24,'Kho QA khác');INSERT INTO himoto.users VALUES(7,'QA Quản lý');
-      INSERT INTO himoto.staff_profiles VALUES(501,'NVKD QA','NVKD'),(502,'TLS QA','TLS');
+      INSERT INTO himoto.staff_profiles(id,full_name,position) VALUES(501,'NVKD QA','NVKD'),(502,'TLS QA','TLS');
       INSERT INTO himoto.customers VALUES(201,'Khách báo cáo QA','0000000001','QA-REPORT-1'),(202,'Khách cơ sở24 QA','0000000002','QA-REPORT-2'),(203,'Khách chưa ghi nguồn QA','0000000003','QA-REPORT-3');
       INSERT INTO himoto.cash VALUES(1,'Két báo cáo QA');INSERT INTO himoto.banks VALUES(1,'Bank QA','Company QA','QA001'),(2,'Bank QA','Personal QA','QA002');`);
     for(let i=301;i<=312;i++)await query('INSERT INTO himoto.vehicles VALUES($1,$2,$3,$4,2026,23,$5,NULL)',[i,i===312?'=QA Formula':'Xe báo cáo QA '+(i-300),'QA-REPORT-'+i,'xeso',i===302?24:23]);
@@ -76,7 +76,9 @@ async function main(){
     const beforeOwner=ownerConnections;await assert.rejects(get('fleet',{},unauthorizedAdmin),e=>e.status===403);assert.equal(ownerConnections,beforeOwner);
     const fleet=await get('fleet',{},entitled);assert(dto.isMobileSalesReport(fleet));assert.equal(fleet.metrics.find(row=>row.label==='Tổng xe').value,12);assert.equal(fleet.metrics.find(row=>row.label==='Cho cơ sở khác mượn').value,2000);
     const fleetDetail=await get('fleet',{view:'vehicles',size:'10'},entitled);assert.equal(fleetDetail.sections[0].paging.total,12);assert(ownerConnections>beforeOwner);
-    for(const patch of [{from:'2026-02-30'},{from:base.to,to:base.from},{user_id:'145'},{store_id:'-1'}])await assert.rejects(get('actual',patch),e=>e.status===400);
+    for(const patch of [{from:'2026-02-30'},{from:base.to,to:base.from},{user_id:'145'}])await assert.rejects(get('actual',patch),e=>e.status===400);
+    await assert.rejects(get('actual',{store_id:'-1'}),e=>e.status===403);
+    await assert.rejects(get('actual',{store_id:'-1'},{...entitled,scope_all:true}),e=>e.status===400);
     await assert.rejects(get('actual',{}, {...actor,permissions:[]}),e=>e.status===403);
     expectedActor=actor;await assert.rejects(reports.readMobileSalesReport(actor,'actual',new URLSearchParams('from=2026-11-01&from=2026-11-02&to=2026-11-03')),e=>e.status===400);
     checks.push('Only explicit entitled admin145 may use the separate read-only owner fleet query; another admin99 is denied before connecting, normal reports do not widen actor/store/operation, and injected/duplicate/date/permission inputs reject');
@@ -98,12 +100,12 @@ async function main(){
       await query("UPDATE himoto.orders SET rent_at='2026-10-01T02:00:00Z' WHERE id=101");
       await query("INSERT INTO himoto.transactions(id,order_id,created_at,type,status,value,name,store_id) VALUES (2001,102,'2026-11-03T16:59:59Z','in','approved',250,'order:renewal',24),(2002,102,'2026-11-03T16:59:59Z','in','approved',30,'order:return_late',24),(2003,102,'2026-11-03T17:00:00Z','in','approved',999,'order:renewal',24),(2004,102,'2026-11-03T04:00:00Z','in','pending',999,'order:return_late',24)");
       assert.equal((await get('actual')).metrics.find(row=>row.label==='Doanh thu').value,1400,'Old contracts retain this-period rental, renewal, late and refund receipts');
-      assert.equal((await get('actual',{store_id:'24'})).metrics.find(row=>row.label==='Doanh thu').value,280);
+      assert.equal((await get('actual',{store_id:'24'},{...actor,scope_all:true})).metrics.find(row=>row.label==='Doanh thu').value,280);
       const all=await webRental.rentalRevenue({query},base.from,base.to);
       assert.deepEqual(all.total,{rental:1000,renewal:750,late:130,early:200,revenue:1680});
       assert.equal(all.company_fees,420);
       assert.equal(all.staff.find(row=>row.key==='company').revenue,880,'Renewal and late fees stay with company, not employee KPI');
-      assert.equal((await get('ledger',{side:'in',store_id:'24'})).metrics.find(row=>row.label==='Tính doanh thu').value,280);
+      assert.equal((await get('ledger',{side:'in',store_id:'24'},{...actor,scope_all:true})).metrics.find(row=>row.label==='Tính doanh thu').value,280);
     } finally {
       await query("UPDATE himoto.orders SET rent_at='2026-11-01T02:00:00Z' WHERE id=101");
       await query('DELETE FROM himoto.transactions WHERE id BETWEEN 2001 AND 2004');

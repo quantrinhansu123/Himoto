@@ -14,15 +14,20 @@ import { NotificationBridge } from "@/components/notification-bridge";
 import { OfflineBanner } from '@/components/offline-banner';
 import { BiometricGate } from '@/components/biometric-gate';
 import { AppUpdateBridge } from '@/components/app-update-bridge';
+import { ErrorReporterBridge } from '@/components/error-reporter-bridge';
 import { SePayNotice } from '@/components/sepay-notice';
+import { reportMobileError } from '@/lib/error-reporter';
 
-export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const theme = useTheme();
+  useEffect(() => {
+    reportMobileError('error_boundary', error);
+  }, [error]);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
       <StateView
         title="Không mở được màn hình"
-        message="Vui lòng thử lại để tiếp tục."
+        message="Sự cố đã được tự động ghi nhận. Vui lòng thử lại để tiếp tục."
         retry={retry}
       />
     </SafeAreaView>
@@ -56,6 +61,7 @@ function Navigator() {
       <EnvironmentBanner />
       <OfflineBanner />
       <AppUpdateBridge />
+      <ErrorReporterBridge />
       <NotificationBridge />
       <SafeAreaProvider style={{ flex: 1 }}>
       <SePayNotice />
@@ -88,6 +94,7 @@ function Navigator() {
           <Stack.Screen name="self-shift-registration" options={{title:'Đăng ký ca làm việc'}}/>
           <Stack.Screen name="shift-registrations" options={{title:'Đăng ký ca'}}/>
           <Stack.Screen name="guide" options={{title:'Hướng dẫn và hỏi đáp'}}/>
+          <Stack.Screen name="client-errors" options={{title:'Nhật ký lỗi ứng dụng'}}/>
           <Stack.Screen name="offline-sync" options={{ title: 'Dữ liệu và đồng bộ' }}/>
           <Stack.Screen name="notifications" options={{title:'Thông báo công việc'}}/>
           <Stack.Screen name="notification-activity" options={{title:'Sự kiện gần đây'}}/>

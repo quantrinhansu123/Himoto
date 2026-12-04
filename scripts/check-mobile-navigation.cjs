@@ -36,6 +36,7 @@ const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, '
   '@/lib/catalogue-pages': loadDomain(path.join(root,'mobile/src/lib/catalogue-pages')),
   '../../../shared/mobile-backfill': loadDomain(path.join(root, 'shared/mobile-backfill')),
   '../../../../shared/mobile-backfill': loadDomain(path.join(root, 'shared/mobile-backfill')),
+  '../../../../shared/vietnam-date': loadDomain(path.join(root, 'shared/vietnam-date')),
   '../../../shared/mobile-managed-accounts': loadDomain(path.join(root, 'shared/mobile-managed-accounts')),
   '../../../shared/contract-approval': loadDomain(path.join(root, 'shared/contract-approval')),
   '../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),

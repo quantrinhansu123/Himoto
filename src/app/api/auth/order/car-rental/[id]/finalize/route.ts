@@ -4,6 +4,7 @@ import { queueContractNotification } from '@/lib/server/contract-notifications';
 import { himotoPool } from '@/lib/server/himoto-database';
 import { protectDatabaseRequest, SESSION_COOKIE, userFromSession } from '@/lib/server/management-session';
 import { ContractFinalizeError, finalizeContractDraft, parseFinalizeInput } from '@/lib/server/contract-finalize';
+import { notifyOwnershipApprovalNeededIfPending } from '@/lib/server/mobile-notification-events';
 import { failureResponse } from '@/lib/server/public-failure';
 
 export const runtime = 'nodejs';
@@ -36,6 +37,7 @@ async function POSTHandler(request: NextRequest, { params }: Params) {
     await client.query('BEGIN');
     data = await finalizeContractDraft(client, Number(id), user.id, input);
     await client.query('COMMIT');
+    notifyOwnershipApprovalNeededIfPending({ orderId: Number(id), actorId: user.id });
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => {});
     if (error instanceof ContractFinalizeError) return NextResponse.json({ status: 'error', message: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status });

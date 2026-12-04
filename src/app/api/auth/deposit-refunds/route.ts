@@ -9,6 +9,7 @@ import {
 } from '@/lib/server/deposit-refunds';
 import { failureResponse } from '@/lib/server/public-failure';
 import { readDepositRefundSubmission } from '@/lib/server/deposit-refund-input';
+import { notifyDepositRefundCompleted } from '@/lib/server/mobile-notification-events';
 
 export const runtime = 'nodejs';
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -39,6 +40,17 @@ async function handle(request: NextRequest) {
     const data = input ? await submitDepositRefund(client, actor, input)
       : await readDepositRefundState(client, actor, refundItemId(params.get('item_id')));
     await client.query('COMMIT');
+    if (input && data && typeof data === 'object' && 'order_id' in data && 'amount' in data) {
+      const reqRow = data as { id: string; order_id: number; item_id: number; code: string; amount: number };
+      notifyDepositRefundCompleted({
+        orderId: reqRow.order_id,
+        itemId: reqRow.item_id,
+        requestId: reqRow.id,
+        code: reqRow.code,
+        amount: reqRow.amount,
+        actorId: actor.id,
+      });
+    }
     return NextResponse.json({ status: 'success', data }, { headers });
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => {});

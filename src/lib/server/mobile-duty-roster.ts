@@ -5,6 +5,7 @@ import { hasPermission } from "@/lib/management/permissions";
 import { withMobileData } from "./mobile-context";
 import { himotoPool } from "./himoto-database";
 import { deleteDuty, DutyError, listDuties, parseDutyInput, saveDuty } from "./duty-roster";
+import { notifyDutyScheduleChanged } from "./mobile-notification-events";
 import { MobileError } from "./mobile-session";
 import { idempotentMobileWrite, mobileBody, mobileRequestKey } from "./mobile-writes";
 import { dutyToday, type MobileDutyResult, type MobileDutySchedule } from "../../../shared/mobile-duty-roster";
@@ -52,14 +53,47 @@ export async function writeMobileDuty(user: SessionUser, request: NextRequest, m
   let input: ReturnType<typeof parseDutyInput> | null;
   try { input = method === "DELETE" ? null : parseDutyInput({ ...body, ...(method === "POST" ? { request_id: key } : {}) }, method === "PATCH"); }
   catch (error) { if (error instanceof DutyError) throw new MobileError(error.message, error.status); throw error; }
-  return transaction(user, false, client => idempotentMobileWrite(client, user.id, key, operation, input || body, async () => {
-    if (method !== "DELETE") return saveDuty(client, user.id, input!, id);
+  let notifyPayload: Parameters<typeof notifyDutyScheduleChanged>[0] | null = null;
+  const saved = await transaction(user, false, client => idempotentMobileWrite(client, user.id, key, operation, input || body, async () => {
+    if (method !== "DELETE") {
+      const duty = await saveDuty(client, user.id, input!, id);
+      notifyPayload = {
+        dutyId: duty.id,
+        staffId: duty.staff_id,
+        storeId: duty.store_id,
+        dutyDate: duty.duty_date,
+        shiftName: duty.shift_name,
+        startsAt: duty.starts_at,
+        endsAt: duty.ends_at,
+        action: method === "POST" ? "created" : "updated",
+        revision: duty.revision,
+        actorId: user.id,
+      };
+      return duty;
+    }
+    const existing = (await client.query("SELECT id, store_id, staff_id, duty_date::text, shift_name, starts_at, ends_at FROM himoto.store_duty_schedules WHERE id=$1 AND deleted_at IS NULL", [id])).rows[0];
     await deleteDuty(client, id!, String(body.revision), user.id);
     // Soft deletion retains the original resource for exact request recovery.
     const row = (await client.query("SELECT id,xmin::text AS revision FROM himoto.store_duty_schedules WHERE id=$1", [id])).rows[0];
     if (!row) throw new MobileError("Chưa xác nhận được ca trực đã xóa.", 503);
+    if (existing) {
+      notifyPayload = {
+        dutyId: Number(existing.id),
+        staffId: existing.staff_id == null ? null : Number(existing.staff_id),
+        storeId: Number(existing.store_id),
+        dutyDate: String(existing.duty_date),
+        shiftName: String(existing.shift_name || ""),
+        startsAt: existing.starts_at ? new Date(existing.starts_at).toISOString() : null,
+        endsAt: existing.ends_at ? new Date(existing.ends_at).toISOString() : null,
+        action: "deleted",
+        revision: String(row.revision),
+        actorId: user.id,
+      };
+    }
     return { id: Number(row.id), revision: String(row.revision) };
   }));
+  if (notifyPayload) notifyDutyScheduleChanged(notifyPayload);
+  return saved;
 }
 export async function readMobileDutyResult(user: SessionUser, key: string): Promise<MobileDutyResult> {
   allowed(user);

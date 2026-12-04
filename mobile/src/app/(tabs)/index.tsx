@@ -35,6 +35,7 @@ import {
   ReceiptText,
   RotateCcw,
   Search,
+  TrendingUp,
   UsersRound,
   Wallet,
   X,
@@ -44,9 +45,10 @@ import { Brand, Button, Card, InlineError } from "@/components/ui";
 import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { cardShadow, useTheme, roles } from "@/theme";
+import { cardShadow, money, useTheme, roles } from "@/theme";
 import { ManagementDrawer } from "@/components/management-drawer";
 import { backfillActions } from "../../../../shared/mobile-backfill";
+import { vietnamDate } from "../../../../shared/vietnam-date";
 
 const modules = [
   {
@@ -133,18 +135,41 @@ export default function Overview() {
     gcTime: 300_000,
   });
 
+  const canViewRevenue = Boolean(session?.user.permissions.includes("revenue.read"));
+  const todayDate = vietnamDate();
+  const todayDashboardFilters = useMemo(() => {
+    const storeParam = session?.user.allStores
+      ? selectedStore || "all"
+      : String(session?.user.storeId || "all");
+    return new URLSearchParams({ from: todayDate, to: todayDate, store_id: storeParam }).toString();
+  }, [todayDate, selectedStore, session?.user.allStores, session?.user.storeId]);
+
+  const todayKpiQuery = useQuery({
+    queryKey: ["home-today-kpi", session?.user.id, todayDashboardFilters],
+    queryFn: ({ signal }) => api!.dashboard(todayDashboardFilters, signal),
+    enabled: !!api && canViewRevenue,
+    staleTime: 60_000,
+    gcTime: 180_000,
+    retry: false,
+  });
+
+  const unreadNotifications = notificationsQuery.data?.unreadCount ?? 0;
+
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const refresh = () => {
     void restore(true);
     void workspace.refetch();
     void operationsQuery.refetch();
     void notificationsQuery.refetch();
+    if (canViewRevenue) void todayKpiQuery.refetch();
     queries.forEach((query) => {
       void query.refetch();
     });
   };
   const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
+  useEffect(() => {
+    refreshRef.current = refresh;
+  });
   useEffect(() => {
     const host = globalThis as { __himotoTabPressListeners?: Map<string, Set<() => void>> };
     if (!host.__himotoTabPressListeners) host.__himotoTabPressListeners = new Map();
@@ -226,7 +251,11 @@ export default function Overview() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Mở thông báo công việc"
+              accessibilityLabel={
+                unreadNotifications > 0
+                  ? `Mở thông báo công việc (${unreadNotifications} chưa đọc)`
+                  : "Mở thông báo công việc"
+              }
               onPress={() => router.push("/notifications")}
               style={({ pressed }) => [
                 styles.iconButton,
@@ -238,6 +267,34 @@ export default function Overview() {
               ]}
             >
               <Bell size={20} color={theme.text} accessible={false} />
+              {unreadNotifications > 0 && (
+                <View
+                  style={{
+                    position: "absolute",
+                    top: -5,
+                    right: -5,
+                    minWidth: 19,
+                    height: 19,
+                    borderRadius: 10,
+                    paddingHorizontal: 4,
+                    backgroundColor: theme.primary,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderWidth: 2,
+                    borderColor: theme.background,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: theme.primaryText,
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                  </Text>
+                </View>
+              )}
             </Pressable>
           </View>
         </View>
@@ -302,6 +359,78 @@ export default function Overview() {
             <ChevronDown size={18} color={theme.muted} accessible={false} />
           )}
         </Pressable>
+
+        {/* Compact Today KPI Card for Manager / Admin */}
+        {canViewRevenue && todayKpiQuery.data?.total && typeof todayKpiQuery.data.total.revenue === "number" && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mở Tổng quan giao dịch hôm nay"
+            onPress={() => router.push("/dashboard")}
+            style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+          >
+            <Card style={{ padding: 14, gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <View
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 8,
+                      backgroundColor: theme.tint,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <TrendingUp size={16} color={theme.primary} />
+                  </View>
+                  <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
+                    Tổng quan hôm nay
+                  </Text>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                  <Text style={{ color: theme.primary, fontSize: 12.5, fontWeight: "700" }}>
+                    Chi tiết
+                  </Text>
+                  <ChevronRight size={15} color={theme.primary} />
+                </View>
+              </View>
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <View style={{ flex: 1.4, gap: 2 }}>
+                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Doanh thu thực thu</Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={{ color: theme.text, fontSize: 17, fontWeight: "800" }}
+                  >
+                    {money(todayKpiQuery.data.total.revenue)}
+                  </Text>
+                </View>
+                <View style={{ flex: 0.8, gap: 2 }}>
+                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>HĐ mở</Text>
+                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: "800" }}>
+                    {todayKpiQuery.data.total.contracts.toLocaleString("vi-VN")}
+                  </Text>
+                </View>
+                <View style={{ flex: 0.8, gap: 2 }}>
+                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Quá hạn</Text>
+                  <Text
+                    style={{
+                      color:
+                        todayKpiQuery.data.total.overdue_contracts > 0
+                          ? theme.danger
+                          : theme.text,
+                      fontSize: 17,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {todayKpiQuery.data.total.overdue_contracts.toLocaleString("vi-VN")}
+                  </Text>
+                </View>
+              </View>
+            </Card>
+          </Pressable>
+        )}
 
         {/* Quick Action Cards chuẩn Web OperationsPage — tự cân hàng khi số ô lẻ */}
         <View style={{ gap: 12 }}>

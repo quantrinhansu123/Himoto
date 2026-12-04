@@ -143,7 +143,11 @@ function ReturnForm({ id }: { id: string }) {
     if (data.items.total === 1 && available.length === 1) {
       autoPicked.current = true;
       const created = newReturnLine(available[0]);
-      setLines([syncReturnLineTiming(created, created.returnedAt, Boolean(data.ownership))]);
+      const nextLine = syncReturnLineTiming(created, created.returnedAt, Boolean(data.ownership));
+      const timer = setTimeout(() => {
+        setLines(prev => (prev.length === 0 ? [nextLine] : prev));
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [data, lines.length]);
   const top = () => { Keyboard.dismiss(); scroll.current?.scrollTo({ y: 0, animated: !reducedMotion }); };

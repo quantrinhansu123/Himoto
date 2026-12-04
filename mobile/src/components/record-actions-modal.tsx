@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Animated,
   Easing,
@@ -67,17 +67,19 @@ export function RecordActionsModal({
   const { session } = useSession();
   const reduced = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
-  const lastRecord = useRef<MobileRecord | null>(incomingRecord);
-  if (incomingRecord) lastRecord.current = incomingRecord;
-  const record = incomingRecord ?? (mounted ? lastRecord.current : null);
-  const translateY = useRef(new Animated.Value(visible ? 0 : 420)).current;
-  const backdropOpacity = useRef(new Animated.Value(visible ? 1 : 0)).current;
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const [lastRecord, setLastRecord] = useState<MobileRecord | null>(incomingRecord);
+  if (incomingRecord && incomingRecord !== lastRecord) {
+    setLastRecord(incomingRecord);
+  }
+  if (visible && incomingRecord && !mounted) {
+    setMounted(true);
+  }
+  const record = incomingRecord ?? (mounted ? lastRecord : null);
+  const [translateY] = useState(() => new Animated.Value(visible ? 0 : 420));
+  const [backdropOpacity] = useState(() => new Animated.Value(visible ? 1 : 0));
 
   useEffect(() => {
     if (visible && incomingRecord) {
-      setMounted(true);
       if (reduced) {
         translateY.setValue(0);
         backdropOpacity.setValue(1);
@@ -106,8 +108,11 @@ export function RecordActionsModal({
       if (reduced) {
         translateY.setValue(420);
         backdropOpacity.setValue(0);
-        lastRecord.current = null;
-        setMounted(false);
+        const timer = setTimeout(() => {
+          setLastRecord(null);
+          setMounted(false);
+        }, 0);
+        return () => clearTimeout(timer);
       } else {
         translateY.stopAnimation();
         backdropOpacity.stopAnimation();
@@ -126,7 +131,7 @@ export function RecordActionsModal({
           }),
         ]).start(({ finished }) => {
           if (finished) {
-            lastRecord.current = null;
+            setLastRecord(null);
             setMounted(false);
           }
         });
@@ -134,19 +139,36 @@ export function RecordActionsModal({
     }
   }, [visible, incomingRecord, mounted, reduced, translateY, backdropOpacity]);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_event, gesture) =>
-        gesture.dy > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.1,
-      onPanResponderMove: (_event, gesture) => {
-        const dy = Math.max(0, gesture.dy);
-        translateY.setValue(dy);
-        backdropOpacity.setValue(Math.max(0.2, 1 - dy / 360));
-      },
-      onPanResponderRelease: (_event, gesture) => {
-        if (gesture.dy > 88 || gesture.vy > 0.55) {
-          closeRef.current();
-        } else {
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          gesture.dy > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.1,
+        onPanResponderMove: (_event, gesture) => {
+          const dy = Math.max(0, gesture.dy);
+          translateY.setValue(dy);
+          backdropOpacity.setValue(Math.max(0.2, 1 - dy / 360));
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          if (gesture.dy > 88 || gesture.vy > 0.55) {
+            onClose();
+          } else {
+            Animated.parallel([
+              Animated.spring(translateY, {
+                toValue: 0,
+                damping: 24,
+                stiffness: 260,
+                useNativeDriver: true,
+              }),
+              Animated.timing(backdropOpacity, {
+                toValue: 1,
+                duration: 140,
+                useNativeDriver: true,
+              }),
+            ]).start();
+          }
+        },
+        onPanResponderTerminate: () => {
           Animated.parallel([
             Animated.spring(translateY, {
               toValue: 0,
@@ -160,25 +182,10 @@ export function RecordActionsModal({
               useNativeDriver: true,
             }),
           ]).start();
-        }
-      },
-      onPanResponderTerminate: () => {
-        Animated.parallel([
-          Animated.spring(translateY, {
-            toValue: 0,
-            damping: 24,
-            stiffness: 260,
-            useNativeDriver: true,
-          }),
-          Animated.timing(backdropOpacity, {
-            toValue: 1,
-            duration: 140,
-            useNativeDriver: true,
-          }),
-        ]).start();
-      },
-    }),
-  ).current;
+        },
+      }),
+    [onClose, translateY, backdropOpacity],
+  );
 
   if (!record || (!visible && !mounted)) return null;
 

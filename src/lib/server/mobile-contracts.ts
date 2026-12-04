@@ -35,6 +35,7 @@ import {
 import { handoverReservation, parseHandoverInput } from "./contract-handover";
 import { readPaymentContext, ContractPaymentError } from "./contract-payments";
 import { queueContractNotification } from "./contract-notifications";
+import { notifyOwnershipApprovalNeededIfPending } from "./mobile-notification-events";
 import {
   idempotentMobileWrite,
   mobileBody,
@@ -293,7 +294,7 @@ export async function writeMobileContractAction(
   }
   if (!/^[1-9]\d{0,19}$/.test(input.revision))
     throw new MobileError("Thiếu phiên bản hợp đồng hợp lệ.");
-  return transaction(user, true, async (client) => {
+  const receiptOut = await transaction(user, true, async (client) => {
     const receipt = await idempotentMobileWrite(
       client,
       user.id,
@@ -359,6 +360,10 @@ export async function writeMobileContractAction(
     await contractRow(client, receipt.id); // Replayed receipts must retain current visibility.
     return receipt;
   });
+  if (!receiptOut.replayed && action === "finalize") {
+    notifyOwnershipApprovalNeededIfPending({ orderId: receiptOut.id, actorId: user.id });
+  }
+  return receiptOut;
 }
 export async function readMobileContractReceipt(
   user: SessionUser,

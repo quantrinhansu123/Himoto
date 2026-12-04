@@ -80,7 +80,9 @@ module.exports=async function recordMediaSql({pg,load,root,user,checks,failRecei
   assert.deepEqual(targets.rows.map(r=>r.kind+':'+r.referenceId).sort(),['plate:290011','plate:290012','rental:290001','return:290021','return:290022','swap:290031']);
   assert.equal(targets.rows.find(r=>r.referenceId===290021).snapshot,p1.target.snapshot);
   const targetVehicle=await api.readMobileMediaTargets(who,{entity:'vehicles',id:'290011'},req());
-  assert.deepEqual(targetVehicle.rows.map(r=>r.kind+':'+r.referenceId).sort(),['receive:290042','transfer:290041','vehicle:290011']);
+  assert.deepEqual(targetVehicle.rows.map(r=>r.kind+':'+r.referenceId).sort(),['receive:290042','transfer:290041']);
+  const adminVehicle=await api.readMobileMediaTargets({...who,role:'admin',access_role:'admin'},{entity:'vehicles',id:'290011'},req());
+  assert.deepEqual(adminVehicle.rows.map(r=>r.kind+':'+r.referenceId).sort(),['receive:290042','transfer:290041','vehicle:290011']);
   const exact=await api.readMobileMediaSlotInfo(who,returned,'return-290021-1',req());assert.equal(exact.photo.slot,'return-290021-1');assert.equal(exact.nextSlot,'return-290021-1-extra-3');
   const empty=await api.readMobileMediaSlotInfo(who,returned,'return-290021-1-extra-3',req());assert.equal(empty.photo,null);assert.equal(empty.target.snapshot,exact.target.snapshot);
   assert.deepEqual(await state(),before);

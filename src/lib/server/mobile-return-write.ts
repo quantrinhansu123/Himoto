@@ -8,6 +8,7 @@ import {ContractPaymentError,readPaymentContext} from './contract-payments';
 import {ContractReturnError} from './contract-returns';
 import {completeReturnBatch,parseReturnSettlements} from './return-settlements';
 import {queueContractNotification} from './contract-notifications';
+import {notifyReturnPendingDepositRefund} from './mobile-notification-events';
 import {parseMobileReturnSettlement,readReturnSettlementPreview} from './mobile-return-settlement';
 import {requireMobileReturn} from './mobile-returns';
 import {mobileFinanceId} from './mobile-finance';
@@ -83,7 +84,7 @@ export async function recordMobileReturn(user:SessionUser,value:string,request:N
   let input:MobileReturnRecordInput;
   try{input={...parseMobileReturnSettlement(fields),settlement_snapshot};}
   catch(error){if(error instanceof ContractReturnError||error instanceof ContractPaymentError)throw new MobileError(error.message,error.status,'INVALID_RETURN_SETTLEMENT');throw error;}
-  return transaction(user,true,async db=>{
+  const out = await transaction(user,true,async db=>{
     const saved=await idempotentMobileWrite(db,user.id,key,`return.record:${id}`,{id,input},async()=>{
       const locked=(await db.query('SELECT xmin::text AS revision FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id])).rows[0];
       if(!locked)throw new MobileError('Không tìm thấy hợp đồng.',404,'NOT_FOUND');
@@ -133,6 +134,11 @@ export async function recordMobileReturn(user:SessionUser,value:string,request:N
       return{id,revision:after.revision};
     });
     const found=await receipt(db,user,key);if(!found)throw invalidReceipt();
-    return{...found,replayed:saved.replayed};
+    return {...found,replayed:saved.replayed};
   });
+  if (!out.replayed && out.review.after.depositHeld > 0) {
+    const sortedIds = out.returnedItems.map(i => i.id).sort((a, b) => a - b).join(',');
+    notifyReturnPendingDepositRefund({ orderId: id, eventKey: `return:${id}:${sortedIds}`, actorId: user.id });
+  }
+  return out;
 }

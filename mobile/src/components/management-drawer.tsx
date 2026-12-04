@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Animated,
   Easing,
@@ -155,6 +155,7 @@ export function ManagementDrawer({
         items: [
           { id: "integrations", label: "Tích hợp GPS & Telegram", route: "/integrations", icon: Settings, permission: "settings.write" },
           { id: "accounts", label: "Tài khoản & Phân quyền", route: "/managed-accounts", icon: UsersRound, permission: "accounts.manage" },
+          { id: "client-errors", label: "Nhật ký lỗi ứng dụng", route: "/client-errors", icon: AlertTriangle, permission: null },
           { id: "guide", label: "Hướng dẫn sử dụng", route: "/guide", icon: BookOpen, permission: null },
         ],
       },
@@ -163,7 +164,7 @@ export function ManagementDrawer({
   );
 
   const hasAccess = (item: DrawerItem) => {
-    if (item.id === "integrations") return isAdminAccount(session?.user);
+    if (item.id === "integrations" || item.id === "client-errors") return isAdminAccount(session?.user);
     if (item.id === "call-queue") return canWorkCallQueue(session?.user);
     if (item.permission === null) return true;
     if (item.id === "accounts") return canManageAccounts(session?.user);
@@ -206,15 +207,13 @@ export function ManagementDrawer({
 
   const reduced = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
-  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const widthRef = useRef(drawerWidth);
-  widthRef.current = drawerWidth;
+  if (visible && !mounted) {
+    setMounted(true);
+  }
+  const [progress] = useState(() => new Animated.Value(visible ? 1 : 0));
 
   useEffect(() => {
     if (visible) {
-      setMounted(true);
       if (reduced) {
         progress.setValue(1);
       } else {
@@ -229,7 +228,8 @@ export function ManagementDrawer({
     } else if (mounted) {
       if (reduced) {
         progress.setValue(0);
-        setMounted(false);
+        const timer = setTimeout(() => setMounted(false), 0);
+        return () => clearTimeout(timer);
       } else {
         progress.stopAnimation();
         Animated.timing(progress, {
@@ -244,37 +244,39 @@ export function ManagementDrawer({
     }
   }, [visible, mounted, reduced, progress]);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_event, gesture) =>
-        gesture.dx < -8 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
-      onPanResponderMove: (_event, gesture) => {
-        const w = Math.max(1, widthRef.current);
-        progress.setValue(Math.max(0, Math.min(1, 1 + gesture.dx / w)));
-      },
-      onPanResponderRelease: (_event, gesture) => {
-        const w = Math.max(1, widthRef.current);
-        if (gesture.dx < -w * 0.28 || gesture.vx < -0.45) {
-          closeRef.current();
-        } else {
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          gesture.dx < -8 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+        onPanResponderMove: (_event, gesture) => {
+          const w = Math.max(1, drawerWidth);
+          progress.setValue(Math.max(0, Math.min(1, 1 + gesture.dx / w)));
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          const w = Math.max(1, drawerWidth);
+          if (gesture.dx < -w * 0.28 || gesture.vx < -0.45) {
+            onClose();
+          } else {
+            Animated.spring(progress, {
+              toValue: 1,
+              damping: 24,
+              stiffness: 280,
+              useNativeDriver: true,
+            }).start();
+          }
+        },
+        onPanResponderTerminate: () => {
           Animated.spring(progress, {
             toValue: 1,
             damping: 24,
             stiffness: 280,
             useNativeDriver: true,
           }).start();
-        }
-      },
-      onPanResponderTerminate: () => {
-        Animated.spring(progress, {
-          toValue: 1,
-          damping: 24,
-          stiffness: 280,
-          useNativeDriver: true,
-        }).start();
-      },
-    }),
-  ).current;
+        },
+      }),
+    [drawerWidth, onClose, progress],
+  );
 
   if (!visible && !mounted) return null;
 

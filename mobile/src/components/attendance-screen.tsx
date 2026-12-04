@@ -65,7 +65,6 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
   const [clockTick, setClockTick] = useState(() => Date.now());
   useEffect(() => {
     if (historyOnly || !serverNow) return;
-    setClockTick(Date.now());
     const id = setInterval(() => setClockTick(Date.now()), 1000);
     return () => clearInterval(id);
   }, [historyOnly, serverNow]);

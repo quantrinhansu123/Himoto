@@ -9,6 +9,7 @@ import {parseMobileVehicleTransferInput,readTransferVehicle,readVehicleTransferP
 import {idempotentMobileWrite,mobileBody,mobileRequestKey} from './mobile-writes';
 import {mobileFinanceId} from './mobile-finance';
 import {MobileError} from './mobile-session';
+import {notifyVehicleTransferCreated} from './mobile-notification-events';
 
 const invalidReceipt=()=>new MobileError('Chưa xác nhận được phiếu điều chuyển. Giữ mã để đối chiếu.',503,'INVALID_WRITE_RECEIPT');
 const iso=(v:unknown)=>v instanceof Date?v.toISOString():new Date(String(v)).toISOString();
@@ -59,7 +60,7 @@ export async function recordMobileVehicleTransfer(user:SessionUser,value:string,
   const {review_snapshot,...body}=await mobileBody(request,4096);
   if(typeof review_snapshot!=='string'||!/^[a-f0-9]{64}$/.test(review_snapshot))throw new MobileError('Thiếu phiên rà soát điều chuyển.',400,'INVALID_TRANSFER');
   const input=parseMobileVehicleTransferInput(body);requireMobileVehicleTransfer(user,input.action);
-  return withMobileVehicleTransfer(user,id,input.action,true,async db=>{
+  const out = await withMobileVehicleTransfer(user,id,input.action,true,async db=>{
     const saved=await idempotentMobileWrite(db,user.id,key,'vehicle.'+input.action+':'+id,{id,input,review_snapshot},async()=>{
       const review=await readVehicleTransferPreview(db,user,id,input,true);
       if(review.snapshot!==review_snapshot)throw transferConflict('Xe, kho hoặc lượt chuyển đã thay đổi. Rà soát lại trước khi ghi.');
@@ -77,6 +78,16 @@ export async function recordMobileVehicleTransfer(user:SessionUser,value:string,
       return{id,revision:vehicle.revision};
     });
     const result=await receipt(db,user,key);if(!result||result.id!==saved.id||result.revision!==saved.revision)throw invalidReceipt();
-    return{...result,replayed:saved.replayed};
+    return {...result,replayed:saved.replayed};
   });
+  if (!out.replayed && out.action === 'transfer' && out.events[0]?.toStoreId) {
+    notifyVehicleTransferCreated({
+      vehicleId: out.id,
+      eventId: out.events[0].id,
+      toStoreId: out.events[0].toStoreId,
+      fromStoreId: out.events[0].fromStoreId,
+      actorId: user.id,
+    });
+  }
+  return out;
 }

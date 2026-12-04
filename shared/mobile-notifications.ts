@@ -1,23 +1,152 @@
-/** No customer, vehicle, financial or bearer data is carried in push payloads. */
+/** Push notifications carry concise operational summaries (codes, plates, branches, shifts) without customer PII (no phone/ID numbers). */
 export const NOTIFICATION_KINDS = ['transfer', 'due', 'overdue', 'approval', 'gps_alert'] as const;
 export type MobileNotificationKind = typeof NOTIFICATION_KINDS[number];
+
+export const PUSH_EVENT_KINDS = [
+  'transfer',
+  'due',
+  'overdue',
+  'approval',
+  'approval_result',
+  'gps_alert',
+  'shift_schedule',
+  'shift_reminder',
+  'deposit_refund',
+  'activity',
+  'test',
+] as const;
+export type MobilePushEventKind = typeof PUSH_EVENT_KINDS[number];
+
+export const NOTIFICATION_CATEGORIES = ['shift', 'contract', 'transfer', 'deposit_refund', 'gps'] as const;
+export type MobileNotificationCategory = typeof NOTIFICATION_CATEGORIES[number];
+
+export const NOTIFICATION_CATEGORY_LABELS: Record<MobileNotificationCategory, string> = {
+  shift: 'Ca làm',
+  contract: 'Hợp đồng',
+  transfer: 'Điều chuyển',
+  deposit_refund: 'Hoàn cọc',
+  gps: 'Cảnh báo GPS',
+};
+
+export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<MobileNotificationCategory, string> = {
+  shift: 'Xếp lịch tuần, nhắc ca làm trong ngày, nhắc chấm công vào/ra ca',
+  contract: 'Hợp đồng sắp đến hạn, quá hạn, duyệt hợp đồng thuê sở hữu',
+  transfer: 'Lệnh điều chuyển xe mới gửi đến cơ sở',
+  deposit_refund: 'Yêu cầu chờ hoàn cọc sau trả xe và xác nhận đã hoàn cọc',
+  gps: 'Cảnh báo chấm công hoặc kiểm kê ca lệch phạm vi cơ sở (Quản trị)',
+};
+
 export const NOTIFICATION_LABELS: Record<MobileNotificationKind, string> = {
-  transfer: 'Điều chuyển cần nhận', due: 'Hợp đồng sắp đến hạn (24 giờ)',
-  overdue: 'Hợp đồng quá hạn', approval: 'Hợp đồng chờ duyệt',
+  transfer: 'Điều chuyển cần nhận',
+  due: 'Hợp đồng sắp đến hạn (24 giờ)',
+  overdue: 'Hợp đồng quá hạn',
+  approval: 'Hợp đồng chờ duyệt',
   gps_alert: 'Cảnh báo vị trí GPS',
 };
+
+export function notificationCategoryForKind(kind: MobilePushEventKind): MobileNotificationCategory {
+  if (kind === 'shift_schedule' || kind === 'shift_reminder') return 'shift';
+  if (kind === 'transfer') return 'transfer';
+  if (kind === 'deposit_refund') return 'deposit_refund';
+  if (kind === 'gps_alert') return 'gps';
+  return 'contract';
+}
+
 export type MobileNotificationTarget = 'contract' | 'transfer' | 'shift' | 'attendance';
+export type MobileNotificationTargetScreen =
+  | 'contract'
+  | 'transfer'
+  | 'deposit_refund'
+  | 'return_correction'
+  | 'shift_registration'
+  | 'duty_roster'
+  | 'attendance'
+  | 'attendance_history'
+  | 'shift_report'
+  | 'notifications';
+
+export const TARGET_SCREENS = new Set<MobileNotificationTargetScreen>([
+  'contract',
+  'transfer',
+  'deposit_refund',
+  'return_correction',
+  'shift_registration',
+  'duty_roster',
+  'attendance',
+  'attendance_history',
+  'shift_report',
+  'notifications',
+]);
+
 export interface MobileNotificationRow { id: number; label: string; target?: MobileNotificationTarget; target_id?: number }
 export interface MobileNotificationGroup { kind: MobileNotificationKind; count: number }
-export interface MobileNotifications { groups: MobileNotificationGroup[]; observedAt: string }
+export interface MobileNotifications { groups: MobileNotificationGroup[]; observedAt: string; unreadCount?: number }
 export interface MobileNotificationList {
   kind: MobileNotificationKind; rows: MobileNotificationRow[]; total: number; page: number; pages: number; observedAt: string;
 }
-const object = (v: unknown): v is object => !!v && typeof v === 'object' && !Array.isArray(v);
+
+export interface MobilePushPreferences {
+  hideLockscreenDetail: boolean;
+  mutedCategories: MobileNotificationCategory[];
+}
+
+export const DEFAULT_PUSH_PREFERENCES: MobilePushPreferences = {
+  hideLockscreenDetail: false,
+  mutedCategories: [],
+};
+
+export interface MobileInboxItem {
+  id: number;
+  kind: MobilePushEventKind;
+  category: MobileNotificationCategory;
+  title: string;
+  body: string;
+  targetScreen: MobileNotificationTargetScreen | null;
+  targetParams: Record<string, string>;
+  priority: 'normal' | 'high';
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface MobileInboxPage {
+  items: MobileInboxItem[];
+  unreadCount: number;
+  nextBefore: number | null;
+  observedAt: string;
+}
+
+export interface MobilePushStatus {
+  configured: boolean;
+  enabled: boolean;
+  preferences?: MobilePushPreferences;
+}
+export interface MobilePushTest { outcome: 'sent' | 'unknown' }
+
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const TARGETS = new Set(['contract', 'transfer', 'shift', 'attendance']);
+
+export function normalizePushPreferences(raw: unknown): MobilePushPreferences {
+  if (!object(raw)) return { ...DEFAULT_PUSH_PREFERENCES, mutedCategories: [] };
+  const hideLockscreenDetail = raw.hideLockscreenDetail === true;
+  const mutedRaw = Array.isArray(raw.mutedCategories) ? raw.mutedCategories : [];
+  const mutedCategories = [...new Set(
+    mutedRaw.filter((v): v is MobileNotificationCategory =>
+      typeof v === 'string' && (NOTIFICATION_CATEGORIES as readonly string[]).includes(v),
+    ),
+  )];
+  return { hideLockscreenDetail, mutedCategories };
+}
+
+export function isMobilePushPreferences(value: unknown): value is MobilePushPreferences {
+  if (!object(value)) return false;
+  return typeof value.hideLockscreenDetail === 'boolean'
+    && Array.isArray(value.mutedCategories)
+    && value.mutedCategories.every(c => typeof c === 'string' && (NOTIFICATION_CATEGORIES as readonly string[]).includes(c));
+}
+
 export function isMobileNotificationList(value: unknown): value is MobileNotificationList {
   if (!object(value)) return false;
-  const v = value as MobileNotificationList;
+  const v = value as unknown as MobileNotificationList;
   return NOTIFICATION_KINDS.includes(v.kind) && Array.isArray(v.rows) && v.rows.length <= 20
     && v.rows.every(r => object(r) && Number.isSafeInteger(r.id) && r.id > 0 && typeof r.label === 'string'
       && (r.target === undefined || TARGETS.has(r.target))
@@ -26,20 +155,50 @@ export function isMobileNotificationList(value: unknown): value is MobileNotific
     && [v.total, v.page, v.pages].every(Number.isSafeInteger) && v.total >= 0 && v.page >= 1 && v.pages >= v.page
     && typeof v.observedAt === 'string' && Number.isFinite(Date.parse(v.observedAt));
 }
-export interface MobilePushStatus { configured: boolean; enabled: boolean }
-export interface MobilePushTest {outcome:'sent'|'unknown'}
-export function isMobilePushTest(value:unknown):value is MobilePushTest {
-  return !!value&&typeof value==='object'&&['sent','unknown'].includes((value as MobilePushTest).outcome);
+
+export function isMobilePushTest(value: unknown): value is MobilePushTest {
+  return !!value && typeof value === 'object' && ['sent', 'unknown'].includes((value as MobilePushTest).outcome);
 }
+
 export function isMobileNotifications(value: unknown): value is MobileNotifications {
   if (!object(value)) return false;
-  const v = value as MobileNotifications;
+  const v = value as unknown as MobileNotifications;
   return typeof v.observedAt === 'string' && Number.isFinite(Date.parse(v.observedAt)) && Array.isArray(v.groups)
     && v.groups.length <= NOTIFICATION_KINDS.length
     && v.groups.every(g => object(g) && NOTIFICATION_KINDS.includes(g.kind) && Number.isSafeInteger(g.count) && g.count >= 0)
-    && new Set(v.groups.map(g => g.kind)).size === v.groups.length;
+    && new Set(v.groups.map(g => g.kind)).size === v.groups.length
+    && (v.unreadCount === undefined || (Number.isSafeInteger(v.unreadCount) && v.unreadCount >= 0));
 }
+
 export function isMobilePushStatus(value: unknown): value is MobilePushStatus {
-  return !!value && typeof value === 'object' && typeof (value as MobilePushStatus).configured === 'boolean'
-    && typeof (value as MobilePushStatus).enabled === 'boolean';
+  if (!object(value)) return false;
+  const v = value as unknown as MobilePushStatus;
+  return typeof v.configured === 'boolean' && typeof v.enabled === 'boolean'
+    && (v.preferences === undefined || isMobilePushPreferences(v.preferences));
+}
+
+export function isMobileInboxItem(value: unknown): value is MobileInboxItem {
+  if (!object(value)) return false;
+  const v = value as unknown as MobileInboxItem;
+  return Number.isSafeInteger(v.id) && v.id > 0
+    && (PUSH_EVENT_KINDS as readonly string[]).includes(v.kind)
+    && (NOTIFICATION_CATEGORIES as readonly string[]).includes(v.category)
+    && typeof v.title === 'string' && v.title.length > 0
+    && typeof v.body === 'string' && v.body.length > 0
+    && (v.targetScreen === null || TARGET_SCREENS.has(v.targetScreen))
+    && object(v.targetParams)
+    && Object.values(v.targetParams).every(x => typeof x === 'string')
+    && (v.priority === 'normal' || v.priority === 'high')
+    && (v.readAt === null || (typeof v.readAt === 'string' && Number.isFinite(Date.parse(v.readAt))))
+    && typeof v.createdAt === 'string' && Number.isFinite(Date.parse(v.createdAt));
+}
+
+export function isMobileInboxPage(value: unknown): value is MobileInboxPage {
+  if (!object(value)) return false;
+  const v = value as unknown as MobileInboxPage;
+  return Array.isArray(v.items) && v.items.length <= 40
+    && v.items.every(isMobileInboxItem)
+    && Number.isSafeInteger(v.unreadCount) && v.unreadCount >= 0
+    && (v.nextBefore === null || (Number.isSafeInteger(v.nextBefore) && v.nextBefore > 0))
+    && typeof v.observedAt === 'string' && Number.isFinite(Date.parse(v.observedAt));
 }

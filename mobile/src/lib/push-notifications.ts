@@ -13,16 +13,51 @@ export const notificationsModule = () => import('expo-notifications');
 
 const EXPO_PUSH_TOKEN_RE = /^ExponentPushToken\[[A-Za-z0-9_:-]{10,512}\]$/;
 
+export async function ensureAndroidNotificationChannels(
+  n: Awaited<ReturnType<typeof notificationsModule>>,
+  hideLockscreenDetail = false,
+) {
+  if (Platform.OS !== 'android') return;
+  const lockscreenVisibility = hideLockscreenDetail
+    ? n.AndroidNotificationVisibility.PRIVATE
+    : n.AndroidNotificationVisibility.PUBLIC;
+  await Promise.all([
+    n.setNotificationChannelAsync('himoto-urgent', {
+      name: 'Khẩn cấp & Nghiệp vụ ngay',
+      description: 'Điều chuyển xe, hoàn cọc, duyệt hợp đồng và cảnh báo GPS',
+      importance: n.AndroidImportance.HIGH,
+      sound: 'default',
+      enableVibrate: true,
+      showBadge: true,
+      lockscreenVisibility,
+    }),
+    n.setNotificationChannelAsync('himoto-shift', {
+      name: 'Lịch làm việc & Chấm công',
+      description: 'Xếp lịch ca tuần, nhắc ca làm trong ngày và nhắc chấm công',
+      importance: n.AndroidImportance.HIGH,
+      sound: 'default',
+      enableVibrate: true,
+      showBadge: true,
+      lockscreenVisibility,
+    }),
+    n.setNotificationChannelAsync('himoto-work', {
+      name: 'Công việc Himoto',
+      description: 'Hợp đồng sắp đến hạn, quá hạn và cập nhật chung',
+      importance: n.AndroidImportance.HIGH,
+      sound: 'default',
+      enableVibrate: true,
+      showBadge: true,
+      lockscreenVisibility,
+    }),
+  ]);
+}
+
 export async function enableNativePush(api: MobileApi, requestPermission: boolean) {
   if (!nativePushConfigured) throw new Error('Bản cài này chưa hỗ trợ thông báo đẩy. Vui lòng cập nhật Himoto.');
   const n = await notificationsModule();
 
   if (Platform.OS === 'android') {
-    await n.setNotificationChannelAsync('himoto-work', {
-      name: 'Công việc Himoto',
-      importance: n.AndroidImportance.DEFAULT,
-      lockscreenVisibility: n.AndroidNotificationVisibility.PRIVATE,
-    });
+    await ensureAndroidNotificationChannels(n, false);
   } else if (Platform.OS === 'ios' && !Device.isDevice) {
     throw new Error('Thông báo đẩy iOS chỉ hoạt động trên iPhone / iPad thật.');
   }

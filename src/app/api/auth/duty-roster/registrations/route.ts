@@ -4,6 +4,7 @@ import { himotoPool, ownerDatabase } from '@/lib/server/himoto-database';
 import { protectDatabaseRequest, SESSION_COOKIE, userFromSession } from '@/lib/server/management-session';
 import { DutyError } from '@/lib/server/duty-roster';
 import { manageRegistrationGrant, parseRegistration, readRegistrationMonth, readRegistrationRange, saveRegistration, setRegistrationWeekLock } from '@/lib/server/shift-registration';
+import { notifyShiftRegistrationUpdated } from '@/lib/server/mobile-notification-events';
 import { canLockShiftRegistration, canManageShiftRegistration } from '@/lib/management/permissions';
 import { vietnamDate } from '@/lib/management/duty-roster';
 import { failureResponse } from '@/lib/server/public-failure';
@@ -33,6 +34,17 @@ async function handle(request: NextRequest) {
       : params.has('from') || params.has('to') ? await readRegistrationRange(client, params.get('from') || '', params.get('to') || '', ownUserId, storeScope ?? undefined)
       : await readRegistrationMonth(client, params.get('month') || vietnamDate().slice(0, 7), ownUserId, storeScope ?? undefined);
     await client.query('COMMIT');
+    if (request.method === 'PUT' && data && typeof data === 'object' && 'staff_id' in data && 'work_date' in data) {
+      const reg = data as { staff_id: number; store_id: number; work_date: string; shift_code: string | null; revision: string };
+      notifyShiftRegistrationUpdated({
+        staffId: reg.staff_id,
+        storeId: reg.store_id,
+        workDate: reg.work_date,
+        shiftCode: reg.shift_code,
+        revision: reg.revision,
+        actorId: user.id,
+      });
+    }
     return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => {});

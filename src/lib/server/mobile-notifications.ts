@@ -14,6 +14,7 @@ import { GPS_ALERT_RADIUS_METERS } from '../../../shared/shift-stock-check';
 import { attendanceDistanceMeters } from './attendance';
 import { buildShiftGpsAlerts, formatDistanceVi, hasGpsTable } from './gps-audit';
 import { MobileError } from './mobile-session';
+import { readUserUnreadCount } from './mobile-notification-inbox';
 
 type Database = Pick<PoolClient, 'query'>;
 export interface NotificationState { kind: MobileNotificationKind; count: number; fingerprint: string; rows: MobileNotificationRow[] }
@@ -148,8 +149,15 @@ export function withNotificationSnapshot<T>(user: SessionUser, task: (db: PoolCl
   });
 }
 export async function readMobileNotifications(user: SessionUser): Promise<MobileNotifications> {
-  const states = await withNotificationSnapshot(user, db => readNotificationState(db, user));
-  const result = {groups: states.map(({kind, count}) => ({kind, count})), observedAt: new Date().toISOString()};
+  const [states, unreadCount] = await Promise.all([
+    withNotificationSnapshot(user, db => readNotificationState(db, user)),
+    readUserUnreadCount(user.id),
+  ]);
+  const result = {
+    groups: states.map(({ kind, count }) => ({ kind, count })),
+    observedAt: new Date().toISOString(),
+    unreadCount,
+  };
   if (!isMobileNotifications(result)) throw new Error('Invalid notification response');
   return result;
 }

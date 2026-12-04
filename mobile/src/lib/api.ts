@@ -1,6 +1,20 @@
 import {isAttendanceOverview,isAttendanceSummary,isAttendanceReceipt,isAttendanceResolution,isMobileGuideFaq} from '../../../shared/mobile-support';
 import {isBatteryMedia,type BatteryMedia} from '../../../shared/battery-media';
-import {isMobileNotifications, isMobileNotificationList, isMobilePushStatus, isMobilePushTest, type MobileNotificationKind} from '../../../shared/mobile-notifications';
+import {
+  isMobileInboxPage,
+  isMobileNotificationList,
+  isMobileNotifications,
+  isMobilePushStatus,
+  isMobilePushTest,
+  type MobileNotificationCategory,
+  type MobileNotificationKind,
+  type MobilePushPreferences,
+} from '../../../shared/mobile-notifications';
+import {
+  isMobileClientErrorList,
+  type MobileClientErrorInput,
+  type MobileClientErrorList,
+} from '../../../shared/mobile-client-errors';
 import type { OfflineTransport } from './offline-transport';
 import {isMobileActivityPage} from '../../../shared/mobile-activity';
 import {isFleetInventory,type MobileFleetInventory} from '../../../shared/mobile-fleet-inventory';
@@ -564,12 +578,40 @@ export function createApi(
     logout: () =>
       request<{ success: true }>("/session", isLogout, { method: "DELETE" }),
     notifications: (signal?: AbortSignal) => request('/notifications', isMobileNotifications, {signal}),
+    notificationInbox: (
+      params: { category?: MobileNotificationCategory | 'all'; before?: number | null; unread?: boolean } = {},
+      signal?: AbortSignal,
+    ) => {
+      const qs = new URLSearchParams();
+      if (params.category && params.category !== 'all') qs.set('category', params.category);
+      if (params.before != null) qs.set('before', String(params.before));
+      if (params.unread) qs.set('unread', '1');
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return request(`/notifications/inbox${suffix}`, isMobileInboxPage, { signal });
+    },
+    markNotificationsRead: (input: { all?: boolean; ids?: number[] }) =>
+      request<{ unreadCount: number }>(
+        '/notifications/inbox/read',
+        (v): v is { unreadCount: number } => !!v && typeof v === 'object' && 'unreadCount' in v && Number.isSafeInteger((v as { unreadCount: unknown }).unreadCount),
+        { method: 'POST', body: JSON.stringify(input) },
+      ),
     notificationActivity: (before: number|null, signal?: AbortSignal) => request(`/notifications/activity${before===null?'':`?before=${before}`}`, isMobileActivityPage, {signal}),
     notificationList: (kind: MobileNotificationKind, page: number, signal?: AbortSignal) => request(`/notifications/groups/${kind}?page=${page}`, isMobileNotificationList, {signal}),
     pushStatus: () => request('/notifications/device', isMobilePushStatus),
     enablePush: (token: string) => request('/notifications/device', isMobilePushStatus, {method: 'POST', body: JSON.stringify({token,activity:true})}),
+    updatePushPreferences: (prefs: MobilePushPreferences) =>
+      request('/notifications/device', isMobilePushStatus, { method: 'PATCH', body: JSON.stringify(prefs) }),
     disablePush: () => request('/notifications/device', isMobilePushStatus, {method: 'DELETE'}),
     testPush: () => request('/notifications/test',isMobilePushTest,{method:'POST',body:'{}'}),
+    reportClientError: (input: MobileClientErrorInput) =>
+      request<{ recorded: true }>(
+        '/client-errors',
+        (v): v is { recorded: true } => !!v && typeof v === 'object' && (v as { recorded?: unknown }).recorded === true,
+        { method: 'POST', body: JSON.stringify(input) },
+        8000,
+      ),
+    clientErrors: (signal?: AbortSignal) =>
+      request<MobileClientErrorList>('/client-errors', isMobileClientErrorList, { signal }),
     workspace: (signal?: AbortSignal) =>
       request<MobileWorkspace>("/workspace", isWorkspace, { signal }),
     customer: (id: string, signal?: AbortSignal) =>

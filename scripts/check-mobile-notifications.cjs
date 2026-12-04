@@ -68,13 +68,14 @@ async function run(){
     SELECT current_setting('himoto.scope_all',true)='true' OR id=NULLIF(current_setting('himoto.store_id',true),'')::bigint $$;
     CREATE TABLE himoto.transactions(id bigint PRIMARY KEY,order_id bigint,store_id bigint,status text,type text,name text);`);
   await pg.exec(fs.readFileSync(path.resolve('docs/sql/2026-11-05-mobile-activity-events.sql'),'utf8'));
+  const richSql=fs.readFileSync(path.resolve('docs/sql/2026-12-04-rich-notifications-and-telemetry.sql'),'utf8');await pg.exec(richSql);await pg.exec(richSql);
   for(const role of ['anon','authenticated','himoto_scoped']){
-   const privileges=(await pg.query(`SELECT has_table_privilege($1,'himoto.management_mobile_push_devices','SELECT') AS devices,has_table_privilege($1,'himoto.management_mobile_push_deliveries','SELECT') AS deliveries`,[role])).rows[0];assert.deepEqual(privileges,{devices:false,deliveries:false});
+   const privileges=(await pg.query(`SELECT has_table_privilege($1,'himoto.management_mobile_push_devices','SELECT') AS devices,has_table_privilege($1,'himoto.management_mobile_push_deliveries','SELECT') AS deliveries,has_table_privilege($1,'himoto.management_mobile_notifications','SELECT') AS inbox,has_table_privilege($1,'himoto.management_mobile_client_errors','SELECT') AS errors`,[role])).rows[0];assert.deepEqual(privileges,{devices:false,deliveries:false,inbox:false,errors:false});
   }
   process.env.HIMOTO_MOBILE_ENABLED='true';process.env.HIMOTO_MOBILE_PUSH_ENABLED='true';
   Object.assign(process.env,{GCP_PROJECT_ID:'himoto-offline',GCP_PROJECT_NUMBER:'123456789',GCP_SERVICE_ACCOUNT_EMAIL:'himoto-fcm@himoto-offline.iam.gserviceaccount.com',GCP_WORKLOAD_IDENTITY_POOL_ID:'himoto-test',GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID:'vercel-prod'});
   const fcm=load(path.join(root,'lib/server/mobile-push-fcm'));assert(fcm.mobilePushConfigured());
-  let provider='sent',sends=0;
+  let provider='sent',sends=0,lastSentMsg=null;
   global.fetch=async(url,init)=>{
    if(url==='https://sts.googleapis.com/v1/token'){
     const request=JSON.parse(init.body);assert.equal(request.subjectToken,'offline-synthetic-oidc');assert.equal(request.audience,'//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/himoto-test/providers/vercel-prod');assert(!('Authorization' in init.headers));
@@ -85,16 +86,21 @@ async function run(){
     return {ok:true,json:async()=>({accessToken:'offline-synthetic-access',expireTime:new Date(Date.now()+600000).toISOString()})};
    }
    assert.equal(url,'https://fcm.googleapis.com/v1/projects/himoto-offline/messages:send');sends++;
-   const msg=JSON.parse(init.body).message;assert.deepEqual(Object.keys(msg.data).sort(),['kind','screen']);assert.equal(msg.android.notification.visibility,'PRIVATE');
-   assert(!JSON.stringify(msg).includes('QA101'));assert(!JSON.stringify(msg).includes('customer'));
+   const msg=JSON.parse(init.body).message;lastSentMsg=msg;
+   assert(msg.data.kind && msg.data.screen==='notifications' && msg.data.targetScreen && msg.data.targetParams);
+   assert(['PUBLIC','PRIVATE'].includes(msg.android.notification.visibility));
+   assert(!JSON.stringify(msg).includes('customer'));
    if(provider==='unknown')throw Error('Synthetic lost response');
    return {ok:provider==='sent',status:provider==='sent'?200:provider==='failed'?400:404,json:async()=>provider==='sent'?{name:'projects/offline/messages/1'}:provider==='failed'?{error:{}}:{error:{details:[{errorCode:'UNREGISTERED'}]}}};
   };
   const c={projectId:'himoto-offline',projectNumber:'123456789',serviceAccount:'himoto-fcm@himoto-offline.iam.gserviceaccount.com',pool:'himoto-test',provider:'vercel-prod'};
   assert.equal(await fcm.federatedFcmToken(c,async()=>'offline-synthetic-oidc'),'offline-synthetic-access');
-  assert.equal(await fcm.sendMobilePush('synthetic-device-token-123','transfer'),'sent');
+  assert.equal(await fcm.sendMobilePush('synthetic-device-token-123','transfer',{title:'Điều chuyển xe · 29A-123.45',body:'CS A chuyển sang CS B',targetScreen:'transfer',targetParams:{id:'201'},hideLockscreenDetail:false}),'sent');
+  assert.equal(lastSentMsg.android.notification.visibility,'PUBLIC');assert.equal(lastSentMsg.android.ttl,'86400s');assert.equal(lastSentMsg.android.notification.channel_id,'himoto-urgent');
+  assert.equal(await fcm.sendMobilePush('synthetic-device-token-123','shift_reminder',{title:'Lịch làm hôm nay',body:'Ca sáng 08:00-17:00',targetScreen:'attendance',hideLockscreenDetail:true}),'sent');
+  assert.equal(lastSentMsg.android.notification.visibility,'PRIVATE');assert.equal(lastSentMsg.android.ttl,'43200s');assert.equal(lastSentMsg.android.notification.channel_id,'himoto-shift');
   provider='invalid';assert.equal(await fcm.sendMobilePush('synthetic-device-token-123','transfer'),'invalid');provider='sent';
-  checks.push('Additive migration reruns safely; credential tables deny every scoped/client role; keyless Vercel OIDC → Google STS → 600s FCM-only impersonation, generic/private payload and UNREGISTERED handling use synthetic transport only');
+  checks.push('Additive migrations rerun safely; credential/inbox/telemetry tables deny every scoped/client role; keyless Vercel OIDC → FCM supports rich title/body, deep-links, 12–24h TTL, HIGH channels, and lockscreen privacy toggle');
   const push=load(path.join(root,'lib/server/mobile-push'));
   sessions.sessionUserById=async id=>id===7?manager:other;
   const sid=randomUUID();await pg.query("INSERT INTO himoto.management_mobile_sessions VALUES($1,7,0,$2,now()+interval '1 day',NULL)",[sid,'a'.repeat(64)]);
@@ -178,6 +184,82 @@ async function run(){
   await push.registerMobilePush(req('synthetic-refresh-device-123'),7,refreshSession);
   await pg.query('UPDATE himoto.management_mobile_sessions SET revoked_at=now() WHERE id=$1',[refreshSession]);await push.dispatchMobilePush();assert.equal((await push.readMobilePushStatus(refreshSession)).enabled,false);
   checks.push('Closed-app push survives 15-minute access expiry while refresh is valid; expired refresh and revoked device family stop delivery without extending API access');
+  // Rich inbox, preferences, shift reminders, client error telemetry, and QR code verification
+  const inboxApi=load(path.join(root,'lib/server/mobile-notification-inbox'));
+  const eventsApi=load(path.join(root,'lib/server/mobile-notification-events'));
+  const errApi=load(path.join(root,'lib/server/mobile-client-errors'));
+  const {generateQrCode}=load(path.join(root,'lib/qr-svg'));
+  const jsQR=require('jsqr');
+
+  const inboxBefore=await inboxApi.readMobileInbox(manager,new URLSearchParams());
+  assert(dto.isMobileInboxPage(inboxBefore));assert(inboxBefore.items.length>0);assert(inboxBefore.unreadCount>0);
+  const firstItemId=inboxBefore.items[0].id;
+  const afterOne=await inboxApi.markMobileNotificationsRead(manager,{ids:[firstItemId]});
+  assert.equal(afterOne.unreadCount,inboxBefore.unreadCount-1);
+  const afterAll=await inboxApi.markMobileNotificationsRead(manager,{all:true});
+  assert.equal(afterAll.unreadCount,0);
+
+  // Preferences & category mute check (disable prior user-7 test devices so only prefSid is active)
+  await pg.query('UPDATE himoto.management_mobile_push_devices SET enabled=false WHERE user_id=7');
+  const prefSid=randomUUID();
+  await pg.query("INSERT INTO himoto.management_mobile_sessions VALUES($1,7,0,$2,now()+interval '1 day',NULL)",[prefSid,'f'.repeat(64)]);
+  await push.registerMobilePush(req('synthetic-pref-device-12345'),7,prefSid);
+  const prefStatus=await inboxApi.updateMobilePushPreferences(prefSid,{hideLockscreenDetail:true,mutedCategories:['shift']});
+  assert.equal(prefStatus.preferences.hideLockscreenDetail,true);assert.deepEqual(prefStatus.preferences.mutedCategories,['shift']);
+  const sendsBeforeMute=sends;
+  const mutedRes=await inboxApi.createAndDispatchNotifications([{userId:7,kind:'shift_schedule',category:'shift',title:'Lịch làm mới',body:'Ca sáng 08:00-17:00',dedupeKey:'qa-muted-shift-1',targetScreen:'shift_registration'}]);
+  assert.equal(mutedRes.created,1);assert.equal(mutedRes.pushed,0);assert.equal(sends,sendsBeforeMute);
+  await inboxApi.updateMobilePushPreferences(prefSid,{hideLockscreenDetail:false,mutedCategories:[]});
+
+  // Shift reminders (07:05 daily, 07:30 pre-shift, 17:50 clock-out, Thu 18:15 next-week)
+  await pg.exec(`ALTER TABLE himoto.users ADD COLUMN IF NOT EXISTS status text DEFAULT 'active';
+    ALTER TABLE himoto.users ADD COLUMN IF NOT EXISTS name text;
+    UPDATE himoto.users SET name='QA User' WHERE name IS NULL;
+    ALTER TABLE himoto.staff_profiles ADD COLUMN IF NOT EXISTS user_id bigint;
+    ALTER TABLE himoto.staff_profiles ADD COLUMN IF NOT EXISTS status text DEFAULT 'active';
+    INSERT INTO himoto.staff_profiles(id,store_id,user_id,status) VALUES(701,23,7,'active') ON CONFLICT (id) DO UPDATE SET user_id=7,status='active';
+    CREATE TABLE IF NOT EXISTS himoto.staff_shift_registrations(staff_id bigint,store_id bigint,work_date date,shift_code text);
+    INSERT INTO himoto.staff_shift_registrations VALUES(701,23,'2026-12-10','S');`);
+  // 2026-12-10 is a Thursday!
+  const dailyRes=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T07:05:00+07:00'),force:true});
+  assert(dailyRes.created>=1);
+  const dailyDup=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T07:10:00+07:00'),force:true});
+  assert.equal(dailyDup.created,0);
+  const preRes=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T07:30:00+07:00'),force:true});
+  assert(preRes.created>=1);
+  // Insert open attendance for 2026-12-10 and test 17:50 (50m after 17:00 end) clock-out reminder + 18:15 Thu reg-window reminder
+  await pg.query("INSERT INTO himoto.management_staff_attendance(id,actor_id,staff_id,staff_name,store_id,clock_in_at,clock_out_at) VALUES(509,7,701,'NV QA',23,'2026-12-10T08:01:00+07:00',NULL)");
+  const outRes=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T17:50:00+07:00'),force:true});
+  assert(outRes.created>=1);
+  const thuRes=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T18:15:00+07:00'),force:true});
+  assert(thuRes.created>=1);
+  const shiftInbox=await inboxApi.readMobileInbox(manager,new URLSearchParams('category=shift'));
+  assert(shiftInbox.items.some(i=>i.title.includes('Lịch làm việc hôm nay')));
+  assert(shiftInbox.items.some(i=>i.title.includes('Sắp vào ca 08:00')));
+  assert(shiftInbox.items.some(i=>i.title.includes('Nhắc chấm công ra ca')));
+  assert(shiftInbox.items.some(i=>i.title.includes('Nhắc đăng ký ca tuần')));
+  checks.push('Rich inbox, read/unread state, per-category mute & lockscreen privacy preferences, and deduplicated VN shift reminders (07:00 daily, 30m pre-shift, 45m clock-out, Thu registration window) verified in isolated SQL');
+
+  // Client error telemetry & PII redaction
+  const rec=await errApi.recordMobileClientError(manager,{platform:'android',appVersion:'1.0.13',screen:'/notifications',source:'error_boundary',message:'Failed Bearer secret123 phone 0912345678 id 001234567890',stack:'Error at line 1'});
+  assert.deepEqual(rec,{recorded:true});
+  await assert.rejects(()=>errApi.readMobileClientErrors(manager),e=>e.status===403);
+  const adminErrors=await errApi.readMobileClientErrors(admin);
+  assert.equal(adminErrors.rows.length,1);
+  assert(!adminErrors.rows[0].message.includes('secret123'));
+  assert(!adminErrors.rows[0].message.includes('0912345678'));
+  assert(!adminErrors.rows[0].message.includes('001234567890'));
+  assert(adminErrors.rows[0].message.includes('[REDACTED]')&&adminErrors.rows[0].message.includes('[PHONE]')&&adminErrors.rows[0].message.includes('[ID_NUMBER]'));
+  checks.push('Client error telemetry records sanitized errors with PII redaction and restricts viewer to Admin only');
+
+  // QR SVG generation verified with real jsQR decoder
+  const testApkUrl='https://github.com/quantrinhansu123/Himoto/releases/download/android-v1.0.13/Himoto-1.0.13-android-release.apk';
+  const qr=generateQrCode(testApkUrl);
+  const scale=4,totalPx=qr.viewBoxSize*scale,rgba=new Uint8ClampedArray(totalPx*totalPx*4).fill(255);
+  for(let r=0;r<qr.size;r++)for(let c=0;c<qr.size;c++)if(qr.matrix[r*qr.size+c])for(let dy=0;dy<scale;dy++)for(let dx=0;dx<scale;dx++){const idx=((r+qr.quietZone)*scale+dy)*totalPx*4+((c+qr.quietZone)*scale+dx)*4;rgba[idx]=rgba[idx+1]=rgba[idx+2]=0;}
+  assert.equal(jsQR(rgba,totalPx,totalPx)?.data,testApkUrl);
+  checks.push('Download page inline SVG QR encoder round-trips cleanly through jsQR');
+
   process.env.HIMOTO_MOBILE_ENABLED='false';assert.equal(fcm.mobilePushConfigured(),false);await push.dispatchMobilePush();
   checks.push('Changing account rebinds one device without keeping the prior session subscription; lost provider responses retain original fingerprints with no blind resend; invalid tokens and disabled mobile gate stop dispatch');
   const argOut=process.argv.indexOf('--output');const report={ok:true,groups:checks,productionWrites:0,externalPushMessages:0};

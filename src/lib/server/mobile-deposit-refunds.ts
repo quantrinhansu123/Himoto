@@ -16,6 +16,7 @@ import { withMobileData } from './mobile-context';
 import { mobileFailure } from './mobile-response';
 import { MobileError } from './mobile-session';
 import { idempotentMobileWrite, mobileRequestKey } from './mobile-writes';
+import { notifyDepositRefundCompleted } from './mobile-notification-events';
 
 type Actor = Omit<DataAccess, 'operation'>;
 
@@ -71,17 +72,30 @@ export async function saveMobileDepositRefund(user: SessionUser, id: string, ite
   }
   const { evidence, ...fields } = input;
   const evidenceHash = createHash('sha256').update(evidence).digest('hex');
-  return refundData(user, true, async (db, actor) => {
-    await idempotentMobileWrite(db, user.id, key, `return.refund:${orderId}`, { ...fields, evidenceHash }, async () => {
+  let newlyCreated = false;
+  const result = await refundData(user, true, async (db, actor) => {
+    const writeRes = await idempotentMobileWrite(db, user.id, key, `return.refund:${orderId}`, { ...fields, evidenceHash }, async () => {
       await submitDepositRefund(db, actor, input, orderId);
       return { id: orderId, revision: '1' };
     });
+    newlyCreated = !writeRes.replayed;
     const saved = await readDepositRefundRequest(db, actor, key);
     if (saved?.order_id !== orderId || saved.item_id !== itemId || saved.actor_id !== user.id) {
       throw new MobileError('Chưa đối chiếu được yêu cầu hoàn cọc. Giữ mã để kiểm tra lại.', 409, 'INVALID_WRITE_RECEIPT');
     }
     return saved;
   });
+  if (newlyCreated && result) {
+    notifyDepositRefundCompleted({
+      orderId: result.order_id,
+      itemId: result.item_id,
+      requestId: result.id,
+      code: result.code,
+      amount: result.amount,
+      actorId: user.id,
+    });
+  }
+  return result;
 }
 
 export function mobileDepositRefundQueue(user: SessionUser, params: URLSearchParams) {
