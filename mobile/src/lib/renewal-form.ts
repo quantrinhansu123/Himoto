@@ -20,6 +20,7 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
   collected: boolean; method: MobileCollectionMethod; account: string; paidAt: string;
   reviewedBill: { version: number; revision: string } | null;
   occurredAt?: string;
+  sourceStaffId?: string;
   extraAmount?:string; extraName?:string; unit?:'day'|'hour'; rate?:string;
 }, now: number): MobileRenewalInput {
   if (!data.available) throw Error(data.blockedReason || "Hợp đồng chưa thể gia hạn.");
@@ -44,8 +45,18 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
   const suggestion=form.rate!==undefined?renewalRateSuggestion(item.returnAt,form.returnAt,form.rate,form.unit||"day"):renewalSuggestion(item, form.returnAt),expected=suggestion===null?null:suggestion+extra;
   const note=buildRenewalNote(form.note,extra,form.extraName||'',outside,form.outsideName);
   if(note.length>2000||expected!==null&&expected>maxAmount)throw Error('Ghi chú phí hoặc số tiền gợi ý vượt giới hạn. Rà soát lại trước khi lưu.');
+  let sourceStaffId: number | undefined;
+  if (form.sourceStaffId !== undefined && form.sourceStaffId !== "") {
+    if (!/^(0|[1-9]\d{0,14})$/.test(form.sourceStaffId)) throw Error("Chọn nguồn khách ghi nhận doanh số gia hạn hợp lệ.");
+    sourceStaffId = Number(form.sourceStaffId);
+    if (data.revenueSource && !data.revenueSource.options.some(option => option.id === sourceStaffId)) {
+      throw Error("Nguồn khách đã chọn không còn khả dụng. Tải lại màn gia hạn để chọn.");
+    }
+  }
   const input: MobileRenewalInput = { item_id: item.id, item_revision: item.revision, order_revision: data.revision, expected_version: data.nextVersion,
-    return_at: form.returnAt, amount: String(amount), note, ...(form.occurredAt?{occurred_at:form.occurredAt}:{}), ...(expected === null ? {} : { expected_amount: String(expected) }),
+    return_at: form.returnAt, amount: String(amount), note, ...(form.occurredAt?{occurred_at:form.occurredAt}:{}),
+    ...(sourceStaffId !== undefined ? { source_staff_id: sourceStaffId } : {}),
+    ...(expected === null ? {} : { expected_amount: String(expected) }),
     ...(outside > 0 ? { outside_amount: String(outside), outside_name: form.outsideName.trim() } : {}) };
   if (form.collected) {
     if (amount + outside === 0) throw Error("Chưa có khoản tiền để xác nhận đã thu.");

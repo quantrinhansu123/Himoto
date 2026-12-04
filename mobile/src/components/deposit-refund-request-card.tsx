@@ -19,10 +19,19 @@ export function DepositRefundRequestCard({ row, showPhoto = false }: { row: Depo
     <Text style={{ color: theme.muted }}>{row.store} · {row.actor}</Text>
     <Text style={{ color: theme.text }}>{method} · {row.account_label} · {dateTime(`${row.paid_at}:00+07:00`)}</Text>
     {!!row.replaces_id && <Text style={{ color: theme.text }}>Phiếu chi cần sửa #{row.replaces_id}</Text>}
-    {!!row.transaction_id && <Text style={{ color: theme.text }}>Phiếu chi đã ghi #{row.transaction_id}</Text>}
+    {!!row.transaction_id && !row.payment_parts?.length && <Text style={{ color: theme.text }}>Phiếu chi đã ghi #{row.transaction_id}</Text>}
+    {!!row.payment_parts?.length && row.payment_parts.map(part => (
+      <Text key={part.transaction_id} style={{ color: theme.text, lineHeight: 22 }}>
+        Phiếu #{part.transaction_id} · {money(part.amount)} · {part.account_label} · {dateTime(`${part.paid_at}:00+07:00`)}
+      </Text>
+    ))}
     {!!row.reason && <Text style={{ color: theme.text, lineHeight: 22 }}>{row.reason}</Text>}
     {!!row.review_reason && <Text style={{ color: theme.muted, lineHeight: 22 }}>{row.review_reason}</Text>}
-    {!!row.reviewer && <Text style={{ color: theme.muted, lineHeight: 22 }}>{row.reviewer}{row.review_note ? ` · ${row.review_note}` : ''}</Text>}
+    {Boolean(row.reviewer || row.review_note) && (
+      <Text style={{ color: theme.muted, lineHeight: 22 }}>
+        {[row.reviewer, row.review_note].filter(Boolean).join(' · ')}
+      </Text>
+    )}
     <Button secondary label={photo ? 'Ẩn ảnh chứng từ' : 'Xem ảnh chứng từ'} onPress={() => setPhoto(value => !value)} />
     {photo && <BillPhoto label={`Chứng từ hoàn cọc HĐ ${row.code}`} context="chứng từ hoàn cọc" source={api!.depositRefundEvidence(row.id)} />}
   </Card>;

@@ -61,7 +61,9 @@ export async function readMobileReturnCorrection(user: SessionUser, value: strin
     const s = context.settlement, result = {
       id, anchorItemId: itemId, code: context.code, customer: context.customer, revision: context.revision, eventKey: context.event_key,
       note: context.note, blockedReason: context.blocked_reason || null, previousAdjustment: context.previous_adjustment,
-      totalAmount: context.payment.total_amount, rentalPaid: context.payment.paid_amount, depositHeld: context.payment.deposit_held, billing: !!context.payment.billing,
+      totalAmount: context.payment.total_amount, rentalPaid: context.payment.paid_amount, depositHeld: context.payment.deposit_held,
+      ...(context.deposit_refunded_in_return !== undefined ? { depositRefundedInReturn: context.deposit_refunded_in_return } : {}),
+      billing: !!context.payment.billing,
       allReturned: context.payment.all_returned,
       lines: context.lines.map(l => ({ id: l.item_id, vehicleId: l.vehicle_id, revision: l.item_revision, license: l.license, name: l.vehicle_name,
         startsAt: l.scheduled_start_at, scheduledReturnAt: l.scheduled_return_at, returnedAt: l.completed_at, reconciled: l.return_reconciled === true,
@@ -93,7 +95,9 @@ export async function writeMobileReturnCorrection(user: SessionUser, value: stri
       // Replay returns the outer original receipt without creating another set.
       const receipt = <T extends object>(v: T) => ({ ...v, request_id: randomUUID() });
       await correctReturn(client, user.id, { ...input, request_id: key, settlement: { order_id: id, revision,
-        receipts: settlement.receipts.map(receipt), ...(settlement.refund ? { refund: receipt(settlement.refund) } : {}), ...(settlement.rental_refund ? { rental_refund: receipt(settlement.rental_refund) } : {}),
+        receipts: settlement.receipts.map(receipt), ...(settlement.refund ? { refund: receipt(settlement.refund) } : {}),
+        ...(settlement.refund_transfer ? { refund_transfer: receipt(settlement.refund_transfer) } : {}),
+        ...(settlement.rental_refund ? { rental_refund: receipt(settlement.rental_refund) } : {}),
         ...(settlement.refund_deferred ? { refund_deferred: true } : {}), ...(settlement.refund_recipient ? { refund_recipient: settlement.refund_recipient } : {}) } }, { useDepositRefundWorkflow: true });
       return { id, revision: String((await visible(client, id)).revision) };
     });

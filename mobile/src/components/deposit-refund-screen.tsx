@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, usePreventRemove } from 'expo-router';
 import { uuid } from 'expo';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { depositRefundStatus, type DepositRefundDecision, type DepositRefundRequest } from '../../../shared/deposit-refunds';
+import { depositRefundStatus, type DepositRefundRequest } from '../../../shared/deposit-refunds';
 import { PAYMENT_METHODS, vietnamPaymentTime, type PaymentMethod } from '../../../shared/payment-methods';
 import { validDraftTime } from '@himoto/mobile-draft-validation';
 import { ApiError } from '@/lib/api';
@@ -42,10 +42,14 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
   const [replaceId, setReplaceId] = useState(''), [amount, setAmount] = useState<string>();
   const [paidAt, setPaidAt] = useState(vietnamPaymentTime), [reason, setReason] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash'), [accountId, setAccountId] = useState('');
+  const [split, setSplit] = useState(false);
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferMethod, setTransferMethod] = useState<'transfer' | 'company_transfer'>('transfer');
+  const [transferAccountId, setTransferAccountId] = useState('');
+  const [transferPaidAt, setTransferPaidAt] = useState<string>();
   const [photo, setPhoto] = useState<RecordMediaPhoto|null>(null), [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [confirm, setConfirm] = useState(false), [history, setHistory] = useState(false);
-  const [legacyDecision, setLegacyDecision] = useState<DepositRefundDecision>();
   const [exit, setExit] = useState<(() => void)|null>(null);
   const currentPhoto = useRef<RecordMediaPhoto|null>(null);
   const picking = useRef<AbortController|null>(null), running = useRef(false), alive = useRef(true);
@@ -64,11 +68,13 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
   const original = data?.vouchers.find(row => String(row.id) === replaceId);
   const accounts = data?.accounts.filter(row => row.method === method) ?? [];
   const account = accounts.find(row => String(row.id) === accountId) ?? (!original && accounts.length === 1 ? accounts[0] : undefined);
+  const transferAccounts = data?.accounts.filter(row => row.method === transferMethod) ?? [];
+  const transferAccount = transferAccounts.find(row => String(row.id) === transferAccountId) ?? (transferAccounts.length === 1 ? transferAccounts[0] : undefined);
   const max = (data?.held ?? 0) + (original?.amount ?? 0);
-  const entered = amount ?? (max > 0 ? String(max) : '');
-  const waiting = data?.requests.find(row => row.status === 'pending');
-  const blocked = data?.blocked_reason || (waiting ? 'Ghi phiếu hoặc bỏ yêu cầu cũ trước khi nhập yêu cầu mới.'
-    : !data?.can_submit ? 'Tài khoản chưa có quyền bổ sung hoàn cọc ở cơ sở này.' : '');
+  const entered = amount ?? (!split && max > 0 ? String(max) : '');
+  const total = (Number(entered) || 0) + (split ? Number(transferAmount) || 0 : 0);
+  const transferTime = transferPaidAt ?? paidAt;
+  const blocked = data?.blocked_reason || (!data?.can_submit ? 'Tài khoản chưa có quyền bổ sung hoàn cọc ở cơ sở này.' : '');
   const disabled = busy || pending.isPending || pending.isError || !!intent || query.isFetching;
   const action = original ? 'Ghi phiếu thay thế' : 'Ghi phiếu chi hoàn cọc';
   const text = { color: theme.text, lineHeight: 24 };
@@ -82,12 +88,31 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
   function selectVoucher(id: string) {
     const voucher=data?.vouchers.find(row=>String(row.id)===id);
     setReplaceId(id); setAmount(voucher?String(voucher.amount):undefined); setAccountId('');
+    setSplit(false); setTransferAmount(''); setTransferAccountId(''); setTransferPaidAt(undefined);
     if(voucher){
       const previousMethod=voucher.method==='Tiền mặt'?'cash':voucher.method==='CK tài khoản công ty'?'company_transfer':'transfer';
       setMethod(previousMethod);
       setPaidAt(vietnamPaymentTime(new Date(voucher.paid_at)));
       if(data?.accounts.some(account=>account.id===voucher.account_id&&account.method===previousMethod))setAccountId(String(voucher.account_id));
     }
+  }
+  function changeMethod(next: PaymentMethod | 'split') {
+    setSplit(next === 'split');
+    if (next === 'split') {
+      if (method !== 'cash') {
+        setTransferMethod(method);
+        setTransferAccountId(account ? String(account.id) : '');
+        setAccountId('');
+      }
+      setMethod('cash');
+      setAmount('');
+      setTransferAmount('');
+      setTransferPaidAt(undefined);
+      return;
+    }
+    setMethod(next);
+    setAccountId('');
+    if (split) setAmount(undefined);
   }
 
   async function attach(camera: boolean) {
@@ -114,16 +139,19 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
   }
 
   function validate() {
-    if (!/^[1-9]\d{0,12}$/.test(entered) || Number(entered) > max) return 'Nhập số tiền dương trong số cọc còn được hoàn.';
-    if (!account) return 'Chọn két hoặc tài khoản đã chi hoàn cọc.';
-    if (!validDraftTime(paidAt)) return 'Nhập đầy đủ ngày giờ chi thực tế.';
+    if (!/^[1-9]\d{0,12}$/.test(entered) || (split && !/^[1-9]\d{0,12}$/.test(transferAmount)) || total > max) {
+      return 'Nhập số tiền dương cho từng khoản. Tổng tiền hoàn phải nằm trong số cọc được hoàn.';
+    }
+    if (!account) return split ? 'Chọn két đã chi tiền mặt.' : 'Chọn két hoặc tài khoản đã chi hoàn cọc.';
+    if (split && !transferAccount) return 'Chọn tài khoản đã chi chuyển khoản.';
+    if (!validDraftTime(paidAt) || (split && !validDraftTime(transferTime))) return 'Nhập đầy đủ ngày giờ chi thực tế.';
     if (!reason.trim()) return 'Nhập lý do bổ sung hoặc sửa phiếu chi.';
     if (!photo) return 'Chọn ảnh chứng từ hoàn cọc.';
     return '';
   }
 
   function refreshBalances() {
-    for (const key of ['deposit-refund', 'deposit-refund-queue', 'return-correction-profile', 'record', 'catalogue', 'finance', 'cashbook', 'cashbook-accounts', 'contract-history', 'telegram']) {
+    for (const key of ['deposit-refund', 'return-correction-profile', 'record', 'catalogue', 'finance', 'cashbook', 'cashbook-accounts', 'contract-history', 'telegram']) {
       void cache.invalidateQueries({ queryKey: [key] });
     }
   }
@@ -142,13 +170,21 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
     setReason('');
     setAmount(undefined);
     setReplaceId('');
+    setSplit(false);
+    setTransferAmount('');
+    setTransferAccountId('');
+    setTransferPaidAt(undefined);
     setDirty(false);
     setHistory(true);
-    setNotice(saved.transaction_id ? `Đã ghi phiếu chi #${saved.transaction_id}.` : depositRefundStatus[saved.status]);
+    setNotice(
+      saved.payment_parts?.length
+        ? `Đã ghi ${saved.payment_parts.map(part => `phiếu chi #${part.transaction_id}`).join(' và ')}. Tổng hoàn ${money(saved.amount)}.`
+        : saved.transaction_id ? `Đã ghi phiếu chi #${saved.transaction_id}.` : depositRefundStatus[saved.status],
+    );
   }
 
   async function save() {
-    if (running.current || disabled || blocked || !photo || !account || validate()) return;
+    if (running.current || disabled || blocked || !photo || !account || (split && !transferAccount) || validate()) return;
     running.current = true;
     setBusy(true);
     setConfirm(false);
@@ -164,6 +200,9 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
       const body = await supportFormData({
         id: key, item_id: itemId, amount: entered, method, account_id: String(account.id), paid_at: paidAt,
         reason: reason.trim(), replaces_id: replaceId, replaces_revision: original?.revision ?? '',
+        ...(split && transferAccount
+          ? { transfer_part: JSON.stringify({ method: transferMethod, amount: transferAmount, account_id: transferAccount.id, paid_at: transferTime }) }
+          : {}),
       }, photo, [], 'evidence');
       sent = true;
       await accepted(await api!.saveDepositRefund(id, itemId, body, key), key);
@@ -203,26 +242,6 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
     }
   }
 
-  async function resolveLegacy() {
-    if (!waiting || !legacyDecision || !data?.can_submit || disabled || running.current ||
-      (legacyDecision === 'approve' && data.blocked_reason)) return;
-    running.current = true;
-    setBusy(true);
-    setLegacyDecision(undefined);
-    setError('');
-    setNotice('');
-    try {
-      const saved = await api!.decideDepositRefund(waiting.id, legacyDecision, legacyDecision === 'reject' ? 'Bỏ yêu cầu cũ từ hồ sơ hoàn cọc.' : '');
-      if (alive.current) setNotice(saved.transaction_id ? `Đã ghi phiếu chi #${saved.transaction_id}.` : 'Đã bỏ yêu cầu hoàn cọc cũ.');
-    } catch (cause) {
-      if (alive.current) setError((cause as Error).message);
-    } finally {
-      refreshBalances();
-      running.current = false;
-      if (alive.current) setBusy(false);
-    }
-  }
-
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title: data ? `Bổ sung hoàn cọc · ${data.code}` : 'Bổ sung hoàn cọc' }} />
     <KeyboardFormScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
@@ -248,17 +267,10 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
             <Button secondary label="Gửi Telegram trả xe" disabled={busy || !!intent}
               onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, eventKind: 'return', returnItemId: itemId, ...(event ? { event } : {}) } })} />}
         </Card>
-        {waiting && <>
-          <DepositRefundRequestCard row={waiting} />
-          {data.can_submit && <View style={{ gap: 8 }}>
-            <Button secondary label="Bỏ yêu cầu cũ" disabled={disabled} onPress={() => setLegacyDecision('reject')} />
-            <Button label="Ghi phiếu từ yêu cầu cũ" disabled={disabled || !!data.blocked_reason} onPress={() => setLegacyDecision('approve')} />
-          </View>}
-        </>}
-        {data.requests.some(row => row.status !== 'pending') && <>
-          <Button secondary label={history ? 'Ẩn lịch sử hoàn cọc' : 'Xem lịch sử hoàn cọc'}
+        {data.requests.length > 0 && <>
+          <Button secondary label={history ? `Ẩn lịch sử bổ sung hoàn cọc (${data.requests.length})` : `Lịch sử bổ sung hoàn cọc (${data.requests.length})`}
             onPress={() => setHistory(value => !value)} />
-          {history && data.requests.filter(row => row.status !== 'pending').map(row => <DepositRefundRequestCard key={row.id} row={row} />)}
+          {history && data.requests.map(row => <DepositRefundRequestCard key={row.id} row={row} />)}
         </>}
         {!!blocked && <Text style={muted}>{blocked}</Text>}
         {!blocked && !intent && <Card style={{ gap: 16 }}>
@@ -268,16 +280,35 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
               ...data.vouchers.map(row => ({ value: String(row.id), label: `Sửa phiếu #${row.id} · ${money(row.amount)}` })),
             ]} disabled={disabled} onChange={value => update(() => selectVoucher(value))} />}
           {max <= 0 && <Text style={muted}>Chọn phiếu chi cần sửa để tiếp tục.</Text>}
-          <FormField label="Số tiền đã hoàn (VNĐ)" value={entered} maxLength={13} keyboardType="number-pad" editable={!disabled}
+          <FormField label={split ? 'Tiền mặt đã hoàn (VNĐ)' : 'Số tiền đã hoàn (VNĐ)'} value={entered} maxLength={13} keyboardType="number-pad" editable={!disabled}
             onChangeText={value => update(() => setAmount(value.replace(/\D/g, '')))} />
-          <ChoiceField label="Hình thức hoàn cọc" value={method} choices={PAYMENT_METHODS.map(row => ({ ...row }))}
-            disabled={disabled} onChange={value => update(() => { setMethod(value as PaymentMethod); setAccountId(''); })} />
-          <ChoiceField label="Két hoặc tài khoản đã chi" value={account ? String(account.id) : ''} placeholder="Chọn nguồn đã chi"
+          <ChoiceField label="Hình thức hoàn cọc" value={split ? 'split' : method}
+            choices={[...PAYMENT_METHODS.map(row => ({ ...row })), { value: 'split', label: 'Tiền mặt + Chuyển khoản' }]}
+            disabled={disabled} onChange={value => update(() => changeMethod(value as PaymentMethod | 'split'))} />
+          <ChoiceField label={split ? 'Két chi tiền mặt' : 'Két hoặc tài khoản đã chi'} value={account ? String(account.id) : ''} placeholder="Chọn nguồn đã chi"
             choices={accounts.map(row => ({ value: String(row.id), label: row.label }))}
             disabled={disabled || !accounts.length} onChange={value => update(() => setAccountId(value))} searchable />
           {!accounts.length && <Text style={muted}>Chưa có két hoặc tài khoản hoạt động cho hình thức này.</Text>}
-          <RentalDateTime label="chi hoàn cọc thực tế" value={paidAt} disabled={disabled} onChange={value => update(() => setPaidAt(value))} />
-          {original && <View accessibilityLabel="Đối chiếu trước và sau khi sửa" style={{gap:8}}><Text style={text}>Trước: {money(original.amount)} · {original.method} · {original.account} · {dateTime(original.paid_at)}</Text><Text style={text}>Sau: {entered ? money(Number(entered)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row=>row.value===method)?.label} · {account?.label || 'Chưa chọn tài khoản'} · {dateTime(`${paidAt}:00+07:00`)}</Text><Text style={muted}>Khi lưu, hệ thống hủy hiệu lực phiếu #{original.id} và ghi phiếu thay thế.</Text></View>}
+          <RentalDateTime label={split ? 'chi tiền mặt' : 'chi hoàn cọc thực tế'} value={paidAt} disabled={disabled} onChange={value => update(() => setPaidAt(value))} />
+          {split && <>
+            <FormField label="Tiền chuyển khoản đã hoàn (VNĐ)" value={transferAmount} maxLength={13} keyboardType="number-pad" editable={!disabled}
+              onChangeText={value => update(() => setTransferAmount(value.replace(/\D/g, '')))} />
+            <ChoiceField label="Hình thức chuyển khoản" value={transferMethod}
+              choices={PAYMENT_METHODS.filter(row => row.value !== 'cash').map(row => ({ ...row }))}
+              disabled={disabled} onChange={value => update(() => { setTransferMethod(value as 'transfer' | 'company_transfer'); setTransferAccountId(''); })} />
+            <ChoiceField label="Tài khoản chi chuyển khoản" value={transferAccount ? String(transferAccount.id) : ''} placeholder="Chọn tài khoản chi"
+              choices={transferAccounts.map(row => ({ value: String(row.id), label: row.label }))}
+              disabled={disabled || !transferAccounts.length} onChange={value => update(() => setTransferAccountId(value))} searchable />
+            {!transferAccounts.length && <Text style={muted}>Chưa có tài khoản chi hoạt động cho hình thức chuyển khoản đã chọn.</Text>}
+            <RentalDateTime label="chuyển khoản" value={transferTime} disabled={disabled} onChange={value => update(() => setTransferPaidAt(value))} />
+            <Text style={text}>Tổng hoàn {money(total)} / tối đa {money(max)}. Hệ thống ghi hai phiếu chi trong cùng một lần lưu.</Text>
+          </>}
+          {original && <View accessibilityLabel="Đối chiếu trước và sau khi sửa" style={{gap:8}}>
+            <Text style={text}>Trước: {money(original.amount)} · {original.method} · {original.account} · {dateTime(original.paid_at)}</Text>
+            <Text style={text}>Sau: {entered ? money(Number(entered)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row=>row.value===method)?.label} · {account?.label || 'Chưa chọn tài khoản'} · {dateTime(`${paidAt}:00+07:00`)}</Text>
+            {split && <Text style={text}>{transferAmount ? money(Number(transferAmount)) : 'Chưa nhập tiền chuyển khoản'} · {PAYMENT_METHODS.find(row=>row.value===transferMethod)?.label} · {transferAccount?.label || 'Chưa chọn tài khoản'} · {dateTime(`${transferTime}:00+07:00`)}</Text>}
+            <Text style={muted}>Khi lưu, hệ thống hủy hiệu lực phiếu #{original.id} và ghi {split ? 'hai phiếu' : 'phiếu'} thay thế.</Text>
+          </View>}
           <FormField label="Lý do bổ sung hoặc sửa phiếu" value={reason} multiline maxLength={500} editable={!disabled}
             onChangeText={value => update(() => setReason(value))} />
           {photo && <BillPhoto label="Ảnh chứng từ hoàn cọc đã chọn" context="chứng từ hoàn cọc" source={{ uri: photo.uri }} />}
@@ -286,7 +317,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
             <Button equalWidth secondary label="Chọn ảnh chứng từ" disabled={disabled} onPress={() => { void attach(false); }} />
           </View>
           {!!error && <InlineError message={error} />}
-          <Button label={action} loading={busy} disabled={disabled || max <= 0 || !accounts.length} onPress={() => {
+          <Button label={action} loading={busy} disabled={disabled || max <= 0 || !accounts.length || (split && !transferAccounts.length)} onPress={() => {
             Keyboard.dismiss();
             const message = validate();
             setError(message);
@@ -297,12 +328,8 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
       </>}
     </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title={`${action}?`}
-      message={`${original ? `Trước: Phiếu #${original.id} · ${money(original.amount)} · ${original.method} · ${original.account} · ${dateTime(original.paid_at)}\nSau: ` : ''}HĐ ${data?.code} · ${money(Number(entered))}\n${account?.label} · ${dateTime(`${paidAt}:00+07:00`)}\n${reason.trim()}`}
+      message={`${original ? `Trước: Phiếu #${original.id} · ${money(original.amount)} · ${original.method} · ${original.account} · ${dateTime(original.paid_at)}\nSau: ` : ''}HĐ ${data?.code} · ${money(split ? total : Number(entered))}\n${split ? `Tiền mặt: ${money(Number(entered))} · ${account?.label} · ${dateTime(`${paidAt}:00+07:00`)}\nChuyển khoản: ${money(Number(transferAmount))} · ${transferAccount?.label} · ${dateTime(`${transferTime}:00+07:00`)}` : `${account?.label} · ${dateTime(`${paidAt}:00+07:00`)}`}\n${reason.trim()}`}
       confirmLabel={action} onCancel={() => setConfirm(false)} onConfirm={() => { void save(); }} />}
-    {waiting && legacyDecision && <ConfirmEdit title={legacyDecision === 'approve' ? 'Ghi phiếu từ yêu cầu cũ?' : 'Bỏ yêu cầu hoàn cọc cũ?'}
-      message={`${money(waiting.amount)} · ${waiting.account_label}\n${legacyDecision === 'reject' ? 'Yêu cầu được lưu với trạng thái đã bỏ.' : waiting.replaces_id ? `Sẽ hủy hiệu lực phiếu #${waiting.replaces_id} và ghi phiếu thay thế.` : dateTime(`${waiting.paid_at}:00+07:00`)}`}
-      confirmLabel={legacyDecision === 'approve' ? 'Xác nhận ghi phiếu' : 'Xác nhận bỏ yêu cầu'}
-      onCancel={() => setLegacyDecision(undefined)} onConfirm={() => { void resolveLegacy(); }} />}
     {exit && <ConfirmEdit title="Rời hồ sơ hoàn cọc?" message="Thông tin đang nhập và ảnh chưa lưu sẽ mất khi rời màn hình."
       confirmLabel="Rời hồ sơ hoàn cọc" onCancel={() => setExit(null)} onConfirm={() => { setExit(null); exit(); }} />}
   </SafeAreaView>;

@@ -4,6 +4,7 @@ import { router, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
 import type { MobileCollectionMethod } from "@himoto/mobile-contract";
+import { STORE_RENEWAL_SOURCE } from "../../../shared/mobile-renewals";
 import type { MobileRenewalInput } from "../../../shared/mobile-renewal-write";
 import { renewalLocalTime, reviewRenewal } from "@/lib/renewal-form";
 import { addRentalDuration } from "../../../shared/rental-time";
@@ -38,8 +39,9 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const [unit,setUnit]=useState<"day"|"hour">("day"),[count,setCount]=useState("1"),[customRate,setRate]=useState<string|null>(null);
   const [readyBill, setReadyBill] = useState(""), [reviewedBill, setReviewedBill] = useState(""), [localError, setLocalError] = useState("");
   const [customOccurredAt,setOccurredAt]=useState<string|null>(null);
+  const [sourceChoice, setSourceChoice] = useState("");
   const [confirm, setConfirm] = useState<MobileRenewalInput | null>(null), [resolving, setResolving] = useState(false);
-  const dirty = !!itemId || customReturnAt !== null || customAmount !== null || !!outsideAmount || outsideName !== "Phí thu thêm" || !!extraAmount || extraName!=="Phí VAT" || !!note || !collected || customMethod !== null || !!account || customOccurredAt !== null || unit!=="day" || count!=="1" || customRate!==null;
+  const dirty = !!itemId || customReturnAt !== null || customAmount !== null || !!outsideAmount || outsideName !== "Phí thu thêm" || !!extraAmount || extraName!=="Phí VAT" || !!note || !collected || customMethod !== null || !!account || customOccurredAt !== null || unit!=="day" || count!=="1" || customRate!==null || !!sourceChoice;
   const action = useRenewalWrite(id, dirty), scroll = useRef<ScrollViewInstance>(null);
   const query = useQuery({ queryKey: ["renewal-preparation", session?.user.id, session?.user.storeId, session?.user.allStores, id, "editor", backfill, page, search],
     queryFn: ({ signal }) => api!.renewalPreparation(id, page, search, signal,backfill), enabled: !!api, staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false, refetchOnReconnect: false });
@@ -73,7 +75,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
     if (!data || locked || query.isFetching || query.isError || (collected && (bill.isFetching || bill.isError))) return;
     try {
       if(Number(amount||0)+Number(extraAmount||0)+Number(outsideAmount||0)>0&&!collectionChosen)throw Error("Chọn đã nhận tiền hoặc chưa nhận tiền gia hạn.");
-      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected, method, account:effectiveAccount, paidAt,occurredAt,extraAmount,extraName,unit,rate,
+      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected, method, account:effectiveAccount, paidAt,occurredAt,sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,
         reviewedBill: billKey && readyBill === billKey && reviewedBill === billKey ? { version: bill.data!.version, revision: bill.data!.photoRevision! } : null }, Date.now()));
     } catch (cause) { setLocalError((cause as Error).message); }
   }
@@ -110,6 +112,10 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const changePage = (value: number) => { setPage(value); setItemId(""); setLocalError(""); };
   const accountLabel = confirm?.receipt && data.accounts.find(row => row.method === confirm.receipt!.method && row.id === confirm.receipt!.account_id)?.label;
   const outside = confirm ? Number(confirm.outside_amount ?? 0) : 0;
+  const revenueSource = data.revenueSource ?? { selected: STORE_RENEWAL_SOURCE, options: [STORE_RENEWAL_SOURCE] };
+  const resolvedSourceName = sourceChoice === ""
+    ? revenueSource.selected.name
+    : (revenueSource.options.find(opt => String(opt.id) === sourceChoice)?.name ?? revenueSource.selected.name);
   return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
       <ScrollView
@@ -133,6 +139,22 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           {!backfill&&data.status==="bad_debt"&&<Text style={{color:theme.warning,fontSize:13.5,lineHeight:20}}>Hợp đồng nợ xấu đã thu hồi xe. Bổ sung kỳ gia hạn sẽ cộng phí và lịch sử, giữ trạng thái nợ xấu và kho xe hiện tại.</Text>}
           <Text style={{ color: theme.muted, fontSize: 14 }}>Gia hạn #{data.nextVersion} · Tiền thuê còn thiếu {money(data.rentalRemaining)}</Text>
         </View>
+        <Card style={{ gap: 10 }}>
+          <ChoiceField
+            label="Nguồn khách ghi nhận doanh số gia hạn"
+            value={sourceChoice}
+            disabled={locked}
+            searchable
+            choices={[
+              { value: "", label: `Tự động · ${revenueSource.selected.name}` },
+              ...revenueSource.options.map(option => ({
+                value: String(option.id),
+                label: `${option.name}${option.code ? ` · ${option.code}` : ""}`,
+              })),
+            ]}
+            onChange={setSourceChoice}
+          />
+        </Card>
         {!!(localError || action.error) && <InlineError message={localError || action.error} />}
         {!!action.notice && <Text accessibilityLiveRegion="polite" style={{ color: theme.text, fontSize: 14, lineHeight: 21 }}>{action.notice}</Text>}
         {!!action.key && <Card><Text style={{ color: theme.warning, fontSize: 14, lineHeight: 21 }}>Lần gửi đang chờ đối chiếu. Giữ nguyên nội dung và mã để tránh gia hạn hoặc thu trùng.</Text></Card>}
@@ -156,7 +178,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           </View>}
           {item && <Text style={{ color: theme.muted, fontSize: 15, lineHeight: 24 }}>Hẹn trả hiện tại: {item.returnAt ? renewalLocalTime(Date.parse(item.returnAt)).replace("T", " ") : "Chưa có"} · Giá ngày: {money(item.dailyPrice)}</Text>}
           <RentalDateTime label="bắt đầu gia hạn" value={occurredAt} onChange={setOccurredAt} disabled={locked} />
-          <Text style={{color:theme.muted,lineHeight:24}}>Nếu đã nhận tiền, phiếu thu ghi nhận cùng ngày giờ bắt đầu gia hạn. Hẹn trả mới tính từ hẹn trả hiện tại của xe.</Text>
+          <Text style={{color:theme.muted,lineHeight:24}}>Hẹn trả mới tính từ hẹn trả hiện tại của xe. Nếu đã nhận tiền, ngày giờ thực thu ghi riêng ở mục 2.</Text>
           <ChoiceField label="Gia hạn theo" value={unit} choices={[{value:"day",label:"Ngày"},{value:"hour",label:"Giờ"}]} disabled={locked||!item} onChange={value=>{setUnit(value as "day"|"hour");setCount("1");setReturnAt(null);setRate(null);setAmount(null);}} />
           <FormField label={unit==="day"?"Số ngày gia hạn":"Số giờ gia hạn"} value={countValue} editable={!locked&&!!item} keyboardType="number-pad" maxLength={3} onChangeText={value=>{setCount(value);setReturnAt(null);}} hint={`Từ 1 đến ${maxCount} ${unit==="day"?"ngày":"giờ"}.`} />
           <FormField label={unit==="day"?"Đơn giá / ngày (VNĐ)":"Đơn giá / giờ (VNĐ)"} value={rate} onChangeText={value => { setRate(value); setAmount(null); }} keyboardType="number-pad" maxLength={9} editable={!locked&&!!item} />
@@ -218,7 +240,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
         </View>
       </View>
     </KeyboardAvoidingView>
-    {confirm && <ConfirmEdit title="Xác nhận gia hạn?" message={`${`Giao dịch gia hạn thực tế ${confirm.occurred_at?.replace("T"," ")}. `}${data.code} · ${item?.license || ""} · phiên bản #${confirm.expected_version}. Hẹn trả mới ${confirm.return_at.replace("T", " ")}. Phí gia hạn ${money(Number(confirm.amount))}; tổng hợp đồng sau lưu ${money(data.totalAmount===null?null:data.totalAmount + Number(confirm.amount))}.${outside ? ` Phí thu ngoài ${money(outside)} (${confirm.outside_name}), không cộng tổng hợp đồng.` : ""}${confirm.receipt ? ` Đã thực nhận ${money(Number(confirm.amount) + outside)} · ${accountLabel || ""} · ${confirm.receipt.paid_at.replace("T", " ")}. Bill đã rà soát cho đúng phiên bản.` : " Chưa thu tiền; lưu phí thỏa thuận và hẹn trả, không tạo phiếu thu."}${confirm.expected_amount !== undefined && confirm.expected_amount !== confirm.amount ? ` Phí khác gợi ý ${money(Number(confirm.expected_amount))}; xác nhận đúng thỏa thuận.` : ""}`}
+    {confirm && <ConfirmEdit title="Xác nhận gia hạn?" message={`${`Giao dịch gia hạn thực tế ${confirm.occurred_at?.replace("T"," ")}. `}${data.code} · ${item?.license || ""} · phiên bản #${confirm.expected_version}. Nguồn khách ghi nhận doanh số: ${resolvedSourceName}. Hẹn trả mới ${confirm.return_at.replace("T", " ")}. Phí gia hạn ${money(Number(confirm.amount))}; tổng hợp đồng sau lưu ${money(data.totalAmount===null?null:data.totalAmount + Number(confirm.amount))}.${outside ? ` Phí thu ngoài ${money(outside)} (${confirm.outside_name}), không cộng tổng hợp đồng.` : ""}${confirm.receipt ? ` Đã thực nhận ${money(Number(confirm.amount) + outside)} · ${accountLabel || ""} · ${confirm.receipt.paid_at.replace("T", " ")}. Bill đã rà soát cho đúng phiên bản.` : " Chưa thu tiền; lưu phí thỏa thuận và hẹn trả, không tạo phiếu thu."}${confirm.expected_amount !== undefined && confirm.expected_amount !== confirm.amount ? ` Phí khác gợi ý ${money(Number(confirm.expected_amount))}; xác nhận đúng thỏa thuận.` : ""}`}
       confirmLabel="Xác nhận lưu gia hạn" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void action.submit(input); }} />}
     {resolving && <ConfirmEdit title="Đối chiếu yêu cầu gia hạn?" message="Nếu đã ghi, ứng dụng trả lại đúng phiên bản và phiếu thu đã lưu. Nếu chưa ghi, máy chủ khóa mã cũ trước khi cho rà soát lại. Gia hạn hoặc khoản tiền đã ghi không bị hủy."
       confirmLabel="Đối chiếu gia hạn với máy chủ" onCancel={() => setResolving(false)} onConfirm={() => { setResolving(false); void action.resolve(); }} />}

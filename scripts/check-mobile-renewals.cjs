@@ -34,7 +34,8 @@ Object.defineProperty(database.himotoPool,'connect',{configurable:true,value:asy
       assert.equal(values[1].size,0); assert(Number.isSafeInteger(values[1].asOf));
       return rows([structuredClone(context)]);
     }
-    if (sql.startsWith('SELECT draft_payload')) return rows([{draft_payload:{management_composer:structuredClone(composer)}}]);
+    if (sql.startsWith('SELECT draft_payload')) return rows([{draft_payload:{management_composer:structuredClone(composer)},store_id:23,customer_source:''}]);
+    if (sql.includes('FROM himoto.staff_profiles')) return rows([{id:501,full_name:'NVKD QA',staff_code:'NV501',position:'NVKD'}]);
     if (sql.includes('FROM himoto.management_contract_notifications')) return rows(refs);
     if (sql.includes('FROM himoto.management_record_photos')) return rows(evidencePresent?[{exists:1}]:[]);
     throw Error('Unexpected SQL: '+sql);
@@ -45,6 +46,8 @@ const read=(query='',who=user)=>api.readMobileRenewalPreparation(who,'101',new N
 async function run() {
   seed(); const prepared=await read();
   assert(isMobileRenewalPreparation(prepared)); assert.equal(prepared.available,true); assert.equal(prepared.nextVersion,9);
+  assert.deepEqual(prepared.revenueSource?.selected,{id:0,name:'Cửa hàng'});
+  assert.deepEqual(prepared.revenueSource?.options.map(row=>row.id),[0,501]);
   assert.equal(prepared.evidence.requiredForCollection,true); assert.equal(prepared.evidence.slot,'renewal-9-document-1'); assert.equal(prepared.evidence.present,false);
   assert(!JSON.stringify(prepared).includes('private_document')); assert(!('history' in prepared)); assert(!('draft_payload' in prepared));
   assert.deepEqual(prepared.accounts.map(row=>`${row.method}:${row.id}`).sort(),['cash:1','company_transfer:2','transfer:1']);
@@ -78,7 +81,7 @@ async function run() {
   await assert.rejects(()=>read('',{...user,store_id:24}),error=>error.status===404);
   assert.equal(statements.at(-1).sql,'ROLLBACK');
   context.items[0].revision='bad'; await assert.rejects(()=>read(),error=>error.code==='DATA_REVIEW_REQUIRED');
-  for (const broken of [{...prepared,nextVersion:1},{...prepared,evidence:{...prepared.evidence,slot:'renewal-10-document-1'}},{...prepared,available:false},{...prepared,items:{...prepared.items,rows:[prepared.items.rows[0],prepared.items.rows[0],...prepared.items.rows.slice(2)]}}]) assert.equal(isMobileRenewalPreparation(broken),false);
+  for (const broken of [{...prepared,nextVersion:1},{...prepared,evidence:{...prepared.evidence,slot:'renewal-10-document-1'}},{...prepared,available:false},{...prepared,revenueSource:{selected:{id:-1,name:'Bad'},options:[{id:0,name:'Cửa hàng'}]}},{...prepared,items:{...prepared.items,rows:[prepared.items.rows[0],prepared.items.rows[0],...prepared.items.rows.slice(2)]}}]) assert.equal(isMobileRenewalPreparation(broken),false);
   checks.push('Forged filters and missing grants fail before connecting; foreign resources remain hidden and malformed revisions/duplicate rows/wrong bill slots fail closed');
   const calls=[];
   const client=createApi('https://fixture.invalid','hm1_'+'a'.repeat(43));

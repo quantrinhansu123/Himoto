@@ -19,7 +19,7 @@ export function openOfflineStore(): Promise<OfflineStore> {
     const db = await SQLite.openDatabaseAsync('himoto-offline-v1.db');
     if (!await db.getFirstAsync('PRAGMA cipher_version')) {
       await db.closeAsync();
-      throw new Error('Bản ứng dụng chưa có cơ sở dữ liệu offline mã hóa. Cần cài bản Android mới.');
+      throw new Error('Bản này chưa hỗ trợ lưu offline mã hóa. Có thể dùng Himoto khi có mạng.');
     }
     await db.execAsync(`PRAGMA key = '${key}';`);
     return createOfflineStore(db, () => offlineStatus.changed());

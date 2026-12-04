@@ -1,5 +1,12 @@
 import type { MobileCollectionMethod } from "./mobile-contract";
 
+export interface MobileRenewalRevenueSource {
+  id: number;
+  name: string;
+  code?: string;
+}
+export const STORE_RENEWAL_SOURCE: MobileRenewalRevenueSource = { id: 0, name: "Cửa hàng" };
+
 /** Preparation only. Saving/collecting remains unavailable until durable recovery and bill uploads are integrated. */
 export interface MobileRenewalPreparation {
   id: number;
@@ -21,6 +28,7 @@ export interface MobileRenewalPreparation {
   };
   accounts: { id: number; method: MobileCollectionMethod; label: string }[];
   evidence: { requiredForCollection: true; slot: string; present: boolean };
+  revenueSource?: { selected: MobileRenewalRevenueSource; options: MobileRenewalRevenueSource[] };
   observedAt: string;
   backfill?: true;
 }
@@ -34,8 +42,16 @@ export function isMobileRenewalPreparation(value: unknown): value is MobileRenew
     (value.backfill !== undefined && value.backfill !== true) || typeof value.available !== "boolean" || !(value.blockedReason === null || text(value.blockedReason)) ||
     value.available !== (value.blockedReason === null) || ![value.totalAmount, value.rentalPaid, value.rentalRemaining].every(amount) ||
     !text(value.observedAt, 40) || !Number.isFinite(Date.parse(value.observedAt))) return false;
-  const items = value.items, evidence = value.evidence, accounts = value.accounts;
-  return object(items) && positive(items.page) && positive(items.pages) && items.page <= items.pages &&
+  const items = value.items, evidence = value.evidence, accounts = value.accounts, revenueSource = value.revenueSource;
+  const isSource = (row: unknown): row is MobileRenewalRevenueSource =>
+    object(row) && typeof row.id === "number" && Number.isSafeInteger(row.id) && row.id >= 0 &&
+    text(row.name, 200) && row.name.length > 0 && (row.code === undefined || text(row.code, 100));
+  const validSource = revenueSource === undefined || (
+    object(revenueSource) && isSource(revenueSource.selected) &&
+    Array.isArray(revenueSource.options) && revenueSource.options.length > 0 && revenueSource.options.length <= 2000 &&
+    revenueSource.options.every(isSource) && new Set(revenueSource.options.map(row => row.id)).size === revenueSource.options.length
+  );
+  return validSource && object(items) && positive(items.page) && positive(items.pages) && items.page <= items.pages &&
     typeof items.total === "number" && Number.isSafeInteger(items.total) && items.total >= 0 && items.pages === Math.max(1, Math.ceil(items.total / 25)) &&
     Array.isArray(items.rows) && items.rows.length === Math.min(25, Math.max(0, items.total - (items.page - 1) * 25)) &&
     items.rows.every(row => object(row) && positive(row.id) && positive(row.vehicleId) && text(row.name) && text(row.license) &&

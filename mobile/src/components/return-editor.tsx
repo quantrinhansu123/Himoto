@@ -122,11 +122,12 @@ function ReturnForm({ id }: { id: string }) {
   const [fees, setFees] = useState<MobileReturnPreview | null>(null), [feeInput, setFeeInput] = useState<MobileReturnPreviewInput | null>(null);
   const [receipts, setReceipts] = useState<ReturnReceiptDraft[]>([]), [receiptIndex, setReceiptIndex] = useState(0);
   const [rentalRefund, setRentalRefund] = useState<ReturnMoneyDraft | null>(null), [depositRefund, setDepositRefund] = useState<ReturnMoneyDraft | null>(null);
+  const [depositRefundTransfer, setDepositRefundTransfer] = useState<ReturnMoneyDraft | null>(null);
   const [deferredRecipient, setDeferredRecipient] = useState({ bank: '', recipientAccount: '', recipientName: '' });
   const [review, setReview] = useState<MobileReturnSettlementPreview | null>(null), [reviewInput, setReviewInput] = useState<MobileReturnSettlementInput | null>(null);
   const [previewing, setPreviewing] = useState(false), [error, setError] = useState(''), [confirm, setConfirm] = useState(false), [resolving, setResolving] = useState(false);
   const alive = useRef(true), running = useRef(false), abort = useRef<AbortController | null>(null);
-  const action = useReturnWrite(id, lines.length > 0 || receipts.length > 0 || !!rentalRefund || !!depositRefund);
+  const action = useReturnWrite(id, lines.length > 0 || receipts.length > 0 || !!rentalRefund || !!depositRefund || !!depositRefundTransfer);
   const query = useQuery({
     queryKey: ['return-preparation', session?.user.id, session?.user.storeId, session?.user.allStores, id, page],
     queryFn: ({ signal }) => api!.returnPreparation(id, page, signal), enabled: !!api && action.checked && !action.key, placeholderData: keepPreviousData,
@@ -200,7 +201,7 @@ function ReturnForm({ id }: { id: string }) {
     if (Object.values(qrPending).some(Boolean)) { setError('Còn ảnh QR chưa lưu. Lưu hoặc bỏ ảnh chưa gửi ở phần người nhận trước khi rà soát quyết toán.'); top(); return; }
     Keyboard.dismiss(); setError('');
     try {
-      const input = returnSettlementInput(data, fees, feeInput, receipts, rentalRefund, depositRefund, acknowledged, Date.now(), deferredRecipient);
+      const input = returnSettlementInput(data, fees, feeInput, receipts, rentalRefund, depositRefund, acknowledged, Date.now(), deferredRecipient, depositRefundTransfer);
       running.current = true; setPreviewing(true); abort.current = new AbortController();
       const result = await api.returnSettlementPreview(id, input, abort.current.signal); if (!alive.current) return;
       setReview(result); setReviewInput(input); setStep(3); top();
@@ -222,7 +223,9 @@ function ReturnForm({ id }: { id: string }) {
     ? Math.max(fees.after.rentalRemaining - collectedTotal, 0)
     : null;
   const rentalRefundSelected = rentalRefund && /^\d+$/.test(rentalRefund.amount || '') ? Number(rentalRefund.amount) : 0;
-  const depositRefundSelected = depositRefund && /^\d+$/.test(depositRefund.amount || '') ? Number(depositRefund.amount) : 0;
+  const depositRefundCash = depositRefund && /^\d+$/.test(depositRefund.amount || '') ? Number(depositRefund.amount) : 0;
+  const depositRefundBank = depositRefund && depositRefundTransfer && /^\d+$/.test(depositRefundTransfer.amount || '') ? Number(depositRefundTransfer.amount) : 0;
+  const depositRefundSelected = depositRefundCash + depositRefundBank;
   // Exact Web ReturnSettlementFields.tsx:60,80-86,132 logic.
   const depositRefundAllowed = Boolean(fees && fees.after.closesRental && outstandingAfterReceipts === 0);
   const depositRefundBlockReason = fees && !depositRefundAllowed && fees.after.depositHeld > 0
@@ -241,6 +244,156 @@ function ReturnForm({ id }: { id: string }) {
   const rentalAnomalyExcess = fees && rentalRefund && rentalRefundSelected > fees.after.rentalRefundable
     ? rentalRefundSelected - fees.after.rentalRefundable
     : 0;
+
+  function changeDepositRefundMethod(next: ReturnMoneyDraft['method'] | 'split') {
+    if (!depositRefund) return;
+    setQrPending(old => ({ ...old, 'Hoàn cọc cho khách': false }));
+    if (next === 'split') {
+      const cashAcc = data?.accounts.find(row => row.method === 'cash');
+      const bankMethod: 'transfer' | 'company_transfer' = depositRefund.method === 'company_transfer' ? 'company_transfer' : 'transfer';
+      const bankAcc = data?.accounts.find(row => row.method === bankMethod) ?? data?.accounts.find(row => row.method !== 'cash');
+      setDepositRefund({
+        ...depositRefund,
+        method: 'cash',
+        account: cashAcc ? String(cashAcc.id) : '',
+        amount: '',
+      });
+      setDepositRefundTransfer({
+        ...emptyReturnMoney(),
+        method: (bankAcc?.method === 'company_transfer' ? 'company_transfer' : bankMethod),
+        account: bankAcc ? String(bankAcc.id) : '',
+        paidAt: depositRefund.paidAt,
+        bank: depositRefund.bank,
+        recipientAccount: depositRefund.recipientAccount,
+        recipientName: depositRefund.recipientName,
+      });
+    } else {
+      const first = data?.accounts.find(row => row.method === next);
+      const wasSplit = Boolean(depositRefundTransfer);
+      setDepositRefund({
+        ...depositRefund,
+        method: next,
+        account: first ? String(first.id) : '',
+        ...(wasSplit ? { amount: String(fees?.after.depositHeld ?? '') } : {}),
+        ...(wasSplit && depositRefundTransfer ? {
+          bank: depositRefundTransfer.bank,
+          recipientAccount: depositRefundTransfer.recipientAccount,
+          recipientName: depositRefundTransfer.recipientName,
+        } : {}),
+      });
+      setDepositRefundTransfer(null);
+    }
+    clearReview();
+  }
+
+  function depositRefundFields() {
+    if (!depositRefund) return null;
+    const isSplit = Boolean(depositRefundTransfer);
+    const changeCash = (patch: Partial<ReturnMoneyDraft>) => {
+      setDepositRefund(old => (old ? { ...old, ...patch } : old));
+      clearReview();
+    };
+    const changeBank = (patch: Partial<ReturnMoneyDraft>) => {
+      setDepositRefundTransfer(old => (old ? { ...old, ...patch } : old));
+      clearReview();
+    };
+    const transferTarget = depositRefundTransfer ?? depositRefund;
+    const showRecipient = isSplit || depositRefund.method !== 'cash';
+    const bankMethods = methods.filter(m => m.value !== 'cash');
+    return <View style={{ gap: 14 }}>
+      <FormField
+        label={isSplit ? 'Tiền mặt đã hoàn (VNĐ)' : 'Số tiền thực tế (VNĐ)'}
+        value={depositRefund.amount}
+        onChangeText={amount => changeCash({ amount: amount.replace(/\D/g, '') })}
+        keyboardType="number-pad"
+        editable={!locked}
+        maxLength={13}
+      />
+      <ChoiceField
+        label="Hình thức hoàn"
+        value={isSplit ? 'split' : depositRefund.method}
+        choices={[...methods, { value: 'split', label: 'Tiền mặt + Chuyển khoản' }]}
+        disabled={locked}
+        onChange={value => changeDepositRefundMethod(value as ReturnMoneyDraft['method'] | 'split')}
+      />
+      <ChoiceField
+        label={isSplit ? 'Két chi tiền mặt' : 'Tài khoản / két chi hoàn'}
+        value={depositRefund.account}
+        disabled={locked}
+        choices={(data?.accounts ?? []).filter(row => row.method === depositRefund.method).map(row => ({ value: String(row.id), label: row.label }))}
+        onChange={account => changeCash({ account })}
+      />
+      <RentalDateTime label={isSplit ? 'chi tiền mặt' : 'thực tế thu / hoàn'} value={depositRefund.paidAt} disabled={locked} onChange={paidAt => changeCash({ paidAt })} />
+      {isSplit && depositRefundTransfer && <>
+        <FormField
+          label="Tiền chuyển khoản đã hoàn (VNĐ)"
+          value={depositRefundTransfer.amount}
+          onChangeText={amount => changeBank({ amount: amount.replace(/\D/g, '') })}
+          keyboardType="number-pad"
+          editable={!locked}
+          maxLength={13}
+        />
+        <ChoiceField
+          label="Hình thức chuyển khoản"
+          value={depositRefundTransfer.method}
+          choices={bankMethods}
+          disabled={locked}
+          onChange={method => {
+            const first = data?.accounts.find(row => row.method === method);
+            changeBank({ method: method as ReturnMoneyDraft['method'], account: first ? String(first.id) : '' });
+          }}
+        />
+        <ChoiceField
+          label="Tài khoản chi chuyển khoản"
+          value={depositRefundTransfer.account}
+          disabled={locked}
+          choices={(data?.accounts ?? []).filter(row => row.method === depositRefundTransfer.method).map(row => ({ value: String(row.id), label: row.label }))}
+          onChange={account => changeBank({ account })}
+        />
+        <RentalDateTime label="chuyển khoản" value={depositRefundTransfer.paidAt} disabled={locked} onChange={paidAt => changeBank({ paidAt })} />
+        <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>
+          Tổng hoàn cọc {money(depositRefundSelected)} / {money(fees?.after.depositHeld ?? 0)}.
+        </Text>
+      </>}
+      {showRecipient && <>
+        {lines[0] && (
+          <RefundQrReader
+            id={id}
+            itemId={lines[0].vehicle.id}
+            value={transferTarget}
+            onPendingChange={pending => setQrPending(old => old['Hoàn cọc cho khách'] === pending ? old : { ...old, 'Hoàn cọc cho khách': pending })}
+            onRead={(fields, before) => {
+              const merged = mergeMobileRefundRecipient(transferTarget, fields, before);
+              if (isSplit) setDepositRefundTransfer(merged);
+              else setDepositRefund(merged);
+              clearReview();
+            }}
+          />
+        )}
+        <FormField
+          label="Ngân hàng nhận của khách (tuỳ chọn)"
+          value={transferTarget.bank}
+          editable={!locked}
+          onChangeText={bank => (isSplit ? changeBank({ bank }) : changeCash({ bank }))}
+          maxLength={150}
+        />
+        <FormField
+          label="Số tài khoản khách nhận (tuỳ chọn)"
+          value={transferTarget.recipientAccount}
+          editable={!locked}
+          onChangeText={recipientAccount => (isSplit ? changeBank({ recipientAccount }) : changeCash({ recipientAccount }))}
+          maxLength={150}
+        />
+        <FormField
+          label="Tên chủ tài khoản nhận (tuỳ chọn)"
+          value={transferTarget.recipientName}
+          editable={!locked}
+          onChangeText={recipientName => (isSplit ? changeBank({ recipientName }) : changeCash({ recipientName }))}
+          maxLength={150}
+        />
+      </>}
+    </View>;
+  }
 
   function moneyFields(value: ReturnMoneyDraft, onChange: (next: ReturnMoneyDraft) => void, label: string, refund = false) {
     const change = (patch: Partial<ReturnMoneyDraft>) => { onChange({ ...value, ...patch }); clearReview(); };
@@ -612,7 +765,7 @@ function ReturnForm({ id }: { id: string }) {
                 label={`Chưa hoàn cọc — trả xe ngay, tổng chờ kế toán hoàn ${money(pendingRefundAmount)}`}
                 selected={!depositRefund}
                 disabled={locked}
-                onPress={() => { setDepositRefund(null); clearReview(); }}
+                onPress={() => { setDepositRefund(null); setDepositRefundTransfer(null); setQrPending(old => ({ ...old, 'Hoàn cọc cho khách': false })); clearReview(); }}
               />
               <SettlementOption
                 label="Đã hoàn cọc cho khách"
@@ -621,6 +774,7 @@ function ReturnForm({ id }: { id: string }) {
                 onPress={() => {
                   if (!depositRefund && depositRefundAllowed) {
                     setDepositRefund(defaultMoney(String(fees.after.depositHeld), false));
+                    setDepositRefundTransfer(null);
                     clearReview();
                   }
                 }}
@@ -628,7 +782,7 @@ function ReturnForm({ id }: { id: string }) {
             </View>
             {!!depositRefundBlockReason && <InlineError message={depositRefundBlockReason} />}
             {!!depositOverLimitError && <InlineError message={depositOverLimitError} />}
-            {depositRefund ? moneyFields(depositRefund, setDepositRefund, 'Hoàn cọc cho khách', true) : <>
+            {depositRefund ? depositRefundFields() : <>
               <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
                 Mặc định giữ cọc để xác nhận trả xe. Gửi QR hoặc STK bên dưới lên Telegram nếu kế toán hoàn sau; khi đã chuyển tiền mới ghi phiếu chi.
               </Text>

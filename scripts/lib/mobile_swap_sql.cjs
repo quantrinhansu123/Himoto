@@ -7,7 +7,7 @@ module.exports=async function swapSql({pg,load,root,user,checks,failReceipt,lose
   const sql=name=>fs.readFileSync(path.resolve(root,'../docs/sql/'+name),'utf8');
   const functions=name=>sql(name).match(/CREATE OR REPLACE FUNCTION[\s\S]*?AS (\$\w*\$)[\s\S]*?\1\s*;/gi)||[];
   await pg.exec("ALTER TABLE himoto.orders ADD COLUMN IF NOT EXISTS order_type text;"+
-    "ALTER TABLE himoto.stores ADD COLUMN kind text;"+
+    "ALTER TABLE himoto.stores ADD COLUMN IF NOT EXISTS kind text;"+
     "ALTER TABLE himoto.vehicles ADD COLUMN brand text,ADD COLUMN type text,ADD COLUMN color text,ADD COLUMN year text,"+
     "ADD COLUMN store_id bigint,ADD COLUMN current_store_id bigint,ADD COLUMN IF NOT EXISTS deleted_at timestamptz;"+
     "CREATE TABLE IF NOT EXISTS himoto.vehicle_location_events(id bigserial,vehicle_id bigint,event_type text,from_store_id bigint,to_store_id bigint);"+

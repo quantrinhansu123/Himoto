@@ -90,7 +90,7 @@ function ReturnCorrectionForm({ initial, disabled, onDirty, onReview }: { initia
   const estimatedTotal = initial.totalAmount === null ? null : initial.totalAmount - initial.previousAdjustment + adjustment;
   const income = rows.filter(r => r.kind !== 'rental_refund').reduce((s, r) => s + Number(r.amount || 0), 0);
   const rentalRefund = Number(rows.find(r => r.kind === 'rental_refund')?.amount || 0);
-  const held = initial.depositHeld - Number(initial.settlement.refund?.amount ?? 0);
+  const held = initial.depositHeld - (initial.depositRefundedInReturn ?? Number(initial.settlement.refund?.amount ?? 0));
   const balance = estimatedTotal === null || initial.rentalPaid === null ? null : estimatedTotal - initial.rentalPaid - income + rentalRefund;
   function review() {
     Keyboard.dismiss();

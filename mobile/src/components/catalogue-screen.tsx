@@ -300,6 +300,9 @@ const RecordCard = memo(function RecordCard({
         {kind === "contracts" && record.monitoring && (
           <View style={{ gap: 3, paddingTop: 2 }}>
             {!!record.monitoring.contractTypeName && <Text style={{ color: theme.muted, fontSize: 12.5 }}>{record.monitoring.contractTypeName}</Text>}
+            {record.monitoring.basis === "return" && (record.monitoring.overdueMinutes ?? 0) > 0 && !!record.monitoring.overdueDueAt && dateTime(record.monitoring.overdueDueAt) !== dateTime(record.endsAt) && (
+              <Text style={{ color: theme.warning, fontSize: 12.5, fontWeight: "600" }}>Mốc tính quá hạn: {dateTime(record.monitoring.overdueDueAt)}</Text>
+            )}
             {!!record.monitoring.nextDueAt && <Text style={{ color: theme.text, fontSize: 12.5 }}>Kỳ tiếp theo: {dateTime(record.monitoring.nextDueAt)}</Text>}
             {scope !== 'overdue' && record.monitoring.dueAmount !== null && <Text style={{ color: record.monitoring.collectionOverdue ? theme.danger : theme.text, fontSize: 13, fontWeight: "700" }}>Còn phải đóng theo kỳ: {money(record.monitoring.dueAmount)}</Text>}
             {(scope === "overdue" || scope === "ownership") && record.monitoring.rentalDebt !== null && <Text style={{ color: theme.text, fontSize: 12.5 }}>Tiền thuê còn thiếu: {money(record.monitoring.rentalDebt)}</Text>}

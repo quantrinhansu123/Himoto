@@ -101,7 +101,9 @@ export async function recordMobileReturn(user:SessionUser,value:string,request:N
       const settlement=reviewed.settlement;
       const wire={order_id:id,revision:input.revision,receipts:settlement.receipts.map(child),
         ...(settlement.rental_refund?{rental_refund:child(settlement.rental_refund)}:{}),
-        ...(settlement.refund?{refund:child(settlement.refund)}:{}),...(settlement.refund_deferred?{refund_deferred:true}:{}),
+        ...(settlement.refund?{refund:child(settlement.refund)}:{}),
+        ...(settlement.refund_transfer?{refund_transfer:child(settlement.refund_transfer)}:{}),
+        ...(settlement.refund_deferred?{refund_deferred:true}:{}),
         ...(settlement.refund_recipient?{refund_recipient:settlement.refund_recipient}:{})};
       await completeReturnBatch(db,user.id,input.items,parseReturnSettlements([wire]));
       const sortedItems=[...input.items.map(item=>item.item_id)].sort((a,b)=>a-b);

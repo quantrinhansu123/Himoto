@@ -41,5 +41,10 @@ checks.push('A renewal collected later preserves the period start and posts on t
 assert.equal(reviewRenewal(historical,lateItem,late,Date.parse('2026-11-05T08:00+07:00')).occurred_at,late.occurredAt);
 for(const occurredAt of ['2026-09-30T08:00','2026-11-04T09:00','2026-11-06T08:00'])assert.throws(()=>reviewRenewal(historical,lateItem,{...late,occurredAt},Date.parse('2026-11-05T08:00+07:00')));
 checks.push('Pulled late-renewal rule allows recording after scheduled new return but still enforces actual rental start, completion and server-time bounds');
+const withSourceData={...data,revenueSource:{selected:{id:0,name:'Cửa hàng'},options:[{id:0,name:'Cửa hàng'},{id:501,name:'NVKD QA',code:'NV501'}]}};
+assert.equal(reviewRenewal(withSourceData,item,{...form,sourceStaffId:'501'},now).source_staff_id,501);
+assert.equal(reviewRenewal(withSourceData,item,{...form,sourceStaffId:'0'},now).source_staff_id,0);
+assert.throws(()=>reviewRenewal(withSourceData,item,{...form,sourceStaffId:'999'},now));
+checks.push('Renewal revenue source accepts valid staff/store selection and rejects unavailable source IDs');
 const result={passed:checks.length,checks,operationalWrites:0,completedAt:new Date().toISOString()};
 fs.mkdirSync('.backups',{recursive:true});fs.writeFileSync('.backups/mobile-renewal-form-results.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result,null,2));

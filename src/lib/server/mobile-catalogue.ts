@@ -109,6 +109,7 @@ export function mobileRecord(
       companyPaidAmount: number(row.company_paid_amount),
       collectionOverdue: row.collection_overdue === 1,
       basis: row.overdue_basis === "payment" ? "payment" as const : "return" as const,
+      ...(text(row.overdue_due_at) ? { overdueDueAt: text(row.overdue_due_at) } : {}),
     } } : {}),
     ...(kind === "customers"
       ? {

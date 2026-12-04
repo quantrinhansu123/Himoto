@@ -97,7 +97,7 @@ export function returnFeeInput(preparation:MobileReturnPreparation,lines:ReturnL
 }
 export function returnSettlementInput(preparation:MobileReturnPreparation,fees:MobileReturnPreview,lines:MobileReturnPreviewInput,
   receipts:ReturnReceiptDraft[],rentalRefund:ReturnMoneyDraft|null,depositRefund:ReturnMoneyDraft|null,acknowledged=false,now=Date.now(),
-  deferredRecipient?:{bank:string;recipientAccount:string;recipientName:string}):MobileReturnSettlementInput {
+  deferredRecipient?:{bank:string;recipientAccount:string;recipientName:string},depositRefundTransfer:ReturnMoneyDraft|null=null):MobileReturnSettlementInput {
   if(preparation.id!==fees.id||preparation.revision!==fees.revision||receipts.length>50)throw Error('Hợp đồng hoặc danh sách khoản thu đã thay đổi. Rà soát phí lại.');
   function parseRecipient(rec:{bank:string;recipientAccount:string;recipientName:string},label:string){
     if([rec.bank,rec.recipientAccount,rec.recipientName].some(text=>text.trim().length>150))throw Error(label+': thông tin người nhận tối đa 150 ký tự.');
@@ -122,9 +122,18 @@ export function returnSettlementInput(preparation:MobileReturnPreparation,fees:M
     }
     return result;
   }
+  let parsedRefund:MobileReturnRefund|undefined,parsedRefundTransfer:MobileReturnRefund|undefined;
+  if(depositRefund){
+    parsedRefund=parse(depositRefund,depositRefundTransfer?'Hoàn cọc tiền mặt':'Hoàn cọc',true);
+    if(depositRefundTransfer){
+      if(parsedRefund.method!=='cash'||depositRefundTransfer.method==='cash')throw Error('Hoàn cọc hai hình thức cần một khoản tiền mặt và một khoản chuyển khoản.');
+      parsedRefundTransfer=parse(depositRefundTransfer,'Hoàn cọc chuyển khoản',true);
+      if(Number(parsedRefund.amount)+Number(parsedRefundTransfer.amount)>fees.after.depositHeld)throw Error('Tổng tiền hoàn cọc vượt số cọc còn giữ.');
+    }
+  }
   const deferredRec=!depositRefund&&fees.after.depositHeld>0&&deferredRecipient?parseRecipient(deferredRecipient,'Người nhận hoàn cọc'):undefined;
   return{...lines,fee_snapshot:fees.snapshot,settlement:{receipts:receipts.map((row,i)=>({...parse(row,'Khoản thu '+(i+1)),kind:row.kind})),
     ...(rentalRefund?{rental_refund:parse(rentalRefund,'Hoàn tiền thuê',true)}:{}),
-    ...(depositRefund?{refund:parse(depositRefund,'Hoàn cọc',true)}:fees.after.depositHeld>0?{refund_deferred:true,...(deferredRec?{refund_recipient:deferredRec}:{})}:{})},
+    ...(parsedRefund?{refund:parsedRefund,...(parsedRefundTransfer?{refund_transfer:parsedRefundTransfer}:{})}:fees.after.depositHeld>0?{refund_deferred:true,...(deferredRec?{refund_recipient:deferredRec}:{})}:{})},
     ...(acknowledged?{acknowledge_overpayment:true}:{})};
 }

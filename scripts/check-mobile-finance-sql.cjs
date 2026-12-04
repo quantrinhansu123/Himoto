@@ -49,6 +49,7 @@ async function run() {
       CREATE SCHEMA himoto;
       CREATE ROLE himoto_scoped; CREATE ROLE anon; CREATE ROLE authenticated;
       CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text);
+      CREATE TABLE himoto.staff_profiles(id bigint PRIMARY KEY,full_name text,staff_code text,position text,store_id bigint,status text DEFAULT 'active');
       CREATE TABLE himoto.orders(id bigint PRIMARY KEY,contract_number text,draft_reference text,order_status text,store_id bigint,
         total text,pid bigint,first_deposit_amount bigint,additional_deposit_amount bigint,total_rental_fees bigint,
         rent_at timestamptz,return_at timestamptz,draft_payload jsonb,updated_at timestamptz,deleted_at timestamptz);
@@ -94,6 +95,7 @@ async function run() {
       ALTER TABLE himoto.management_record_photos ENABLE ROW LEVEL SECURITY;
       CREATE POLICY branch_photos ON himoto.management_record_photos TO himoto_scoped USING (EXISTS(SELECT 1 FROM himoto.orders o WHERE o.id=entity_id));
       INSERT INTO himoto.users VALUES(7,'QA kế toán'),(8,'QA đồng nghiệp');
+      INSERT INTO himoto.staff_profiles VALUES(501,'NVKD QA','NV501','NVKD',23,'active');
       INSERT INTO himoto.cash VALUES(1,'Két QA',23,'active'),(2,'Két khác',24,'active');
       INSERT INTO himoto.banks VALUES(1,'Ngân hàng QA','QA','0001',23,'personal','active'),(2,'Ngân hàng công ty QA','QA','0002',24,'company','active'),(3,'Ngân hàng khác','QA','0003',24,'personal','active');
       INSERT INTO himoto.orders VALUES(101,'HD-SQL-101',NULL,'renting',23,'500000',720000,200000,0,500000,
@@ -600,11 +602,12 @@ async function run() {
     checks.push('Later bill replacement and cashbook cancellation are reported independently while retaining the immutable original amount/version/transaction; replay never overwrites a correction and scoped clients cannot update acknowledgements');
     // The return preparation reuses the web return projection and financial
     // domain, but never records a vehicle return or settlement.
-    await pg.exec(`ALTER TABLE himoto.orders ADD COLUMN order_type text,ADD COLUMN customer_id bigint,ADD COLUMN customer_name text,ADD COLUMN customer_idnumber text,ADD COLUMN customer_phone text;
+    await pg.exec(`ALTER TABLE himoto.orders ADD COLUMN order_type text,ADD COLUMN customer_id bigint,ADD COLUMN customer_name text,ADD COLUMN customer_idnumber text,ADD COLUMN customer_phone text,ADD COLUMN contract_responsible_user_id bigint,ADD COLUMN customer_source text;
       CREATE TABLE himoto.customers(id bigint PRIMARY KEY,name text,id_card text,phone text);
-      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text);
-      INSERT INTO himoto.stores VALUES(23,'Cơ sở SQL QA'),(24,'Cơ sở khác SQL QA');
-      GRANT SELECT ON himoto.customers,himoto.stores TO himoto_scoped;
+      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text DEFAULT 'branch');
+      CREATE TABLE himoto.staff_account_attribution(id bigint PRIMARY KEY,user_id bigint,store_id bigint,full_name text);
+      INSERT INTO himoto.stores(id,store_name) VALUES(23,'Cơ sở SQL QA'),(24,'Cơ sở khác SQL QA');
+      GRANT SELECT ON himoto.customers,himoto.stores,himoto.staff_account_attribution TO himoto_scoped;
       INSERT INTO himoto.orders(id,contract_number,order_status,store_id,total,pid,first_deposit_amount,additional_deposit_amount,total_rental_fees,rent_at,return_at,draft_payload,customer_name,customer_idnumber)
       VALUES(109,'HD-SQL-109','renting',23,'500000',0,0,0,500000,now()-interval '5 days',now()+interval '1 day','{}','Tên khách SQL QA','PRIVATE-ID-MUST-NOT-PROJECT');
       INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,type,rent_at,return_at,completed_at,hiring_fee,substitute_unit_price,total_renewal_amount)

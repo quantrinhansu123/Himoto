@@ -905,6 +905,9 @@ export function ContractDetailView({
               <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 4 }]}>Thời gian thuê</Text>
               <KeyValueRow label="Thuê lúc" value={dateTime(detail?.startDate || record.startsAt)} />
               <KeyValueRow label="Hẹn trả" strong value={dateTime(detail?.endDate || record.endsAt)} />
+              {record.monitoring?.basis === "return" && (record.monitoring.overdueMinutes ?? 0) > 0 && !!record.monitoring.overdueDueAt && dateTime(record.monitoring.overdueDueAt) !== dateTime(detail?.endDate || record.endsAt) && (
+                <KeyValueRow label="Mốc tính quá hạn" strong valueColor={theme.warning} value={dateTime(record.monitoring.overdueDueAt)} />
+              )}
             </Card>
             {vehicles.map((vehicle, index) => (
               <Card key={`${vehicle.id}:${index}`} style={{ gap: 4 }}>

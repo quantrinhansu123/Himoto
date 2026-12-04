@@ -27,11 +27,13 @@ export interface MobileContractMonitoring {
   collectionOverdue: boolean;
   basis: "payment" | "return";
   referencePrice?:boolean;
+  overdueDueAt?: string;
 }
 export function isContractMonitoring(value: unknown): value is MobileContractMonitoring {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
   return ["rentalType", "contractTypeName", "nextDueAt", "overdueAt"].every(key => typeof row[key] === "string")
     && ["dueAmount", "rentalDebt", "lateFeeEstimate", "overdueMinutes", "companyPaidAmount"].every(key => row[key] === null || typeof row[key] === "number" && Number.isFinite(row[key]) && Number(row[key]) >= 0)
-    && typeof row.collectionOverdue === "boolean" && ["payment", "return"].includes(String(row.basis));
+    && typeof row.collectionOverdue === "boolean" && ["payment", "return"].includes(String(row.basis))
+    && (row.overdueDueAt === undefined || typeof row.overdueDueAt === "string");
 }

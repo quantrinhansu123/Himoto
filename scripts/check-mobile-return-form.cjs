@@ -35,6 +35,11 @@ assert.throws(()=>form.returnSettlementInput(preparation,fees,selected,[],{...mo
 assert.throws(()=>form.returnSettlementInput({...preparation,revision:'101'},fees,selected,[],null,null,false,now));
 const noRefund=form.returnSettlementInput(preparation,{...fees,after:{depositHeld:0}},selected,[],null,null,false,now);
 assert.deepEqual(noRefund.settlement,{receipts:[]});
+const splitIntent=form.returnSettlementInput(preparation,fees,selected,[],null,{...money,method:'cash',account:'1',amount:'40000'},false,now,undefined,{...money,method:'transfer',account:'1',amount:'60000',recipientAccount:'000123456',bank:'VCB'});
+assert.equal(splitIntent.settlement.refund.amount,'40000');assert.equal(splitIntent.settlement.refund_transfer.amount,'60000');
+assert.equal(splitIntent.settlement.refund_transfer.recipient_account,'000123456');assert.deepEqual(parseMobileReturnSettlement(splitIntent),splitIntent);
+assert.throws(()=>form.returnSettlementInput(preparation,fees,selected,[],null,{...money,method:'cash',account:'1',amount:'50000'},false,now,undefined,{...money,method:'transfer',account:'1',amount:'50001'}));
+assert.throws(()=>form.returnSettlementInput(preparation,fees,selected,[],null,{...money,method:'cash',account:'1',amount:'40000'},false,now,undefined,{...money,method:'cash',account:'1',amount:'60000'}));
 const earlyEst=form.estimateReturnLine(vehicle,'2026-10-13T08:00','20000');
 assert.equal(earlyEst.early,true);assert.equal(earlyEst.late,false);assert.equal(earlyEst.unusedDays,2);assert.equal(earlyEst.suggested,200000);
 const syncedEarly=form.syncReturnLineTiming(form.newReturnLine(vehicle,now),'2026-10-13T08:00',false);

@@ -14,6 +14,7 @@ import { MobileError } from "./mobile-session";
 import { mobileFinanceId } from "./mobile-finance";
 import { ContractPaymentError, readPaymentContext } from "./contract-payments";
 import { nextContractRenewalVersion } from "./contract-renewal-version";
+import { renewalRevenueSources } from "./renewal-revenue-source";
 
 export function requireMobileRenewal(user: SessionUser) {
   if (!hasPermission(user, "contracts.read") || !hasPermission(user, "contracts.renew"))
@@ -55,10 +56,15 @@ export async function readMobileRenewalPreparation(user: SessionUser, value: str
       await client.query("SET LOCAL statement_timeout='20s'");
       await client.query("SET LOCAL lock_timeout='5s'");
       const context = await readPaymentContext(client, id, { page: 1, size: 0, asOf: Date.now() });
-      const order = (await client.query("SELECT draft_payload FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL", [id])).rows[0];
+      const order = (await client.query("SELECT draft_payload,store_id,to_jsonb(o)->>'customer_source' AS customer_source FROM himoto.orders o WHERE o.id=$1 AND o.deleted_at IS NULL", [id])).rows[0];
       if (!order) throw new MobileError("Không tìm thấy hợp đồng.", 404, "NOT_FOUND");
       const composer = order.draft_payload?.management_composer;
       const nextVersion = await nextContractRenewalVersion(client, id, composer?.versions);
+      const rawSource = await renewalRevenueSources(client, { store_id: Number(order.store_id ?? context.store_id), customer_source: order.customer_source, draft_payload: order.draft_payload }, true);
+      const revenueSource = {
+        selected: rawSource.selected,
+        options: rawSource.options.map(option => ({ id: option.id, name: option.name, ...(option.code ? { code: option.code } : {}) })),
+      };
       const slot = `renewal-${nextVersion}-document-1`;
       const evidence = await client.query(`SELECT 1 FROM himoto.management_record_photos
         WHERE entity_type='contracts' AND entity_id=$1 AND
@@ -75,7 +81,7 @@ export async function readMobileRenewalPreparation(user: SessionUser, value: str
         totalAmount: context.total_amount, rentalPaid: context.paid_amount, rentalRemaining: context.remaining,
         items: { page, pages, total: items.length, rows: items.slice((page-1)*25, page*25) },
         accounts: (["cash", "transfer", "company_transfer"] as const).flatMap(method => paymentAccounts(context, method).map(account => ({id:account.id,method,label:account.label}))),
-        evidence: {requiredForCollection:true,slot,present:!!evidence.rowCount}, observedAt:new Date().toISOString(),
+        evidence: {requiredForCollection:true,slot,present:!!evidence.rowCount}, revenueSource, observedAt:new Date().toISOString(),
       };
       if (!isMobileRenewalPreparation(result)) throw new MobileError("Số liệu gia hạn cần kiểm tra trên web trước khi tiếp tục.", 409, "DATA_REVIEW_REQUIRED");
       await client.query("COMMIT");

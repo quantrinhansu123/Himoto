@@ -33,8 +33,8 @@ export function parseMobileReturnSettlement(body:Record<string,unknown>):MobileR
 export function parseMobileReturnMoney(raw:unknown,revision:string):MobileReturnSettlement {
   if(!object(raw))throw invalid();
   const input=raw;
-  if(Object.keys(input).some(k=>!['receipts','refund','rental_refund','refund_deferred','refund_recipient'].includes(k))||!Array.isArray(input.receipts)||input.receipts.length>50||
-    input.refund_deferred!==undefined&&(input.refund_deferred!==true||input.refund!==undefined))throw invalid();
+  if(Object.keys(input).some(k=>!['receipts','refund','refund_transfer','rental_refund','refund_deferred','refund_recipient'].includes(k))||!Array.isArray(input.receipts)||input.receipts.length>50||
+    input.refund_deferred!==undefined&&(input.refund_deferred!==true||input.refund!==undefined||input.refund_transfer!==undefined))throw invalid();
   const parseMoney=(value:unknown,refund=false):MobileReturnRefund=>{
     if(!object(value)||Object.keys(value).some(k=>!['amount','method','account_id','paid_at',...(refund?['recipient_bank','recipient_account','recipient_name']:['kind'])].includes(k)))throw invalid();
     // Reuse the domain's amount/method/date validation. This constant is a parser
@@ -58,6 +58,10 @@ export function parseMobileReturnMoney(raw:unknown,revision:string):MobileReturn
     return{...parsed,kind};
   })};
   if(input.refund!==undefined)settlement.refund=parseMoney(input.refund,true);
+  if(input.refund_transfer!==undefined){
+    settlement.refund_transfer=parseMoney(input.refund_transfer,true);
+    if(settlement.refund?.method!=='cash'||settlement.refund_transfer.method==='cash')throw new MobileError('Hoàn cọc hai hình thức cần một khoản tiền mặt và một khoản chuyển khoản.',400,'INVALID_RETURN_SETTLEMENT');
+  }
   if(input.rental_refund!==undefined)settlement.rental_refund=parseMoney(input.rental_refund,true);
   if(input.refund_deferred===true)settlement.refund_deferred=true;
   if(input.refund_recipient!==undefined){
@@ -117,12 +121,15 @@ export async function readReturnSettlementPreview(client:Pick<PoolClient,'query'
     const amount=Number(rentalRefund.amount),label=account(rentalRefund);
     paid=Math.max(paid-amount,0);totals.rentalRefund=amount;payments.push({...rentalRefund,kind:'rental_refund',label,totalIncrease:0});
   }
-  const depositRefund=input.settlement.refund;
-  if(depositRefund){
-    const amount=Number(depositRefund.amount),label=account(depositRefund);
+  const depositRefunds=input.settlement.refund_transfer?[input.settlement.refund!,input.settlement.refund_transfer]:input.settlement.refund?[input.settlement.refund]:[];
+  if(depositRefunds.length){
     if(!fees.after.closesRental||remainingBeforeRentalRefund>0)throw conflict('Chỉ hoàn cọc khi đã nhận đủ xe và thu đủ công nợ.');
-    if(amount>deposit)throw conflict('Số tiền hoàn vượt cọc đang giữ.');
-    deposit-=amount;totals.depositRefund=amount;payments.push({...depositRefund,kind:'deposit_refund',label,totalIncrease:0});
+    const totalRefund=depositRefunds.reduce((sum,item)=>sum+Number(item.amount),0);
+    if(totalRefund>deposit)throw conflict('Tổng tiền hoàn vượt số cọc còn giữ.');
+    for(const depositRefund of depositRefunds){
+      const amount=Number(depositRefund.amount),label=account(depositRefund);
+      deposit-=amount;totals.depositRefund+=amount;payments.push({...depositRefund,kind:'deposit_refund',label,totalIncrease:0});
+    }
   }
   const remaining=Math.max(total-paid,0);
   const after={...fees.after,totalAmount:total,rentalPaid:paid,rentalRemaining:remaining,depositHeld:deposit,

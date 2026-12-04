@@ -16,7 +16,13 @@ module.exports=async function returnSql({pg,load,root,user,checks,failReceipt,lo
   // Execute repository SQL definitions for the scope functions and return/stock
   // helpers, including SECURITY DEFINER's cross-branch open-rental protection.
   await pg.exec(`ALTER TABLE himoto.order_vehicle_details ADD COLUMN updated_at timestamptz;
-    ALTER TABLE himoto.vehicles ADD COLUMN status text DEFAULT 'using',ADD COLUMN updated_at timestamptz;`);
+    ALTER TABLE himoto.vehicles ADD COLUMN status text DEFAULT 'using',ADD COLUMN updated_at timestamptz;
+    ALTER TABLE himoto.management_contract_notifications ALTER COLUMN id TYPE text,
+      ADD COLUMN IF NOT EXISTS store_id bigint,ADD COLUMN IF NOT EXISTS event_type text,
+      ADD COLUMN IF NOT EXISTS photo_slots jsonb DEFAULT '[]',ADD COLUMN IF NOT EXISTS photo_phases jsonb DEFAULT '[]',
+      ADD COLUMN IF NOT EXISTS content_hash text,ADD COLUMN IF NOT EXISTS status text,
+      ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+    CREATE UNIQUE INDEX IF NOT EXISTS qa_notif_event_key ON himoto.management_contract_notifications(event_key);`);
   const accessSql=fs.readFileSync(path.resolve(root,'../docs/sql/2026-10-17-account-access.sql'),'utf8');
   const helpers=accessSql.match(/CREATE OR REPLACE FUNCTION himoto\.access_(?:actor|store)\([\s\S]*?\$\$;/g);
   assert.equal(helpers.length,2);await pg.exec(helpers.join('\n'));
@@ -223,8 +229,9 @@ module.exports=async function returnSql({pg,load,root,user,checks,failReceipt,lo
 
   const invalidSettlement=await fixture({paid:400000,deposit:200000,end:anchor+hour});
   const clean=await settlementInput(invalidSettlement,{receipts:[]}),invalidBefore=await state();
-  for(const settlement of [{receipts:[],refund:refund(1)},{receipts:[],rental_refund:refund(1)},
-    {receipts:[receipt(100000)],refund:refund(200001)},{receipts:[receipt(100000,'late_fee','company_transfer',1)]},
+  for(const settlement of [{receipts:[],refund:refund(1)},
+    {receipts:[receipt(100000)],refund:refund(200001)},{receipts:[receipt(100000)],refund:refund(100000),refund_transfer:{...refund(100001),method:'transfer'}},
+    {receipts:[receipt(100000,'late_fee','company_transfer',1)]},
     {receipts:[receipt(100000,'repair_fee','cash',2)]}])
     await assert.rejects(()=>settlementReview(invalidSettlement,{...clean,settlement}),e=>e.code==='RETURN_REVIEW_REQUIRED');
   await assert.rejects(()=>settlementReview(invalidSettlement,{...clean,fee_snapshot:'f'.repeat(64)}),e=>e.code==='RETURN_REVIEW_REQUIRED');
@@ -303,6 +310,16 @@ module.exports=async function returnSql({pg,load,root,user,checks,failReceipt,lo
   assert.equal((await pg.query("SELECT has_table_privilege('himoto_scoped','himoto.management_mobile_returns','UPDATE') AS allowed")).rows[0].allowed,false);
   assert.equal((await pg.query("SELECT has_table_privilege('himoto_scoped','himoto.management_mobile_returns','DELETE') AS allowed")).rows[0].allowed,false);
   checks.push('Mobile return writer atomically commits vehicles, scoped stock helpers, actual receipts/refund and immutable actor-bound proof; replay/recovery retain exact child UUIDs/transactions, enforce scope and cannot update/delete proof');
+
+  const splitFixture=await fixture({total:500000,paid:500000,deposit:200000,end:anchor});
+  const splitBody=await recordInput(splitFixture,{receipts:[],refund:refund(80000),refund_transfer:{...refund(120000),method:'transfer',recipient_bank:'VCB',recipient_account:'000123456',recipient_name:'Khách QA'}});
+  const splitKey=randomUUID(),splitSaved=await record(splitFixture,splitBody,splitKey);
+  assert.equal(splitSaved.current,true);assert.equal(splitSaved.transactions.length,2);
+  assert.deepEqual(splitSaved.transactions.map(t=>[t.kind,t.method,t.amount]),[['deposit_refund','cash',80000],['deposit_refund','transfer',120000]]);
+  assert.equal(splitSaved.review.totals.depositRefund,200000);assert.equal(splitSaved.review.after.depositHeld,0);
+  const splitSnap=(await pg.query("SELECT draft_payload #> '{management_composer,return_settlements,-1}' AS s FROM himoto.orders WHERE id=$1",[splitFixture.id])).rows[0].s;
+  assert.deepEqual(splitSnap.refund_transaction_ids,splitSaved.transactions.map(t=>t.id));
+  checks.push('Split deposit refund at return atomically posts cash and transfer vouchers, stores refund_transaction_ids and builds a valid immutable return proof');
 
   const cancelled=await fixture(),cancelBody=await recordInput(cancelled,{receipts:[],refund_deferred:true}),cancelKey=randomUUID();
   assert.equal((await resolve(cancelled,cancelKey)).status,'cancelled');

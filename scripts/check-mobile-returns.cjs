@@ -108,7 +108,11 @@ async function run(){
  assert.equal(settlementCall.options.method,'POST');assert.deepEqual(JSON.parse(settlementCall.options.body),settlementInput);
  assert.equal(settlementCall.options.credentials,'omit');assert.equal(settlementCall.options.redirect,'error');assert(!settlementCall.options.headers['Idempotency-Key']);
  assert(settlementCall.options.signal instanceof AbortSignal);
- checks.push('Settlement review binds fee fingerprint and actual receipts/refunds through cancellable bearer POST; no write UUID, browser credentials or redirect');
+ const splitSettled={...settled,settlement:{...settled.settlement,refund:{...settled.settlement.refund,amount:'40000'},refund_transfer:{amount:'60000',method:'transfer',account_id:1,paid_at:line.returned_at}},
+   payments:[settled.payments[0],{...settled.settlement.refund,amount:'40000',kind:'deposit_refund',label:'Két QA',totalIncrease:0},{amount:'60000',method:'transfer',account_id:1,paid_at:line.returned_at,kind:'deposit_refund',label:'Cá nhân QA',totalIncrease:0}]};
+ assert(isMobileReturnSettlementPreview(splitSettled));
+ assert.equal(isMobileReturnSettlementPreview({...splitSettled,settlement:{...splitSettled.settlement,refund_transfer:{...splitSettled.settlement.refund_transfer,method:'cash'}}}),false);
+ checks.push('Settlement review binds fee fingerprint and actual receipts/refunds (including split cash+transfer deposit refund) through cancellable bearer POST; no write UUID, browser credentials or redirect');
  for(const broken of [{...settled,id:102},{...settled,fees:{...review,id:102}},{...settled,revision:'101'},{...settled,snapshot:'bad'},
    {...settled,overpayment:true},{...settled,totals:{...settled.totals,income:1}},{...settled,after:{...settled.after,depositHeld:1}},
    {...settled,after:{...settled.after,rentalPaid:625001}},{...settled,payments:settled.payments.slice(1)},
@@ -124,6 +128,8 @@ async function run(){
  checks.push('Settlement DTO/client reject mismatched fee selections, accounts/methods, acknowledgement, receipt/refund intent, malformed money and broken final balance arithmetic');
  for(const body of [{...settlementInput,request_id:'forbidden'},{...settlementInput,fee_snapshot:'bad'},
    {...settlementInput,acknowledge_overpayment:false},{...settlementInput,settlement:{...settlementInput.settlement,refund_deferred:true}},
+   {...settlementInput,settlement:{...settlementInput.settlement,refund_transfer:{amount:'1000',method:'cash',account_id:1,paid_at:line.returned_at}}},
+   {...settlementInput,settlement:{receipts:[],refund_deferred:true,refund_transfer:{amount:'1000',method:'transfer',account_id:1,paid_at:line.returned_at}}},
    {...settlementInput,settlement:{receipts:[{...settlementInput.settlement.receipts[0],request_id:'forbidden'}]}},
    {...settlementInput,settlement:{receipts:[{...settlementInput.settlement.receipts[0],amount:'0'}]}},
    {...settlementInput,settlement:{receipts:Array.from({length:51},()=>settlementInput.settlement.receipts[0])}},

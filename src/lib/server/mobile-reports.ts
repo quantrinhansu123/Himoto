@@ -105,7 +105,7 @@ export async function readMobileSalesReport(user: SessionUser, rawKind: string, 
         ...metrics("Công nợ", summary.kpis, [["debt", "Tiền thuê còn thiếu"], ["debtContracts", "Hợp đồng còn thiếu tiền", "count"], ["overdueDebt", "Nợ quá hạn chưa thu đủ"], ["overdueContracts", "Hợp đồng quá hạn chưa thu đủ", "count"], ["badDebt", "Nợ xấu riêng"]])];
       if (received.unclassified_count) doc.notes.push(`Có ${received.unclassified_count} phiếu chưa phân loại (${received.unclassified_amount.toLocaleString("vi-VN")} đồng), chưa cộng doanh thu; cần đối chiếu Sổ quỹ trước chốt KPI.`);
       const staffRows = received.staff.filter(row => row.key !== "company" && row.key !== "unassigned");
-      const staffFields: Fields = [["name", "Nhân viên", "text"], ["staffId", "ID nhân viên", "text"], ["rental", "Tiền thuê đã thu"], ["early", "Tiền thuê đã hoàn"], ["revenue", "Doanh thu thực thu"]];
+      const staffFields: Fields = [["name", "Nhân viên", "text"], ["staffId", "ID nhân viên", "text"], ["rental", "Tiền thuê đã thu"], ["renewal", "Gia hạn đã thu"], ["early", "Tiền thuê đã hoàn"], ["revenue", "Doanh thu thực thu"]];
       doc.sections.push(section(
         "staff",
         "Doanh thu thực thu theo nhân viên",

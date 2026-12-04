@@ -194,6 +194,14 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
           </>}
           {step === 3 && <>
             {editMode === 'profile' && <InfoBanner tone="info" title="Chế độ Bổ sung hồ sơ nhẹ" message="Các trường đơn giá, tổng tiền, tiền cọc được khóa để giữ nguyên tài chính và trạng thái duyệt thuê sở hữu." />}
+            {!d.ownership && value.rental_type !== 'ownership' && value.rental_type !== 'ownership_cd' && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Button size="sm" equalWidth secondary label="Sửa tiền / ngày thuê" disabled={disabled} onPress={() => router.push({ pathname: '/rental-terms/[id]', params: { id } })} />
+                {session?.user.permissions.some(p => p === 'contracts.draft' || p === 'finance.write') && (
+                  <Button size="sm" equalWidth secondary label="Sửa phiếu thu đã ghi" disabled={disabled} onPress={() => router.push({ pathname: '/contract-correction/[kind]/[id]', params: { kind: 'receipts', id } })} />
+                )}
+              </View>
+            )}
             <DraftFees {...props} disabled={disabled || editMode === 'profile'} />
             <Card style={{ gap: 8 }}>
               <KeyValueRow label="Tiền thuê đã thu theo phiếu" value={money(profile?.rentalPaid ?? null)} emphasize />
