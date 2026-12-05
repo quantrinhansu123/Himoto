@@ -106,6 +106,7 @@ interface Props {
   canEditDraft?: boolean;
   canEdit: boolean;
   canDelete?: boolean;
+  canDeleteIssuedContract?: boolean;
   onBlacklist?: (row: ManagementRow) => void;
   blacklistBusyId?: number | null;
   loading: boolean;
@@ -117,7 +118,7 @@ interface Props {
   onSelectionChange?: (ids: number[], selected: boolean) => void;
 }
 
-export function DataTable({ config, columns, rows, offset, sortKey, sortDirection, onSort, onView, onEdit, onDelete, onPrint, onPayment,onQr,onReminder,onTelegram, onHandover, onReturn, onMarkBadDebt, onCloseBadDebt, onRenew, onVehicleChange, onBatteryRent, onOwnershipTerms, onRentalTerms, onApproveContract, onClone, onVehicleAction, cloningId, canEditContract, canEditDraft, canEdit, canDelete, onBlacklist, blacklistBusyId, loading, error, isFiltered, onReset, onRetry, selectedIds, onSelectionChange }: Props) {
+export function DataTable({ config, columns, rows, offset, sortKey, sortDirection, onSort, onView, onEdit, onDelete, onPrint, onPayment,onQr,onReminder,onTelegram, onHandover, onReturn, onMarkBadDebt, onCloseBadDebt, onRenew, onVehicleChange, onBatteryRent, onOwnershipTerms, onRentalTerms, onApproveContract, onClone, onVehicleAction, cloningId, canEditContract, canEditDraft, canEdit, canDelete, canDeleteIssuedContract, onBlacklist, blacklistBusyId, loading, error, isFiltered, onReset, onRetry, selectedIds, onSelectionChange }: Props) {
   const {can,accessUser}=useManagement();
   const blockingError=rows.length?'':error;
   const selectable = Boolean(selectedIds && onSelectionChange);
@@ -208,9 +209,9 @@ export function DataTable({ config, columns, rows, offset, sortKey, sortDirectio
         title: blockReason,
         icon: blacklistBusyId === row.id ? <LoaderCircle size={16} className="mg-spin" /> : blacklisted ? <ShieldCheck size={16} /> : <ShieldBan size={16} />, onSelect: () => onBlacklist(row) });
     }
-    if (canDelete && onDelete && (!isContract || ['draft','completed','deposit_contract'].includes(row.status))) {
+    if (canDelete && onDelete && (!isContract || row.status==='draft' || canDeleteIssuedContract && ['completed','deposit_contract'].includes(row.status))) {
       const debtBlocked=isContract&&Boolean(row.bad_debt_closed_at)&&(row.total_amount==null||row.paid_amount==null||Number(row.total_amount)!==Number(row.paid_amount)||Number(row.deposit_paid||0)>Number(row.deposit_refunded||0));
-      actions.push({ key: 'delete', label: isContract ? row.status === 'completed'?'Ẩn hợp đồng':row.status === 'deposit_contract' ? 'Xóa hợp đồng cọc' : 'Xóa hẳn bản nháp' : `Xóa ${config.singular}`, disabled:debtBlocked,title:debtBlocked?'Cần xử lý hết công nợ, cọc và tiền thu dư trước khi ẩn.':undefined, danger: true, icon: <Trash2 size={16} />, onSelect: () => onDelete(row) });
+      actions.push({ key: 'delete', label: isContract ? row.status === 'completed'?'Ẩn hợp đồng':row.status === 'deposit_contract' ? 'Xóa hợp đồng cọc' : 'Ẩn bản nháp' : `Xóa ${config.singular}`, disabled:debtBlocked,title:debtBlocked?'Cần xử lý hết công nợ, cọc và tiền thu dư trước khi ẩn.':undefined, danger: true, icon: <Trash2 size={16} />, onSelect: () => onDelete(row) });
     }
     return actions;
   };

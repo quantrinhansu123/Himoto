@@ -16,6 +16,7 @@ function crossStoreOperation(path: string, method: string) {
 }
 
 export function requestPermission(path:string,method:string,action='',summary?:string|null):AccessPermission|null {
+  if(method==='DELETE'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/draft$/.test(path))return null; // Handler separates scoped draft hiding from privileged deletion.
   if(method==='DELETE'&&(path.includes('/order/car-rental/')||path==='/api/auth/bulk-delete/contracts'))return 'contracts.delete';
   if(path.includes('/record-photos/')){const slot=path.split('/').at(-1)!;if(isSupplementalPhotoSlot(slot))path=path.slice(0,-slot.length)+photoBaseSlot(slot);}
   const read=method==='GET';

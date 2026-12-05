@@ -106,12 +106,17 @@ export async function readDepositRefundState(db: Database, actor: Actor, itemId:
   const order = await returnedOrder(db, actor, itemId, false, orderId);
   const context = await readPaymentContext(db, order.id, { page: 1, size: 0 });
   const existing = await vouchers(db, order.id);
+  const emptyReason = !existing.length && !context.deposit_held
+    ? !context.deposit_paid && (context.deposit_remaining ?? 0) > 0
+      ? 'Chưa có phiếu thu cọc để đối chiếu. Kiểm tra chứng từ thu cọc trước khi bổ sung phiếu hoàn.'
+      : 'Hợp đồng không còn tiền cọc để bổ sung.'
+    : '';
   const { rows } = await db.query(`${requestSelect} WHERE r.order_id=$1 AND r.store_id=$2
     ORDER BY r.created_at DESC,r.id DESC LIMIT 12`, [order.id, order.store_id]);
   return {
     code: context.code, held: context.deposit_held, can_submit: canSubmit(actor, order.store_id),
     can_send_telegram: hasPermission(actor, 'contracts.return'),
-    blocked_reason: eligibility(context) || (!existing.length && !context.deposit_held ? 'Hợp đồng không còn tiền cọc để bổ sung.' : ''),
+    blocked_reason: eligibility(context) || emptyReason,
     review_reason: '',
     accounts: PAYMENT_METHODS.flatMap(({value: method}) => paymentAccounts(context, method).map(account => ({
       id: account.id, method, label: account.label,

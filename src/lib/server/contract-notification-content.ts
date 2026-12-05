@@ -18,7 +18,7 @@ export interface NotificationPaymentAmounts {
   deposit_refund?:PaymentAmount[];rental_refund?:PaymentAmount[];return_fees?:PaymentAmount[];battery_swap?:PaymentAmount[];
 }
 export interface NotificationPayload {
-  code:string;customer:string;phone:string;store:string;actor:string;vehicles:string;total:string;at:string;photos:Attachment[];contract_staff?:string;source_staff?:string;
+  code:string;customer:string;phone:string;store:string;actor:string;vehicles:string;total:string;at:string;photos:Attachment[];contract_staff?:string;customer_source?:string;source_staff?:string;
   vehicle_names?:string;days?:number|null;deposit?:number|null;rental_fee?:number|null;grand_total?:number|null;
   refunded?:number;rental_refunded?:number;method?:string;deposit_method?:string;renewal?:RenewalNotice;
   payment_amounts?:NotificationPaymentAmounts;
@@ -167,7 +167,10 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
     ...(p.return_details.note?[`Ghi chú: ${p.return_details.note}`]:[])]:[]),`HĐ: ${p.code}`].join('\n'),p.actor,p.at,sentAt);
   // Mọi loại tin (thuê / cọc giữ / nhận xe / gia hạn / đổi pin…): cuối = NV xuất tin, rồi Thời gian.
   return withTelegramFooter([...lines,`Cơ sở: ${p.store}`,`Hợp đồng: ${p.code}`,`Nhân viên làm hợp đồng: ${p.contract_staff||'Chưa ghi nhận'}`,
-    ...(['rental','renewal'].includes(kind)?[`Người có nguồn khách: ${p.source_staff||'Chưa ghi nhận'}`]:[]),
+    ...(['rental','renewal'].includes(kind)?[
+      ...(p.customer_source===undefined?[]:[`Nguồn khách: ${p.customer_source||'Chưa ghi nhận'}`]),
+      ...(p.source_staff||p.customer_source===undefined?[`Người có nguồn khách: ${p.source_staff||'Chưa ghi nhận'}`]:[]),
+    ]:[]),
     ...(!['rental','reservation'].includes(kind)?[`Người thực hiện: ${p.actor}`]:[])].join('\n'),p.actor,p.at,sentAt);
 }
 export function notificationHash(kind:ContractEventType,p:NotificationPayload) {
@@ -184,6 +187,7 @@ export function notificationContentMatches(kind:ContractEventType,current:Notifi
   if(notificationHash(kind,current)===expected)return true;
   const legacy={...current};
   if(!Object.hasOwn(saved,'payment_amounts'))delete legacy.payment_amounts;
+  if(!Object.hasOwn(saved,'customer_source'))delete legacy.customer_source;
   if(!Object.hasOwn(saved,'source_staff'))delete legacy.source_staff;
   if(!Object.hasOwn(saved,'renewal_vat'))delete legacy.renewal_vat;
   return notificationHash(kind,legacy)===expected;
@@ -269,6 +273,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
       (SELECT name FROM himoto.users WHERE o.draft_payload#>>'{management_composer,finalized,actor_id}' ~ '^[1-9][0-9]{0,14}$'
         AND id=(o.draft_payload#>>'{management_composer,finalized,actor_id}')::bigint),
       NULLIF(trim(u.name),'')) AS contract_staff,
+    COALESCE(NULLIF(trim(o.customer_source),''),NULLIF(trim(o.draft_payload#>>'{management_composer,draft,customer_source}'),''),'') AS customer_source,
     COALESCE(NULLIF(trim(o.draft_payload#>>'{management_composer,profile_attribution,TLS,name}'),''),
       NULLIF(trim(o.draft_payload#>>'{management_composer,sales_attribution,TLS,name}'),''),
       (SELECT full_name FROM himoto.staff_profiles WHERE id=CASE WHEN source_staff.tls_id ~ '^[1-9][0-9]{0,14}$' THEN source_staff.tls_id::bigint END),
@@ -399,7 +404,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   const pendingRefund=kind==='return'&&settlement?.refund_deferred&&pendingAmount>0
     ?{...(settlement.recipient||{}),amount:pendingAmount}:undefined;
   const vat=kind==='renewal'&&renewal?renewalVatFromNote(renewal.note,renewal.amount):0;
-  return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor,contract_staff:o.contract_staff||'',...(['rental','renewal'].includes(kind)?{source_staff:renewal?.revenue_source?.name||o.source_staff||''}:{}),vehicles:o.vehicles||'',vehicle_names:o.vehicle_names||'',total:o.total,
+  return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor,contract_staff:o.contract_staff||'',...(['rental','renewal'].includes(kind)?{customer_source:o.customer_source||'',source_staff:renewal?.revenue_source?.name||o.source_staff||''}:{}),vehicles:o.vehicles||'',vehicle_names:o.vehicle_names||'',total:o.total,
     at:new Date().toISOString(),photos:await notificationPhotos(db,orderId,phases,cache),days:Number.isFinite(duration)&&duration>0?duration:null,
     payment_amounts:paymentAmounts,
     ...(vat?{renewal_vat:vat}:{}),
