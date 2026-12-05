@@ -17,13 +17,15 @@ export const DELETE = withAccessRequest(async (request: NextRequest, { params }:
     const text = await request.text();
     if (text.length > 256) throw new DraftDeleteError('Yêu cầu quá lớn.', 413);
     const body = JSON.parse(text);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'revision')) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+      || Object.keys(body).some(key => !['revision','hide_draft'].includes(key))
+      || (body.hide_draft !== undefined && body.hide_draft !== true)) {
       throw new DraftDeleteError('Thông tin bản nháp không hợp lệ.');
     }
     client = await ownerDatabase.connect();
     await client.query('BEGIN');
     await client.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='15s'");
-    await deleteContractRecord(client, Number(id), body.revision, dataAccess.getStore()!);
+    await deleteContractRecord(client, Number(id), body.revision, dataAccess.getStore()!, body.hide_draft === true);
     await client.query('COMMIT');
     return NextResponse.json({ status: 'success', data: { id: Number(id) } }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {

@@ -58,14 +58,17 @@ async function main() {
       INSERT INTO himoto.orders(id,contract_number,store_id,order_status,total,pid,total_rental_fees,first_deposit_amount,draft_payload)
         VALUES(1,'QA-OPEN',23,'completed','150000',2150000,150000,2000000,'{}'),
           (2,'QA-CLOSED',23,'completed','150000',2150000,150000,2000000,'{}'),
-          (3,'QA-OTHER-BRANCH',31,'completed','150000',2150000,150000,2000000,'{}');
+          (3,'QA-OTHER-BRANCH',31,'completed','150000',2150000,150000,2000000,'{}'),
+          (4,'QA-MISSING-DEPOSIT',23,'completed','150000',2150000,150000,2000000,'{}');
       INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,rent_at,return_at,completed_at,type,hiring_fee)
         SELECT id+1000,id,101,now()-interval '2 days',now(),now()-interval '1 min','day',150000 FROM himoto.orders;
       INSERT INTO himoto.cash(id,store_id,name,opening_balance,status) VALUES(99,23,'Két QA',0,'Active'),(98,31,'Két cơ sở khác',0,'Active');
       INSERT INTO himoto.banks(id,store_id,bank_name,account_number,owner_name,account_type,status,owner_type)
         VALUES(97,23,'QA Bank','0001','QA Branch',1,'Active','personal');
       INSERT INTO himoto.transactions(id,order_id,name,type,status,value,store_id,cash_id,payment_method,note,user_id)
-        SELECT id+100,id,'order:deposit','in','approved',2000000,store_id,NULL,1,'QA deposit',143 FROM himoto.orders;`);
+        SELECT id+100,id,'order:deposit','in','approved',2000000,store_id,NULL,1,'QA deposit',143 FROM himoto.orders WHERE id<>4;
+      INSERT INTO himoto.transactions(id,order_id,name,type,status,value,store_id,payment_method,note,user_id)
+        VALUES(104,4,'order:rental_fees','in','approved',150000,23,1,'QA rental receipt',143);`);
     const migration = fs.readFileSync('docs/sql/2026-11-22-deposit-refund-requests.sql', 'utf8').replace(/^BEGIN;|^COMMIT;/gm, '');
     await db.query(migration);
     await db.query(migration);
@@ -83,6 +86,12 @@ async function main() {
     assert.equal((await readDepositRefundState(db, globalStaff, 1001)).can_submit, true);
     assert.equal((await readDepositRefundState(db, globalStaff, 1003)).can_submit, true);
     assert.equal((await readDepositRefundState(db, finance, 1003)).can_submit, false);
+    const missingDeposit=await readDepositRefundState(db,staff,1004);
+    assert.equal(missingDeposit.held,0);
+    assert.equal(missingDeposit.vouchers.length,0);
+    assert.match(missingDeposit.blocked_reason,/Chưa có phiếu thu cọc để đối chiếu/);
+    await assert.rejects(()=>submitDepositRefund(db,staff,{...input,item_id:1004}),predicate(409));
+    assert.equal(await transactionCount(4),0);
     await assert.rejects(() => submitDepositRefund(db, staff, { ...input, account_id: 98 }), predicate(409));
     await assert.rejects(() => submitDepositRefund(db, staff, { ...input, amount: '2000001' }), predicate(409));
     const posted = await submitDepositRefund(db, staff, input);

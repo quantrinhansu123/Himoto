@@ -161,6 +161,8 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
           </li>)}</ul>
         </details>}
         {block && <p role="status">{block}</p>}
+        {state.can_submit && !state.blocked_reason && state.held > 0 && state.vouchers.length === 0 &&
+          <p>Hồ sơ chưa có phiếu hoàn cọc. Ghi phiếu bên dưới sau khi đã thực tế hoàn tiền cho khách.</p>}
         {state.can_submit && !state.blocked_reason && <form onSubmit={save}>
           <fieldset disabled={loading || busy} className="mg-form-grid mg-contract-grid-two">
             {state.vouchers.length > 0 && <label className="mg-field mg-field-wide">Thao tác

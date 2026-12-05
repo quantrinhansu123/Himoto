@@ -5,7 +5,7 @@ const telegram=load(path.join(root,'lib/server/contract-telegram'));
 const checks=[];
 const cash='Tiền mặt',personal='CK TK cá nhân',company='CK TK công ty';
 const row=(id,name,value,method=cash,extra={})=>({id,name,value,method,payment_method:method===cash?1:2,type:'in',status:'approved',...extra});
-const fixture={store_id:23,code:'QA-SPLIT',contract_number:'QA-SPLIT',order_status:'renting',customer:'Khách QA',phone:'',store:'CS QA',actor:'Nhân viên QA',contract_staff:'Nhân viên QA',ownership:false,total:'140000',total_rental_fees:140000,first_deposit_amount:500000,additional_deposit_amount:null,rent_at:'2026-10-28T00:00:00Z',return_at:'2026-10-29T00:00:00Z',vehicles:'QA-1',vehicle_names:'Xe QA',return_covers_order:false,
+const fixture={store_id:23,code:'QA-SPLIT',contract_number:'QA-SPLIT',order_status:'renting',customer:'Khách QA',phone:'',store:'CS QA',actor:'Nhân viên QA',contract_staff:'Nhân viên QA',customer_source:'Cửa hàng',ownership:false,total:'140000',total_rental_fees:140000,first_deposit_amount:500000,additional_deposit_amount:null,rent_at:'2026-10-28T00:00:00Z',return_at:'2026-10-29T00:00:00Z',vehicles:'QA-1',vehicle_names:'Xe QA',return_covers_order:false,
   draft_payload:{management_composer:{finalized:{contract_number:'QA-SPLIT',transaction_ids:[101,102,103,104]},return_settlements:[{item_ids:[1],refund_transaction_id:106,rental_refund_transaction_id:108,transaction_ids:[110,111]}],return_adjustments:[{item_id:1,actual_return_at:'2026-10-28T10:00:00Z',late_fee:7,repair_fee:13,fee:20}]}}};
 const transactions=[row(101,'order:rental_fees',10000),row(102,'order:rental_fees',130000,personal),row(103,'order:deposit',200000),row(104,'order:additional_deposit',300000,company),
   row(105,'order:payment',1200000,personal,{renewal_payload:{version:2,before_return_at:'2026-10-29T00:00:00Z',return_at:'2026-11-29T00:00:00Z'}}),row(106,'order:deposit_refund',40000,cash,{type:'out'}),row(107,'order:deposit_refund',60000,personal,{type:'out'}),
@@ -37,6 +37,9 @@ async function main(){
   const rental=await content.notificationPayload(db(),1,'rental',143,['rental']);
   assert.deepEqual(rental.payment_amounts.rental,split);assert.deepEqual(rental.payment_amounts.deposit,[{method:cash,amount:200000},{method:company,amount:300000}]);
   const text=content.contractNotificationText('rental',rental);
+  assert.match(text,/^Nguồn khách: Cửa hàng$/m);
+  assert.doesNotMatch(text,/^Người có nguồn khách:/m);
+  assert.match(content.contractNotificationText('rental',{...rental,customer_source:'TLS',source_staff:'Nhân viên TLS QA'}),/^Nguồn khách: TLS\nNgười có nguồn khách: Nhân viên TLS QA$/m);
   assert(text.includes('Đã thu tiền thuê / phí: Tiền mặt: 10.000 đ · CK TK cá nhân: 130.000 đ'));
   assert(text.includes('Đã thu tiền cọc: Tiền mặt: 200.000 đ · CK TK công ty: 300.000 đ'));
   assert(!text.includes('1.200.000'));assert(text.split('\n').at(-1).startsWith('Thời gian:'));
@@ -63,7 +66,7 @@ async function main(){
   const returnedText=content.contractNotificationText('return',returned);assert(returnedText.includes('Hoàn cọc theo hình thức: Tiền mặt: 40.000 đ'));assert(returnedText.includes('Hoàn tiền thuê theo hình thức: CK TK công ty: 20.000 đ'));assert(!returnedText.includes('CK TK cá nhân: 60.000 đ'));
   const battery=await content.notificationPayload(db(),1,'battery_swap',143,['battery-swap-1']);assert.deepEqual(battery.payment_amounts,{battery_swap:[{method:cash,amount:100000}]});
   checks.push('Return fees, deposit refunds and rental refunds have separate amounts tied to the return event; battery fee breakdown includes only its confirmed receipt');
-  const legacy=structuredClone(rental);delete legacy.payment_amounts;
+  const legacy=structuredClone(rental);delete legacy.payment_amounts;delete legacy.customer_source;
   assert(content.notificationContentMatches('rental',rental,legacy,content.notificationHash('rental',legacy)));
   assert(content.notificationContentMatches('rental',{...rental,at:new Date().toISOString(),actor:'Other'},rental));
   const changed=structuredClone(rental);changed.payment_amounts.rental[0].amount=20000;changed.payment_amounts.rental[1].amount=120000;
@@ -74,7 +77,7 @@ async function main(){
   const key='finalize:1:QA-SPLIT',oldNotice={id:'00000000-0000-4000-8000-000000000001',event_key:'manual:1:old',root_event_key:key,event_type:'rental',photo_phases:['rental'],photo_slots:[],payload:storedLegacy,content_hash:content.notificationHash('rental',storedLegacy),status:'sent',sent_at:'2026-10-28T00:00:00Z',delivery_mode:'manual',message_ids:[1],retraction:null};
   notices=[oldNotice];const before=JSON.stringify(oldNotice);
   const state=await telegram.readContractTelegram(db(),1,143,{access_role:'admin'});const event=state.state.events.find(e=>e.key===key);
-  assert(event.text.includes('Tiền mặt: 10.000 đ'));assert(event.unchanged);assert(!event.can_send);assert(!event.deliveries[0].text.includes('Đã thu tiền thuê / phí:'));assert.equal(JSON.stringify(oldNotice),before);
+  assert(event.text.includes('Tiền mặt: 10.000 đ'));assert(event.text.includes('Nguồn khách: Cửa hàng'));assert(event.unchanged);assert(!event.can_send);assert(!event.deliveries[0].text.includes('Nguồn khách:'));assert(!event.deliveries[0].text.includes('Đã thu tiền thuê / phí:'));assert.equal(JSON.stringify(oldNotice),before);
   await telegram.saveContractTelegram(db(),1,143,{access_role:'admin'},{action:'send',event_key:key,hash:event.hash,request_id:'00000000-0000-4000-8000-000000000002'});
   for(const status of ['pending','sending','unknown']){notices=[{...oldNotice,status}];const e=(await telegram.readContractTelegram(db(),1,143,{access_role:'admin'})).state.events.find(e=>e.key===key);assert(!e.can_send);}
   checks.push('Legacy sent preview gains the amounts without changing delivery history or unlocking duplicate Send; queued/in-flight/uncertain sends remain blocked and duplicate command issues no write');
