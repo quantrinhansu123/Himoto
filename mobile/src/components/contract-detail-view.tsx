@@ -879,7 +879,7 @@ export function ContractDetailView({
               <Button
                 size="sm"
                 danger
-                label="Xóa hẳn bản nháp"
+                label="Ẩn bản nháp"
                 icon={<Trash2 size={15} color={theme.danger} />}
                 onPress={() => router.push({ pathname: "/draft-delete/[id]", params: { id } })}
               />

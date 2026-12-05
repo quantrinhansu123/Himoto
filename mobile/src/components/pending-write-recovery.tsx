@@ -44,7 +44,7 @@ function operationLabel(operation: string) {
     "customer.update": "Sửa khách hàng",
     "draft.create": "Tạo bản nháp",
     "draft.update": "Sửa bản nháp",
-    "draft.delete": "Xóa nháp trên máy chủ",
+    "draft.delete": "Ẩn bản nháp",
     "contract.finalize": "Phát hành hợp đồng",
     "contract.handover": "Giao xe giữ chỗ",
     "contract.approve": "Duyệt hợp đồng sở hữu",

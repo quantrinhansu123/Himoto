@@ -273,6 +273,9 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
           {history && data.requests.map(row => <DepositRefundRequestCard key={row.id} row={row} />)}
         </>}
         {!!blocked && <Text style={muted}>{blocked}</Text>}
+        {!blocked && !intent && data.held > 0 && data.vouchers.length === 0 && (
+          <Text style={muted}>Hồ sơ chưa có phiếu hoàn cọc. Ghi phiếu bên dưới sau khi đã thực tế hoàn tiền cho khách.</Text>
+        )}
         {!blocked && !intent && <Card style={{ gap: 16 }}>
           {data.vouchers.length > 0 && <ChoiceField label="Thao tác hoàn cọc" value={replaceId}
             choices={[

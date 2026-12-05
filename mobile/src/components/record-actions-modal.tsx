@@ -571,12 +571,12 @@ export function RecordActionsModal({
       }
     }
 
-    // 17. Xóa bản nháp / Xóa hợp đồng cọc / Ẩn hợp đồng
+    // 17. Ẩn bản nháp / Xóa hợp đồng cọc / Ẩn hợp đồng
     if ((status === "draft" ? (has("contracts.delete") || has("contracts.draft")) : has("contracts.delete")) && ["draft", "deposit_contract", "completed"].includes(status)) {
       actions.push({
         id: "delete_or_hide",
-        label: status === "draft" ? "Xóa hẳn bản nháp" : status === "deposit_contract" ? "Xóa hợp đồng cọc" : "Ẩn hợp đồng",
-        description: status === "draft" ? "Xóa bản nháp chưa phát hành" : status === "deposit_contract" ? "Ẩn hợp đồng cọc và giải phóng xe" : "Mở chi tiết hợp đồng để xác nhận ẩn",
+        label: status === "draft" ? "Ẩn bản nháp" : status === "deposit_contract" ? "Xóa hợp đồng cọc" : "Ẩn hợp đồng",
+        description: status === "draft" ? "Ẩn bản nháp chưa phát hành khỏi danh sách" : status === "deposit_contract" ? "Ẩn hợp đồng cọc và giải phóng xe" : "Mở chi tiết hợp đồng để xác nhận ẩn",
         icon: X,
         color: "#DC2626",
         onPress: () =>

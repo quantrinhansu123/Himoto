@@ -223,7 +223,7 @@ function Navigator() {
           <Stack.Screen name="contract-lifecycle/[id]" options={{ title: "Xử lý hợp đồng" }} />
           <Stack.Screen name="contract-qr/[id]" options={{ title: "Mã QR thanh toán" }} />
           <Stack.Screen name="customer-store-import" options={{ title: "Gán cơ sở khách hàng" }} />
-          <Stack.Screen name="draft-delete/[id]" options={{ title: "Xóa hợp đồng nháp" }} />
+          <Stack.Screen name="draft-delete/[id]" options={{ title: "Ẩn bản nháp" }} />
           <Stack.Screen name="import-customers" options={{ title: "Nhập khách hàng từ Excel" }} />
           <Stack.Screen name="import-result/[key]" options={{ title: "Kết quả nhập dữ liệu" }} />
           <Stack.Screen name="ownership-terms/[id]" options={{ title: "Điều khoản thuê sở hữu" }} />
