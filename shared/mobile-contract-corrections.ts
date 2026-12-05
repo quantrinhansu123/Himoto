@@ -3,8 +3,18 @@ export type MobileCorrectionKind = 'receipts' | 'renewal';
 export interface MobileCorrectionAccount { id: number; method: MobileCollectionMethod; label: string }
 export interface MobileReceiptSplit { amount: string; method: MobileCollectionMethod; account_id: number }
 export interface MobileEditableReceipt { id: number; revision: string; deposit: boolean; paid_at: string; parts: MobileReceiptSplit[] }
-export interface MobileReceiptCorrections { id: number; code: string; revision: string; depositAmount: string; accounts: MobileCorrectionAccount[]; receipts: MobileEditableReceipt[] }
+export type MobileReceiptKind = 'deposit' | 'rental';
+export const MOBILE_RECEIPT_KIND_LABEL: Record<MobileReceiptKind, string> = { deposit: 'Tiền cọc', rental: 'Tiền thuê xe' };
+export interface MobileReceiptBalances { depositHeld: number; rentalPaid: number | null; remaining: number | null }
+export interface MobileReceiptCorrections {
+  id: number; code: string; revision: string; depositAmount: string; accounts: MobileCorrectionAccount[]; receipts: MobileEditableReceipt[];
+  reclassifiableReceiptIds?: number[];
+  balances?: MobileReceiptBalances;
+}
 export interface MobileReceiptCorrectionInput { revision: string; deposit_amount: string; reason: string; receipts: MobileEditableReceipt[] }
+export interface MobileReceiptReclassificationInput {
+  operation: 'reclassify'; revision: string; receipt_id: number; receipt_revision: string; to: MobileReceiptKind; reason: string;
+}
 export interface MobileRenewalCorrectionReceipt {
   id: number; revision: string; status: 'approved' | 'cancelled'; collectedAmount: number; paidAt: string;
   method: MobileCollectionMethod | null; accountId: number | null; account: string; feeEditable: boolean;
@@ -26,8 +36,13 @@ const method = (v: unknown) => ['cash', 'transfer', 'company_transfer'].includes
 const amount = (v: unknown) => v === null || nonnegative(v);
 const accounts = (v: unknown) => Array.isArray(v) && v.length <= 10000 && v.every(a => object(a) && id(a.id) && method(a.method) && text(a.label)) && new Set(v.map(a => `${a.method}:${a.id}`)).size === v.length;
 export function isMobileReceiptCorrections(v: unknown): v is MobileReceiptCorrections {
-  return object(v) && id(v.id) && text(v.code) && revision(v.revision) && typeof v.depositAmount === 'string' && /^\d{1,13}$/.test(v.depositAmount) && accounts(v.accounts) && Array.isArray(v.receipts) &&
-    v.receipts.every(r => object(r) && id(r.id) && revision(r.revision) && typeof r.deposit === 'boolean' && stamp(r.paid_at) && Array.isArray(r.parts) && r.parts.length > 0 && r.parts.length <= 10 && r.parts.every(p => object(p) && typeof p.amount === 'string' && /^\d{1,13}$/.test(p.amount) && method(p.method) && nonnegative(p.account_id))) && new Set(v.receipts.map(r => r.id)).size === v.receipts.length;
+  if (!object(v) || !id(v.id) || !text(v.code) || !revision(v.revision) || typeof v.depositAmount !== 'string' || !/^\d{1,13}$/.test(v.depositAmount) || !accounts(v.accounts) || !Array.isArray(v.receipts)) return false;
+  const receiptsValid = v.receipts.every(r => object(r) && id(r.id) && revision(r.revision) && typeof r.deposit === 'boolean' && stamp(r.paid_at) && Array.isArray(r.parts) && r.parts.length > 0 && r.parts.length <= 10 && r.parts.every(p => object(p) && typeof p.amount === 'string' && /^\d{1,13}$/.test(p.amount) && method(p.method) && nonnegative(p.account_id))) && new Set(v.receipts.map(r => r.id)).size === v.receipts.length;
+  if (!receiptsValid) return false;
+  const receiptIds = new Set(v.receipts.map(r => (r as Record<string, unknown>).id));
+  const reclassifiableValid = v.reclassifiableReceiptIds === undefined || (Array.isArray(v.reclassifiableReceiptIds) && v.reclassifiableReceiptIds.every(n => id(n) && receiptIds.has(n)) && new Set(v.reclassifiableReceiptIds).size === v.reclassifiableReceiptIds.length);
+  const balancesValid = v.balances === undefined || (object(v.balances) && nonnegative(v.balances.depositHeld) && amount(v.balances.rentalPaid) && amount(v.balances.remaining));
+  return reclassifiableValid && balancesValid;
 }
 export function isMobileRenewalCorrections(v: unknown): v is MobileRenewalCorrections {
   return object(v) && id(v.id) && text(v.code) && revision(v.revision) && text(v.status) && amount(v.totalAmount) && amount(v.rentalPaid) && accounts(v.accounts) && Array.isArray(v.receipts) && v.receipts.every(r => object(r) &&

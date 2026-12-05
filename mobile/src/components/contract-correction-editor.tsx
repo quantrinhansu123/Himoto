@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, usePreventRemove } from 'expo-router';
-import type { MobileCorrectionKind, MobileReceiptCorrections, MobileReceiptCorrectionInput, MobileRenewalCorrections, MobileRenewalCorrectionInput, MobileRenewalCorrectionPeriod, MobileRenewalCorrectionReceipt, MobileCorrectionAccount, MobileReceiptSplit } from '../../../shared/mobile-contract-corrections';
+import { MOBILE_RECEIPT_KIND_LABEL, type MobileCorrectionKind, type MobileReceiptCorrections, type MobileReceiptCorrectionInput, type MobileReceiptReclassificationInput, type MobileReceiptKind, type MobileRenewalCorrections, type MobileRenewalCorrectionInput, type MobileRenewalCorrectionPeriod, type MobileRenewalCorrectionReceipt, type MobileCorrectionAccount, type MobileReceiptSplit } from '../../../shared/mobile-contract-corrections';
 import type { MobileCollectionMethod } from '@himoto/mobile-contract';
 import { validDraftTime } from '@himoto/mobile-draft-validation';
 import { addRentalDuration } from '../../../shared/rental-time';
@@ -16,14 +16,21 @@ import { ConfirmEdit } from './editor-sheet';
 
 export function ContractCorrectionEditor({ id, kind }: { id: string; kind: MobileCorrectionKind }) {
   const write = useContractCorrectionWrite(id, kind), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
-  const [confirm, setConfirm] = useState<MobileReceiptCorrectionInput | MobileRenewalCorrectionInput | null>(null), [dirty, setDirty] = useState(false), [exit, setExit] = useState<(() => void) | null>(null), [reload, setReload] = useState(false), [formVersion, setFormVersion] = useState(0);
+  const [confirm, setConfirm] = useState<MobileReceiptCorrectionInput | MobileReceiptReclassificationInput | MobileRenewalCorrectionInput | null>(null), [dirty, setDirty] = useState(false), [exit, setExit] = useState<(() => void) | null>(null), [reload, setReload] = useState(false), [formVersion, setFormVersion] = useState(0);
+  const [submittedReclassify, setSubmittedReclassify] = useState(false);
   const disablePrevention = usePreventRemove(write.busy || dirty && !write.proof, ({ repeat }) => setExit(() => repeat));
   useEffect(() => { if (write.key || write.error) { scroll.current?.scrollTo({ y: 0, animated: false }); AccessibilityInfo.announceForAccessibility(write.error || 'Kiểm tra kết quả sửa khoản thu.'); } }, [write.key, write.error]);
   const disabled = write.busy || !!write.key || write.query.isError, context = write.query.data?.context;
   const text = { color: theme.text, fontSize: 16, lineHeight: 24 }, muted = { color: theme.muted, fontSize: 14, lineHeight: 22 };
   const title = kind === 'receipts' ? 'Sửa cọc / khoản đã thu' : 'Sửa ngày / tiền thực thu gia hạn';
+  const isReclassifyConfirm = !!(confirm && 'operation' in confirm);
   let reviewDetails = '';
-  if (confirm && 'deposit_amount' in confirm) {
+  if (confirm && 'operation' in confirm) {
+    const targetReceipt = (context as MobileReceiptCorrections | null)?.receipts.find(r => r.id === confirm.receipt_id);
+    const fromKind: MobileReceiptKind = confirm.to === 'deposit' ? 'rental' : 'deposit';
+    const amountText = targetReceipt ? ` · ${money(Number(targetReceipt.parts[0]?.amount || 0))}` : '';
+    reviewDetails = `Phiếu #${confirm.receipt_id}${amountText}\n${MOBILE_RECEIPT_KIND_LABEL[fromKind]} → ${MOBILE_RECEIPT_KIND_LABEL[confirm.to]}`;
+  } else if (confirm && 'deposit_amount' in confirm) {
     reviewDetails = `Cọc thỏa thuận: ${money(Number(confirm.deposit_amount))}\n` + confirm.receipts.filter(r => JSON.stringify(r.parts) !== JSON.stringify((context as MobileReceiptCorrections | null)?.receipts.find(old => old.id === r.id)?.parts)).map(r => `Phiếu #${r.id}: ${r.parts.map(p => `${money(Number(p.amount))} · ${methods.find(m => m.value === p.method)?.label} · ${p.account_id ? `tài khoản/két #${p.account_id}` : 'chưa phân bổ'}`).join(' + ')}`).join('\n');
   } else if (confirm) {
     const renewalCtx = context as MobileRenewalCorrections | null;
@@ -47,11 +54,11 @@ export function ContractCorrectionEditor({ id, kind }: { id: string; kind: Mobil
         {write.query.isPending && <StateView title="Đang đối chiếu khoản thu và lần sửa trước" loading />}
         {write.query.isError && <Button secondary label="Tải lại khoản thu" disabled={write.busy} onPress={() => void write.query.refetch()} />}
         {write.key && <Card style={{ gap: 14 }}>
-          <Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>{write.proof ? 'Đã ghi nhận sửa khoản thu' : 'Cần đối chiếu lần sửa trước'}</Text>
+          <Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>{write.proof ? (submittedReclassify ? 'Đã đổi loại phiếu thu' : 'Đã ghi nhận sửa khoản thu') : 'Cần đối chiếu lần sửa trước'}</Text>
           <Text selectable style={muted}>Mã lần sửa: {write.key}</Text>
           {write.proof ? <>
             <Text style={text}>Hợp đồng #{write.proof.receipt.id} · phiên bản ghi nhận {write.proof.receipt.revision}.</Text>
-            <Text style={muted}>Mở hợp đồng để xem số liệu hiện tại. Kết quả này xác nhận lần sửa gốc.</Text>
+            <Text style={muted}>{submittedReclassify ? 'Đã giữ nguyên số tiền, ngày thu và tài khoản nhận; hệ thống đã tính lại cọc còn giữ, tiền thuê đã thu, công nợ và trạng thái hợp đồng.' : 'Mở hợp đồng để xem số liệu hiện tại. Kết quả này xác nhận lần sửa gốc.'}</Text>
             <Button label="Đã kiểm tra, mở hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention)} />
             <Button secondary label="Gửi Telegram hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention, () => router.replace({ pathname: '/contract-telegram/[id]', params: { id } }))} />
           </> : <><Text style={text}>Đối chiếu để mở kết quả đã ghi hoặc khóa mã chưa được ghi trước khi lưu lại.</Text><Button label="Đối chiếu lần sửa khoản thu" loading={write.busy} onPress={() => void write.resolve()} /></>}
@@ -64,7 +71,7 @@ export function ContractCorrectionEditor({ id, kind }: { id: string; kind: Mobil
         </View>}
       </ScrollView>
     </KeyboardAvoidingView>
-    {confirm && <ConfirmEdit title="Xác nhận sửa phiếu đã ghi?" message={`${context?.code || `Hợp đồng #${id}`}\n${reviewDetails}\nLý do: ${confirm.reason}\n\n${kind === 'receipts' ? 'Cọc và các khoản chia sẽ thay thế số liệu thực nhận của phiếu đang sửa. Ngày thu, loại phiếu và cơ sở cũ được giữ.' : 'Đối chiếu ngày thực hiện và số tiền thực tế đã thu riêng với phí và khoảng gia hạn. Tiền hợp đồng, tổng đã thu và hạn trả cập nhật theo các trường thay đổi.'}\n\nLịch sử trước–sau và người sửa được giữ. Tin Telegram đã gửi được giữ để đối chiếu.`} confirmLabel="Xác nhận sửa khoản thu" busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void write.save(input); }} />}
+    {confirm && <ConfirmEdit title={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu thu?' : 'Xác nhận sửa phiếu đã ghi?'} message={`${context?.code || `Hợp đồng #${id}`}\n${reviewDetails}\nLý do: ${confirm.reason}\n\n${isReclassifyConfirm ? 'Giữ nguyên số tiền, thời điểm thu và tài khoản nhận. Hệ thống sẽ tính lại cọc còn giữ, tiền thuê đã thu, công nợ và trạng thái hợp đồng.' : kind === 'receipts' ? 'Cọc và các khoản chia sẽ thay thế số liệu thực nhận của phiếu đang sửa. Ngày thu, loại phiếu và cơ sở cũ được giữ.' : 'Đối chiếu ngày thực hiện và số tiền thực tế đã thu riêng với phí và khoảng gia hạn. Tiền hợp đồng, tổng đã thu và hạn trả cập nhật theo các trường thay đổi.'}\n\nLịch sử trước–sau và người sửa được giữ. Tin Telegram đã gửi được giữ để đối chiếu.`} confirmLabel={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu' : 'Xác nhận sửa khoản thu'} busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setSubmittedReclassify('operation' in input && input.operation === 'reclassify'); setConfirm(null); void write.save(input); }} />}
     {exit && <ConfirmEdit title={write.busy ? 'Đang sửa khoản thu' : 'Rời màn sửa khoản thu?'} message={write.busy ? 'Chờ máy chủ xác nhận trước khi rời.' : 'Nội dung chưa gửi sẽ mất. Mã đã gửi được giữ để đối chiếu trong Tài khoản.'} confirmLabel="Rời màn sửa khoản thu" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) exit(); }} />}
     {reload && <ConfirmEdit title="Tải lại phiếu thu mới nhất?" message="Nội dung đang sửa sẽ thay bằng số liệu mới nhất trên máy chủ. Mã chưa đối chiếu phải được xử lý trước khi tải lại." confirmLabel="Tải lại phiếu thu" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void write.query.refetch().then(result => { if (result.data?.context) { setDirty(false); setFormVersion(v => v + 1); } }); }} />}
   </SafeAreaView>;
@@ -79,10 +86,14 @@ function CorrectionRouting({ value, accounts, disabled, label, optional = false,
     <ChoiceField label={`Tài khoản / két ${label}`} value={String(value.account_id || '')} choices={[{ value: '', label: optional ? 'Chưa phân bổ tài khoản / két' : 'Chọn tài khoản / két nhận' }, ...rows.map(a => ({ value: String(a.id), label: a.label })), ...(!selected && value.account_id ? [{ value: String(value.account_id), label: `Tài khoản đã lưu #${value.account_id} (cần kiểm tra)` }] : [])]} disabled={disabled} searchable onChange={account => onChange({ ...value, account_id: Number(account) })} />
   </>;
 }
-function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initial: MobileReceiptCorrections; disabled: boolean; onDirty: () => void; onReview: (input: MobileReceiptCorrectionInput) => void }) {
+function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initial: MobileReceiptCorrections; disabled: boolean; onDirty: () => void; onReview: (input: MobileReceiptCorrectionInput | MobileReceiptReclassificationInput) => void }) {
   const theme = useTheme(), [input, setInput] = useState<MobileReceiptCorrectionInput>(() => ({ revision: initial.revision, deposit_amount: initial.depositAmount, reason: '', receipts: initial.receipts.map(r => ({ ...r, parts: r.parts.map(p => ({ ...p })) })) }));
   const [selected, setSelected] = useState(String(initial.receipts[0]?.id || '')), [error, setError] = useState('');
+  const [reclassifying, setReclassifying] = useState<{ id: number; reason: string } | null>(null);
   const row = input.receipts.find(r => String(r.id) === selected), text = { color: theme.text, fontSize: 16, lineHeight: 24 }, muted = { color: theme.muted, fontSize: 14, lineHeight: 22 };
+  const reclassifiableIds = initial.reclassifiableReceiptIds ?? [];
+  const hasEdits = input.deposit_amount !== initial.depositAmount || JSON.stringify(input.receipts) !== JSON.stringify(initial.receipts);
+  const reclassifyTarget = reclassifying ? initial.receipts.find(r => r.id === reclassifying.id) : undefined;
   function change(next: MobileReceiptCorrectionInput) { if (!disabled) { setInput(next); setError(''); onDirty(); } }
   function parts(next: MobileReceiptSplit[]) { if (row) change({ ...input, receipts: input.receipts.map(r => r.id === row.id ? { ...r, parts: next } : r) }); }
   const sums = input.receipts.reduce((s, r) => { for (const p of r.parts) { const n = Number(p.amount) || 0; s[r.deposit ? 'deposit' : 'rental'] += n; s[p.method === 'cash' ? 'cash' : 'transfer'] += n; } return s; }, { deposit: 0, rental: 0, cash: 0, transfer: 0 });
@@ -92,11 +103,48 @@ function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
     const receipts = input.receipts.map(r => { const positive = r.parts.filter(p => Number(p.amount) > 0); return { ...r, parts: positive.length ? positive : [{ ...r.parts[0], amount: '0' }] }; });
     onReview({ ...input, reason: input.reason.trim(), receipts });
   }
+  function reviewReclassify() {
+    Keyboard.dismiss();
+    if (!reclassifying || !reclassifyTarget) return;
+    const reason = reclassifying.reason.trim();
+    if (!reason) { setError('Nhập lý do đổi loại phiếu.'); return; }
+    const to: MobileReceiptKind = reclassifyTarget.deposit ? 'rental' : 'deposit';
+    onReview({ operation: 'reclassify', revision: initial.revision, receipt_id: reclassifyTarget.id, receipt_revision: reclassifyTarget.revision, to, reason });
+  }
+  if (reclassifying && reclassifyTarget) {
+    const fromKind: MobileReceiptKind = reclassifyTarget.deposit ? 'deposit' : 'rental';
+    const toKind: MobileReceiptKind = reclassifyTarget.deposit ? 'rental' : 'deposit';
+    return <>
+      <Card style={{ gap: 12 }}>
+        <Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>Đổi loại phiếu #{reclassifyTarget.id} · {money(Number(reclassifyTarget.parts[0]?.amount || 0))}</Text>
+        <Text style={{ ...text, fontWeight: '700' }}>{MOBILE_RECEIPT_KIND_LABEL[fromKind]} → {MOBILE_RECEIPT_KIND_LABEL[toKind]}</Text>
+        <Text style={muted}>Giữ nguyên số tiền, thời điểm thu ({dateTime(reclassifyTarget.paid_at)}) và tài khoản nhận. Hệ thống sẽ tính lại cọc còn giữ, tiền thuê đã thu, công nợ và trạng thái hợp đồng.</Text>
+        {initial.balances && <Text style={muted}>Hiện tại · Cọc còn giữ: {money(initial.balances.depositHeld)} · Thuê đã thu: {initial.balances.rentalPaid === null ? 'Chưa đối chiếu' : money(initial.balances.rentalPaid)} · Công nợ: {initial.balances.remaining === null ? 'Chưa đối chiếu' : money(initial.balances.remaining)}</Text>}
+      </Card>
+      <FormField label="Lý do đổi loại phiếu *" value={reclassifying.reason} multiline maxLength={500} editable={!disabled} placeholder="VD: Khách chuyển tiền cọc, phiếu ban đầu ghi nhầm tiền thuê" onChangeText={reason => { setReclassifying({ ...reclassifying, reason }); setError(''); onDirty(); }} />
+      {!!error && <InlineError message={error} />}
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Button equalWidth secondary label="Quay lại" disabled={disabled} onPress={() => { setReclassifying(null); setError(''); }} />
+        <Button equalWidth label="Kiểm tra đổi loại phiếu" disabled={disabled} onPress={reviewReclassify} />
+      </View>
+    </>;
+  }
   return <>
-    <Card style={{ gap: 12 }}><Text style={text}>{initial.code}</Text><Text style={muted}>Sửa số tiền khách đã thực tế thanh toán trên phiếu cũ. Ngày thu cũ được giữ; phiếu gia hạn, thu khác và hoàn tiền xử lý riêng.</Text><FormField label="Tiền cọc thỏa thuận (VND)" value={input.deposit_amount} keyboardType="number-pad" editable={!disabled} maxLength={13} onChangeText={v => change({ ...input, deposit_amount: v })} /></Card>
+    <Card style={{ gap: 12 }}>
+      <Text style={text}>{initial.code}</Text>
+      {initial.balances && <Text style={muted}>Cọc còn giữ: {money(initial.balances.depositHeld)} · Thuê đã thu: {initial.balances.rentalPaid === null ? 'Chưa đối chiếu' : money(initial.balances.rentalPaid)} · Công nợ: {initial.balances.remaining === null ? 'Chưa đối chiếu' : money(initial.balances.remaining)}</Text>}
+      <Text style={muted}>Sửa số tiền khách đã thực tế thanh toán trên phiếu cũ. Ngày thu cũ được giữ; phiếu gia hạn, thu khác và hoàn tiền xử lý riêng.</Text>
+      <FormField label="Tiền cọc thỏa thuận (VND)" value={input.deposit_amount} keyboardType="number-pad" editable={!disabled} maxLength={13} onChangeText={v => change({ ...input, deposit_amount: v })} />
+    </Card>
     {input.receipts.length > 0 ? <>
       <ChoiceField label="Phiếu thu cần sửa" value={selected} choices={input.receipts.map(r => ({ value: String(r.id), label: `#${r.id} · ${r.deposit ? 'Tiền cọc' : 'Tiền thuê'} · ${dateTime(r.paid_at)}` }))} disabled={disabled} searchable onChange={setSelected} />
-      {row && <Card style={{ gap: 16 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>Phiếu #{row.id} · {row.deposit ? 'Tiền cọc' : 'Tiền thuê'}</Text><Text style={muted}>Ngày thu giữ nguyên: {dateTime(row.paid_at)}</Text>
+      {row && <Card style={{ gap: 16 }}>
+        <Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>Phiếu #{row.id} · {row.deposit ? 'Tiền cọc' : 'Tiền thuê'}</Text>
+        <Text style={muted}>Ngày thu giữ nguyên: {dateTime(row.paid_at)}</Text>
+        {reclassifiableIds.includes(row.id) && <>
+          <Button secondary label={`Đổi loại sang ${MOBILE_RECEIPT_KIND_LABEL[row.deposit ? 'rental' : 'deposit']}`} disabled={disabled || hasEdits} onPress={() => { setError(''); setReclassifying({ id: row.id, reason: '' }); }} />
+          {hasEdits && <Text style={muted}>Lưu hoặc tải lại phiếu mới nhất trước khi đổi loại phiếu.</Text>}
+        </>}
         {row.parts.map((p, i) => <View key={i} style={{ gap: 12, borderTopWidth: i ? 1 : 0, borderTopColor: theme.border, paddingTop: i ? 16 : 0 }}>
           <FormField label={`Số tiền phiếu ${row.id} khoản ${i + 1}`} value={p.amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={v => parts(row.parts.map((part, j) => j === i ? { ...part, amount: v } : part))} hint={money(Number(p.amount || 0))} />
           <CorrectionRouting label={`phiếu ${row.id} khoản ${i + 1}`} value={p} accounts={initial.accounts} disabled={disabled} optional onChange={next => parts(row.parts.map((part, j) => j === i ? { ...part, ...next } : part))} />

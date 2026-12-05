@@ -111,7 +111,7 @@ export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAc
  return readReceiptCorrections(db,id,user);
 }
 
-export async function reclassifyReceipt(db: DB, id: number, user: PermissionAccount & {id: number}, body: unknown) {
+export function parseReceiptReclassification(body: unknown): ReceiptReclassificationInput {
  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ContractPaymentError('Thông tin đổi loại phiếu không hợp lệ.');
  const input = body as ReceiptReclassificationInput;
  if (Object.keys(input).some(key => !['operation','request_id','revision','receipt_id','receipt_revision','to','reason'].includes(key)) ||
@@ -122,8 +122,13 @@ export async function reclassifyReceipt(db: DB, id: number, user: PermissionAcco
    (input.to !== 'deposit' && input.to !== 'rental') || typeof input.reason !== 'string' || !input.reason.trim() || input.reason.trim().length > 500) {
   throw new ContractPaymentError('Kiểm tra phiếu thu, loại phiếu và lý do điều chỉnh.');
  }
- const requestId = input.request_id.toLowerCase();
- const reason = input.reason.trim();
+ return {...input, request_id: input.request_id.toLowerCase(), reason: input.reason.trim()};
+}
+
+export async function reclassifyReceipt(db: DB, id: number, user: PermissionAccount & {id: number}, body: unknown) {
+ const input = parseReceiptReclassification(body);
+ const requestId = input.request_id;
+ const reason = input.reason;
  await db.query("SET LOCAL lock_timeout='5s'");
  await db.query("SET LOCAL statement_timeout='20s'");
  const o = await order(db, id, user, true);

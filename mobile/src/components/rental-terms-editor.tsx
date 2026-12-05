@@ -16,7 +16,7 @@ import { RentalDateTime } from './rental-date-time';
 import { ConfirmEdit } from './editor-sheet';
 
 export function RentalTermsEditor({ id }: { id: string }) {
-  const editTime=canAdjustIssuedRentalWindow(useSession().session?.user);
+  const editTime = canAdjustIssuedRentalWindow(useSession().session?.user);
   const write = useRentalTermsWrite(id), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
   const [dirty, setDirty] = useState(false), [formEpoch, setFormEpoch] = useState(0), [review, setReview] = useState<MobileRentalTermsInput | null>(null);
   const [reload, setReload] = useState(false), [exit, setExit] = useState<(() => void) | null>(null);
@@ -54,7 +54,7 @@ function defaults(initial: MobileRentalTerms, itemId: number): MobileRentalTerms
   const line = initial.items.find(i => i.id === itemId)!;
   return { revision: initial.revision, item_id: line.id, item_revision: line.revision, start_at: line.start_at, end_at: line.end_at, unit_price: line.unit_price === null ? '' : String(line.unit_price), total_amount: String(initial.total_amount), reason: '' };
 }
-function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { initial: MobileRentalTerms; disabled: boolean; editTime:boolean; onDirty: (value: boolean) => void; onReview: (input: MobileRentalTermsInput) => void }) {
+function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { initial: MobileRentalTerms; disabled: boolean; editTime: boolean; onDirty: (value: boolean) => void; onReview: (input: MobileRentalTermsInput) => void }) {
   const defaultItem = initial.items.find(i => !i.completed_at) || initial.items[0];
   const theme = useTheme(), [input, setInput] = useState<MobileRentalTermsInput | null>(() => defaultItem ? defaults(initial, defaultItem.id) : null), [pick, setPick] = useState<number | null>(null), [error, setError] = useState('');
   const [daysDraft, setDaysDraft] = useState<string | null>(null);
@@ -76,13 +76,13 @@ function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { i
     setError(''); onReview({ ...input, reason: input.reason.trim() });
   }
   return <>
-    <Card style={{ gap: 10 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 21, fontWeight: '700' }}>{initial.code}</Text><Text style={text}>Tổng hợp đồng: {money(initial.total_amount)}</Text><Text style={text}>Thuê thực thu theo phiếu: {money(initial.paid_amount)}</Text><Text style={muted}>Điều chỉnh lịch và đơn giá của một dòng xe, cùng tổng hợp đồng. Tổng nhập trực tiếp theo thỏa thuận; không tự tính lại từ số ngày.</Text></Card>
+    <Card style={{ gap: 10 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 21, fontWeight: '700' }}>{initial.code}</Text><Text style={text}>Tổng hợp đồng: {money(initial.total_amount)}</Text><Text style={text}>Thuê thực thu theo phiếu: {money(initial.paid_amount)}</Text><Text style={muted}>Điều chỉnh lịch và đơn giá của một dòng xe, cùng tổng hợp đồng. Tổng nhập trực tiếp theo thỏa thuận; không tự tính lại từ số ngày.</Text><Button size="sm" secondary label="Sửa tiền cọc / đổi loại phiếu thu" disabled={disabled} onPress={() => router.push({ pathname: '/contract-correction/[kind]/[id]', params: { kind: 'receipts', id: String(initial.id) } })} /></Card>
     {input && line ? <>
       <ChoiceField label="Dòng xe sửa tiền / ngày thuê" value={String(input.item_id)} searchable disabled={disabled} choices={initial.items.map(i => ({ value: String(i.id), label: `${i.license || `Xe #${i.vehicle_id}`} · Dòng #${i.id}${i.completed_at ? ' · Đã trả' : ''}` }))} onChange={v => { if (Number(v) !== input.item_id) { if (dirty) setPick(Number(v)); else choose(Number(v)); } }} />
       <Card style={{ gap: 16 }}><Text style={text}>{line.license || `Xe #${line.vehicle_id}`}{line.completed_at ? ` · Đã trả thực tế ${dateTime(line.completed_at)}` : ' · Chưa ghi trả xe'}</Text>
-        <RentalDateTime label="nhận xe cần sửa" value={input.start_at} disabled={disabled||!editTime} onChange={start_at => { setDaysDraft(null); change({ ...input, start_at }); }} />
-        <FormField label="Số ngày thuê" value={days} keyboardType="number-pad" maxLength={4} editable={!disabled&&editTime} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(input.start_at, v.trim()); if (nextEnd) { setDaysDraft(null); change({ ...input, end_at: nextEnd }); } }} hint="Nhập số ngày để tự tính lại hạn trả xe." />
-        <RentalDateTime label="hẹn trả cần sửa" value={input.end_at} disabled={disabled||!editTime} onChange={end_at => { setDaysDraft(null); change({ ...input, end_at }); }} />
+        <RentalDateTime label="nhận xe cần sửa" value={input.start_at} disabled={disabled || !editTime} onChange={start_at => { setDaysDraft(null); change({ ...input, start_at }); }} />
+        <FormField label="Số ngày thuê" value={days} keyboardType="number-pad" maxLength={4} editable={!disabled && editTime} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(input.start_at, v.trim()); if (nextEnd) { setDaysDraft(null); change({ ...input, end_at: nextEnd }); } }} hint="Nhập số ngày để tự tính lại hạn trả xe." />
+        <RentalDateTime label="hẹn trả cần sửa" value={input.end_at} disabled={disabled || !editTime} onChange={end_at => { setDaysDraft(null); change({ ...input, end_at }); }} />
         <FormField label="Đơn giá dòng xe (VND)" value={input.unit_price} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={unit_price => change({ ...input, unit_price })} hint="Để trống để giữ đơn giá cũ; 0 là sửa đơn giá về 0." />
         <FormField label="Tổng tiền hợp đồng sau sửa (VND)" value={input.total_amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={total_amount => change({ ...input, total_amount })} hint={money(Number(input.total_amount || 0))} />
         {overpaidAfterEdit && (

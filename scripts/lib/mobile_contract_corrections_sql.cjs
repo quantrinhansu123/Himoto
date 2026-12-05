@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto'),{NextRequest}=require('next/server');
 module.exports=async function({pg,raw,load,root,user}){
  const api=load(path.join(root,'lib/server/mobile-contract-corrections')),recovery=load(path.join(root,'lib/server/mobile-write-recovery')),web=load(path.join(root,'lib/server/contract-payments')),checks=[];
- const drafter={...user,access_role:'branch_staff',permissions:['contracts.read','contracts.draft']},renewer={...user,permissions:['contracts.read','contracts.renew']},reader={...user,permissions:['contracts.read']};
+ const drafter={...user,access_role:'branch_staff',store_kind:'regular',permissions:['contracts.read','contracts.draft']},renewer={...user,access_role:'branch_staff',store_kind:'regular',permissions:['contracts.read','contracts.renew']},reader={...user,access_role:'branch_staff',store_kind:'regular',permissions:['contracts.read']};
  const request=(body,key)=>new NextRequest('https://fixture.invalid/correction',{method:'PATCH',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
  const write=(kind,input,key=randomUUID(),who=user)=>api.writeMobileContractCorrection(who,'101',kind,request(input,key));
  const resolve=(kind,key,who=user)=>recovery.resolveMobileWrite(who,key,new NextRequest('https://fixture.invalid/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:`correction.${kind}:101`})}));
@@ -17,7 +17,7 @@ module.exports=async function({pg,raw,load,root,user}){
  assert.equal((await pg.query("SELECT jsonb_array_length(draft_payload#>'{management_composer,receipt_corrections}')n FROM himoto.orders WHERE id=101")).rows[0].n,1);
  await assert.rejects(()=>write('receipts',{...body,reason:'Khác nội dung'},key,drafter),e=>e.code==='REQUEST_KEY_REUSED');assert.equal((await resolve('receipts',key,drafter)).status,'committed');
  checks.push('Actual initial-receipt writer splits routing/amount into existing+new vouchers once; original dates/deposit/refund preserved, paid/company totals and before/after audit update together');
- const fresh=await api.readMobileReceiptCorrections(user,'101'),invalid={revision:fresh.revision,deposit_amount:fresh.depositAmount,reason:'Ngày không được đổi',receipts:structuredClone(fresh.receipts)};invalid.receipts[0].paid_at='2026-10-01T00:00:00Z';await assert.rejects(()=>write('receipts',invalid),e=>e.status===409);
+ const fresh=await api.readMobileReceiptCorrections(user,'101'),invalid={revision:fresh.revision,deposit_amount:fresh.depositAmount,reason:'Ngày không được đổi',receipts:structuredClone(fresh.receipts)};invalid.receipts[0].paid_at='2026-10-01T00:00:00Z';await assert.rejects(()=>write('receipts',invalid),e=>e.status===400);
  await assert.rejects(()=>write('receipts',{...invalid,revision:'0'}),e=>e.status===409);const cancel=randomUUID();assert.equal((await resolve('receipts',cancel,drafter)).status,'cancelled');await assert.rejects(()=>write('receipts',invalid,cancel,drafter),e=>e.code==='REQUEST_CANCELLED');
  checks.push('Initial correction keeps receipt date/type, uses order and receipt CAS, requires reason, and cancelled keys block late submissions');
  // Seed one coherent approved renewal plus its matching version/line, inside QA DB.
@@ -33,6 +33,24 @@ module.exports=async function({pg,raw,load,root,user}){
  assert.equal((await api.readMobileContractCorrectionResult(renewer,'renewal',rk)).result.receipt.revision,result.receipt.revision);
  await assert.rejects(()=>write('renewal',{...correction,reason:'Stale'},randomUUID(),renewer),e=>e.status===409);await assert.rejects(()=>resolve('renewal',randomUUID(),drafter),e=>e.status===403);
  checks.push('Actual renewal correction adjusts real voucher date/value/routing separately from renewal fee/period, updates totals/line/audit once, preserves original UUID receipt and rejects stale revisions');
+ await pg.exec("INSERT INTO himoto.orders(id,contract_number,order_status,store_id,total,pid,first_deposit_amount,additional_deposit_amount,total_rental_fees,rent_at,return_at,draft_payload)VALUES(9406,'RECLASS9406','completed',23,'450000',1000000,1000000,0,450000,'2026-10-01T01:00Z','2026-10-03T01:00Z','{}');INSERT INTO himoto.vehicles VALUES(29406,'Xe đổi loại QA','RECLASS9406');INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,type,rent_at,return_at,completed_at,hiring_fee,total_renewal_amount)VALUES(19406,9406,29406,'day','2026-10-01T01:00Z','2026-10-03T01:00Z','2026-10-03T02:00Z',450000,0)");
+ const reclassTx=Number((await pg.query("INSERT INTO himoto.transactions(order_id,name,type,value,status,created_at,user_id,store_id,bank_id,payment_method,bank_owner_type,note)VALUES(9406,'order:rental_fees','in',1000000,'approved','2026-10-01T01:05Z',7,23,1,2,'personal','Phiếu ghi nhầm tiền thuê')RETURNING id")).rows[0].id);
+ const manager={...drafter,access_role:'branch_manager'};
+ assert.deepEqual((await api.readMobileReceiptCorrections(drafter,'9406')).reclassifiableReceiptIds,[]);
+ const beforeReclass=await api.readMobileReceiptCorrections(manager,'9406');
+ assert.deepEqual(beforeReclass.reclassifiableReceiptIds,[reclassTx]);
+ assert.deepEqual(beforeReclass.balances,{depositHeld:0,rentalPaid:1000000,remaining:0});
+ const reclassBody={operation:'reclassify',revision:beforeReclass.revision,receipt_id:reclassTx,receipt_revision:beforeReclass.receipts[0].revision,to:'deposit',reason:'Khách chuyển tiền cọc'};
+ const reclassWrite=(input,k=randomUUID(),who=manager)=>api.writeMobileContractCorrection(who,'9406','receipts',request(input,k));
+ await assert.rejects(()=>reclassWrite(reclassBody,randomUUID(),drafter),e=>e.status===403);
+ const reclassKey=randomUUID(),reclassSaved=await reclassWrite(reclassBody,reclassKey,manager);
+ assert(!reclassSaved.receipt.replayed);assert((await reclassWrite(reclassBody,reclassKey,manager)).receipt.replayed);
+ const afterReclass=await api.readMobileReceiptCorrections(manager,'9406');
+ assert.deepEqual(afterReclass.balances,{depositHeld:1000000,rentalPaid:0,remaining:450000});
+ assert.equal(afterReclass.receipts[0].deposit,true);
+ assert.equal((await pg.query('SELECT order_status FROM himoto.orders WHERE id=9406')).rows[0].order_status,'wait_payment');
+ assert.equal((await pg.query("SELECT jsonb_array_length(draft_payload#>'{management_composer,receipt_reclassifications}')n FROM himoto.orders WHERE id=9406")).rows[0].n,1);
+ checks.push('Mobile receipt reclassification matches web permissions, preserves amount/account/date, updates balances and returned contract status atomically with idempotent replay');
  const out=process.argv.indexOf('--fixture-output');if(out>=0){
   const target=path.resolve(process.argv[out+1]);assert(target.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(target));
   await pg.exec("INSERT INTO himoto.orders(id,contract_number,order_status,store_id,total,pid,first_deposit_amount,additional_deposit_amount,total_rental_fees,rent_at,return_at,draft_payload)VALUES(9405,'CORRECT9405','renting',23,'300000',250000,200000,0,300000,'2026-10-01T01:00Z','2026-10-03T01:00Z','{}');INSERT INTO himoto.vehicles VALUES(29405,'Xe sửa tiền QA','CORRECT29405');INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,type,rent_at,return_at,hiring_fee,total_renewal_amount)VALUES(19405,9405,29405,'day','2026-10-01T01:00Z','2026-10-03T01:00Z',100000,100000)");

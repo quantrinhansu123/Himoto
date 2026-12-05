@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { uuid } from 'expo';
 import { router } from 'expo-router';
-import type { MobileCorrectionKind, MobileReceiptCorrectionInput, MobileRenewalCorrectionInput, MobileContractCorrectionResult } from '../../../shared/mobile-contract-corrections';
+import type { MobileCorrectionKind, MobileReceiptCorrectionInput, MobileReceiptReclassificationInput, MobileRenewalCorrectionInput, MobileContractCorrectionResult } from '../../../shared/mobile-contract-corrections';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
 
@@ -27,8 +27,8 @@ export function useContractCorrectionWrite(id: string, kind: MobileCorrectionKin
       return { key: null, result: null, context };
     } });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
-  async function save(input: MobileReceiptCorrectionInput | MobileRenewalCorrectionInput) {
+  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['dashboard'], ['deposit-refund'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
+  async function save(input: MobileReceiptCorrectionInput | MobileReceiptReclassificationInput | MobileRenewalCorrectionInput) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.context) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     try {

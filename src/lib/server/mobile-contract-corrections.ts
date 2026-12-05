@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import { hasPermission } from '@/lib/management/permissions';
 import { canEditIssuedContract } from '@/lib/management/contract-profile';
 import { paymentAccounts, type PaymentContext } from '@/lib/management/contract-payments';
-import { readReceiptCorrections, parseReceiptCorrection, updateReceiptCorrections } from './receipt-corrections';
+import { readReceiptCorrections, parseReceiptCorrection, parseReceiptReclassification, reclassifyReceipt, updateReceiptCorrections } from './receipt-corrections';
 import { parseRenewalPaymentCorrection, updateRenewalPayment } from './renewal-payment-corrections';
 import { sameRenewalPeriod } from './contract-notification-content';
 import { ContractPaymentError, readPaymentContext } from './contract-payments';
@@ -32,7 +32,7 @@ async function transaction<T>(user: SessionUser, kind: MobileCorrectionKind, wri
       const result = await task(client); await client.query('COMMIT'); return result;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
-      if (error instanceof ContractPaymentError) throw new MobileError(error.message, error.status, error.status === 409 ? 'CORRECTION_CONFLICT' : 'INVALID_CORRECTION');
+      if (error instanceof ContractPaymentError) throw new MobileError(error.message, error.status, error.status === 403 ? 'FORBIDDEN' : error.status === 409 ? 'CORRECTION_CONFLICT' : 'INVALID_CORRECTION');
       throw error;
     } finally { client.release(); }
   });
@@ -48,7 +48,12 @@ export async function readMobileReceiptCorrections(user: SessionUser, value: str
   return transaction(user, 'receipts', false, async client => {
     await visible(client, id);
     const state = await readReceiptCorrections(client, id, user), store = (await client.query('SELECT store_id FROM himoto.orders WHERE id=$1', [id])).rows[0];
-    const result = { id, code: state.code, revision: state.revision, depositAmount: state.deposit_amount, receipts: state.receipts, accounts: accounts({ accounts: state.accounts, store_id: Number(store.store_id) }) };
+    const result = {
+      id, code: state.code, revision: state.revision, depositAmount: state.deposit_amount, receipts: state.receipts,
+      accounts: accounts({ accounts: state.accounts, store_id: Number(store.store_id) }),
+      reclassifiableReceiptIds: state.reclassifiable_receipt_ids,
+      balances: { depositHeld: state.balances.deposit_held, rentalPaid: state.balances.rental_paid, remaining: state.balances.remaining },
+    };
     if (!isMobileReceiptCorrections(result)) throw new MobileError('Khoản thu cần kiểm tra dữ liệu trên web trước khi sửa.', 409, 'DATA_REVIEW_REQUIRED');
     return result;
   });
@@ -96,9 +101,15 @@ export async function writeMobileContractCorrection(user: SessionUser, value: st
   if ('request_id' in body) throw new MobileError('Mã lần sửa phải lấy từ yêu cầu đã giữ trên thiết bị.', 400, 'INVALID_CORRECTION');
   return transaction(user, kind, true, async client => {
     await visible(client, id);
-    const parsed = kind === 'receipts' ? parseReceiptCorrection({ ...body, request_id: key }) : parseRenewalPaymentCorrection({ ...body, request_id: key });
+    const isReclassify = kind === 'receipts' && body.operation === 'reclassify';
+    const parsed = isReclassify
+      ? parseReceiptReclassification({ ...body, request_id: key })
+      : kind === 'receipts'
+        ? parseReceiptCorrection({ ...body, request_id: key })
+        : parseRenewalPaymentCorrection({ ...body, request_id: key });
     const receipt = await idempotentMobileWrite(client, user.id, key, `correction.${kind}:${id}`, { id, input: parsed }, async () => {
-      if (kind === 'receipts') await updateReceiptCorrections(client, id, user, parsed);
+      if (isReclassify) await reclassifyReceipt(client, id, user, parsed);
+      else if (kind === 'receipts') await updateReceiptCorrections(client, id, user, parsed);
       else await updateRenewalPayment(client, id, user.id, parsed as ReturnType<typeof parseRenewalPaymentCorrection>);
       return { id, revision: String((await visible(client, id)).revision) };
     });
