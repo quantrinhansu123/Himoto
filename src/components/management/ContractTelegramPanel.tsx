@@ -9,6 +9,7 @@ import { RenewalPaymentEditor } from './RenewalPaymentEditor';
 import { ContractTelegramProgress } from './ContractTelegramProgress';
 import { ContractPaymentDialog } from './ContractPaymentDialog';
 import { useManagement } from './ManagementProvider';
+import { ContractTransactionPhotos } from './ContractTransactionPhotos';
 
 export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyEventKey=false}:{id:number;eventKind?:string;eventKey?:string;returnItemIds?:number[];onlyEventKey?:boolean}) {
   const {can}=useManagement();
@@ -36,6 +37,7 @@ export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyE
   const events=data?.events.filter(e=>(!onlyEventKey||e.key===eventKey)&&(!returnItems||e.kind==='return'&&e.phases.some(phase=>returnItems.split(',').some(item=>phase===`return-${item}`))))||[];
   const event=events.find(e=>e.key===selected);
   const swapId=event?.kind==='vehicle_swap'?Number(event.phases[0]?.match(/^vehicle-swap-([1-9]\d{0,14})$/)?.[1]):NaN;
+  const renewalVersion=event?.kind==='renewal' ? event.key.match(new RegExp(`^renewal:${id}:([1-9]\\d{0,14})$`))?.[1] : undefined;
   useEffect(()=>setConfirmedAbsent(false),[selected,event?.notice_id,event?.status]);
   const ambiguous=['TELEGRAM_TIMEOUT','TELEGRAM_NETWORK','TELEGRAM_INVALID_RESPONSE','SEND_UNCERTAIN'].includes(event?.delivery_error||'');
   const active=Boolean(event&&(event.status==='pending'||event.status==='sending'||event.deliveries?.some(delivery=>['pending','processing'].includes(delivery.retraction_state||''))));
@@ -64,6 +66,7 @@ export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyE
       {event.text.includes('SỬA LẠI HỢP ĐỒNG:')&&event.deliveries?.some(delivery=>delivery.can_retract)&&<p role="status">Bản sửa mới nhất đã sẵn sàng. Bấm Gửi toàn bộ để thu hồi tin cũ còn trong 24 giờ trước; khi thu hồi xong, kiểm tra và bấm gửi bản mới. Tin quá 24 giờ được giữ trong lịch sử.</p>}
       {event.archived_renewal&&<p role="status">Kỳ này đã được đưa vào lịch sử. Phiếu thu và tin Telegram trước đó được giữ để đối soát.</p>}
       {event.kind==='renewal'&&!event.archived_renewal&&<RenewalPaymentEditor orderId={id} eventKey={event.key} receiptIds={event.renewal_receipt_ids} disabled={actionBusy||photoBusy||loading} onBusyChange={setPaymentBusy} onSaved={()=>{void refresh();}}/>}
+      {renewalVersion&&!event.archived_renewal&&<details className="mg-extra-documents"><summary>Bổ sung ảnh gia hạn</summary><ContractTransactionPhotos id={id} phase={`renewal-${Number(renewalVersion)}`} title="Ảnh gia hạn" onPendingChange={setPhotoBusy} onSaved={()=>{void refresh();}}/></details>}
       {event.delivery_contract_code&&!event.text.split('\n').some(line=>line===`Hợp đồng: ${event.delivery_contract_code}`||line===`HĐ: ${event.delivery_contract_code}`)&&<p>Lần gửi trước dùng mã hợp đồng {event.delivery_contract_code}. Bản cập nhật bên trên dùng số hợp đồng hiện tại.</p>}
       {!event.preparation_error&&<p role="status">{event.photo_count} ảnh · {event.video_count||0} video đã lưu · {event.can_resume?'Gửi chưa hoàn tất':event.status?NOTICE_STATUS_LABELS[event.status]:'Chưa gửi'}{event.sent_at?` · ${new Date(event.sent_at).toLocaleString('vi-VN')}`:''}</p>}
       {event.unchanged&&['sent','pending','sending'].includes(event.status||'')&&<p>{event.status==='sent'?'Telegram đã nhận đủ nội dung và tệp này. Nút gửi được khóa để tránh gửi trùng.':'Nội dung và tệp này đã vào hàng đợi. Chờ kết quả từ Telegram.'} Bổ sung ảnh trong Hồ sơ ảnh rồi làm mới nếu cần gửi bản cập nhật.</p>}
