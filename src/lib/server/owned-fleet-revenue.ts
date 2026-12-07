@@ -2,6 +2,7 @@ import 'server-only';
 import type { PoolClient } from 'pg';
 import { FLEET_TOTAL_FIELDS,type FleetRevenueTotals,type FleetStoreRevenue,type FleetVehicleRevenue,type OwnedFleetRevenueReport } from '@/lib/management/owned-fleet-revenue';
 import { VEHICLE_REVENUE_LINES_CTE,rentalReportScope,RentalReportError } from './rental-reports';
+import { nonDemoStoreIdSql } from './demo-store';
 
 const invalid=()=>new RentalReportError('Bộ lọc doanh thu đội xe không hợp lệ.');
 function integer(value:string,min:number,max:number) {
@@ -39,7 +40,7 @@ export async function ownedFleetRevenue(db:Pick<PoolClient,'query'>,query:URLSea
   if(!['stores','vehicles'].includes(view)||view==='vehicles'&&store===null)throw invalid();
   const values=[from,to,store];
   if(view==='stores'){
-    const result=await db.query(`${OWNED_FLEET_CTE} SELECT store_id,max(store_name) AS store_name,${sumFields} FROM matched GROUP BY store_id ORDER BY max(store_name),store_id`,values);
+    const result=await db.query(`${OWNED_FLEET_CTE} SELECT store_id,max(store_name) AS store_name,${sumFields} FROM matched WHERE ${nonDemoStoreIdSql('store_id', store)} GROUP BY store_id ORDER BY max(store_name),store_id`,values);
     const rows:FleetStoreRevenue[]=result.rows.map(row=>({store_id:Number(row.store_id),store_name:String(row.store_name),...totals(row)}));
     const total=Object.fromEntries(FLEET_TOTAL_FIELDS.map(key=>[key,rows.reduce((sum,row)=>sum+row[key],0)])) as FleetRevenueTotals;
     if(!Object.values(total).every(Number.isSafeInteger))throw new RentalReportError('Tổng doanh thu đội xe vượt giới hạn đối chiếu.');

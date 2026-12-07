@@ -4,6 +4,7 @@ import {summarizeRentalRevenue,type RevenueReceipt} from '@/lib/management/renta
 import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {depositReceiptSql} from './contract-deposits';
 import {renewalReceiptSql} from './contract-receipts';
+import {nonDemoStoreIdSql} from './demo-store';
 export class RentalRevenueError extends Error {}
 const validDate=(value:string)=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(`${value}T00:00:00Z`).toISOString().slice(0,10)===value;
 // Allocate known initial non-rental fees over the entire receipt history BEFORE
@@ -85,7 +86,8 @@ export async function rentalRevenue(
         WHERE status='approved' AND type IN('in','addon','out') AND order_id IS NOT NULL
           AND created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
           AND created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-          AND ($3::bigint IS NULL OR store_id=$3)`,[from,to,store??null]);
+          AND ($3::bigint IS NULL OR store_id=$3)
+          AND ${nonDemoStoreIdSql('store_id', store)}`,[from,to,store??null]);
   if(!relevant.rows.length)return summarizeRentalRevenue([]);
   const result=await db.query(RENTAL_REVENUE_SQL,[from,to,store??null,relevant.rows.map(row=>String(row.order_id))]);
   return summarizeRentalRevenue(result.rows as RevenueReceipt[]);

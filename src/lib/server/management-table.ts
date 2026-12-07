@@ -24,6 +24,7 @@ import {contractStatisticsSql,mapContractStatistics,fastContractStatistics} from
 import { legacyOwnershipFeeReader } from './legacy-ownership-overdue';
 import {contractWarehouseJoinSql,contractWarehouseStoreSql} from './contract-warehouses';
 import {usesScopedDatabase} from './access-context';
+import {excludeDemoStores,nonDemoStoreAliasSql,nonDemoStoreIdSql} from './demo-store';
 
 
 export class ManagementTableError extends Error {}
@@ -125,6 +126,7 @@ function overdueDetailsSql(sql:string) {
 export async function readCallDueIndex(client:Pick<PoolClient,'query'>,storeId:number|null,actorId:number|null,assignedOnly:boolean,now:number) {
   const scoped = contractStatisticsSql(`
     AND ($1::bigint IS NULL OR o.store_id=$1)
+    AND ${nonDemoStoreIdSql('o.store_id', storeId)}
     AND ($2::bigint IS NULL OR EXISTS (
       SELECT 1 FROM himoto.management_call_due_locks l WHERE l.order_id=o.id AND l.assigned_staff_id=$2
     ) OR (NOT $3::boolean AND NOT EXISTS (
@@ -183,8 +185,8 @@ export function contractRecentClause(days:number) {
     OR o.rent_at >= (timezone('Asia/Ho_Chi_Minh', now()) - interval '${days} days')
   )`;
 }
-function contractStoreSql(store:string) {
-  return store==='all' ? '' : ` AND o.store_id=${Number(store)}`;
+function contractStoreSql(store:string,skipDemo=false) {
+  return store==='all' ? (!skipDemo && excludeDemoStores(store) ? ` AND ${nonDemoStoreIdSql('o.store_id', store)}` : '') : ` AND o.store_id=${Number(store)}`;
 }
 function contractDateSql(query:ManagementTableInput['query']) {
   // Dates are validated YYYY-MM-DD literals. Resolve legacy line dates in SQL
@@ -246,8 +248,8 @@ function customerSearchSql(search:string) {
   return {sql:` AND (${foldedSql('c.name')} LIKE ${foldedSql('$3')} OR COALESCE(c.phone,'') ILIKE $3 OR COALESCE(c.id_card,'') ILIKE $3 OR ${foldedSql('c.address')} LIKE ${foldedSql('$3')})`,
     value:likeNeedle(search)};
 }
-function customerPageClause(store:string,status:string) {
-  const storeSql=store==='all'?'':` AND c.store_id=${Number(store)}`;
+function customerPageClause(store:string,status:string,skipStore=false) {
+  const storeSql=skipStore?'':store==='all'?(excludeDemoStores(store)?` AND ${nonDemoStoreIdSql('c.store_id', store)}`:''):` AND c.store_id=${Number(store)}`;
   const statusSql=status==='blacklist'||status==='bad_debt'?` AND c.status=2`
     :status==='draft'?` AND c.status=0`
     :status==='warning'?` AND NULLIF(BTRIM(c.warning),'') IS NOT NULL`
@@ -359,16 +361,16 @@ function vehicleDerivedClause(query:ManagementTableInput['query']) {
   const missing=query.filters.missing_contract==='1'?` AND ${vehicleMissingOpenContractSql()}`:'';
   return `${days}${missing}`;
 }
-export function vehiclePageClause(store:string,status:string,filters:Record<string,string>,includeSold=false) {
+export function vehiclePageClause(store:string,status:string,filters:Record<string,string>,includeSold=false,skipStore=false) {
   // Branch picker on /vehicles scopes by current physical warehouse (COALESCE(v.current_store_id, v.store_id)).
-  const storeSql=store==='all'?'':` AND (COALESCE(v.current_store_id,v.store_id)=${Number(store)} OR himoto.ownership_may_use_headquarters_vehicle(v.store_id))`;
+  const warehouse=filters.warehouse_store_id||'';
+  const storeSql=skipStore?'':store==='all'?(excludeDemoStores(warehouse||store)?` AND ${nonDemoStoreIdSql('COALESCE(v.current_store_id,v.store_id)', warehouse||store)}`:''):` AND (COALESCE(v.current_store_id,v.store_id)=${Number(store)} OR himoto.ownership_may_use_headquarters_vehicle(v.store_id))`;
   const mapped:Record<string,string>={using:"'using','rent'",repairing:"'repairing','maintenance'",pending:"'pending','holding'"};
   const statusSql=!status?(includeSold?'':" AND v.status IS DISTINCT FROM 'sold'"):mapped[status]?` AND v.status IN (${mapped[status]})`
     :/^[a-z][a-z0-9_]{0,63}$/.test(status)?` AND v.status='${status}'`:'';
   const type=filters.type||'';
   const typeSql=!type?'':type==='xe_dien'?` AND v.type IN ('xe_dien','electric')`
     :/^[a-z0-9_]+$/.test(type)?` AND v.type='${type}'`:'';
-  const warehouse=filters.warehouse_store_id||'';
   const warehouseSql=/^[1-9]\d{0,14}$/.test(warehouse)?` AND COALESCE(v.current_store_id,v.store_id)=${Number(warehouse)}`:'';
   const beneficiary=filters.beneficiary_store_id||'';
   const beneficiarySql=/^[1-9]\d{0,14}$/.test(beneficiary)?` AND ${vehicleBeneficiarySql()}=${Number(beneficiary)}`:'';
@@ -430,8 +432,8 @@ function staffSearchSql(search:string) {
   if(!search.trim())return {sql:'',value:undefined as string|undefined};
   return {sql:` AND (${foldedSql('p.full_name')} LIKE ${foldedSql('$3')} OR COALESCE(p.phone,'') ILIKE $3 OR COALESCE(p.staff_code,'') ILIKE $3)`,value:likeNeedle(search)};
 }
-function staffPageClause(store:string,status:string,filters:Record<string,string>) {
-  const storeSql=store==='all'?'':` AND p.store_id=${Number(store)}`;
+function staffPageClause(store:string,status:string,filters:Record<string,string>,skipStore=false) {
+  const storeSql=skipStore?'':store==='all'?(excludeDemoStores(store)?` AND ${nonDemoStoreIdSql('p.store_id', store)}`:''):` AND p.store_id=${Number(store)}`;
   const statusSql=status==='active'?` AND p.status IN ('active','1')`:status==='inactive'?` AND p.status IN ('inactive','0')`
     :status&&/^[a-z][a-z0-9_]{0,63}$/.test(status)?` AND p.status='${status}'`:'';
   const position=filters.position||'';
@@ -494,10 +496,10 @@ async function readCatalogueCounts(client:Pick<PoolClient,'query'>,input:Managem
   // missing_contract narrows the page total only; tab/status badges and the banner count stay on the broader catalogue.
   const vehicleFilters=kind==='vehicles'?Object.fromEntries(Object.entries(query.filters).filter(([key])=>key!=='missing_contract')):query.filters;
   const missingOnly=kind==='vehicles'&&query.filters.missing_contract==='1';
-  const filters=kind==='vehicles'?`${vehiclePageClause('all','',vehicleFilters,true)}${vehicleDerivedClause({...query,filters:vehicleFilters})}`:kind==='staff'?staffPageClause('all','',query.filters):'';
-  const selected=kind==='customers'?customerPageClause('all',query.status)
-    :kind==='vehicles'?vehiclePageClause('all',query.status,{})
-    :kind==='staff'?staffPageClause('all',query.status,{}):storePageClause(query.status);
+  const filters=kind==='vehicles'?`${vehiclePageClause('all','',vehicleFilters,true,true)}${vehicleDerivedClause({...query,filters:vehicleFilters})}`:kind==='staff'?staffPageClause('all','',query.filters,true):'';
+  const selected=kind==='customers'?customerPageClause('all',query.status,true)
+    :kind==='vehicles'?vehiclePageClause('all',query.status,{},false,true)
+    :kind==='staff'?staffPageClause('all',query.status,{},true):storePageClause(query.status);
   const status=kind==='customers'?`CASE WHEN c.status=2 THEN 'blacklist' WHEN c.status=0 THEN 'draft' WHEN NULLIF(BTRIM(c.warning),'') IS NOT NULL THEN 'warning' ELSE 'active' END`
     :kind==='vehicles'?VEHICLE_STATUS_SQL
     :kind==='staff'?`CASE p.status WHEN '1' THEN 'active' WHEN '0' THEN 'inactive' ELSE p.status END`
@@ -530,7 +532,8 @@ function mapManagementRows(kind:TableKind,rows:unknown[]) {
 }
 /** Notification membership needs billing/dates, never documents or every vehicle label. */
 export async function readContractAttentionRows(client:Pick<PoolClient,'query'>,now=Date.now()){
-  const sql=contractStatisticsSql(` AND o.order_status IN('renting','overdue','wait_payment','bad_debt')`,false,true);
+  const demoFilter=excludeDemoStores()?` AND ${nonDemoStoreAliasSql('s')}`:'';
+  const sql=contractStatisticsSql(` AND o.order_status IN('renting','overdue','wait_payment','bad_debt')${demoFilter}`,false,true);
   const result=await client.query(`SELECT listing.*,(SELECT COALESCE(json_agg(json_build_object('return_at',d.return_at) ORDER BY d.id),'[]'::json)
     FROM himoto.order_vehicle_details d WHERE d.order_id=listing.id AND d.deleted_at IS NULL AND d.completed_at IS NULL) AS overdue_items FROM (${sql}) listing`);
   return result.rows.map(mapContractStatistics).map(row=>withContractMonitoring(applyInstallmentBilling(row,now),now));
@@ -542,7 +545,8 @@ export async function readManagementTable(client:Pick<PoolClient,'query'>,kind:T
   const monitoring=kind==='contracts'&&(input.scope==='overdue'||input.scope==='collection'||input.scope==='ownership'||input.query.status==='overdue'||input.query.status==='bad_debt'||Boolean(input.query.overdueBucket));
   const recentDays=input.recentDays&&!input.scope&&!input.query.search.trim()&&!input.query.startDate&&!input.query.endDate
     &&!input.query.filters.customer_id&&!input.query.filters.id ? input.recentDays : undefined;
-  const storeSql=kind==='contracts'?(input.storeBasis==='warehouse'?contractWarehouseStoreSql(input.store):contractStoreSql(input.store)):'';
+  const explicitContractLookup=Boolean(input.query.filters.id||input.query.filters.store_id);
+  const storeSql=kind==='contracts'?(input.storeBasis==='warehouse'?contractWarehouseStoreSql(input.store):contractStoreSql(input.store,explicitContractLookup)):'';
   const listWindow=recentDays?contractRecentClause(recentDays):'';
   const clause=kind==='contracts'
     ? `${all?contractScopeClause(input.scope):contractPageScopeClause(input.scope)}${statusClause}${listWindow}${storeSql}${contractFilterSql(input.query.filters)}${all?'':contractDateSql(input.query)}`

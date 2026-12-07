@@ -6,6 +6,7 @@ import { CASHBOOK_LIST_SQL } from './cashbook-list';
 import { VEHICLE_ORDER_SQL } from './contract-classification';
 import { depositReceiptSql } from './contract-deposits';
 import { renewalReceiptSql } from './contract-receipts';
+import { excludeDemoStores, nonDemoStoreIdSql } from './demo-store';
 
 type Database = Pick<PoolClient, 'query'>;
 export class RentalReportError extends Error {}
@@ -82,14 +83,16 @@ export async function vehicleRevenue(db: Database, params: URLSearchParams) {
   const sort = params.get('sort') || 'revenue', direction = params.get('direction') || 'desc', mode = params.get('mode') || 'page';
   if (!['revenue', 'rentals', 'license'].includes(sort) || !['asc', 'desc'].includes(direction) || !['page', 'all'].includes(mode)) throw invalid();
   const values = [from, to, store, search];
+  const demoFilter = excludeDemoStores(store) ? ` AND ${nonDemoStoreIdSql('COALESCE(v.current_store_id,v.store_id)', store)}` : '';
+  const vehicleCte = demoFilter ? VEHICLE_REVENUE_CTE.replace('WHERE ($3::bigint IS NULL OR COALESCE(v.current_store_id,v.store_id)=$3)', `WHERE ($3::bigint IS NULL OR COALESCE(v.current_store_id,v.store_id)=$3)${demoFilter}`) : VEHICLE_REVENUE_CTE;
   if (params.has('vehicle_id')) {
     const id = integer(params.get('vehicle_id') || '', 1, Number.MAX_SAFE_INTEGER);
-    const result = await db.query(`${VEHICLE_REVENUE_CTE} SELECT l.* FROM lines l JOIN matched m ON m.id=l.vehicle_id WHERE m.id=$5 ORDER BY l.rent_at DESC,l.id DESC`, [...values, id]);
+    const result = await db.query(`${vehicleCte} SELECT l.* FROM lines l JOIN matched m ON m.id=l.vehicle_id WHERE m.id=$5 ORDER BY l.rent_at DESC,l.id DESC`, [...values, id]);
     return result.rows.map((row): VehicleRevenueDetail => ({ id: amount(row.id), order_id: amount(row.order_id), code: String(row.code),
       rent_at: row.rent_at ? new Date(row.rent_at).toISOString() : null, return_at: row.return_at ? new Date(row.return_at).toISOString() : null,
       rental: amount(row.rental), renewal: amount(row.renewal), adjustment: amount(row.adjustment), revenue: amount(row.rental) + amount(row.renewal) + amount(row.adjustment) }));
   }
-  const result = await db.query(`${VEHICLE_REVENUE_CTE}, summary AS (
+  const result = await db.query(`${vehicleCte}, summary AS (
     SELECT count(*)::int AS total,COALESCE(sum(rentals),0) AS rentals,COALESCE(sum(rental),0) AS rental,COALESCE(sum(renewal),0) AS renewal,
       COALESCE(sum(adjustment),0) AS adjustment,COALESCE(sum(revenue),0) AS revenue FROM matched
   ), page AS (SELECT * FROM matched ORDER BY ${sort} ${direction},id DESC
@@ -138,7 +141,8 @@ export async function rentalOverview(db: Database, params: URLSearchParams) {
     WHERE t.status='approved' AND t.order_id IS NOT NULL
       AND t.created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
       AND t.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-      AND ($3::bigint IS NULL OR t.store_id=$3)`,[from,to,store]);
+      AND ($3::bigint IS NULL OR t.store_id=$3)
+      AND ${nonDemoStoreIdSql('t.store_id', store)}`,[from,to,store]);
   const total = Object.fromEntries(CASHBOOK_BREAKDOWN_KEYS.map(field => [field, 0])) as CashbookBreakdown;
   if (!relevant.rows.length) {
     const summary = rentalOverviewRow('total', 'Tổng', total);
@@ -157,6 +161,7 @@ export async function rentalOverview(db: Database, params: URLSearchParams) {
       AND v.created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
       AND v.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
       AND ($3::bigint IS NULL OR v.store_id=$3)
+      AND ${nonDemoStoreIdSql('v.store_id', store)}
       AND EXISTS(SELECT 1 FROM himoto.orders o WHERE o.id=v.order_id AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL})
     GROUP BY ${key} ORDER BY ${view === 'days' ? 'key DESC' : 'name,key'}`, [from, to, store,relevant.rows.map(row=>String(row.order_id))]);
   const rows = result.rows.map(row => {

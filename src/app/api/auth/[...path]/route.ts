@@ -1,4 +1,5 @@
 import { CASHBOOK_ACCOUNTS_SQL } from '@/lib/server/cashbook-account-domain';
+import { excludeDemoStores, nonDemoStoreAliasSql } from '@/lib/server/demo-store';
 import { withAccessRequest } from '@/lib/server/access-request';
 import { NextRequest, NextResponse } from 'next/server';
 import { himotoPool, ownerDatabase } from '@/lib/server/himoto-database';
@@ -167,6 +168,16 @@ async function GETHandler(request: NextRequest, { params }: Params) {
     if (key === 'cashbook/vouchers') {
       const data = await listCashbook(request.nextUrl.searchParams);
       return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (key === 'cashbook/accounts') {
+      const store = request.nextUrl.searchParams.get('store_id');
+      const demoWhere = excludeDemoStores(store) ? ` WHERE ${nonDemoStoreAliasSql('s', store)}` : '';
+      return await readAll({ sql: `${CASHBOOK_ACCOUNTS_SQL}${demoWhere} ORDER BY a.kind,a.id` });
+    }
+    if (key === 'transactions') {
+      const store = request.nextUrl.searchParams.get('store_id');
+      const demoWhere = excludeDemoStores(store) ? ` AND ${nonDemoStoreAliasSql('s', store)}` : '';
+      return await readAll({ sql: `${CASHBOOK_LIST_SQL}${demoWhere} ORDER BY t.id DESC` });
     }
     const accountTx = parseAccountPath(path, 'transactions');
     if (accountTx) return await listAccountTransactions(accountTx.kind, accountTx.id, request.nextUrl.searchParams);

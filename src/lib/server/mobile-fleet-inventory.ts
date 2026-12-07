@@ -6,6 +6,7 @@ import {withMobileData} from './mobile-context';
 import {himotoPool} from './himoto-database';
 import {MobileError} from './mobile-session';
 import {isFleetInventory,type MobileFleetInventory} from '../../../shared/mobile-fleet-inventory';
+import {nonDemoStoreIdSql} from './demo-store';
 
 export async function readMobileFleetInventory(user:SessionUser,query:URLSearchParams):Promise<MobileFleetInventory>{
   if(!hasPermission(user,'vehicles.read'))throw new MobileError('Tài khoản không có quyền xem kho xe.',403,'FORBIDDEN');
@@ -20,7 +21,7 @@ export async function readMobileFleetInventory(user:SessionUser,query:URLSearchP
     // One statement keeps rows/counts/store choices on the same DB snapshot.
     const folded=`lower(translate(regexp_replace(normalize(concat_ws(' ',license,name,store_name,from_store_name,to_store_name),NFD) COLLATE "C",'[\u0300-\u036f]','','g'),'đĐ','dD'))`;
     const data=await himotoPool.query(`WITH inventory AS MATERIALIZED (
-      SELECT * FROM himoto.vehicle_inventory() WHERE store_id>0 AND status IS DISTINCT FROM 'sold'
+      SELECT * FROM himoto.vehicle_inventory() WHERE store_id>0 AND status IS DISTINCT FROM 'sold' AND ${nonDemoStoreIdSql('store_id', store || null)}
     ), filtered AS MATERIALIZED (
       SELECT * FROM inventory WHERE ($1::bigint IS NULL OR store_id=$1)
       AND ($2::text='' OR available=($2='ready'))

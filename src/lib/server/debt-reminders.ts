@@ -6,6 +6,7 @@ import { branchQrAccounts,defaultBranchQrAccount } from '@/lib/management/sepay'
 import { debtReminderMessage,normalizeReminderPhone,type DebtReminderContext,type DebtReminderInput,type ReminderStatus } from '@/lib/management/debt-reminders';
 import { readPaymentContext } from './contract-payments';
 import { ownerDatabase } from './himoto-database';
+import { nonDemoStoreAliasSql, nonDemoStoreIdSql } from './demo-store';
 
 type Database=Pick<PoolClient,'query'>;
 type Pool=Database&{connect:()=>Promise<PoolClient>};
@@ -95,9 +96,9 @@ export async function sendDebtReminder(pool:Pool,actorId:number,raw:unknown,send
 export async function listDebtReminders(client:Database,store:string,page:number) {
   if(store!=='all'&&(!/^[1-9]\d*$/.test(store)||!Number.isSafeInteger(Number(store)))||!Number.isSafeInteger(page)||page<1||page>1000000)throw new DebtReminderError('Bộ lọc lịch sử không hợp lệ.');
   const storeId=store==='all'?null:Number(store),size=20;
-  const count=await client.query('SELECT count(*)::int AS total FROM himoto.management_debt_reminders WHERE ($1::bigint IS NULL OR store_id=$1)',[storeId]);
+  const count=await client.query(`SELECT count(*)::int AS total FROM himoto.management_debt_reminders WHERE ($1::bigint IS NULL OR store_id=$1) AND ${nonDemoStoreIdSql('store_id', storeId)}`,[storeId]);
   const rows=await client.query(`SELECT r.request_id,r.order_id,r.store_id,r.contract_code,r.customer_name,r.phone,r.message,r.amount,r.status,r.created_at,s.store_name,u.name AS actor_name
     FROM himoto.management_debt_reminders r LEFT JOIN himoto.stores s ON s.id=r.store_id LEFT JOIN himoto.users u ON u.id=r.actor_id
-    WHERE ($1::bigint IS NULL OR r.store_id=$1) ORDER BY r.created_at DESC,r.request_id LIMIT $2 OFFSET $3`,[storeId,size,(page-1)*size]);
+    WHERE ($1::bigint IS NULL OR r.store_id=$1) AND ${nonDemoStoreAliasSql('s', storeId)} ORDER BY r.created_at DESC,r.request_id LIMIT $2 OFFSET $3`,[storeId,size,(page-1)*size]);
   return {rows:rows.rows.map(row=>({...row,order_id:Number(row.order_id),store_id:Number(row.store_id),amount:Number(row.amount)})),total:Number(count.rows[0].total),page,pages:Math.max(1,Math.ceil(Number(count.rows[0].total)/size))};
 }

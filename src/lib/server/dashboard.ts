@@ -4,6 +4,7 @@ import type { DashboardStoreRow, DashboardSummary } from '@/lib/management/dashb
 import { EFFECTIVE_RENTAL_TYPE_SQL, VEHICLE_ORDER_SQL } from './contract-classification';
 import { rentalOverview, rentalReportScope, RentalReportError } from './rental-reports';
 import { rentalSalesValueSql } from './rental-sales-value';
+import { nonDemoStoreAliasSql } from './demo-store';
 
 type Database = Pick<PoolClient, 'query'>;
 
@@ -42,6 +43,7 @@ export async function readDashboardSummary(db: Database, params: URLSearchParams
       AND (o.rent_at IS NULL OR (o.rent_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
         AND o.rent_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')))
         AND ($3::bigint IS NULL OR o.store_id=$3)
+        AND ${nonDemoStoreAliasSql('s', store)}
     )
     SELECT COALESCE(store_id::text,'unassigned') AS key,COALESCE(max(store_name),'Chưa có cơ sở') AS name,
       count(*)::int AS contracts,

@@ -1,6 +1,7 @@
 import 'server-only';
 import type { PoolClient } from 'pg';
 import type { NewCustomerBySourceReport, NewCustomerBySourceRow } from '@/lib/management/new-customers-by-source';
+import { excludeDemoStores, nonDemoStoreAliasSql } from './demo-store';
 
 export class NewCustomersBySourceError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -68,7 +69,9 @@ export async function newCustomersBySource(
   if (!validDate(from) || !validDate(to) || from > to || store !== undefined && (!Number.isSafeInteger(store) || store <= 0)) {
     throw new NewCustomersBySourceError('Kiểm tra khoảng ngày và cơ sở của danh sách khách mới.');
   }
-  const result = await client.query(NEW_CUSTOMERS_SQL, [from, to, store ?? null]);
+  const demoSql = excludeDemoStores(store) ? `WHERE ${nonDemoStoreAliasSql('s', store)}\n` : '';
+  const sql = demoSql ? NEW_CUSTOMERS_SQL.replace('ORDER BY first_rentals.started_on DESC', `${demoSql}ORDER BY first_rentals.started_on DESC`) : NEW_CUSTOMERS_SQL;
+  const result = await client.query(sql, [from, to, store ?? null]);
   const rows = result.rows.map(mapRow);
   const sources = new Map<string, number>();
   let withSource = 0;

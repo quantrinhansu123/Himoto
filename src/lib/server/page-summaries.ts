@@ -9,12 +9,14 @@ import { PAYMENT_CLOSURE_TOTAL_SQL,BAD_DEBT_CLOSED_AT_SQL,BAD_DEBT_CUTOFF_SQL } 
 import { applyInstallmentBilling } from '@/lib/management/contract-billing';
 import { withContractMonitoring } from '@/lib/management/contract-overdue';
 import { contractStatisticsSql, mapContractStatistics } from './contract-table-stats';
+import { excludeDemoStores, nonDemoStoreAliasSql, nonDemoStoreIdSql } from './demo-store';
 
 export class PageSummaryError extends Error {}
-export async function readOperationsSummary(client:Pick<PoolClient,'query'>) {
+export async function readOperationsSummary(client:Pick<PoolClient,'query'>, explicitStore?: string | null) {
   // Use the list's numeric projection and installment rules. Header deadlines
   // alone omit bad debt and miscount paid or not-yet-due ownership schedules.
-  const now=Date.now(),result=await client.query(contractStatisticsSql(" AND o.order_status IN ('renting','overdue','wait_payment','bad_debt')",false));
+  const demoFilter = excludeDemoStores(explicitStore) ? ` AND ${nonDemoStoreAliasSql('s', explicitStore)}` : '';
+  const now=Date.now(),result=await client.query(contractStatisticsSql(` AND o.order_status IN ('renting','overdue','wait_payment','bad_debt')${demoFilter}`,false));
   const stores=new Map<number|null,{store_id:number|null;active:number;overdue:number}>();
   for(const raw of result.rows){
     const row=withContractMonitoring(applyInstallmentBilling(mapContractStatistics(raw),now),now),id=row.store_id==null?null:Number(row.store_id);
@@ -44,6 +46,7 @@ export async function readSalesSummary(client:Pick<PoolClient,'query'>,params:UR
       AND (o.rent_at IS NULL OR (o.rent_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
         AND o.rent_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')))
       AND ($3::bigint IS NULL OR o.store_id=$3)
+      AND ${nonDemoStoreIdSql('o.store_id', store)}
   ) SELECT o.id,o.customer_id,COALESCE(c.name,o.customer_name) AS customer_name,o.store_id,s.store_name,
     CASE WHEN o.order_status='renting' AND o.ended_at<now() THEN 'overdue' ELSE o.order_status END AS status,
     o.started_at AS start_date,

@@ -4,6 +4,7 @@ import { type EstimatedSalesReport } from '@/lib/management/estimated-sales';
 import { VEHICLE_ORDER_SQL } from './contract-classification';
 import { RentalRevenueError } from './rental-revenue';
 import { rentalSalesValueSql } from './rental-sales-value';
+import { nonDemoStoreIdSql } from './demo-store';
 
 type Database = Pick<PoolClient, 'query'>;
 
@@ -39,6 +40,7 @@ export async function estimatedSales(db: Database, from: string, to: string, sto
       AND (o.rent_at IS NULL OR (o.rent_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
         AND o.rent_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')))
       AND ($3::bigint IS NULL OR o.store_id=$3)
+      AND ${nonDemoStoreIdSql('o.store_id', store)}
       AND ${VEHICLE_ORDER_SQL}
   ), scoped AS (
     SELECT o.id,${rentalSalesValueSql()} AS sales,

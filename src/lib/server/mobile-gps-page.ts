@@ -3,9 +3,11 @@ import type { PoolClient } from 'pg';
 import { GPS_LONG_STOP_MS, GPS_SYNC_STALE_MS } from '../../../shared/gps';
 import type { MobileGpsQuery, MobileGpsWorkspace } from '../../../shared/mobile-gps';
 import { readGpsEvents } from './gps-events';
+import { nonDemoStoreAliasSql } from './demo-store';
 
 /** Same device/evidence rules as shared/gps; page in PostgreSQL, not Node memory. */
 export async function readMobileGpsPage(db: Pick<PoolClient, 'query'>, query: MobileGpsQuery, now: number, devicesOnly = false) {
+  const demoFilter = nonDemoStoreAliasSql('s', query.store);
   const result = await db.query(`WITH devices AS (
     SELECT d.id,d.vehicle_id,d.provider,d.external_device_id,d.provider_device_name,d.mapping_status,
       CASE WHEN d.provider_status='not_visible_in_account' THEN 'unavailable' ELSE d.management_status END AS management_status,
@@ -15,14 +17,14 @@ export async function readMobileGpsPage(db: Pick<PoolClient, 'query'>, query: Mo
     FROM himoto.gps_devices d LEFT JOIN himoto.management_gps_accounts a ON a.id=d.source_account_id
     LEFT JOIN himoto.vehicles v ON v.id=d.vehicle_id LEFT JOIN himoto.stores s ON s.id=COALESCE(v.current_store_id,v.store_id)
     WHERE (d.vehicle_id IS NULL OR v.id IS NOT NULL AND v.deleted_at IS NULL)
-      AND ($1::bigint IS NULL OR COALESCE(v.current_store_id,v.store_id)=$1)
+      AND ($1::bigint IS NULL OR COALESCE(v.current_store_id,v.store_id)=$1) AND ${demoFilter}
     UNION ALL
     SELECT -v.id,v.id,NULL::text,''::text,''::text,'unmapped'::text,'none'::text,
       NULL::timestamptz,NULL::timestamptz,NULL::numeric,NULL::numeric,NULL::numeric,
       NULL::timestamptz,NULL::timestamptz,NULL::boolean,NULL::timestamptz,NULL::timestamptz,
       v.license,COALESCE(v.current_store_id,v.store_id),s.store_name,v.status
     FROM himoto.vehicles v LEFT JOIN himoto.stores s ON s.id=COALESCE(v.current_store_id,v.store_id)
-    WHERE v.deleted_at IS NULL AND ($1::bigint IS NULL OR COALESCE(v.current_store_id,v.store_id)=$1)
+    WHERE v.deleted_at IS NULL AND ($1::bigint IS NULL OR COALESCE(v.current_store_id,v.store_id)=$1) AND ${demoFilter}
       AND NOT EXISTS(SELECT 1 FROM himoto.gps_devices d WHERE d.vehicle_id=v.id)
   ), base AS (
     SELECT *,CASE WHEN management_status IN ('unavailable','none') THEN management_status

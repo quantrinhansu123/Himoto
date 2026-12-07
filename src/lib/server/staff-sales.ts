@@ -2,6 +2,7 @@ import 'server-only';
 import type { PoolClient } from 'pg';
 import type { StaffSalesReport, StaffSalesRow } from '@/lib/management/staff-sales';
 import { renewalReceiptSql } from './contract-receipts';
+import { excludeDemoStores, nonDemoStoreIdSql } from './demo-store';
 
 export class StaffSalesError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -88,7 +89,9 @@ FROM (SELECT COALESCE(SUM(r.revenue),0) AS revenue,count(DISTINCT o.id)::int AS 
 export async function staffSales(client: Pick<PoolClient, 'query'>, from: string, to: string, store?: number): Promise<StaffSalesReport> {
   if (!validDate(from) || !validDate(to) || from > to || store !== undefined && (!Number.isSafeInteger(store) || store <= 0)) throw new StaffSalesError('Kiểm tra khoảng ngày và cơ sở của báo cáo.');
   const params = [from, to, store ?? null];
-  const result = await client.query(STAFF_SALES_REPORT_SQL, params);
+  const demoFilter = excludeDemoStores(store) ? ` AND ${nonDemoStoreIdSql('o.store_id', store)}` : '';
+  const sql = demoFilter ? STAFF_SALES_REPORT_SQL.replaceAll('AND ($3::bigint IS NULL OR o.store_id=$3)', `AND ($3::bigint IS NULL OR o.store_id=$3)${demoFilter}`) : STAFF_SALES_REPORT_SQL;
+  const result = await client.query(sql, params);
   const report=result.rows[0];
   const grouped = new Map<string, { row: StaffSalesRow; customers: Set<number>; newCustomers: Set<number> }>();
   for (const item of report.items) {

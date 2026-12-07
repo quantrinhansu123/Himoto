@@ -5,6 +5,7 @@ import { CASHBOOK_COLUMNS, CASHBOOK_BREAKDOWN_KEYS } from '@/lib/management/cash
 import { normalize } from '@/lib/management/table-utils';
 import { depositReceiptSql } from './contract-deposits';
 import { renewalReceiptSql } from './contract-receipts';
+import { excludeDemoStores, nonDemoStoreIdSql } from './demo-store';
 
 // Shared with the legacy full-list endpoint so voucher fields keep the same meaning.
 export const CASHBOOK_LIST_SQL = `SELECT t.id, t.created_at, t.type, t.user_id, u.name AS user_name, t.store_id, s.store_name,
@@ -59,6 +60,7 @@ export async function listCashbook(params: URLSearchParams, database: Pick<Pool,
   const where = ["v.type IN ('in','addon','out')"];
   const store = params.get('store_id') || '';
   if (store && store !== 'all') where.push(`v.store_id=${bind(numeric(store, 1, Number.MAX_SAFE_INTEGER))}`);
+  else if (excludeDemoStores(store)) where.push(nonDemoStoreIdSql('v.store_id', store));
   const actor = params.get('actor') || '';
   if (actor.startsWith('id:')) where.push(`v.user_id=${bind(numeric(actor.slice(3), 1, Number.MAX_SAFE_INTEGER))}`);
   else if (actor.startsWith('name:') && actor.length > 5) where.push(`v.user_id IS NULL AND v.user_name=${bind(actor.slice(5))}`);
@@ -104,7 +106,7 @@ export async function listCashbook(params: URLSearchParams, database: Pick<Pool,
     COALESCE(sum(v.amount) FILTER (WHERE v.type IN ('in','addon')),0) AS income_amount,
     COALESCE(sum(v.amount) FILTER (WHERE v.type='out'),0) AS expense_amount,
     ${CASHBOOK_BREAKDOWN_KEYS.map(key => `COALESCE(sum(v.amount) FILTER (WHERE v.amount_category='${key}'),0) AS ${key}`).join(',\n    ')},
-    (SELECT count(*)::int FROM himoto.transactions WHERE status='approved' AND type IN ('in','addon','out')${store && store !== 'all' ? ` AND store_id=${Number(store)}` : ''}) AS total
+    (SELECT count(*)::int FROM himoto.transactions WHERE status='approved' AND type IN ('in','addon','out')${store && store !== 'all' ? ` AND store_id=${Number(store)}` : excludeDemoStores(store) ? ` AND ${nonDemoStoreIdSql('store_id', store)}` : ''}) AS total
     FROM matched v`;
   const pageSql = (kind: 'income' | 'expense', config: typeof income) => {
     const limit = bind(config.pageSize), requestedPage = bind(config.page);
@@ -112,7 +114,7 @@ export async function listCashbook(params: URLSearchParams, database: Pick<Pool,
       LIMIT ${limit} OFFSET (SELECT (LEAST(${requestedPage},GREATEST(1,ceil(${kind}_count::numeric/${limit})))::int-1)*${limit} FROM summary)`;
   };
   const incomeSql = pageSql('income', income), expenseSql = pageSql('expense', expense);
-  const actorStore = store && store !== 'all' ? ` AND t.store_id=${bind(Number(store))}` : '';
+  const actorStore = store && store !== 'all' ? ` AND t.store_id=${bind(Number(store))}` : excludeDemoStores(store) ? ` AND ${nonDemoStoreIdSql('t.store_id', store)}` : '';
   const result = await database.query(`WITH vouchers AS NOT MATERIALIZED (${CASHBOOK_LIST_SQL}),
     matched AS MATERIALIZED (SELECT v.id,v.type,v.amount,v.amount_category FROM vouchers v WHERE ${condition}),
     summary AS (${summarySql}), income_page AS (${incomeSql}), expense_page AS (${expenseSql}),

@@ -11,6 +11,7 @@ import { bulkDelete, parseBulkDelete, BulkDeleteError } from "./bulk-delete";
 import { CASHBOOK_DELETE_OPERATION, isVoucherDeletion, type VoucherDeletion, type VoucherDeleteSelection } from "../../../shared/mobile-cashbook-delete";
 import { listCashbook, CashbookQueryError } from "./cashbook-list";
 import { CASHBOOK_ACCOUNTS_SQL, CashbookAccountError, parseCashbookAccount, saveDatabaseCashbookAccount, deleteDatabaseCashbookAccount, setDatabaseCashbookAccountStatus, readDatabaseCashbookTransactions } from "./cashbook-account-domain";
+import { excludeDemoStores, nonDemoStoreAliasSql } from "./demo-store";
 import { withMobileData, withMobileReadData } from "./mobile-context";
 import { himotoPool } from "./himoto-database";
 import { MobileError } from "./mobile-session";
@@ -152,7 +153,8 @@ export async function readMobileCashbookAccounts(user: SessionUser, params: URLS
   const store = params.get("store_id") || "all", status = params.get("status") || "active";
   if (store !== "all" && !/^[1-9]\d{0,14}$/.test(store) || !["active", "inactive", "all"].includes(status)) throw new MobileError("Bộ lọc tài khoản không hợp lệ.");
   return transaction(user, true, async client => {
-    const rows = (await client.query(`${CASHBOOK_ACCOUNTS_SQL} ORDER BY a.kind,a.id`)).rows.map(accountRow);
+    const demoWhere = excludeDemoStores(store) ? ` WHERE ${nonDemoStoreAliasSql('s', store)}` : '';
+    const rows = (await client.query(`${CASHBOOK_ACCOUNTS_SQL}${demoWhere} ORDER BY a.kind,a.id`)).rows.map(accountRow);
     return { rows: rows.filter(row => (store === "all" || String(row.storeId) === store || row.ownerType === "company" && !row.storeId) && (status === "all" || status === row.status)) };
   }, true);
 }

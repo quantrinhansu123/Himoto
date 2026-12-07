@@ -3,6 +3,7 @@ import type {PoolClient} from 'pg';
 import {RENTAL_REVENUE_CTE} from './rental-revenue';
 import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {contractVehicleReadSource} from './contract-vehicle-reads';
+import {excludeDemoStores,nonDemoStoreIdSql} from './demo-store';
 import {REVENUE_LEDGER_CATEGORIES,REVENUE_LEDGER_METHODS,type RevenueLedgerReport,type RevenueLedgerTotals,type RevenueLedgerRow,type RevenueLedgerMethod} from '@/lib/management/revenue-ledger';
 
 type Database=Pick<PoolClient,'query'>;
@@ -26,13 +27,15 @@ export async function revenueLedger(db:Database,params:URLSearchParams,includeOp
  const relevant=(await db.query(`SELECT DISTINCT t.order_id FROM himoto.transactions t JOIN himoto.orders o ON o.id=t.order_id
    WHERE t.status='approved' AND t.type IN('in','addon','out') AND ${VEHICLE_ORDER_SQL}
      AND t.created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AND t.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-     AND ($3::bigint IS NULL OR t.store_id=$3)`,[input.from,input.to,input.store])).rows.map(r=>String(r.order_id));
+     AND ($3::bigint IS NULL OR t.store_id=$3)
+     AND ${nonDemoStoreIdSql('t.store_id', input.store)}`,[input.from,input.to,input.store])).rows.map(r=>String(r.order_id));
  const methods=Object.fromEntries(Object.keys(REVENUE_LEDGER_METHODS).map(key=>[key,{income:0,expense:0,revenue:0,count:0}])) as RevenueLedgerTotals['methods'];
  const empty:RevenueLedgerTotals={count:0,contracts:0,income_count:0,expense_count:0,revenue_count:0,income:0,expense:0,net:0,revenue:0,deposit:0,deposit_refund:0,methods};
  if(!relevant.length)return {...(includeOpposite?{oppositeTotals:empty}:{}),rows:[],total:0,page:1,pages:1,page_size:input.size,totals:empty,export_all:input.all};
  const values:unknown[]=[input.from,input.to,input.store,relevant];
  const bind=(value:unknown)=>{values.push(value);return `$${values.length}`;};
  const where=[`l.created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')`,`($3::bigint IS NULL OR l.store_id=$3)`];
+ if (excludeDemoStores(input.store)) where.push(nonDemoStoreIdSql('l.store_id', input.store));
  const sideWhere=input.side==='in'?`type<>'out'`:input.side==='out'?`type='out'`:'true';
  const oppositeWhere=input.side==='in'?`type='out'`:input.side==='out'?`type<>'out'`:'true';
  if(input.category)where.push(input.category==='revenue'?`l.revenue_amount<>0`:`l.ledger_category=${bind(input.category)}`);
