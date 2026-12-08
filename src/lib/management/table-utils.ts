@@ -52,6 +52,7 @@ export function filterRows(rows: ManagementRow[], query: TableQuery, storeId: st
         const warehouse = String(row.current_store_id ?? row.store_id ?? '');
         return warehouse !== value;
       }
+      if (key === 'year') return String(row.year ?? '').trim() !== value;
       return String(row[key] ?? '') !== value;
     })) return false;
     const date = String(row.start_date ?? '').slice(0, 10);

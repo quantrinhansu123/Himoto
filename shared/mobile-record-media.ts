@@ -36,7 +36,7 @@ export function isMobileMediaIdentity(v:unknown):v is MobileMediaIdentity {
     (v.entity==='customers'?v.kind==='customer'&&v.referenceId===v.id:
       v.entity==='contracts'?v.kind==='return'||v.kind==='swap'||v.kind==='renewal'||v.kind==='renewal_receipt'||v.kind==='battery_swap'||v.kind==='rental'&&v.referenceId===v.id||v.kind==='plate':v.entity==='vehicles'&&(v.kind==='transfer'||v.kind==='receive'||v.kind==='vehicle'&&v.referenceId===v.id));
 }
-export function mediaSlotPattern(target:MobileMediaIdentity) {
+export function mediaSlotPattern(target:MobileMediaIdentity, includeSwapVideo=true) {
   const suffix='(?:-extra-([2-9]|[1-9][0-9]{1,14}))?';
   if(target.entity==='customers')return `^(?:id_front|id_back|driver_license)${suffix}$`;
   if(target.entity==='vehicles'&&target.kind==='vehicle')return `^(?:vehicle-photo|registration-front|registration-back|purchase-document-[12])${suffix}$`;
@@ -44,10 +44,10 @@ export function mediaSlotPattern(target:MobileMediaIdentity) {
   if(target.kind==='plate')return `^plate-${target.referenceId}${suffix}$`;
   if(target.kind==='renewal'||target.kind==='renewal_receipt')return `^${target.kind==='renewal'?'renewal':'renewal-receipt'}-${target.referenceId}-(?:(?:[1-9][0-9]{0,14}|document-[1-9][0-9]{0,14})${suffix}|video-[1-3])$`;
   if(target.kind==='battery_swap')return `^battery-swap-${target.referenceId}-(?:(?:[12]|document-[1-9][0-9]{0,14})${suffix}|video-1)$`;
-  const prefix=target.kind==='swap'?'vehicle-swap':target.kind;
   // Supplemental video slots are deliberately excluded, matching photoBaseSlot.
-  return target.kind==='return'?`^return-${target.referenceId}-(?:([1-9][0-9]{0,14}|document-[1-9][0-9]{0,14})${suffix}|video-[1-3])$`:
-    `^${prefix}-${target.referenceId}-${target.kind==='swap'?'[1-9][0-9]{0,14}':'1'}${suffix}$`;
+  if(target.kind==='return')return `^return-${target.referenceId}-(?:(?:[1-9][0-9]{0,14}|document-[1-9][0-9]{0,14})${suffix}|video-[1-3])$`;
+  if(target.kind==='swap')return `^vehicle-swap-${target.referenceId}-(?:[1-9][0-9]{0,14}${suffix}${includeSwapVideo?'|video-[1-3]':''})$`;
+  return `^${target.kind}-${target.referenceId}-1${suffix}$`;
 }
 export function isMobileMediaSlot(target:MobileMediaIdentity,slot:unknown):slot is string {
   return isMobileMediaIdentity(target)&&typeof slot==='string'&&slot.length<=120&&new RegExp(mediaSlotPattern(target)).test(slot);

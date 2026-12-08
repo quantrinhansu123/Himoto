@@ -43,6 +43,7 @@ export interface MobileRecord {
   brand: string;
   color: string;
   odometer: number | null;
+  year?: string;
   email?: string;
   address?: string;
   contactChannel?: string;

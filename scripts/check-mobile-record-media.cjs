@@ -16,8 +16,9 @@ const checks=[],queries=[];
 const req=(query='',headers={})=>new NextRequest('https://fixture.invalid/media'+query,{headers});
 Object.defineProperty(pool,'connect',{configurable:true,value:async()=>{connects++;return{release(){},async query(sql,params){
   queries.push({sql,params});
-  const rows=sql.startsWith('SELECT COALESCE(max(')?[{largest:'12'}]:sql.includes('FROM himoto.management_record_photos')?stored?[stored]:[]:
+  const rows=sql.startsWith('SELECT COALESCE(max(')?[{largest:'12'}]:sql.includes('FROM himoto.management_record_photos')?stored&&(!sql.includes('slot ~ $3')||new RegExp(params[2]).test(stored.slot))?[stored]:[]:
     sql.includes('FROM himoto.orders')?[{id:101,revision:'10'}]:
+    sql.includes('FROM himoto.management_contract_vehicle_swaps')?[{id:55,revision:'11',from_license:'QA-OLD',to_license:'QA-NEW'}]:
     sql.includes('FROM himoto.order_vehicle_details d')?[{id:301,revision:'11',license:'QA-301'}]:
     sql.includes('FROM himoto.order_vehicle_details')?[{id:301}]:[];
   return{rows,rowCount:rows.length};
@@ -25,13 +26,22 @@ Object.defineProperty(pool,'connect',{configurable:true,value:async()=>{connects
 async function run(){
   for(const [entity,kind,referenceId,good,bad] of [
     ['contracts','return',301,['return-301-1','return-301-18-extra-12','return-301-document-18-extra-2','return-301-video-3'],['return-30-1','return-301-video-1-extra-2','return-301-01']],
-    ['contracts','swap',55,['vehicle-swap-55-17-extra-2'],['vehicle-swap-5-1','vehicle-swap-55-video-1','vehicle-swap-55-document-1']],
+    ['contracts','swap',55,['vehicle-swap-55-17-extra-2','vehicle-swap-55-video-1','vehicle-swap-55-video-3'],['vehicle-swap-5-1','vehicle-swap-5-video-1','vehicle-swap-55-video-4','vehicle-swap-55-video-1-extra-2','vehicle-swap-55-document-1']],
     ['vehicles','transfer',67,['transfer-67-1-extra-2'],['transfer-67-2','receive-67-1','transfer-6-1']],
     ['vehicles','receive',68,['receive-68-1'],['transfer-68-1','receive-68-1-extra-1']]]){
     const t={entity,id:101,kind,referenceId};assert(dto.isMobileMediaIdentity(t));
     for(const slot of good){assert(dto.isMobileMediaSlot(t,slot));assert.equal(photos.parsePhotoTarget(entity,'101',slot).slot,slot);}
     for(const slot of bad)assert(!dto.isMobileMediaSlot(t,slot));
   }
+  const fakeSwapDb={async query(sql,params){
+    assert.match(sql,/FROM himoto\.management_contract_vehicle_swaps WHERE id=\$1 AND order_id=\$2/);
+    return {rowCount:params[0]===55&&params[1]===101?1:0};
+  }};
+  await photos.requireContractPhotoSlot(fakeSwapDb,'contracts',101,'vehicle-swap-55-video-1');
+  await assert.rejects(()=>photos.requireContractPhotoSlot(fakeSwapDb,'contracts',102,'vehicle-swap-55-video-1'),e=>e.status===404);
+  const swapTarget={...target,kind:'swap',referenceId:55},swapRaw={...raw,kind:'swap',referenceId:'55'};
+  await assert.rejects(()=>server.readMobileRecordMedia(user,raw,req('?video=1')),e=>e.code==='INVALID_QUERY');
+  await assert.rejects(()=>server.readMobileRecordMedia(user,swapRaw,req('?video=1&video=1')),e=>e.code==='INVALID_QUERY');
   for(const broken of [{...raw,entity:'customers'},{...raw,id:'01'},{...raw,referenceId:'1e3'},{...raw,entity:'vehicles'},{...raw,kind:'renewal_unknown'}]){
     await assert.rejects(()=>server.readMobileRecordMedia(user,broken,req()),e=>e.code==='INVALID_MEDIA_TARGET');
   }
@@ -45,6 +55,17 @@ async function run(){
   }
   assert.equal(connects,0);
   checks.push('Exact parent/kind/reference slot grammar retains supplemental images and matches shared parser; malformed IDs, cross-target slots, queries, UUID reads, video image requests fail before DB');
+  const returnPhoto=stored;
+  stored={...returnPhoto,slot:'vehicle-swap-55-video-1',mime_type:'video/mp4',has_data:false,has_cloud:true,byte_count:null};
+  const oldSwapPage=await server.readMobileRecordMedia(user,swapRaw,req());
+  assert.equal(oldSwapPage.slots.length,15);assert.equal(oldSwapPage.rows.length,0);
+  const swapPage=await server.readMobileRecordMedia(user,swapRaw,req('?page=1&video=1'));
+  assert(dto.isMobileRecordMedia(swapPage));assert.equal(swapPage.slots.filter(slot=>slot.kind==='video').length,3);
+  assert.equal(swapPage.rows[0].kind,'video');assert(swapPage.rows[0].readable);
+  global.fetch=async url=>{assert.match(url,/\/swap\/55\?page=1&video=1$/);return Response.json(swapPage);};
+  assert.deepEqual(await api.recordMedia(swapTarget),swapPage);
+  stored=returnPhoto;
+  checks.push('Swap gallery exposes the three video slots and saved videos to updated clients while preserving photo-only responses for installed older apps');
   const page=await server.readMobileRecordMedia(user,raw,req());assert(dto.isMobileRecordMedia(page));assert.equal(page.rows[0].updatedAt,at);
   assert.equal(page.slots.length,33);assert.equal(page.rows[0].bytes,4);assert(page.rows[0].readable);
   assert(!JSON.stringify(page).includes('cloudinary'));assert(!JSON.stringify(page).includes('data'));

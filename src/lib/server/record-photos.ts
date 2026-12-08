@@ -61,7 +61,7 @@ export async function requireContractPhotoSlot(client:Pick<PoolClient,'query'>,e
   }
   const swap=entity==='contracts'?slot.match(/^battery-swap-([1-9]\d*)-/):null;
   if(swap&&!(await client.query('SELECT id FROM himoto.management_contract_battery_swaps WHERE id=$1 AND order_id=$2',[Number(swap[1]),id])).rowCount)throw new RecordPhotoError('Lượt đổi pin không thuộc hợp đồng.',404);
-  const vehicleSwap=entity==='contracts'?slot.match(/^vehicle-swap-([1-9]\d*)-[1-9]\d{0,14}$/):null;
+  const vehicleSwap=entity==='contracts'?slot.match(/^vehicle-swap-([1-9]\d*)-(?:[1-9]\d{0,14}|video-[1-3])$/):null;
   if(vehicleSwap&&!(await client.query('SELECT id FROM himoto.management_contract_vehicle_swaps WHERE id=$1 AND order_id=$2',[Number(vehicleSwap[1]),id])).rowCount)throw new RecordPhotoError('Lượt đổi xe không thuộc hợp đồng.',404);
   const item=entity==='contracts'?slot.match(/^return-([1-9]\d*)-(?:[1-9]\d{0,14}|video-[1-3]|document-[1-9]\d{0,14})$/):null;
   if(item&&!(await client.query('SELECT id FROM himoto.order_vehicle_details WHERE id=$1 AND order_id=$2 AND deleted_at IS NULL',[Number(item[1]),id])).rowCount)throw new RecordPhotoError('Xe trả không thuộc hợp đồng.',404);

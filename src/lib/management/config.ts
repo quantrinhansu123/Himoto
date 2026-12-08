@@ -2,6 +2,7 @@ import { ManagementConfig, ManagementKind, Option } from './types';
 import { ORDER_STATUS } from '@/lib/formatters';
 import { STAFF_POSITIONS } from './staff-positions';
 import { OWNERSHIP_TERMS } from './contract-billing';
+import { VEHICLE_YEAR_OPTIONS } from '../../../shared/vehicle-profile-fields';
 
 export const STAFF_STATUSES: Option[] = [{ value: 'active', label: 'Bình thường' }, { value: 'inactive', label: 'Tạm nghỉ' }, { value: 'leave', label: 'Đã nghỉ việc' }];
 export const CUSTOMER_STATUSES: Option[] = [{ value: 'active', label: 'Bình thường' }, { value: 'warning', label: 'Cần lưu ý' }, { value: 'blacklist', label: 'Blacklist (khách nợ xấu)' }, { value: 'draft', label: 'Chưa hoàn tất' }];
@@ -114,6 +115,7 @@ export const MANAGEMENT_CONFIG: Record<ManagementKind, ManagementConfig> = {
     searchPlaceholder: 'Tìm mã xe, tên xe, biển số hoặc tên khách hàng…', statuses: VEHICLE_STATUSES,
     filters: [
       { key: 'type', label: 'Tất cả loại xe', options: VEHICLE_TYPES },
+      { key: 'year', label: 'Năm sản xuất', options: VEHICLE_YEAR_OPTIONS },
       { key: 'warehouse_store_id', label: 'Cơ sở (kho xe)', options: [], storeOptions: true },
       { key: 'beneficiary_store_id', label: 'Nguồn khách: Tất cả cơ sở', options: [], storeOptions: true },
     ],
@@ -122,13 +124,13 @@ export const MANAGEMENT_CONFIG: Record<ManagementKind, ManagementConfig> = {
       { key: 'holder_name', label: 'Tên khách hàng', format: 'person', hidden: true },
       { key: 'beneficiary_store_name', label: 'Cơ sở nguồn khách', hidden: true },
       { key: 'overdue_days', label: 'Số ngày quá hạn', format: 'number', align: 'right' },
-      { key: 'color', label: 'Màu sắc' }, { key: 'type', label: 'Loại xe' }, { ...branchColumn, label: 'Kho quản lý' },
+      { key: 'year', label: 'Năm sản xuất' }, { key: 'color', label: 'Màu sắc' }, { key: 'type', label: 'Loại xe' }, { ...branchColumn, label: 'Kho quản lý' },
 
       { key: 'cost_price', label: 'Giá trị xe', format: 'money', align: 'right' },
       { key: 'daily_price', label: 'Giá thuê / ngày', format: 'money', align: 'right' },
       { key: 'odometer', label: 'Số km', format: 'number', align: 'right' }, statusColumn,
       { key: 'location_status', label: 'Trạng thái định vị', format: 'status' },
-      { key: 'year', label: 'Năm sản xuất', hidden: true }, { key: 'chassis', label: 'Số khung', hidden: true }, { key: 'engine', label: 'Số máy', hidden: true },
+      { key: 'chassis', label: 'Số khung', hidden: true }, { key: 'engine', label: 'Số máy', hidden: true },
       { key: 'monthly_price', label: 'Đơn giá / tháng', format: 'money', align: 'right' }],
     fields: [{ key: 'name', label: 'Tên / dòng xe', required: true }, { key: 'license', label: 'Biển số', required: true },
       { key: 'brand', label: 'Hãng xe', required: true }, { key: 'color', label: 'Màu sắc' }, { key: 'type', label: 'Loại xe', type: 'select', options: VEHICLE_TYPES, required: true },

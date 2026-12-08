@@ -230,13 +230,15 @@ const photoSql='SELECT slot,xmin::text AS revision,mime_type,updated_at,COALESCE
 export async function readMobileRecordMedia(user:SessionUser,raw:Params,request:NextRequest):Promise<MobileRecordMedia> {
   const target=parseMobileMediaTarget(raw);requireMedia(user,target);
   const p=request.nextUrl.searchParams,page=p.get('page')??'1';
-  if([...p.keys()].some(k=>k!=='page'||p.getAll(k).length!==1)||!/^[1-9]\d{0,4}$/.test(page)||Number(page)>10000||request.headers.has('idempotency-key'))
+  // Older app versions reject swap video slots when validating the entire gallery.
+  const includeSwapVideo=target.kind==='swap'&&p.get('video')==='1';
+  if([...p.keys()].some(k=>(k!=='page'&&!(k==='video'&&includeSwapVideo))||p.getAll(k).length!==1)||!/^[1-9]\d{0,4}$/.test(page)||Number(page)>10000||request.headers.has('idempotency-key'))
     throw new MobileError('Trang media không hợp lệ; đọc hồ sơ không dùng mã ghi.',400,'INVALID_QUERY');
   return withMobileMedia(user,target,async db=>{
     const prepared=await readMediaTarget(db,target);
     const rows=(await db.query(photoSql+' AND slot ~ $3 ORDER BY slot COLLATE "C" LIMIT 26 OFFSET $4',
-      [target.entity,target.id,mediaSlotPattern(target),(Number(page)-1)*25])).rows;
-    const slots=defaultSlots(target);
+      [target.entity,target.id,mediaSlotPattern(target,includeSwapVideo),(Number(page)-1)*25])).rows;
+    const slots=defaultSlots(target).filter(slot=>target.kind!=='swap'||includeSwapVideo||slot.kind!=='video');
     if(target.kind==='rental'){
       const keys=new Set<string>((await db.query('SELECT slot FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2 AND slot ~ $3',[target.entity,target.id,mediaSlotPattern(target)])).rows.map(r=>String(r.slot)));
       for(const prefix of ['rental-','rental-document-','handover-','handover-document-']){

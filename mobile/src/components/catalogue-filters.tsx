@@ -18,6 +18,7 @@ import { Button, InlineError } from "@/components/ui";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { catalogueStatuses, catalogueAllLabel, contextualStatusLabel } from "@/lib/catalogue-config";
 import type { MobileContractScope } from '../../../shared/mobile-contract-workspaces';
+import { VEHICLE_YEAR_OPTIONS } from '../../../shared/vehicle-profile-fields';
 import { statuses, useTheme } from "@/theme";
 import { DateField } from "./date-field";
 import { ChoiceField } from "./form-fields";
@@ -34,6 +35,7 @@ export interface CatalogueSelection {
   sort?: string;
   direction?: string;
   vehicleType?: string;
+  year?: string;
   warehouseStore?: string;
   beneficiaryStore?: string;
   missingContract?: string;
@@ -190,6 +192,10 @@ export function CatalogueFilters({
                     { value: "xecon", label: "Xe côn tay" },
                     { value: "xesh", label: "Xe SH" },
                   ]} onChange={vehicleType => setSelection(current => ({ ...current, vehicleType }))} />
+                  <ChoiceField label="Năm sản xuất" value={selection.year || ""} choices={[
+                    { value: "", label: "Tất cả năm sản xuất" },
+                    ...VEHICLE_YEAR_OPTIONS,
+                  ]} onChange={year => setSelection(current => ({ ...current, year }))} searchable />
                   <ChoiceField label="Đối chiếu hợp đồng xe" value={selection.missingContract || ""} choices={[
                     { value: "", label: "Tất cả xe trong kho" },
                     { value: "1", label: "Xe đang thuê nhưng thiếu hợp đồng mở" },

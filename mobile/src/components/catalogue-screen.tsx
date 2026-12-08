@@ -159,9 +159,12 @@ const RecordCard = memo(function RecordCard({
             </Text>
           )}
           {kind === "vehicles" && (
-            <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
-              {[record.name, record.brand, record.color, record.odometer !== null ? `${record.odometer.toLocaleString("vi-VN")} km` : ""].filter(Boolean).join(" · ")}
-            </Text>
+            <>
+              <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
+                {[record.name, record.brand, record.color, record.odometer !== null ? `${record.odometer.toLocaleString("vi-VN")} km` : ""].filter(Boolean).join(" · ")}
+              </Text>
+              <Text style={{ color: theme.muted, fontSize: 13 }}>Năm sản xuất: {record.year || "—"}</Text>
+            </>
           )}
           {kind === "customers" && (
             <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
@@ -426,6 +429,7 @@ export function CatalogueScreen({
     sort?: string;
     direction?: string;
     vehicleType?: string;
+    year?: string;
     warehouseStore?: string;
     beneficiaryStore?: string;
     missingContract?: string;
@@ -503,6 +507,7 @@ export function CatalogueScreen({
     ...(kind === "vehicles"
       ? {
         ...(extraFilters.vehicleType ? { vehicle_type: extraFilters.vehicleType } : {}),
+        ...(extraFilters.year ? { year: extraFilters.year } : {}),
         ...(extraFilters.warehouseStore ? { warehouse_store_id: extraFilters.warehouseStore } : {}),
         ...(extraFilters.beneficiaryStore ? { beneficiary_store_id: extraFilters.beneficiaryStore } : {}),
         ...(extraFilters.missingContract ? { missing_contract: extraFilters.missingContract } : {}),
@@ -1262,6 +1267,7 @@ export function CatalogueScreen({
               sort: selection.sort || undefined,
               direction: selection.direction || undefined,
               vehicleType: selection.vehicleType || undefined,
+              year: selection.year || undefined,
               warehouseStore: selection.warehouseStore || undefined,
               beneficiaryStore: selection.beneficiaryStore || undefined,
               missingContract: selection.missingContract || undefined,

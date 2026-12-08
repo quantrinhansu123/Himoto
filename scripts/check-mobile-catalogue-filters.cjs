@@ -6,7 +6,7 @@ const table = load(path.join(root, 'lib/server/management-table'));
 const domain = load(path.join(root, 'lib/management/management-table'));
 const { dataAccess } = load(path.join(root, 'lib/server/access-context'));
 const { himotoPool } = load(path.join(root, 'lib/server/himoto-database'));
-const { isPage } = load(path.resolve('mobile/src/lib/response-validation'));
+const { isPage, isRecord } = load(path.resolve('mobile/src/lib/response-validation'));
 const descriptor = Object.getOwnPropertyDescriptor(himotoPool, 'connect');
 const original = table.readManagementTable, checks = [], sql = [], scopes = [];
 const actor = { id: 7, role: 'staff', access_role: 'custom', store_id: 23, scope_all: false, permissions: ['contracts.read'] };
@@ -29,21 +29,28 @@ async function main() {
     }
     for (const kind of ['customers','vehicles']) for (const value of ['customer_id=101','statistics=1','rental_type=daily','ownership_term_months=12'])
       assert.throws(() => catalogue.mobileTableParams(new URLSearchParams(value), kind));
-    for (const kind of ['customers','contracts']) for (const value of ['vehicle_type=xega','warehouse_store_id=23','beneficiary_store_id=23'])
+    for (const kind of ['customers','contracts']) for (const value of ['vehicle_type=xega','year=2025','warehouse_store_id=23','beneficiary_store_id=23'])
       assert.throws(() => catalogue.mobileTableParams(new URLSearchParams(value), kind));
     for (const badContractFilter of ['rental_type=bad-type!','ownership_term_months=3','ownership_term_months=99'])
       assert.throws(() => catalogue.mobileTableParams(new URLSearchParams(badContractFilter), 'contracts'));
-    for (const badVehicleFilter of ['vehicle_type=oto','warehouse_store_id=0','beneficiary_store_id=abc'])
+    for (const badVehicleFilter of ['vehicle_type=oto','year=202','year=2025%20OR%201=1','year=2025&year=2026','warehouse_store_id=0','beneficiary_store_id=abc'])
       assert.throws(() => catalogue.mobileTableParams(new URLSearchParams(badVehicleFilter), 'vehicles'));
     const mappedContract = catalogue.mobileTableParams(new URLSearchParams('rental_type=ownership&ownership_term_months=12'), 'contracts');
     assert.equal(mappedContract.get('filter_rental_type'), 'ownership');
     assert.equal(mappedContract.get('filter_ownership_term_months'), '12');
     assert(!mappedContract.has('rental_type') && !mappedContract.has('ownership_term_months'));
-    const mappedVehicle = catalogue.mobileTableParams(new URLSearchParams('vehicle_type=xe_dien&warehouse_store_id=23&beneficiary_store_id=24'), 'vehicles');
+    const mappedVehicle = catalogue.mobileTableParams(new URLSearchParams('vehicle_type=xe_dien&year=2025&warehouse_store_id=23&beneficiary_store_id=24'), 'vehicles');
     assert.equal(mappedVehicle.get('filter_type'), 'xe_dien');
     assert.equal(mappedVehicle.get('filter_warehouse_store_id'), '23');
     assert.equal(mappedVehicle.get('filter_beneficiary_store_id'), '24');
-    assert(!mappedVehicle.has('vehicle_type') && !mappedVehicle.has('warehouse_store_id') && !mappedVehicle.has('beneficiary_store_id'));
+    assert(!mappedVehicle.has('vehicle_type') && !mappedVehicle.has('year') && !mappedVehicle.has('warehouse_store_id') && !mappedVehicle.has('beneficiary_store_id'));
+    const vehicleQuery=table.parseManagementTable('vehicles',mappedVehicle).query;
+    assert.equal(vehicleQuery.filters.year,'2025');
+    assert.match(table.vehiclePageClause('all','',vehicleQuery.filters),/btrim\(v\.year::text\)='2025'/);
+    assert.throws(()=>table.parseManagementTable('vehicles',new URLSearchParams('filter_year=202a')));
+    const vehicle=catalogue.mobileRecord('vehicles',{...source[0],year:' 2025 '});
+    assert.equal(vehicle.year,'2025'); assert(isRecord(vehicle)); assert(isRecord({...vehicle,year:undefined}));
+    checks.push('Vehicle year travels from the mobile filter to the shared web SQL and back in vehicle rows, with backward-compatible response validation');
     assert.equal(connects, 0);
     checks.push('Strict singular customer IDs and explicit statistics mode apply only to contracts; malformed/duplicate/raw filters fail before DB access');
     table.readManagementTable = async (_db, kind, params) => {

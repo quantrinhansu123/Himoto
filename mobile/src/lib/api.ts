@@ -799,7 +799,8 @@ export function createApi(
       (v):v is MobileMediaTargets=>isMobileMediaTargets(v)&&v.entity==='contracts'&&String(v.id)===id&&v.page===page,{signal}),
     recordMedia:async(target:MobileMediaIdentity,page=1,signal?:AbortSignal)=>{
       if(!isMobileMediaIdentity(target)||!Number.isInteger(page)||page<1||page>10000)throw new ApiError('Hồ sơ hoặc trang media không hợp lệ.',400,'INVALID_MEDIA_TARGET');
-      return request<MobileRecordMedia>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}?page=${page}`,
+      const video=target.kind==='swap'?'&video=1':'';
+      return request<MobileRecordMedia>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}?page=${page}${video}`,
         (value):value is MobileRecordMedia=>isMobileRecordMedia(value)&&matchesMobileMediaTarget(value.target,target)&&value.page===page,{signal});
     },
     recordMediaImageSource:(target:MobileMediaIdentity,photo:MobileMediaPhoto,preview=false)=>{

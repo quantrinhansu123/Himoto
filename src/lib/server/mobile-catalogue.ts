@@ -74,6 +74,7 @@ export function mobileRecord(
       ...(text(row.hold_until) ? { holdUntil: text(row.hold_until) } : {}),
     } : {}),
     ...(kind === "vehicles" ? {
+      year: text(row.year).trim(),
       ...(vehicleHolderLabel(row.status, row.holder_name) && vehicleHolderLabel(row.status, row.holder_name) !== "—" ? { holderName: vehicleHolderLabel(row.status, row.holder_name) } : {}),
       ...(text(row.beneficiary_store_name) ? { beneficiaryStoreName: text(row.beneficiary_store_name) } : {}),
       ...(text(row.location_status) ? { locationStatus: text(row.location_status) } : {}),
@@ -126,7 +127,7 @@ export function mobileTableParams(params: URLSearchParams, kind: CatalogueKind =
   const allowed = new Set([
     "page", "size", "search", "status", "store", "sort", "direction",
     ...(kind === "contracts" ? ["scope", "from", "to", "store_basis", "customer_id", "statistics", "rental_type", "ownership_term_months", "contract_type_id", "overdue_bucket", "overdue_days", "overdue_compare", "recent"] : []),
-    ...(kind === "vehicles" ? ["vehicle_type", "warehouse_store_id", "beneficiary_store_id", "missing_contract"] : []),
+    ...(kind === "vehicles" ? ["vehicle_type", "year", "warehouse_store_id", "beneficiary_store_id", "missing_contract"] : []),
   ]);
   for (const [key] of params)
     if (!allowed.has(key) || params.getAll(key).length !== 1) {
@@ -184,6 +185,14 @@ export function mobileTableParams(params: URLSearchParams, kind: CatalogueKind =
     if (vt) {
       if (!/^(xega|xeso|xecon|xesh|xe_dien)$/.test(vt)) throw new MobileError("Loại xe lọc chưa hợp lệ.");
       result.set("filter_type", vt);
+    }
+  }
+  const year = result.get("year");
+  if (year !== null) {
+    result.delete("year");
+    if (year) {
+      if (!/^\d{4}$/.test(year)) throw new MobileError("Năm sản xuất cần lọc phải gồm 4 chữ số.");
+      result.set("filter_year", year);
     }
   }
   if (result.has("missing_contract")) {

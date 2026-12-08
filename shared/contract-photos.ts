@@ -28,14 +28,17 @@ export function returnRefundEvidenceSlots(itemId:number){
   return Array.from({length:15},(_,index)=>`return-${itemId}-document-${index+1}`);
 }
 export function contractPhotoSlots(phase:ContractPhotoPhase):PhotoSlot[] {
-  if(phase.startsWith('vehicle-swap-'))return Array.from({length:15},(_,index)=>({key:`${phase}-${index+1}`,label:`Ảnh đổi xe ${index+1}`}));
+  if(phase.startsWith('vehicle-swap-'))return [
+    ...Array.from({length:15},(_,index)=>({key:`${phase}-${index+1}`,label:`Ảnh đổi xe ${index+1}`})),
+    ...Array.from({length:3},(_,index)=>({key:`${phase}-video-${index+1}`,label:`Video đổi xe ${index+1}`})),
+  ];
   if(phase.startsWith('battery-swap-'))return [{key:`${phase}-1`,label:'Biển số xe đổi pin'},{key:`${phase}-2`,label:'Phần trăm pin lúc nhận'},{key:`${phase}-video-1`,label:'Video pin cửa hàng giao cho khách'}];
   const labels=['Toàn cảnh xe','Đầu xe','Đuôi xe','Bên trái','Bên phải','Đồng hồ / phụ kiện'];
   return [...Array.from({length:15},(_,index)=>({key:`${phase}-${index+1}`,label:labels[index]||`Ảnh hồ sơ ${index+1}`})),...Array.from({length:3},(_,index)=>({key:`${phase}-video-${index+1}`,label:`Video tình trạng xe ${index+1}`}))];
 }
 export function isContractTransactionPhoto(slot:string) {
   if(isSupplementalPhotoSlot(slot))return isContractTransactionPhoto(photoBaseSlot(slot));
-  return isSignedContractPhoto(slot)||slot==='driver-license'||CONTRACT_CUSTOMER_PHOTO_SLOTS.some(item=>item.key===slot)||/^(rental|handover)-(?:[1-9]\d{0,14}|video-[1-3]|document-[1-9]\d{0,14})$/.test(slot)||/^(return|renewal|renewal-receipt)-[1-9]\d{0,14}-(?:[1-9]\d{0,14}|video-[1-3]|document-[1-9]\d{0,14})$/.test(slot)||/^battery-swap-[1-9]\d{0,14}-(?:[12]|video-1|document-[1-9]\d{0,14})$/.test(slot)||/^vehicle-swap-[1-9]\d{0,14}-[1-9]\d{0,14}$/.test(slot);
+  return isSignedContractPhoto(slot)||slot==='driver-license'||CONTRACT_CUSTOMER_PHOTO_SLOTS.some(item=>item.key===slot)||/^(rental|handover)-(?:[1-9]\d{0,14}|video-[1-3]|document-[1-9]\d{0,14})$/.test(slot)||/^(return|renewal|renewal-receipt)-[1-9]\d{0,14}-(?:[1-9]\d{0,14}|video-[1-3]|document-[1-9]\d{0,14})$/.test(slot)||/^battery-swap-[1-9]\d{0,14}-(?:[12]|video-1|document-[1-9]\d{0,14})$/.test(slot)||/^vehicle-swap-[1-9]\d{0,14}-(?:[1-9]\d{0,14}|video-[1-3])$/.test(slot);
 }
 /** Keep the original first page and the payment bill in their existing slots. */
 export function isSignedContractPhoto(slot:string) {
@@ -90,7 +93,7 @@ export function contractPhotoLabel(slot:string):string {
   if(slot==='driver-license')return 'Giấy phép lái xe';
   const customerPhoto=CONTRACT_CUSTOMER_PHOTO_SLOTS.find(item=>item.key===slot);if(customerPhoto)return customerPhoto.label;
   const swap=slot.match(/^(battery-swap-[1-9]\d*)-/);if(swap){const phase=swap[1] as ContractPhotoPhase;return `Đổi pin · ${[...contractPhotoSlots(phase),...contractDocumentSlots(phase)].find(item=>item.key===slot)?.label||slot}`;}
-  const vehicleSwap=slot.match(/^(vehicle-swap-[1-9]\d*)-/);if(vehicleSwap)return `Đổi xe · Ảnh ${slot.split('-').at(-1)}`;
+  if(slot.startsWith('vehicle-swap-'))return `Đổi xe · ${slot.includes('-video-')?'Video':'Ảnh'} ${slot.split('-').at(-1)}`;
   const prefix=slot.startsWith('rental-')?'Khi thuê':slot.startsWith('handover-')?'Giao xe':slot.startsWith('return-')?'Trả xe':slot.startsWith('renewal-receipt-')?`Gia hạn · phiếu ${slot.split('-')[2]}`:slot.startsWith('renewal-')?`Gia hạn v${slot.split('-')[1]}`:'Biển số';
   const n=Number(slot.split('-').at(-1));
   if(slot.includes('-document-')){

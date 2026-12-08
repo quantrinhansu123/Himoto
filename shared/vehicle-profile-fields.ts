@@ -18,3 +18,9 @@ export const VEHICLE_DOCUMENT_SLOTS = [
   { key: 'purchase-document-1', label: 'Giấy mua bán trang 1' },
   { key: 'purchase-document-2', label: 'Giấy mua bán trang 2' },
 ] as const;
+
+const newestVehicleYear = new Date().getFullYear() + 1;
+export const VEHICLE_YEAR_OPTIONS = Array.from({ length: newestVehicleYear - 1900 + 1 }, (_, index) => {
+  const year = String(newestVehicleYear - index);
+  return { value: year, label: year };
+});

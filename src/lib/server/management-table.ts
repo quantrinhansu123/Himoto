@@ -77,6 +77,7 @@ export function parseManagementTable(kind:TableKind,params:URLSearchParams):Mana
   if(!['source','warehouse'].includes(storeBasis)||storeBasis==='warehouse'&&kind!=='contracts')throw new ManagementTableError('Cách lọc cơ sở không hợp lệ.');
   const filters:Record<string,string>={};const keys=new Set([...MANAGEMENT_CONFIG[kind].filters.map(filter=>filter.key),'contract_type_id','customer_id','id',...(kind==='vehicles'?['missing_contract']:[])]);
   for(const[key,value]of params)if(key.startsWith('filter_')){const field=key.slice(7);if(!keys.has(field)||value.length>100)throw new ManagementTableError('Bộ lọc không hợp lệ.');filters[field]=value;}
+  if (filters.year && !/^\d{4}$/.test(filters.year)) throw new ManagementTableError('Năm sản xuất cần lọc phải gồm 4 chữ số.');
   const from=params.get('from')||'',to=params.get('to')||'';for(const date of [from,to])if(date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))))throw new ManagementTableError('Khoảng ngày không hợp lệ.');
   const search=params.get('search')||'',status=params.get('status')||'',days=params.get('overdue_days')||'',compare=params.get('overdue_compare')||'eq';
   const recent=params.get('recent')||'';
@@ -371,10 +372,11 @@ export function vehiclePageClause(store:string,status:string,filters:Record<stri
   const type=filters.type||'';
   const typeSql=!type?'':type==='xe_dien'?` AND v.type IN ('xe_dien','electric')`
     :/^[a-z0-9_]+$/.test(type)?` AND v.type='${type}'`:'';
+  const yearSql = /^\d{4}$/.test(filters.year || '') ? ` AND btrim(v.year::text)='${filters.year}'` : '';
   const warehouseSql=/^[1-9]\d{0,14}$/.test(warehouse)?` AND COALESCE(v.current_store_id,v.store_id)=${Number(warehouse)}`:'';
   const beneficiary=filters.beneficiary_store_id||'';
   const beneficiarySql=/^[1-9]\d{0,14}$/.test(beneficiary)?` AND ${vehicleBeneficiarySql()}=${Number(beneficiary)}`:'';
-  return `${storeSql}${statusSql}${typeSql}${warehouseSql}${beneficiarySql}`;
+  return `${storeSql}${statusSql}${typeSql}${yearSql}${warehouseSql}${beneficiarySql}`;
 }
 export function vehiclePageSql(scopeClause:string) {
   return `SELECT v.id, v.name, v.brand, v.type, v.year, v.status, v.license, v.odometer,

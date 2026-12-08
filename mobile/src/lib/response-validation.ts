@@ -132,6 +132,7 @@ export function isRecord(value: unknown): value is MobileRecord {
       "beneficiaryStoreName",
       "locationStatus",
       "transferRoute",
+      "year",
     ].every(
       (key) => value[key] === undefined || typeof value[key] === "string",
     ) &&
