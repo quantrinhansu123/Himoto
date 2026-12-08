@@ -137,8 +137,8 @@ export async function recordMobileReturn(user:SessionUser,value:string,request:N
     return {...found,replayed:saved.replayed};
   });
   if (!out.replayed && out.review.after.depositHeld > 0) {
-    const sortedIds = out.returnedItems.map(i => i.id).sort((a, b) => a - b).join(',');
-    notifyReturnPendingDepositRefund({ orderId: id, eventKey: `return:${id}:${sortedIds}`, actorId: user.id });
+    const itemId = Math.min(...out.returnedItems.map(item => item.id));
+    if (Number.isSafeInteger(itemId)) notifyReturnPendingDepositRefund({ orderId: id, itemId });
   }
   return out;
 }

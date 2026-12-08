@@ -15,7 +15,7 @@ export function contractStatisticsSql(scopeClause:string,company:boolean,attenti
  const needsPaid=attention?`(o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL)`:`(o.order_status IN('renting','overdue','wait_payment','reserved','bad_debt') OR o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL OR (${BAD_DEBT_CLOSED_AT_SQL}) IS NOT NULL)`;
  return `SELECT o.id,COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text) AS code,
    CASE WHEN o.order_status='renting' AND COALESCE(o.return_at,dates.end_date)<now() THEN 'overdue' ELSE o.order_status END AS status,
-   o.customer_id,c.status AS customer_status,o.store_id,s.kind AS store_kind,
+   o.customer_id,c.status AS customer_status,o.store_id,s.kind AS store_kind,${attention ? 's.store_name,' : ''}
    ${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type,
    o.draft_payload #>> '{management_composer,draft,contract_type_id}' AS contract_type_id,
    COALESCE(o.rent_at,dates.start_date) AS start_date,COALESCE(o.return_at,dates.end_date) AS end_date,
@@ -51,7 +51,7 @@ export function mapContractStatistics(raw:Record<string,unknown>):ManagementRow{
  const type=text(raw.rental_type),code=text(raw.code);
  return {id,code,name:code,status:text(raw.status),customer_id:number(raw.customer_id),
    customer_status:raw.customer_status==null?undefined:['2','blacklist','bad_debt'].includes(text(raw.customer_status))?'blacklist':text(raw.customer_status),
-   store_id:number(raw.store_id),store_kind:text(raw.store_kind),rental_type:type,contract_type_id:text(raw.contract_type_id)||type,
+   store_id:number(raw.store_id),store_kind:text(raw.store_kind),...(raw.store_name===undefined?{}:{store_name:text(raw.store_name)}),rental_type:type,contract_type_id:text(raw.contract_type_id)||type,
    ownership_term_months:type==='ownership'?'custom':'',start_date:dateTimeInput(raw.start_date)||text(raw.start_date),end_date:dateTimeInput(raw.end_date)||text(raw.end_date),
    signed_on:text(raw.signed_on),total_amount:number(raw.total_amount),paid_amount:number(raw.paid_amount),company_payment_count:number(raw.company_payment_count),
    payment_closure_total:number(raw.payment_closure_total),billing_plan_json:raw.installment_plan?JSON.stringify(raw.installment_plan):'',bad_debt_at:text(raw.bad_debt_at),bad_debt_closed_at:text(raw.bad_debt_closed_at),legacy_source_store_id:text(raw.legacy_source_store_id),

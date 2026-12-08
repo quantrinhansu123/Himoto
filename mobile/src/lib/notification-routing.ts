@@ -37,7 +37,8 @@ export function openNotificationTarget(
   notificationId?: number,
 ) {
   if (targetScreen === 'contract' && params.id) {
-    router.push({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id: params.id } });
+    if (kind === 'approval') router.push({ pathname: '/contract-approval/[id]', params: { id: params.id } });
+    else router.push({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id: params.id } });
     return;
   }
   if (targetScreen === 'transfer' && params.id) {

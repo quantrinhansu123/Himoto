@@ -33,102 +33,23 @@ function buildGroupRichSummary(group: NotificationState): {
   const rows = group.rows;
   const count = group.count;
   const first = rows[0];
-  const sampleLabels = rows.slice(0, 3).map(r => r.label).join(', ');
-  const more = count > 3 ? ` và ${count - 3} mục khác` : '';
 
-  if (group.kind === 'transfer') {
-    if (count === 1 && first) {
-      return {
-        title: `Điều chuyển xe đến · ${first.label}`,
-        body: `Xe ${first.label} đang chờ xác nhận nhận điều chuyển tại cơ sở. Bấm để kiểm tra.`,
-        targetScreen: 'transfer',
-        targetParams: { id: String(first.id), eventId: String(first.target_id) },
-        priority: 'high',
-      };
-    }
-    return {
-      title: `${count} xe điều chuyển cần nhận`,
-      body: `Xe chờ nhận: ${sampleLabels}${more}. Bấm để xem danh sách.`,
-      targetScreen: 'notifications',
-      targetParams: { kind: 'transfer' },
-      priority: 'high',
-    };
-  }
-
-  if (group.kind === 'approval') {
-    if (count === 1 && first) {
-      return {
-        title: `Chờ duyệt HĐ sở hữu · ${first.label}`,
-        body: `Hợp đồng thuê sở hữu ${first.label} đang chờ duyệt. Bấm để mở hồ sơ.`,
-        targetScreen: 'contract',
-        targetParams: { id: String(first.id) },
-        priority: 'high',
-      };
-    }
-    return {
-      title: `${count} hợp đồng thuê sở hữu chờ duyệt`,
-      body: `HĐ chờ duyệt: ${sampleLabels}${more}. Bấm để kiểm tra.`,
-      targetScreen: 'notifications',
-      targetParams: { kind: 'approval' },
-      priority: 'high',
-    };
-  }
-
-  if (group.kind === 'gps_alert') {
-    if (count === 1 && first) {
-      const isAtt = first.target === 'attendance';
-      return {
-        title: 'Himoto · Cảnh báo lệch GPS',
-        body: first.label,
-        targetScreen: isAtt ? 'attendance_history' : 'shift_report',
-        targetParams: isAtt ? {} : { id: String(first.target_id ?? Math.floor(first.id / 2)) },
-        priority: 'high',
-      };
-    }
-    return {
-      title: `Cảnh báo GPS (${count} bất thường)`,
-      body: `${first ? first.label : 'Phát hiện chấm công hoặc kiểm kê ca lệch phạm vi cơ sở'}${count > 1 ? ` (+${count - 1} cảnh báo khác)` : ''}.`,
-      targetScreen: 'notifications',
-      targetParams: { kind: 'gps_alert' },
-      priority: 'high',
-    };
-  }
-
-  if (group.kind === 'due') {
-    if (count === 1 && first) {
-      return {
-        title: `HĐ ${first.label} sắp đến hạn (24h)`,
-        body: `Hợp đồng ${first.label} sắp tới hạn trả xe hoặc kỳ thanh toán trong 24 giờ tới.`,
-        targetScreen: 'contract',
-        targetParams: { id: String(first.id) },
-        priority: 'normal',
-      };
-    }
-    return {
-      title: `${count} hợp đồng sắp đến hạn (24h)`,
-      body: `Sắp đến hạn: ${sampleLabels}${more}. Bấm để liên hệ và nhắc khách.`,
-      targetScreen: 'notifications',
-      targetParams: { kind: 'due' },
-      priority: 'normal',
-    };
-  }
-
-  // overdue
   if (count === 1 && first) {
+    const isAttendance = first.target === 'attendance';
     return {
-      title: `HĐ ${first.label} đã quá hạn`,
-      body: `Hợp đồng ${first.label} đã quá hạn trả hoặc thanh toán cần xử lý.`,
-      targetScreen: 'contract',
-      targetParams: { id: String(first.id) },
-      priority: 'normal',
+      title: 'Himoto · Cảnh báo lệch GPS',
+      body: first.label,
+      targetScreen: isAttendance ? 'attendance_history' : 'shift_report',
+      targetParams: !isAttendance && first.target_id ? { id: String(first.target_id) } : {},
+      priority: 'high',
     };
   }
   return {
-    title: `${count} hợp đồng quá hạn cần xử lý`,
-    body: `HĐ quá hạn: ${sampleLabels}${more}. Bấm để theo dõi và xử lý.`,
+    title: `Cảnh báo lệch GPS (${count} mục)`,
+    body: `${first?.label ?? ''}${count > 1 ? ` (+${count - 1} cảnh báo khác)` : ''}.`,
     targetScreen: 'notifications',
-    targetParams: { kind: 'overdue' },
-    priority: 'normal',
+    targetParams: { kind: 'gps_alert' },
+    priority: 'high',
   };
 }
 
@@ -262,18 +183,18 @@ export async function disableMobilePush(sessionId: string) {
 }
 
 /** Called by the existing authenticated scheduler. No changes to business records. */
-export async function dispatchMobilePush(budgetMs = 45000) {
+export async function dispatchMobilePush(budgetMs = 45000, immediateGps = false) {
   if (!mobilePushConfigured()) return { configured: false, checked: 0, sent: 0 };
   const deadline = Date.now() + budgetMs, lease = randomUUID();
   const candidates = (await ownerDatabase.query(`WITH candidates AS (
     SELECT token_hash FROM himoto.management_mobile_push_devices WHERE enabled
-      AND (checked_at IS NULL OR checked_at<now()-interval '5 minutes')
+      AND ($2::boolean OR checked_at IS NULL OR checked_at<now()-interval '5 minutes')
       AND (lease_until IS NULL OR lease_until<now()) ORDER BY checked_at NULLS FIRST LIMIT 25 FOR UPDATE SKIP LOCKED)
     UPDATE himoto.management_mobile_push_devices d SET lease_id=$1,lease_until=now()+interval '2 minutes'
-    FROM candidates c WHERE d.token_hash=c.token_hash RETURNING d.*`, [lease])).rows;
+    FROM candidates c WHERE d.token_hash=c.token_hash RETURNING d.*`, [lease, immediateGps])).rows;
   let checked = 0, sent = 0;
   for (const device of candidates) {
-    if (Date.now() > deadline - 12000) break;
+    if (Date.now() > deadline - 4000) break;
     try {
       const session = (await ownerDatabase.query(`SELECT user_id,password_version FROM himoto.management_mobile_sessions s
         WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND ${PUSH_SESSION_ACTIVE} AND s.token_hash IS NOT NULL`, [device.session_id, device.user_id])).rows[0];
@@ -283,27 +204,19 @@ export async function dispatchMobilePush(budgetMs = 45000) {
         continue;
       }
       const prefs = normalizePushPreferences(device.preferences);
-      const current = await withNotificationSnapshot(user, db => readNotificationState(db, user));
-      const next: Record<string, string> = {};
+      const current = isAdminAccount(user)
+        ? await withNotificationSnapshot(user, db => readNotificationState(db, user, ['gps_alert']))
+        : [];
+      const next: Record<string, string> = { ...(device.state || {}) };
       for (const group of current) {
         next[group.kind] = group.fingerprint;
         const policy = notificationPushPolicy(group, device.state || {});
         next[policy.memberKey] = policy.members;
-        if (device.state?.[policy.sentKey]) next[policy.sentKey] = device.state[policy.sentKey];
         if (!group.count || device.state?.[group.kind] === group.fingerprint || !policy.added) continue;
-        if (policy.throttled) {
-          next[group.kind] = device.state[group.kind] || '';
-          next[policy.memberKey] = device.state[policy.memberKey] || '[]';
-          continue;
-        }
         const summary = buildGroupRichSummary(group);
         const notificationId = await recordInboxGroupItem(user.id, group, summary);
-        const category = notificationCategoryForKind(group.kind);
-        if (prefs.mutedCategories.includes(category)) {
-          next[policy.sentKey] = String(Date.now());
-          continue;
-        }
-        if (Date.now() > deadline - 12000) throw new Error('Push budget exhausted');
+        if (prefs.mutedCategories.includes('gps')) continue;
+        if (Date.now() > deadline - 4000) throw new Error('Push budget exhausted');
         // Check the lease/session immediately before outbound send; concurrent
         // opt-out, actor replacement and logout stop the old worker here.
         const still = await ownerDatabase.query(`SELECT 1 FROM himoto.management_mobile_push_devices d
@@ -348,12 +261,10 @@ export async function dispatchMobilePush(budgetMs = 45000) {
         if (outcome === 'failed') {
           delete next[group.kind];
           next[policy.memberKey] = device.state?.[policy.memberKey] || '[]';
-        } else {
-          next[policy.sentKey] = String(Date.now());
         }
       }
-      await ownerDatabase.query(`UPDATE himoto.management_mobile_push_devices SET state=$3::jsonb,checked_at=now(),lease_until=NULL,lease_id=NULL
-        WHERE token_hash=$1 AND lease_id=$2`, [device.token_hash, lease, JSON.stringify(next)]);
+      await ownerDatabase.query(`UPDATE himoto.management_mobile_push_devices SET state=$3::jsonb,checked_at=CASE WHEN $4::boolean THEN checked_at ELSE now() END,lease_until=NULL,lease_id=NULL
+        WHERE token_hash=$1 AND lease_id=$2`, [device.token_hash, lease, JSON.stringify(next), immediateGps]);
       checked++;
     } catch {
       // No exception text can include an FCM token, credential or provider body.
@@ -367,102 +278,7 @@ export async function dispatchMobilePush(budgetMs = 45000) {
   return { configured: true, checked, sent };
 }
 
-/** Immediate GPS alert push exclusively for Admin devices (bypasses 5-minute poll). */
-export async function dispatchAdminGpsPush(budgetMs = 15000) {
-  if (!mobilePushConfigured()) return { configured: false, checked: 0, sent: 0 };
-  const deadline = Date.now() + budgetMs, lease = randomUUID();
-  const candidates = (await ownerDatabase.query(`WITH candidates AS (
-    SELECT token_hash FROM himoto.management_mobile_push_devices WHERE enabled
-      AND (lease_until IS NULL OR lease_until<now()) ORDER BY updated_at DESC LIMIT 25 FOR UPDATE SKIP LOCKED)
-    UPDATE himoto.management_mobile_push_devices d SET lease_id=$1,lease_until=now()+interval '1 minute'
-    FROM candidates c WHERE d.token_hash=c.token_hash RETURNING d.*`, [lease])).rows;
-  let checked = 0, sent = 0;
-  for (const device of candidates) {
-    if (Date.now() > deadline - 4000) break;
-    try {
-      const session = (await ownerDatabase.query(`SELECT user_id,password_version FROM himoto.management_mobile_sessions s
-        WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND ${PUSH_SESSION_ACTIVE} AND s.token_hash IS NOT NULL`, [device.session_id, device.user_id])).rows[0];
-      const user = session && await sessionUserById(Number(session.user_id), Number(session.password_version), ownerDatabase);
-      if (!user) {
-        await ownerDatabase.query('UPDATE himoto.management_mobile_push_devices SET enabled=false,lease_id=NULL,lease_until=NULL WHERE token_hash=$1 AND lease_id=$2', [device.token_hash, lease]);
-        continue;
-      }
-      if (!isAdminAccount(user)) {
-        await ownerDatabase.query('UPDATE himoto.management_mobile_push_devices SET lease_id=NULL,lease_until=NULL WHERE token_hash=$1 AND lease_id=$2', [device.token_hash, lease]);
-        continue;
-      }
-      const prefs = normalizePushPreferences(device.preferences);
-      const current = await withNotificationSnapshot(user, db => readNotificationState(db, user, ['gps_alert']));
-      const group = current.find(g => g.kind === 'gps_alert');
-      const next: Record<string, string> = { ...(device.state || {}) };
-      if (group) {
-        const policy = notificationPushPolicy(group, device.state || {});
-        next[group.kind] = group.fingerprint;
-        next[policy.memberKey] = policy.members;
-        if (group.count > 0 && device.state?.[group.kind] !== group.fingerprint && policy.added) {
-          const summary = buildGroupRichSummary(group);
-          const notificationId = await recordInboxGroupItem(user.id, group, summary);
-          if (!prefs.mutedCategories.includes('gps')) {
-            const still = await ownerDatabase.query(`SELECT 1 FROM himoto.management_mobile_push_devices d
-              JOIN himoto.management_mobile_sessions s ON s.id=d.session_id WHERE d.token_hash=$1 AND d.lease_id=$2 AND d.enabled
-              AND s.revoked_at IS NULL AND ${PUSH_SESSION_ACTIVE}`, [device.token_hash, lease]);
-            if (still.rowCount) {
-              const id = randomUUID();
-              let claimed = true;
-              try {
-                const claim = await ownerDatabase.query(`WITH claimed AS (
-                  UPDATE himoto.management_mobile_push_devices SET state=jsonb_set(state,ARRAY[$3::text],to_jsonb($4::text))
-                  WHERE token_hash=$2 AND lease_id=$5 AND enabled RETURNING token_hash)
-                  INSERT INTO himoto.management_mobile_push_deliveries(id,token_hash,kind,fingerprint,outcome)
-                  SELECT $1,token_hash,$3,$4,'sending' FROM claimed RETURNING id`, [id, device.token_hash, group.kind, group.fingerprint, lease]);
-                claimed = Boolean(claim.rowCount);
-              } catch {
-                claimed = true;
-              }
-              if (claimed) {
-                const badge = await readUserUnreadCount(user.id);
-                const outcome = await sendMobilePush(device.token, group.kind, {
-                  title: summary.title,
-                  body: summary.body,
-                  targetScreen: summary.targetScreen,
-                  targetParams: summary.targetParams,
-                  priority: 'high',
-                  badge,
-                  hideLockscreenDetail: prefs.hideLockscreenDetail,
-                  notificationId,
-                });
-                await ownerDatabase.query(
-                  'UPDATE himoto.management_mobile_push_deliveries SET outcome=$2,completed_at=now() WHERE id=$1',
-                  [id, outcome === 'invalid' ? 'failed' : outcome],
-                ).catch(() => {});
-                if (outcome === 'invalid') {
-                  await ownerDatabase.query('UPDATE himoto.management_mobile_push_devices SET enabled=false,lease_id=NULL,lease_until=NULL WHERE token_hash=$1 AND lease_id=$2', [device.token_hash, lease]);
-                  continue;
-                }
-                if (outcome === 'sent') sent++;
-                if (outcome === 'failed') {
-                  delete next[group.kind];
-                  next[policy.memberKey] = device.state?.[policy.memberKey] || '[]';
-                } else {
-                  next[policy.sentKey] = String(Date.now());
-                }
-              }
-            }
-          } else {
-            next[policy.sentKey] = String(Date.now());
-          }
-        }
-      }
-      await ownerDatabase.query(`UPDATE himoto.management_mobile_push_devices SET state=$3::jsonb,lease_until=NULL,lease_id=NULL
-        WHERE token_hash=$1 AND lease_id=$2`, [device.token_hash, lease, JSON.stringify(next)]);
-      checked++;
-    } catch {
-      await ownerDatabase.query(
-        'UPDATE himoto.management_mobile_push_devices SET lease_until=NULL,lease_id=NULL WHERE token_hash=$1 AND lease_id=$2',
-        [device.token_hash, lease],
-      ).catch(() => {});
-    }
-  }
-  await ownerDatabase.query('UPDATE himoto.management_mobile_push_devices SET lease_id=NULL,lease_until=NULL WHERE lease_id=$1', [lease]);
-  return { configured: true, checked, sent };
+/** GPS events share the scheduled worker's device lease and deduplication. */
+export function dispatchAdminGpsPush(budgetMs = 15000) {
+  return dispatchMobilePush(budgetMs, true);
 }

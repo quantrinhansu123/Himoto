@@ -2,14 +2,14 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { SessionUser } from './management-session';
-import { hasPermission, isAdminAccount } from '@/lib/management/permissions';
+import { hasPermission, isAdminAccount, isRestrictedCallRole } from '@/lib/management/permissions';
 import { canApproveOwnershipContract, isOwnershipApprovalContract } from '@/lib/management/contract-approval';
 import { withMobileData } from './mobile-context';
-import { himotoPool } from './himoto-database';
+import { himotoPool, ownerDatabase } from './himoto-database';
 import { readContractAttentionRows } from './management-table';
 import { VEHICLE_TRANSFER_JOIN_SQL } from './vehicle-transfers';
 import { EFFECTIVE_RENTAL_TYPE_SQL, VEHICLE_ORDER_SQL } from './contract-classification';
-import { isMobileNotifications, isMobileNotificationList, NOTIFICATION_KINDS, type MobileNotifications, type MobileNotificationList, type MobileNotificationKind, type MobileNotificationRow } from '../../../shared/mobile-notifications';
+import { isMobileNotifications, isMobileNotificationList, NOTIFICATION_KINDS, type MobileNotifications, type MobileNotificationList, type MobileNotificationKind, type MobileNotificationRow, type MobileNotificationCategory } from '../../../shared/mobile-notifications';
 import { GPS_ALERT_RADIUS_METERS } from '../../../shared/shift-stock-check';
 import { attendanceDistanceMeters } from './attendance';
 import { buildShiftGpsAlerts, formatDistanceVi, hasGpsTable } from './gps-audit';
@@ -17,6 +17,11 @@ import { MobileError } from './mobile-session';
 import { readUserUnreadCount } from './mobile-notification-inbox';
 
 type Database = Pick<PoolClient, 'query'>;
+const contractAttentionKind = (kind: string) => kind === 'due' || kind === 'overdue';
+const clearlyOutsideBranch = (distance: number | null, accuracy: unknown = 0) => {
+  const margin = Number(accuracy ?? 0);
+  return distance !== null && Number.isFinite(margin) && margin >= 0 && distance - margin > GPS_ALERT_RADIUS_METERS;
+};
 export interface NotificationState { kind: MobileNotificationKind; count: number; fingerprint: string; rows: MobileNotificationRow[] }
 function state(kind: MobileNotificationKind, rows: (MobileNotificationRow & { member: string })[]): NotificationState {
   return {kind, count: rows.length, rows: rows.map(({member: _member, ...row}) => row),
@@ -49,7 +54,18 @@ export async function readNotificationState(db: Database, user: SessionUser,kind
     if(kinds.includes('due')||kinds.includes('overdue')){
       const now=Date.now(),rows=await readContractAttentionRows(db,now);
       const {due,overdue}=contractAttentionGroups(rows,now);
-      for(const kind of ['due','overdue'] as const)if(kinds.includes(kind))result.push(state(kind,(kind==='due'?due:overdue).map(r=>({id:r.id,label:r.code||`Hợp đồng #${r.id}`,member:`${r.id}:${kind==='due'?r.billing_next_due_at||r.end_date:r.billing_overdue_at||r.end_date}`}))));
+      for (const kind of ['due','overdue'] as const) {
+        if (!kinds.includes(kind)) continue;
+        result.push(state(kind, (kind === 'due' ? due : overdue).map(row => {
+          const id = Number(row.store_id);
+          const storeId = Number.isSafeInteger(id) && id > 0 ? id : null;
+          return {
+            id: row.id, label: row.code || `Hợp đồng #${row.id}`, storeId,
+            storeName: String(row.store_name || (storeId ? `Cơ sở #${storeId}` : 'Chưa xác định cơ sở')),
+            member: String(row.id),
+          };
+        })));
+      }
     }
     if (kinds.includes('approval')&&canApproveOwnershipContract(user)) {
       const rows = (await db.query(`SELECT o.id,o.contract_number,o.draft_reference,s.kind AS store_kind,s.store_name,${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type
@@ -84,12 +100,12 @@ export async function readNotificationState(db: Database, user: SessionUser,kind
         const outDist = attendanceDistanceMeters(row.out_location, branch);
         const inAcc = Number(row.in_location?.accuracy ?? 0);
         const outAcc = Number(row.out_location?.accuracy ?? 0);
-        const inAlert = (inDist !== null && inDist > GPS_ALERT_RADIUS_METERS) || inAcc > GPS_ALERT_RADIUS_METERS;
-        const outAlert = Boolean(row.clock_out_at) && ((outDist !== null && outDist > GPS_ALERT_RADIUS_METERS) || outAcc > GPS_ALERT_RADIUS_METERS);
+        const inAlert = clearlyOutsideBranch(inDist, inAcc);
+        const outAlert = Boolean(row.clock_out_at) && clearlyOutsideBranch(outDist, outAcc);
         if (!inAlert && !outAlert) continue;
-        const maxDist = Math.max(inDist ?? 0, outDist ?? 0);
+        const maxDist = Math.max(inAlert ? inDist! : 0, outAlert ? outDist! : 0);
         const sideText = inAlert && outAlert ? 'vào & ra ca' : inAlert ? 'vào ca' : 'ra ca';
-        const detail = maxDist > GPS_ALERT_RADIUS_METERS ? `lệch ${formatDistanceVi(maxDist)}` : 'sai số GPS cao';
+        const detail = `lệch ${formatDistanceVi(maxDist)}`;
         const attId = Number(row.id);
         gpsRows.push({
           id: attId * 2,
@@ -117,10 +133,14 @@ export async function readNotificationState(db: Database, user: SessionUser,kind
         const branch = row.store_lat != null && row.store_lng != null
           ? { latitude: Number(row.store_lat), longitude: Number(row.store_lng) } : null;
         const summary = buildShiftGpsAlerts(row.payload, branch);
-        if (!summary || summary.total_alerts === 0) continue;
+        if (!summary) continue;
+        const phoneCount = summary.phone_alerts.filter(alert => clearlyOutsideBranch(alert.distance_m, alert.accuracy)).length;
+        const vehicleCount = summary.vehicle_alerts.filter(alert => !['stale', 'unavailable', 'offline'].includes(alert.status)
+          && clearlyOutsideBranch(alert.distance_m)).length;
+        if (!phoneCount && !vehicleCount) continue;
         const parts: string[] = [];
-        if (summary.phone_alerts.length) parts.push(`${summary.phone_alerts.length} ảnh lệch GPS`);
-        if (summary.vehicle_alerts.length) parts.push(`${summary.vehicle_alerts.length} xe GPS bất thường`);
+        if (phoneCount) parts.push(`${phoneCount} ảnh lệch GPS`);
+        if (vehicleCount) parts.push(`${vehicleCount} xe lệch GPS`);
         const shiftId = Number(row.id);
         const dateVi = String(row.report_date).split('-').reverse().join('/');
         gpsRows.push({
@@ -128,7 +148,7 @@ export async function readNotificationState(db: Database, user: SessionUser,kind
           target: 'shift',
           target_id: shiftId,
           label: `Báo cáo ca ${dateVi} · ${row.store_name}: ${parts.join(', ')}`,
-          member: `shift:${shiftId}:${summary.phone_alerts.length}:${summary.vehicle_alerts.length}`,
+          member: `shift:${shiftId}:${phoneCount}:${vehicleCount}`,
           sortAt: Date.parse(String(row.updated_at)) || 0,
         });
       }
@@ -151,27 +171,54 @@ export function withNotificationSnapshot<T>(user: SessionUser, task: (db: PoolCl
   });
 }
 export async function readMobileNotifications(user: SessionUser): Promise<MobileNotifications> {
-  const [states, unreadCount] = await Promise.all([
+  const [states, unreadCount, staff] = await Promise.all([
     withNotificationSnapshot(user, db => readNotificationState(db, user)),
-    readUserUnreadCount(user.id),
+    readUserUnreadCount(user.id, ownerDatabase, isAdminAccount(user)),
+    isRestrictedCallRole(user) ? null : ownerDatabase.query(
+      "SELECT 1 FROM himoto.staff_profiles WHERE user_id=$1 AND status='active' LIMIT 1", [user.id],
+    ),
   ]);
+  const pushCategories: MobileNotificationCategory[] = [];
+  const canReadContracts = hasPermission(user,'contracts.read');
+  if (staff?.rowCount) pushCategories.push('shift');
+  if (canReadContracts && canApproveOwnershipContract(user)) pushCategories.push('contract');
+  if (states.some(state => state.kind === 'transfer') && (user.scope_all || user.store_id)) pushCategories.push('transfer');
+  if (canReadContracts && hasPermission(user,'contracts.return') && (user.scope_all || user.store_id)) pushCategories.push('deposit_refund');
+  if (isAdminAccount(user)) pushCategories.push('gps');
   const result = {
     groups: states.map(({ kind, count }) => ({ kind, count })),
     observedAt: new Date().toISOString(),
     unreadCount,
+    pushCategories,
   };
   if (!isMobileNotifications(result)) throw new Error('Invalid notification response');
   return result;
 }
 export async function readMobileNotificationList(user: SessionUser, kind: string, params: URLSearchParams): Promise<MobileNotificationList> {
   if (!NOTIFICATION_KINDS.includes(kind as MobileNotificationKind)) throw new MobileError('Không tìm thấy nhóm thông báo.',404,'NOT_FOUND');
-  if ([...params.keys()].some(k => k !== 'page' || params.getAll(k).length !== 1) || !/^[1-9]\d{0,5}$/.test(params.get('page') || '1'))
-    throw new MobileError('Trang thông báo không hợp lệ.');
+  const store = params.get('store');
+  if ([...params.keys()].some(k => (k !== 'page' && !(contractAttentionKind(kind) && k === 'store')) || params.getAll(k).length !== 1)
+    || !/^[1-9]\d{0,5}$/.test(params.get('page') || '1')
+    || (store !== null && store !== 'unassigned' && !/^[1-9]\d{0,14}$/.test(store)))
+    throw new MobileError('Bộ lọc thông báo không hợp lệ.');
   const states = await withNotificationSnapshot(user, db => readNotificationState(db, user,[kind as MobileNotificationKind]));
   const group = states.find(g => g.kind === kind);
   if (!group) throw new MobileError('Không có quyền xem nhóm công việc này.',403,'FORBIDDEN');
-  const pages = Math.max(1, Math.ceil(group.count / 20)), page = Math.min(Number(params.get('page') || '1'), pages);
-  const result = {kind: group.kind, rows: group.rows.slice((page-1)*20,page*20), total: group.count,page,pages,observedAt:new Date().toISOString()};
+  const stores = new Map<number | null, { id: number | null; name: string; count: number }>();
+  if (contractAttentionKind(kind)) {
+    for (const row of group.rows) {
+      const id = row.storeId ?? null;
+      const existing = stores.get(id);
+      if (existing) existing.count++;
+      else stores.set(id, { id, name: row.storeName!, count: 1 });
+    }
+  }
+  const rows = store === null ? group.rows : group.rows.filter(row => String(row.storeId ?? 'unassigned') === store);
+  const total = rows.length, pages = Math.max(1, Math.ceil(total / 20)), page = Math.min(Number(params.get('page') || '1'), pages);
+  const result = {
+    kind: group.kind, rows: rows.slice((page-1)*20,page*20), total, page, pages, observedAt:new Date().toISOString(),
+    ...(contractAttentionKind(kind) ? { stores: [...stores.values()].sort((a,b) => a.name.localeCompare(b.name,'vi')) } : {}),
+  };
   if (!isMobileNotificationList(result)) throw new Error('Invalid notification list');
   return result;
 }

@@ -19,8 +19,8 @@ export async function POST(request:NextRequest) {
     after(async()=>{const results=await Promise.allSettled([
       runIntegrationJob('telegram',270_000,()=>dispatchContractNotifications(undefined,2,undefined,undefined,undefined,deadline)),
       runIntegrationJob('push',75_000,async()=>{
-        await dispatchMobilePush(25_000);
         await dispatchShiftReminders().catch(()=>console.error('Shift reminder dispatch failed.'));
+        await dispatchMobilePush(25_000);
       })]);
       if(results[0].status==='rejected')console.error('Telegram background dispatch failed.');
       if(results[1].status==='rejected')console.error('Mobile push dispatch failed.');});

@@ -143,9 +143,15 @@ export default function Notifications() {
     0;
 
   const visibleCategories = useMemo(
-    () => NOTIFICATION_CATEGORIES.filter(c => c !== 'gps' || isAdmin),
-    [isAdmin],
+    () => NOTIFICATION_CATEGORIES.filter(c => {
+      if (c === 'gps') return isAdmin;
+      if (c === 'contract') return session?.user.permissions.includes('contracts.read');
+      if (c === 'deposit_refund') return session?.user.permissions.some(p => p === 'contracts.return' || p === 'finance.write');
+      if (c === 'transfer') return session?.user.permissions.includes('vehicles.receive');
+      return session?.user.role !== 'telesale_queue';
+    }), [isAdmin, session?.user],
   );
+  const pushCategories = summaryQuery.data?.pushCategories ?? [];
 
   const prefs: MobilePushPreferences =
     pushQuery.data?.preferences ?? DEFAULT_PUSH_PREFERENCES;
@@ -272,7 +278,7 @@ export default function Notifications() {
     }
   }
 
-  const activeGroups = (summaryQuery.data?.groups ?? []).filter(g => g.count > 0 || g.kind === 'gps_alert');
+  const activeGroups = (summaryQuery.data?.groups ?? []).filter(g => g.count > 0);
 
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -357,10 +363,11 @@ export default function Notifications() {
         )}
 
         {/* Collapsible Push Settings Card */}
-        {(settingsOpen || (pushQuery.data?.configured && !pushQuery.data.enabled)) && (
+        {settingsOpen && (
           <Card style={{ gap: 12, padding: 14 }}>
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ expanded: settingsOpen }}
               onPress={() => setSettingsOpen(v => !v)}
               style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
             >
@@ -370,8 +377,8 @@ export default function Notifications() {
                 </Text>
                 <Text style={{ color: theme.muted, fontSize: 12.5 }}>
                   {pushQuery.data?.enabled
-                    ? 'Đang bật — nhận thông báo ngay cả khi khóa màn hình.'
-                    : 'Bật để nhận nhắc ca làm, điều chuyển xe và hoàn cọc ngay cả khi không mở app.'}
+                    ? 'Đã bật trên thiết bị này.'
+                    : 'Bật để nhận nhắc việc khi đã đóng app.'}
                 </Text>
               </View>
               {settingsOpen ? <ChevronUp size={18} color={theme.muted} /> : <ChevronDown size={18} color={theme.muted} />}
@@ -424,7 +431,7 @@ export default function Notifications() {
                           Ẩn chi tiết trên màn hình khóa
                         </Text>
                         <Text style={{ color: theme.muted, fontSize: 12, lineHeight: 17 }}>
-                          Khi tắt (mặc định), hiện rõ mã HĐ, biển số, ca làm (không gồm SĐT/CCCD khách).
+                          Chỉ hiện thông báo chung khi khóa màn hình.
                         </Text>
                       </View>
                       <Switch
@@ -437,10 +444,10 @@ export default function Notifications() {
                     </View>
 
                     {/* Per-category mute switches */}
-                    <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
+                    {!!pushCategories.length && <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
                       NHẬN THÔNG BÁO THEO NHÓM
-                    </Text>
-                    {visibleCategories.map(cat => {
+                    </Text>}
+                    {pushCategories.map(cat => {
                       const isOn = !prefs.mutedCategories.includes(cat);
                       return (
                         <View

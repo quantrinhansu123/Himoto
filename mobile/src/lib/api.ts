@@ -597,7 +597,8 @@ export function createApi(
         { method: 'POST', body: JSON.stringify(input) },
       ),
     notificationActivity: (before: number|null, signal?: AbortSignal) => request(`/notifications/activity${before===null?'':`?before=${before}`}`, isMobileActivityPage, {signal}),
-    notificationList: (kind: MobileNotificationKind, page: number, signal?: AbortSignal) => request(`/notifications/groups/${kind}?page=${page}`, isMobileNotificationList, {signal}),
+    notificationList: (kind: MobileNotificationKind, page: number, signal?: AbortSignal, store?: string) =>
+      request(`/notifications/groups/${kind}?${new URLSearchParams({ page: String(page), ...(store ? { store } : {}) })}`, isMobileNotificationList, {signal}),
     transferNotice: (id: string, params: URLSearchParams, signal?: AbortSignal) =>
       request(`/notifications/transfers/${encodeURIComponent(id)}?${params}`, isMobileTransferNotice, { signal }),
     pushStatus: () => request('/notifications/device', isMobilePushStatus),

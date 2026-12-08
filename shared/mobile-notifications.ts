@@ -29,11 +29,11 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<MobileNotificationCategory, st
 };
 
 export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<MobileNotificationCategory, string> = {
-  shift: 'Xếp lịch tuần, nhắc ca làm trong ngày, nhắc chấm công vào/ra ca',
-  contract: 'Hợp đồng sắp đến hạn, quá hạn, duyệt hợp đồng thuê sở hữu',
+  shift: 'Thay đổi lịch, nhắc trước giờ vào ca và khi quên chấm công ra ca',
+  contract: 'Hợp đồng thuê sở hữu cần anh/chị duyệt',
   transfer: 'Lệnh điều chuyển xe mới gửi đến cơ sở',
-  deposit_refund: 'Yêu cầu chờ hoàn cọc sau trả xe và xác nhận đã hoàn cọc',
-  gps: 'Cảnh báo chấm công hoặc kiểm kê ca lệch phạm vi cơ sở (Quản trị)',
+  deposit_refund: 'Hợp đồng đã trả đủ xe còn tiền cọc cần hoàn',
+  gps: 'Vị trí chấm công hoặc kiểm kê lệch rõ khỏi cơ sở',
 };
 
 export const NOTIFICATION_LABELS: Record<MobileNotificationKind, string> = {
@@ -78,11 +78,18 @@ export const TARGET_SCREENS = new Set<MobileNotificationTargetScreen>([
   'notifications',
 ]);
 
-export interface MobileNotificationRow { id: number; label: string; target?: MobileNotificationTarget; target_id?: number }
+export interface MobileNotificationRow {
+  id: number; label: string; target?: MobileNotificationTarget; target_id?: number;
+  storeId?: number | null; storeName?: string;
+}
 export interface MobileNotificationGroup { kind: MobileNotificationKind; count: number }
-export interface MobileNotifications { groups: MobileNotificationGroup[]; observedAt: string; unreadCount?: number }
+export interface MobileNotifications {
+  groups: MobileNotificationGroup[]; observedAt: string; unreadCount?: number;
+  pushCategories?: MobileNotificationCategory[];
+}
 export interface MobileNotificationList {
   kind: MobileNotificationKind; rows: MobileNotificationRow[]; total: number; page: number; pages: number; observedAt: string;
+  stores?: { id: number | null; name: string; count: number }[];
 }
 
 export const TRANSFER_NOTICE_STATUS_LABELS = {
@@ -182,7 +189,12 @@ export function isMobileNotificationList(value: unknown): value is MobileNotific
   return NOTIFICATION_KINDS.includes(v.kind) && Array.isArray(v.rows) && v.rows.length <= 20
     && v.rows.every(r => object(r) && Number.isSafeInteger(r.id) && r.id > 0 && typeof r.label === 'string'
       && (r.target === undefined || TARGETS.has(r.target))
-      && (r.target_id === undefined || (Number.isSafeInteger(r.target_id) && r.target_id > 0)))
+      && (r.target_id === undefined || (Number.isSafeInteger(r.target_id) && r.target_id > 0))
+      && (r.storeId == null || Number.isSafeInteger(r.storeId) && r.storeId > 0)
+      && (r.storeName === undefined || typeof r.storeName === 'string'))
+    && (v.stores === undefined || Array.isArray(v.stores) && v.stores.every(s => object(s)
+      && (s.id === null || Number.isSafeInteger(s.id) && s.id > 0)
+      && typeof s.name === 'string' && Number.isSafeInteger(s.count) && s.count > 0))
     && new Set(v.rows.map(r => r.id)).size === v.rows.length
     && [v.total, v.page, v.pages].every(Number.isSafeInteger) && v.total >= 0 && v.page >= 1 && v.pages >= v.page
     && typeof v.observedAt === 'string' && Number.isFinite(Date.parse(v.observedAt));
@@ -199,6 +211,8 @@ export function isMobileNotifications(value: unknown): value is MobileNotificati
     && v.groups.length <= NOTIFICATION_KINDS.length
     && v.groups.every(g => object(g) && NOTIFICATION_KINDS.includes(g.kind) && Number.isSafeInteger(g.count) && g.count >= 0)
     && new Set(v.groups.map(g => g.kind)).size === v.groups.length
+    && (v.pushCategories === undefined || Array.isArray(v.pushCategories)
+      && v.pushCategories.every(c => NOTIFICATION_CATEGORIES.includes(c)))
     && (v.unreadCount === undefined || (Number.isSafeInteger(v.unreadCount) && v.unreadCount >= 0));
 }
 
