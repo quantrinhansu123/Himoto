@@ -16,7 +16,7 @@ const permissionGroups = [
   {title:'Hợp đồng',permissions:['contracts.read','contracts.draft','contracts.finalize','contracts.renew','contracts.return','contracts.delete']},
   {title:'Khách hàng',permissions:['customers.read','customers.write']},
   {title:'Xe & kho',permissions:['vehicles.read','vehicles.transfer','vehicles.receive','vehicles.write']},
-  {title:'Nhân sự',permissions:['hr.read','hr.write']},
+  {title:'HCNS',permissions:['hr.read','hr.write']},
   {title:'Tài chính & đối soát',permissions:['finance.read','finance.write','shift.review']},
   {title:'Hệ thống',permissions:['settings.write']},
 ] as const;

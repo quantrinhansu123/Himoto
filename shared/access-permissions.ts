@@ -24,7 +24,7 @@ export const ACCESS_PERMISSION_LABELS:Record<AccessPermission,string>={
   'contracts.settle':'Thanh toán và đóng hợp đồng',
   'contracts.read':'Xem hợp đồng','contracts.draft':'Lập / sửa hợp đồng','contracts.finalize':'Duyệt và phát hành hợp đồng','contracts.renew':'Gia hạn hợp đồng','contracts.return':'Trả / đổi xe',
   'customers.read':'Xem khách hàng','customers.write':'Thêm / sửa khách hàng','vehicles.read':'Xem xe và lịch sử','vehicles.transfer':'Chuyển xe','vehicles.receive':'Nhận xe','vehicles.write':'Thêm / sửa thông tin xe',
-  'hr.read':'Xem nhân sự và lịch trực','hr.write':'Quản lý nhân sự và lịch trực','finance.read':'Xem sổ quỹ','finance.write':'Thu / chi và quản lý TK ngân hàng, két','settings.write':'Quản lý cấu hình và nhập dữ liệu','accounts.manage':'Quản lý tài khoản và phân quyền',
+  'hr.read':'Xem nhân sự và lịch trực','hr.write':'Quản lý nhân sự, thêm, sửa và xóa ca','finance.read':'Xem sổ quỹ','finance.write':'Thu / chi và quản lý TK ngân hàng, két','settings.write':'Quản lý cấu hình và nhập dữ liệu','accounts.manage':'Quản lý tài khoản và phân quyền',
   'shift.review':'KTNB đối soát và xác nhận báo cáo cuối ca',
 };
 export const ACCESS_ROLES = {
