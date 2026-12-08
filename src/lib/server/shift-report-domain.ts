@@ -173,6 +173,8 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
         await client.query('UPDATE himoto.management_shift_reports SET submitted_at=now(),app_snapshot=NULL WHERE id=$1',[saved.id]);
       }
       await client.query('RELEASE SAVEPOINT shift_snapshot');
+      // Restore transaction-local timeouts/planner settings modified inside readShiftSnapshot.
+      await client.query('SET LOCAL statement_timeout=DEFAULT; SET LOCAL jit=DEFAULT; SET LOCAL join_collapse_limit=DEFAULT; SET LOCAL from_collapse_limit=DEFAULT');
       const transfers = input.report_type === 'mid_shift' ? [] : await readShiftTransfers(client, input.store_id, input.date);
       const text = shiftTelegramText(input, transfers);
       const stockPlatePhotoIds = verifyStock ? stockCaptures.map(capture => capture.plate_photo_id) : [];

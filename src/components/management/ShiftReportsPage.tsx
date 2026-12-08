@@ -113,10 +113,12 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
   const [auditOpened,setAuditOpened]=useState(false);
   const [historyDate,setHistoryDate]=useState(''),[historyStatus,setHistoryStatus]=useState('all');
   const pendingDelete=useRef<{file:ShiftMedia;key:string;revision:number}|null>(null);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [listError, setListError] = useState('');
+  const [busy, setBusy] = useState(false), [busyAction, setBusyAction] = useState<'draft'|'submit'|null>(null), [saveStatus, setSaveStatus] = useState(''), [error, setError] = useState(''), [listError, setListError] = useState('');
   const [issues,setIssues]=useState<ShiftFormIssue[]>([]);
   const [duplicate,setDuplicate]=useState(false);
   const issueList=useRef<HTMLDivElement>(null);
+  const errorRef=useRef<HTMLParagraphElement>(null);
+  useEffect(()=>{if(error)requestAnimationFrame(()=>{errorRef.current?.scrollIntoView({block:'nearest'});});},[error]);
   const lock = useRef(false);
   const stockLock = useRef(false);
   const stockPhotos = useRef(false);
@@ -296,7 +298,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
         if(stockHasPhoto)missing.push(message('Quét và lưu hoặc bỏ ảnh đang chụp trước khi chốt báo cáo.'));
         else if(!record)missing.push(message('Lưu nháp để mở kiểm kê bằng ảnh xe Lưu kho.'));
         else {
-          lock.current=true;setBusy(true);
+          lock.current=true;setBusy(true);setBusyAction('submit');setSaveStatus('Đang đối chiếu ảnh xe lưu kho…');
           try{
             const check=await api<ShiftStockCheck>(`/api/auth/shift-reports/${record.id}/stock-photos`);
             if(!isShiftStockCheck(check)||check.revision!==record.revision)throw Error('Kiểm kê đã thay đổi. Mở lại báo cáo để đối chiếu.');
@@ -310,7 +312,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
               ].filter(Boolean).join(' ')));
             }
           }catch(error){missing.push(message((error as Error).message));}
-          finally{lock.current=false;setBusy(false);}
+          finally{lock.current=false;setBusy(false);setBusyAction(null);setSaveStatus('');}
         }
       }
       if(missing.length){showIssues(missing);return;}
@@ -323,24 +325,31 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
         }
       } catch (e) { setError((e as Error).message); return; }
       if (submit && !window.confirm(input.ownership_report?'Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo và ảnh sẽ được khóa.':`Chốt báo cáo ${shiftReportTypeLabel(input.report_type).toLowerCase()}? Báo cáo và ảnh sẽ được khóa sau khi chốt.`)) return;
-      pendingSave.current = { input:data, submit, current: record, draftSaved: false, draftKey: crypto.randomUUID(), submitKey: crypto.randomUUID(),
-        photos: Object.entries(files).map(([key,item]) => ({ slot:item.category, file:item.file, key, gps:item.gps, saved: false })) };
+      const pendingPhotos = Object.entries(files).map(([key,item]) => ({ slot:item.category, file:item.file, key, gps:item.gps, saved: false }));
+      pendingSave.current = { input:data, submit, current: record, draftSaved: submit && pendingPhotos.length === 0, draftKey: crypto.randomUUID(), submitKey: crypto.randomUUID(),
+        photos: pendingPhotos };
     }
     const plan = pendingSave.current;
     dirty.current = true;
-    lock.current = true; setBusy(true);
+    lock.current = true; setBusy(true); setBusyAction(plan.submit ? 'submit' : 'draft');
     try {
       if (!plan.draftSaved) {
+        setSaveStatus('Đang lưu bản nháp báo cáo…');
         const result = await api<{id:number;revision:number}>('/api/auth/shift-reports', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-shift-request-id': plan.draftKey }, body: JSON.stringify({ id: plan.current?.id, revision: plan.current?.revision, payload: plan.input, status: 'draft' }) });
         plan.current = { ...result, status: 'draft', photos: plan.current?.photos || [],media:plan.current?.media||[],legacy_photos:plan.current?.legacy_photos||[],stock_captures:plan.current?.stock_captures }; plan.draftSaved = true; setRecord(plan.current);
       }
-      for (const item of plan.photos) {
+      const totalFiles = plan.photos.length;
+      for (let index = 0; index < plan.photos.length; index++) {
+        const item = plan.photos[index];
         if (item.saved) continue;
-        const uploaded=await uploadShiftEvidence(plan.current!.id,plan.current!.revision,'pgd',item);
+        const prefix = `Tệp ${index + 1}/${totalFiles}: `;
+        setSaveStatus(`${prefix}Đang chuẩn bị…`);
+        const uploaded=await uploadShiftEvidence(plan.current!.id,plan.current!.revision,'pgd',item,message=>setSaveStatus(`${prefix}${message}`));
         plan.current = { ...plan.current!, revision: uploaded.revision, media:[...(plan.current!.media||[]),uploaded.media],photos: Array.from(new Set([...plan.current!.photos,...(uploaded.media.mime_type.startsWith('image/')?[item.slot]:[])])) }; item.saved = true; setRecord(plan.current);
         setFiles(previous => { const next = { ...previous }; delete next[item.key]; return next; });
       }
       if (plan.submit) {
+        setSaveStatus('Đang chốt và gửi báo cáo…');
         const completed = await api<{id:number;revision:number;vehicles?:number;ownership_report?:ShiftInput['ownership_report']}>('/api/auth/shift-reports', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-shift-request-id': plan.submitKey }, body: JSON.stringify({ id: plan.current!.id, revision: plan.current!.revision, payload: plan.input, status: 'submitted' }) });
         setInput(current=>({...current,ownership_report:completed.ownership_report??current.ownership_report,vehicles:completed.vehicles??current.vehicles}));
         plan.current = { ...plan.current!, ...completed, status: 'submitted' }; setRecord(plan.current);
@@ -359,7 +368,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
       }
       setError((e as Error).message + (uncertain ? ' Bấm “Thử lại thao tác lưu” để tiếp tục. Dữ liệu và ảnh đang được giữ nguyên.' : ' Các phần đã lưu được giữ lại; kiểm tra trước khi thử lại.'));
     }
-    finally { lock.current = false; setBusy(false); setRetry(n => n + 1); }
+    finally { lock.current = false; setBusy(false); setBusyAction(null); setSaveStatus(''); setRetry(n => n + 1); }
   }
   async function removeEvidence(file:ShiftMedia){
     if(!record||lock.current||stockLock.current)return;
@@ -414,7 +423,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
         const next = event.key === 'ArrowRight' ? (index+1)%INVENTORY_TABS.length : event.key === 'ArrowLeft' ? (index+INVENTORY_TABS.length-1)%INVENTORY_TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? INVENTORY_TABS.length-1 : -1;
         if (next >= 0) { event.preventDefault(); setInventoryTab(INVENTORY_TABS[next][0]); document.getElementById('shift-inventory-tab-'+INVENTORY_TABS[next][0])?.focus(); }
       }}>{label}</button>)}</div>}
-      {error && tab !== 'inventory' && <p className="mg-field-error" role="alert">{error}</p>}
+      {error && tab !== 'inventory' && <p ref={errorRef} className="mg-field-error" role="alert">{error}</p>}
       <fieldset disabled={busy || readonly || unconfirmed}>
         <div id="shift-panel-information" role="tabpanel" aria-labelledby="shift-tab-information" hidden={tab !== 'information'} tabIndex={0}>
         <h3>Thông tin chung</h3>{renderAutofill('information')}<p>PGD, ngày báo cáo và nhân sự trực ca dùng chung cho tất cả các tab báo cáo.</p>
@@ -427,7 +436,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
 
         {!input.summary ? <p>Báo cáo này chưa ghi nhận thống kê hợp đồng và thu chi.</p> : <div className="shift-summary-grid">{['Hợp đồng', 'Thu thực tế', 'Chi và các khoản liên quan'].map((title, group) => <div key={title} className="shift-summary-card"><h4>{title}</h4>{SHIFT_SUMMARY_FIELDS.slice(group * 4, group * 4 + 4).map(([key, label, currency]) => <div key={key} className="mg-field"><label htmlFor={'shift-summary-' + key}>{label}{currency ? ' (đồng)' : ''}</label><input id={'shift-summary-' + key} type="number" min="0" max={currency ? 1e12 : 100000} step="1" required value={Number.isNaN(input.summary![key]) ? '' : input.summary![key]} onChange={event => update('summary', { ...input.summary!, [key]: event.target.value === '' ? NaN : Number(event.target.value) })}/>{currency && Number.isFinite(input.summary![key]) && <small>{money(input.summary![key])}</small>}</div>)}</div>)}</div>}
         </div><div id="shift-panel-inventory" role="tabpanel" aria-labelledby="shift-tab-inventory" hidden={tab !== 'inventory'} tabIndex={0}>
-        {error && tab === 'inventory' && <p className="mg-field-error" role="alert">{error}</p>}
+        {error && tab === 'inventory' && <p ref={errorRef} className="mg-field-error" role="alert">{error}</p>}
         <div id="shift-inventory-panel-vehicles" role="tabpanel" aria-labelledby="shift-inventory-tab-vehicles" data-inventory-section="vehicles" hidden={inventoryTab !== 'vehicles'} tabIndex={0}><h3>Kiểm kê xe</h3>{renderAutofill('inventory')}
         {(stockPhotosRequired || record?.stock_captures) && <details id="shift-stock-check" tabIndex={-1} open>
           <summary>Kiểm kê xe bằng ảnh{record?.status==='submitted' ? ` · ${record.stock_captures?.length ?? 0} xe đã chụp` : ''}</summary>
@@ -473,7 +482,8 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
       {record?.status==='submitted'&&<ShiftTelegramStatus id={record.id} canSend={writable}/>}
       {!midShift&&writable&&record?.status==='submitted'&&!showList&&workflow==='pgd'&&<ShiftReopenPanel key={record.id} id={record.id}
         onReopened={row=>{if(open(row)){setRetry(n=>n+1);notify('Đã mở lại báo cáo. Chỉnh và chốt để gửi bản mới.');}}}/>}
-      {!readonly && <div className="shift-actions">{unconfirmed ? <button type="button" className="mg-button mg-button-primary" disabled={busy} onClick={() => void save(false)}><RefreshCw size={16}/>{busy ? 'Đang xác nhận…' : 'Thử lại thao tác lưu'}</button> : <><button type="submit" className="mg-button" disabled={busy||stockBlocking}><Save size={16}/>{busy ? 'Đang lưu…' : 'Lưu nháp'}</button><button type="button" className="mg-button mg-button-primary" disabled={busy||stockBlocking} onClick={() => void save(true)}><CheckCircle2 size={16}/>Chốt báo cáo</button></>}</div>}
+      {!readonly && busy && saveStatus && <p role="status">{saveStatus}</p>}
+      {!readonly && <div className="shift-actions">{unconfirmed ? <button type="button" className="mg-button mg-button-primary" disabled={busy} onClick={() => void save(false)}><RefreshCw size={16}/>{busy ? 'Đang xác nhận…' : 'Thử lại thao tác lưu'}</button> : <><button type="submit" className="mg-button" disabled={busy||stockBlocking}><Save size={16}/>{busy && busyAction !== 'submit' ? 'Đang lưu…' : 'Lưu nháp'}</button><button type="button" className="mg-button mg-button-primary" disabled={busy||stockBlocking} onClick={() => void save(true)}><CheckCircle2 size={16}/>{busy && busyAction === 'submit' ? 'Đang chốt…' : 'Chốt báo cáo'}</button></>}</div>}
     </form>}
     {auditTarget&&auditOpened&&<div hidden={showList||workflow!=='audit'}><ShiftAuditPanel key={auditTarget.id} report={auditTarget} onDirty={value=>{dirty.current=value;}} onBusy={value=>{lock.current=value;setBusy(value);}} onSaved={()=>setRetry(n=>n+1)}/></div>}
     {showList&&<div className="mg-data-panel shift-history"><h2>Báo cáo theo cơ sở</h2><p>100 báo cáo gần nhất trong phạm vi PGD đang chọn. Chọn ngày để xem báo cáo cũ. Mỗi PGD có một báo cáo mỗi ngày cho loại báo cáo này.</p>

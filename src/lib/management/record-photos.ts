@@ -135,7 +135,7 @@ export async function prepareRecordPhoto(file: File): Promise<File> {
   try {
     const image = new Image();
     image.src = url;
-    await image.decode().catch(() => { throw new Error('Không đọc được ảnh. Hãy chụp lại hoặc chọn ảnh JPEG/PNG.'); });
+    await withRequestDeadline(() => image.decode(), 20_000, 'Xử lý ảnh quá lâu. Hãy chụp lại hoặc chọn ảnh nhỏ hơn.').catch(() => { throw new Error('Không đọc được ảnh. Hãy chụp lại hoặc chọn ảnh JPEG/PNG.'); });
     const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -146,7 +146,11 @@ export async function prepareRecordPhoto(file: File): Promise<File> {
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     let blob: Blob | null = null;
     for (const quality of [0.85, 0.72, 0.58]) {
-      blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      blob = await withRequestDeadline(
+        () => new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality)),
+        20_000,
+        'Nén ảnh quá lâu trên thiết bị. Hãy chụp lại ảnh.',
+      );
       if (blob && blob.size <= MAX_PHOTO_BYTES) break;
     }
     if (!blob || blob.size > MAX_PHOTO_BYTES) throw new Error('Ảnh sau xử lý vẫn quá 2 MB. Hãy chụp gần hơn hoặc chọn ảnh nhỏ hơn.');

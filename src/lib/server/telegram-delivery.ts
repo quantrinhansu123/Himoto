@@ -164,8 +164,8 @@ export async function* telegramMediaBatches(photos: TelegramAttachment[], offset
       if (batch.length) { yield batch; batch = []; bytes = 0; }
       requireTelegramTime(deadline, TELEGRAM_MEDIA_TIMEOUT_MS + 5_000);
       const media = {...await loadMedia(photos[offset], upload),cache_key:photos[offset].telegram_cache_key};
-      if (!media.url&&!media.file_id) requireTelegramTime(deadline, TELEGRAM_VIDEO_TIMEOUT_MS + 45_000);
-      else requireTelegramTime(deadline, TELEGRAM_VIDEO_TIMEOUT_MS + 5_000);
+      // Source media is already loaded; only reserve time for the outbound Telegram POST.
+      requireTelegramTime(deadline, TELEGRAM_VIDEO_TIMEOUT_MS);
       yield [media];
       offset += 1;
       continue;
@@ -174,7 +174,7 @@ export async function* telegramMediaBatches(photos: TelegramAttachment[], offset
     const chunk: TelegramAttachment[] = [];
     for (let i = offset; i < photos.length && chunk.length < Math.min(6, 10 - batch.length) && photos[i].mime_type !== 'video/mp4'; i++) chunk.push(photos[i]);
     try {
-      requireTelegramTime(deadline, TELEGRAM_MEDIA_TIMEOUT_MS + (chunk.some(photo => !photo.telegram_file_id && (photo.object_key || photo.cloudinary_public_id)) ? 65_000 : 5_000));
+      requireTelegramTime(deadline, TELEGRAM_MEDIA_TIMEOUT_MS + (chunk.some(photo => !photo.telegram_file_id && (photo.object_key || photo.cloudinary_public_id)) ? 25_000 : 5_000));
     } catch (error) {
       // Slow source reads must not discard a prepared partial album and restart
       // it forever. Checkpoint that album before handing off to the next worker.

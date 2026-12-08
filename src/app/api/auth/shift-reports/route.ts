@@ -23,6 +23,7 @@ export const POST=withAccessRequest(async(request:NextRequest)=>{
   try{
     const raw=await request.json(),actor=dataAccess.getStore()!,requestId=shiftRequestId(request.headers);
     client=await himotoPool.connect();await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout='5s'");
     const saved=await saveShiftReport(client,actor,raw,requestId);await client.query('COMMIT');
     if(raw.status==='submitted'){
       after(()=>deliverReportTelegram(`shift:${saved.id}`));
@@ -34,6 +35,7 @@ export const POST=withAccessRequest(async(request:NextRequest)=>{
     if(error instanceof ShiftRequestError)return NextResponse.json({message:error.message,code:error.code},{status:error.status});
     const code=(error as {code?:string}).code;
     if(code==='23505')return NextResponse.json({message:'PGD đã có báo cáo cùng loại trong ngày. Mở báo cáo đã có trong danh sách.',code:'SHIFT_REPORT_EXISTS'},{status:409});
+    if(code==='55P03')return NextResponse.json({message:'Báo cáo đang được xử lý ở thao tác khác. Chờ vài giây rồi bấm thử lại.'},{status:503});
     if(code)return failureResponse('Chưa lưu được báo cáo.',error);
     return NextResponse.json({message:error instanceof Error&&error.message?error.message:'Thông tin không hợp lệ.'},{status:400});
   }finally{client?.release();}

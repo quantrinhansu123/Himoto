@@ -49,6 +49,9 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
       <strong>Telegram {stage==='audit'?'KTNB':'PGD'}: {status}</strong>
       {state?.message_id&&<small> · Mã tin {state.message_id}</small>}
       {state&&<p>Đã gửi {state.media_count??0}/{state.attachment_count??0} ảnh / video.</p>}
+      {state&&!state.suppressed&&['pending','sending'].includes(state.status)&&(state.error_code==='DELIVERY_RATE_LIMIT'||state.error_code==='TELEGRAM_429')&&<p>Telegram đang giới hạn tốc độ gửi nhóm (20 ảnh/phút). Hệ thống đang chờ đúng thời gian rồi tự động gửi tiếp phần còn lại.</p>}
+      {state&&!state.suppressed&&state.status==='pending'&&state.error_code==='DELIVERY_CONTINUE'&&<p>Đang tiếp tục gửi đợt ảnh / video kế tiếp…</p>}
+      {state?.status==='failed'&&state.error_code&&<p>Mã lỗi Telegram: {state.error_code}.</p>}
       {state?.status==='unknown'&&<p>Kiểm tra nhóm trước khi gửi thêm; hệ thống giữ nguyên báo cáo và không tự gửi lại tin chưa rõ kết quả.</p>}
       {checking?state&&<p>Đang kiểm tra trạng thái…</p>:lastChecked&&!error&&<p>Đã kiểm tra lúc {lastChecked}.</p>}
     </div>

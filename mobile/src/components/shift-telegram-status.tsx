@@ -20,6 +20,9 @@ export function ShiftTelegramStatus({id,stage='pgd'}:{id:string;stage?:'pgd'|'au
       <StatusBadge status={st==='sent'?'completed':st==='failed'?'danger':st} label={query.isPending?'Đang kiểm tra':query.data?labels[st]||st:'Chưa chốt'}/>
     </View>
     {query.data&&<KeyValueRow label="Tiến độ / Mã tin" value={`Đã gửi ${query.data.media_count??0}/${query.data.attachment_count??0} ảnh/video · #${query.data.message_id??'chờ'}`}/>}
+    {query.data&&!query.data.suppressed&&['pending','sending'].includes(query.data.status)&&(query.data.error_code==='DELIVERY_RATE_LIMIT'||query.data.error_code==='TELEGRAM_429')&&<Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>Telegram đang giới hạn tốc độ gửi nhóm (20 ảnh/phút). Hệ thống sẽ tự động gửi tiếp phần còn lại.</Text>}
+    {query.data&&!query.data.suppressed&&query.data.status==='pending'&&query.data.error_code==='DELIVERY_CONTINUE'&&<Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>Đang tiếp tục gửi đợt ảnh / video kế tiếp…</Text>}
+    {query.data?.status==='failed'&&query.data.error_code&&<Text style={{color:theme.muted,fontSize:13}}>Mã lỗi Telegram: {query.data.error_code}</Text>}
     {query.data?.suppressed&&<Text style={{color:theme.muted,fontSize:13}}>Đã tạm dừng gửi Telegram để xử lý thu hồi.</Text>}
     {query.data?.status==='unknown'&&<Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>Kiểm tra nhóm trước khi gửi thêm. Báo cáo được giữ; hệ thống không tự gửi lại tin chưa rõ kết quả.</Text>}
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>

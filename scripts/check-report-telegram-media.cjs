@@ -5,7 +5,7 @@ async function main(){
   const at=process.argv.indexOf('--pglite-path');assert(at>=0,'Provide isolated PGlite');const pg=new(require(path.resolve(process.argv[at+1])).PGlite)();
   process.env.MANAGEMENT_SESSION_SECRET='fixture-report-media-test-secret-0000000000000000';
   const{sealIntegrationSecret}=load(path.join(root,'lib/server/integration-secrets'));
-  const{queueReportTelegram,deliverReportTelegram}=load(path.join(root,'lib/server/report-telegram'));
+  const{queueReportTelegram,deliverReportTelegram,dispatchPendingReportTelegram}=load(path.join(root,'lib/server/report-telegram'));
   const db={async query(sql,params){const result=await pg.query(sql,params);return{rows:result.rows,rowCount:result.affectedRows??result.rows.length};}},checks=[];
   try{
     await pg.exec(`CREATE SCHEMA himoto;CREATE TABLE himoto.management_report_deliveries(delivery_key text PRIMARY KEY,store_id bigint,route text,text text,status text DEFAULT 'pending',message_id bigint,error_code text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),attachments jsonb DEFAULT '[]',media_ids jsonb DEFAULT '[]',text_sent boolean DEFAULT false,delivery_target jsonb,suppressed_at timestamptz);
@@ -21,11 +21,24 @@ async function main(){
       let count=1;if(method==='sendMediaGroup')count=JSON.parse(options.body.get('media')).length;
       const messages=Array.from({length:count},()=>({message_id:++id}));sent.push(...messages.map(m=>m.message_id));return Response.json({ok:true,result:method==='sendMediaGroup'?messages:messages[0]});};
     await deliverReportTelegram('shift:1',db,transport);
-    let row=(await db.query("SELECT * FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0];assert.equal(row.status,'failed');assert.equal(row.media_ids.length,10);
-    await deliverReportTelegram('shift:1',db,transport);
+    let row=(await db.query("SELECT * FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0];assert.equal(row.status,'pending');assert.equal(row.error_code,'DELIVERY_RATE_LIMIT');assert.equal(row.media_ids.length,10);
+    assert.equal((await dispatchPendingReportTelegram(db,transport,2)).attempted,0);
+    await db.query("UPDATE himoto.management_report_deliveries SET updated_at=now()-interval '31 seconds' WHERE delivery_key='shift:1'");
+    assert.equal((await dispatchPendingReportTelegram(db,transport,2)).attempted,1);
     row=(await db.query("SELECT * FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0];assert.equal(row.status,'sent');assert.equal(row.media_ids.length,26);assert.equal(row.text_sent,true);assert.equal(new Set(sent).size,27);assert.equal(methods.filter(m=>m==='sendMessage').length,1);assert.equal(methods.filter(m=>m==='sendVideo').length,1);
     const before=methods.length;await deliverReportTelegram('shift:1',db,transport);assert.equal(methods.length,before);
-    checks.push('25 report photos split into albums and the video sends separately; a confirmed 429 after ten receipts retries only the remaining media and sends the report text once');
+    checks.push('25 report photos split into albums and the video sends separately; a confirmed 429 yields to pending with cooldown and background dispatch sends only the remaining media and text once');
+    const largePhotos=Array.from({length:44},(_,i)=>({slot:'shift-large-'+i,mime_type:'image/jpeg',bytes:Buffer.from([255,216,255]).toString('base64'),cloudinary_public_id:null,cloudinary_cloud_name:null,cloudinary_version:null}));
+    await queueReportTelegram(db,'shift:44',23,'PGD 44 photos','store',largePhotos);
+    const largeSent=[],waits=[];let rateLimitAt=20;
+    const rateLimitedTransport=async(url,options)=>{const method=url.split('/').at(-1);
+      if(method==='sendMediaGroup'&&largeSent.length===rateLimitAt){rateLimitAt+=20;return Response.json({ok:false,error_code:429,description:'Too Many Requests: retry after 35',parameters:{retry_after:35}});}
+      let count=1;if(method==='sendMediaGroup')count=JSON.parse(options.body.get('media')).length;
+      const messages=Array.from({length:count},()=>({message_id:++id}));largeSent.push(...messages.map(m=>m.message_id));return Response.json({ok:true,result:method==='sendMediaGroup'?messages:messages[0]});};
+    await deliverReportTelegram('shift:44',db,rateLimitedTransport,Date.now()+240000,async ms=>{waits.push(ms);});
+    row=(await db.query("SELECT * FROM himoto.management_report_deliveries WHERE delivery_key='shift:44'")).rows[0];
+    assert.equal(row.status,'sent');assert.equal(row.media_ids.length,44);assert.equal(row.text_sent,true);assert.equal(new Set(largeSent).size,45);assert.deepEqual(waits,[36000,36000]);
+    checks.push('44-photo shift report automatically waits retry_after on 429 at 20 and 40 photos and completes all 44 photos plus summary text without duplicate messages');
     await queueReportTelegram(db,'shift:2',23,'Unknown result fixture','store',[photos[0]]);let calls=0;
     const unknown=async()=>{calls++;throw Error('Response lost after possible server acceptance');};await deliverReportTelegram('shift:2',db,unknown);await deliverReportTelegram('shift:2',db,unknown);
     assert.equal(calls,1);assert.equal((await db.query("SELECT status FROM himoto.management_report_deliveries WHERE delivery_key='shift:2'")).rows[0].status,'unknown');
