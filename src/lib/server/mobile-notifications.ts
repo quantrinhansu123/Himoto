@@ -39,9 +39,11 @@ export async function readNotificationState(db: Database, user: SessionUser,kind
   if (kinds.includes('transfer')&&hasPermission(user, 'vehicles.read') && hasPermission(user, 'vehicles.receive')) {
     const rows = (await db.query(`SELECT v.id,v.license,v.name,pending_transfer.id AS event_id FROM himoto.vehicles v
       ${VEHICLE_TRANSFER_JOIN_SQL} WHERE v.deleted_at IS NULL AND v.status='in_transit'
-      AND pending_transfer.receivable=1 AND ($1::boolean OR pending_transfer.to_store_id=$2::bigint) ORDER BY pending_transfer.id DESC`,
+      AND pending_transfer.receivable=1 AND pending_transfer.to_store_id=v.store_id
+      AND ($1::boolean OR pending_transfer.to_store_id=$2::bigint) ORDER BY pending_transfer.id DESC`,
       [user.scope_all === true, user.store_id ?? null])).rows;
-    result.push(state('transfer', rows.map(r => ({id: Number(r.id), label: String(r.license || r.name || `Xe #${r.id}`), member: `${r.id}:${r.event_id}`}))));
+    result.push(state('transfer', rows.map(r => ({id: Number(r.id), label: String(r.license || r.name || `Xe #${r.id}`),
+      target: 'transfer', target_id: Number(r.event_id), member: `${r.id}:${r.event_id}`}))));
   }
   if (hasPermission(user, 'contracts.read')) {
     if(kinds.includes('due')||kinds.includes('overdue')){

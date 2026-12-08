@@ -14,13 +14,13 @@ import {Button,Card,InlineError,KeyValueRow,StateView,StatusBadge} from './ui';
 import {FormField} from './form-fields';
 import {ConfirmEdit} from './editor-sheet';
 
-export function VehicleTransferEditor({id}:{id:string}){
+export function VehicleTransferEditor({id,eventId}:{id:string;eventId?:string}){
   const {api,session}=useSession();
   if(!api||!session||!/^[1-9]\d{0,14}$/.test(id)||!session.user.permissions.includes('vehicles.read'))
     return <StateView title="Không mở được điều chuyển" message="Kiểm tra xe và quyền xem đội xe."/>;
-  return <TransferForm key={[api.origin,session.token,session.user.storeId,session.user.allStores,id].join('|')} id={id}/>;
+  return <TransferForm key={[api.origin,session.token,session.user.storeId,session.user.allStores,id,eventId].join('|')} id={id} eventId={eventId}/>;
 }
-function TransferForm({id}:{id:string}){
+function TransferForm({id,eventId}:{id:string;eventId?:string}){
   const {api,session}=useSession(),theme=useTheme(),reduced=useReducedMotion(),scroll=useRef<ScrollViewInstance>(null);
   const [step,setStep]=useState(0),[selection,setSelection]=useState<{action:MobileVehicleTransferAction;data:MobileVehicleTransferPreparation}|null>(null);
   const [destination,setDestination]=useState<MobileTransferStore|null>(null),[note,setNote]=useState(''),[search,setSearch]=useState(''),[applied,setApplied]=useState(''),[page,setPage]=useState(1);
@@ -84,6 +84,7 @@ function TransferForm({id}:{id:string}){
     <Button label="Đọc lại các thao tác kho" loading={write.checking} onPress={()=>{void write.checkPending();}}/>
   </Card>);
   const data=selection?.data??query.data,vehicle=data?.vehicle;
+  const matchingNotice=!eventId||!!data?.transfer&&String(data.transfer.id)===eventId&&data.transfer.receivable;
   return frame(<>
     <Card style={{gap:8}}>
       <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8}}>
@@ -104,7 +105,8 @@ function TransferForm({id}:{id:string}){
       <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>1. Chọn thao tác kho</Text>
       {query.isPending&&<Text style={{color:theme.muted}}>Đang kiểm tra xe và lượt chuyển…</Text>}
       {query.isError&&<InlineError message={(query.error as Error).message}/>}
-      {query.data?.actions.map(gate=><Card key={gate.action} style={{gap:8}}>
+      {!!eventId&&query.isSuccess&&!matchingNotice&&<InlineError message="Lượt điều chuyển này không còn chờ nhận. Quay lại phiếu để xem trạng thái hiện tại."/>}
+      {matchingNotice&&query.data?.actions.filter(gate=>!eventId||gate.action==='receive'||gate.action==='reject').map(gate=><Card key={gate.action} style={{gap:8}}>
         <Button label={transferLabels[gate.action]} secondary disabled={locked||query.isFetching||query.isError||!gate.available}
           onPress={()=>{setSelection({action:gate.action,data:query.data!});setDestination(null);setPage(1);clearReview();setStep(1);top();}}/>
         {!!gate.blockedReason&&<Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>{gate.blockedReason}</Text>}

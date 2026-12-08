@@ -42,7 +42,7 @@ function buildGroupRichSummary(group: NotificationState): {
         title: `Điều chuyển xe đến · ${first.label}`,
         body: `Xe ${first.label} đang chờ xác nhận nhận điều chuyển tại cơ sở. Bấm để kiểm tra.`,
         targetScreen: 'transfer',
-        targetParams: { id: String(first.id) },
+        targetParams: { id: String(first.id), eventId: String(first.target_id) },
         priority: 'high',
       };
     }
@@ -144,7 +144,7 @@ async function recordInboxGroupItem(
          (user_id, kind, category, title, body, dedupe_key, target_screen, target_params, priority)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
        ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL
-       DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body
+       DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, target_params = EXCLUDED.target_params
        RETURNING id`,
       [
         userId,

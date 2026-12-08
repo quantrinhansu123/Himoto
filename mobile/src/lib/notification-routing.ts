@@ -34,13 +34,21 @@ export function openNotificationTarget(
   targetScreen: MobileNotificationTargetScreen | string | null | undefined,
   params: Record<string, string> = {},
   kind?: string,
+  notificationId?: number,
 ) {
   if (targetScreen === 'contract' && params.id) {
     router.push({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id: params.id } });
     return;
   }
   if (targetScreen === 'transfer' && params.id) {
-    router.push({ pathname: '/vehicle-transfer/[id]', params: { id: params.id } });
+    if (params.eventId || notificationId) {
+      router.push({ pathname: '/vehicle-transfer/[id]', params: {
+        id: params.id, eventId: params.eventId,
+        notificationId: notificationId ? String(notificationId) : undefined,
+      } });
+    } else {
+      router.push({ pathname: '/notification-list/[kind]', params: { kind: 'transfer' } });
+    }
     return;
   }
   if (targetScreen === 'deposit_refund' && params.id && params.itemId) {

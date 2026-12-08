@@ -216,7 +216,7 @@ export function notifyVehicleTransferCreated(params: {
       body: `${fromName} vừa chuyển xe ${plate} sang ${toName}. Bấm để xác nhận nhận xe.`,
       dedupeKey: `transfer:${params.vehicleId}:${params.eventId}`,
       targetScreen: 'transfer',
-      targetParams: { id: String(params.vehicleId) },
+      targetParams: { id: String(params.vehicleId), eventId: String(params.eventId) },
       priority: 'high',
     })));
   });
@@ -434,7 +434,7 @@ let lastReminderSweepAt = 0;
  *
  * Confirmed schedule (Asia/Ho_Chi_Minh):
  * - 07:00–07:45: Daily shift summary for staff working today
- * - 25–40 min before shift start: Pre-shift clock-in reminder (if not yet clocked in today)
+ * - 20–40 min before shift start: Pre-shift clock-in reminder (if not yet clocked in today)
  * - 45–90 min after shift end: Post-shift clock-out reminder (if still open clock-in) & shift report reminder
  * - Thursday 18:00–19:00: Weekly shift registration reminder before Friday auto-lock (for staff with 0 next-week shifts)
  */
@@ -582,7 +582,7 @@ export async function dispatchShiftReminders(
     }
   }
 
-  // B. 30 minutes before shift start (25..40 min window) -> remind clock-in if not yet clocked in.
+  // B. 20–40 minutes before shift start, if the employee has not clocked in today.
   for (const s of todayShifts) {
     const startMin = parseHmMinutes(s.startHm);
     if (startMin !== null) {

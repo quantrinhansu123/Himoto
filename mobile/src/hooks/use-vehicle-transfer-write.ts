@@ -40,6 +40,7 @@ export function useVehicleTransferWrite(id:string,dirty:boolean) {
       if(!reserved.created){setPending(await lookupTransferPending(scope,id));if(/^vehicle\.(update|status):/.test(reserved.operation))setError('Xe còn yêu cầu sửa hồ sơ hoặc đổi trạng thái chưa rõ kết quả. Vào Tài khoản để đối chiếu trước khi điều chuyển.');return;}
       setPending([{action:input.action,key:reserved.key}]);
       await api.recordVehicleTransfer(id,input,reserved.key);
+      void cache.invalidateQueries({queryKey:['notifications']});
       if(alive.current)openReceipt(input.action);
     }catch(cause){if(alive.current)setError((cause as Error).message);}
     finally{running.current=false;if(alive.current)setBusy(false);}

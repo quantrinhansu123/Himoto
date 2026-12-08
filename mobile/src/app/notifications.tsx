@@ -106,6 +106,7 @@ export default function Notifications() {
     queryKey: ['notifications', session?.user.id],
     queryFn: ({ signal }) => api!.notifications(signal),
     enabled: !!api && active,
+    staleTime: 0,
     refetchInterval: active ? 60000 : false,
     refetchIntervalInBackground: false,
   });
@@ -177,7 +178,7 @@ export default function Notifications() {
         })
         .catch(() => {});
     }
-    openNotificationTarget(item.targetScreen, item.targetParams, item.kind);
+    openNotificationTarget(item.targetScreen, item.targetParams, item.kind, item.id);
   }
 
   async function markAllRead() {
@@ -581,11 +582,14 @@ export default function Notifications() {
               {items.map(item => {
                 const { Icon, color, bg } = categoryVisual(item.category, theme);
                 const unread = item.readAt === null;
+                const body = item.kind === 'transfer' && item.targetScreen === 'transfer'
+                  ? 'Mở để xem phiếu và trạng thái hiện tại.'
+                  : item.body;
                 return (
                   <Pressable
                     key={item.id}
                     accessibilityRole="button"
-                    accessibilityLabel={`${item.title}. ${item.body}`}
+                    accessibilityLabel={`${item.title}. ${body}`}
                     onPress={() => { void openInboxItem(item); }}
                     style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
                   >
@@ -643,7 +647,7 @@ export default function Notifications() {
                           </Text>
                         </View>
                         <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 19 }}>
-                          {item.body}
+                          {body}
                         </Text>
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
                           <Text style={{ color: theme.muted, fontSize: 11.5 }}>

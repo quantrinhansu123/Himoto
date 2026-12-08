@@ -75,7 +75,7 @@ export function NotificationBridge() {
           const targetScreen = typeof raw.targetScreen === 'string' ? raw.targetScreen : undefined;
           const targetParams = parseNotificationTargetParams(raw.targetParams);
           const kind = typeof raw.kind === 'string' ? raw.kind : undefined;
-          openNotificationTarget(targetScreen, targetParams, kind);
+          openNotificationTarget(targetScreen, targetParams, kind, notifId > 0 && Number.isSafeInteger(notifId) ? notifId : undefined);
         }
       };
 

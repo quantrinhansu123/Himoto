@@ -3,6 +3,7 @@ import {isBatteryMedia,type BatteryMedia} from '../../../shared/battery-media';
 import {
   isMobileInboxPage,
   isMobileNotificationList,
+  isMobileTransferNotice,
   isMobileNotifications,
   isMobilePushStatus,
   isMobilePushTest,
@@ -597,6 +598,8 @@ export function createApi(
       ),
     notificationActivity: (before: number|null, signal?: AbortSignal) => request(`/notifications/activity${before===null?'':`?before=${before}`}`, isMobileActivityPage, {signal}),
     notificationList: (kind: MobileNotificationKind, page: number, signal?: AbortSignal) => request(`/notifications/groups/${kind}?page=${page}`, isMobileNotificationList, {signal}),
+    transferNotice: (id: string, params: URLSearchParams, signal?: AbortSignal) =>
+      request(`/notifications/transfers/${encodeURIComponent(id)}?${params}`, isMobileTransferNotice, { signal }),
     pushStatus: () => request('/notifications/device', isMobilePushStatus),
     enablePush: (token: string) => request('/notifications/device', isMobilePushStatus, {method: 'POST', body: JSON.stringify({token,activity:true})}),
     updatePushPreferences: (prefs: MobilePushPreferences) =>

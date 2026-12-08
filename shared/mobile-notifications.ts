@@ -85,6 +85,26 @@ export interface MobileNotificationList {
   kind: MobileNotificationKind; rows: MobileNotificationRow[]; total: number; page: number; pages: number; observedAt: string;
 }
 
+export const TRANSFER_NOTICE_STATUS_LABELS = {
+  pending: 'Chờ nhận xe',
+  received: 'Đã nhận xe',
+  rejected: 'Đã từ chối',
+  cancelled: 'Đã hủy điều chuyển',
+  closed: 'Không còn chờ nhận',
+} as const;
+
+export interface MobileTransferNotice {
+  vehicleId: number;
+  eventId: number;
+  label: string;
+  fromStore: string;
+  toStore: string;
+  dispatchedAt: string;
+  resolvedAt: string | null;
+  status: keyof typeof TRANSFER_NOTICE_STATUS_LABELS;
+  canReceive: boolean;
+}
+
 export interface MobilePushPreferences {
   hideLockscreenDetail: boolean;
   mutedCategories: MobileNotificationCategory[];
@@ -124,6 +144,18 @@ export interface MobilePushTest { outcome: 'sent' | 'unknown' }
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const TARGETS = new Set(['contract', 'transfer', 'shift', 'attendance']);
+
+export function isMobileTransferNotice(value: unknown): value is MobileTransferNotice {
+  if (!object(value)) return false;
+  const v = value as unknown as MobileTransferNotice;
+  const date = (s: unknown) => typeof s === 'string' && Number.isFinite(Date.parse(s));
+  return Number.isSafeInteger(v.vehicleId) && v.vehicleId > 0
+    && Number.isSafeInteger(v.eventId) && v.eventId > 0
+    && [v.label, v.fromStore, v.toStore].every(s => typeof s === 'string')
+    && date(v.dispatchedAt) && (v.resolvedAt === null || date(v.resolvedAt))
+    && Object.hasOwn(TRANSFER_NOTICE_STATUS_LABELS, v.status)
+    && typeof v.canReceive === 'boolean' && (!v.canReceive || v.status === 'pending');
+}
 
 export function normalizePushPreferences(raw: unknown): MobilePushPreferences {
   if (!object(raw)) return { ...DEFAULT_PUSH_PREFERENCES, mutedCategories: [] };

@@ -29,8 +29,8 @@ async function run(){
    CREATE TABLE himoto.orders(id bigint PRIMARY KEY,store_id bigint,contract_number text,draft_reference text,order_status text,order_type text,draft_payload jsonb DEFAULT '{}',deleted_at timestamptz);
    INSERT INTO himoto.orders VALUES(101,23,'QA101',NULL,'renting','daily','{}',NULL),(102,24,'QA102',NULL,'renting','ownership','{}',NULL),
     (103,23,'QA103',NULL,'draft','ownership','{}',NULL),(104,23,'QA104',NULL,'renting','ownership','{"management_composer":{"approval":{"at":"2026-11-05"}}}',NULL);
-   CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,license text,name text,status text,deleted_at timestamptz);
-   INSERT INTO himoto.vehicles VALUES(201,'QA201','Xe QA','in_transit',NULL),(202,'QA202','Xe QA','in_transit',NULL),(203,'QA203','Xe QA','in_transit',NULL),(204,'QA204','Xe QA','in_transit',NULL);
+   CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,license text,name text,status text,store_id bigint,deleted_at timestamptz);
+   INSERT INTO himoto.vehicles VALUES(201,'QA201','Xe QA','in_transit',23,NULL),(202,'QA202','Xe QA','in_transit',24,NULL),(203,'QA203','Xe QA','in_transit',23,NULL),(204,'QA204','Xe QA','in_transit',23,NULL);
    CREATE TABLE himoto.vehicle_location_events(id bigint PRIMARY KEY,vehicle_id bigint,event_type text,from_store_id bigint,to_store_id bigint,created_by bigint,created_at timestamp DEFAULT now(),ref_type text,ref_id bigint,audit_snapshot jsonb DEFAULT '{}');
    INSERT INTO himoto.vehicle_location_events(id,vehicle_id,event_type,from_store_id,to_store_id) VALUES(301,201,'manual_transfer',24,23),(302,202,'manual_transfer',23,24),(303,203,'manual_transfer',24,23),(304,204,'manual_transfer',24,23);
    UPDATE himoto.vehicle_location_events SET audit_snapshot='{"reconciliation":{"superseded":true}}' WHERE id=304;
@@ -46,7 +46,17 @@ async function run(){
   // account, including a custom account without contract grants. Preserve it.
   assert.deepEqual((await api.readMobileNotifications(none)).groups,[{kind:'transfer',count:1}]);
   const list=await api.readMobileNotificationList(manager,'approval',new URLSearchParams());assert(dto.isMobileNotificationList(list));assert.deepEqual(list.rows,[{id:101,label:'QA101'}]);
-  const transfer=await api.readMobileNotificationList(manager,'transfer',new URLSearchParams());assert.equal(transfer.rows[0].id,201);
+  const transfer=await api.readMobileNotificationList(manager,'transfer',new URLSearchParams());
+  assert.deepEqual(transfer.rows,[{id:201,label:'QA201',target:'transfer',target_id:301}]);
+  const transferNotice=load(path.join(root,'lib/server/mobile-notification-transfer')).readMobileTransferNotice;
+  const notice=(user,id,eventId)=>transferNotice(user,String(id),new URLSearchParams({eventId:String(eventId)}));
+  const pending=await notice(manager,201,301);
+  assert(dto.isMobileTransferNotice(pending));assert.equal(pending.status,'pending');assert.equal(pending.canReceive,true);
+  assert.equal((await notice(other,201,301)).canReceive,false);
+  await assert.rejects(()=>notice({...manager,store_id:99},201,301),e=>e.status===404);
+  const received=await notice(manager,203,303);
+  assert.equal(received.status,'received');assert.equal(received.canReceive,false);assert(received.resolvedAt);
+  assert.equal((await notice(manager,204,304)).status,'closed');
   await assert.rejects(()=>api.readMobileNotificationList(none,'approval',new URLSearchParams()),e=>e.status===403);
   await assert.rejects(()=>api.readMobileNotificationList(manager,'gps_alert',new URLSearchParams()),e=>e.status===403);
   await assert.rejects(()=>api.readMobileNotificationList(manager,'bad',new URLSearchParams()),e=>e.status===404);
@@ -69,6 +79,27 @@ async function run(){
     CREATE TABLE himoto.transactions(id bigint PRIMARY KEY,order_id bigint,store_id bigint,status text,type text,name text);`);
   await pg.exec(fs.readFileSync(path.resolve('docs/sql/2026-11-05-mobile-activity-events.sql'),'utf8'));
   const richSql=fs.readFileSync(path.resolve('docs/sql/2026-12-04-rich-notifications-and-telemetry.sql'),'utf8');await pg.exec(richSql);await pg.exec(richSql);
+  const groupHash=require('node:crypto').createHash('sha256').update(JSON.stringify(['201:301'])).digest('hex').slice(0,24);
+  const historicalIds=await pg.query(`INSERT INTO himoto.management_mobile_notifications
+    (user_id, kind, category, title, body, dedupe_key, target_screen, target_params)
+    VALUES (7,'transfer','transfer','QA','QA',$1,'transfer','{"id":"201"}'),
+      (7,'transfer','transfer','QA','QA','transfer:201:301','transfer','{"id":"201"}') RETURNING id`,[`group:transfer:${groupHash}`]);
+  // Replaying a notice after the same vehicle was sent again must open its original dispatch.
+  await pg.exec(`ALTER TABLE himoto.vehicle_location_events DISABLE TRIGGER mobile_activity_transfer;
+    INSERT INTO himoto.vehicle_location_events(id,vehicle_id,event_type,from_store_id,to_store_id,ref_type,ref_id)
+      VALUES (306,201,'manual_transfer_reject',24,23,'vehicle_location_events',301),
+        (307,201,'manual_transfer',24,23,NULL,NULL);`);
+  for(const {id} of historicalIds.rows){
+    const params=new URLSearchParams({notificationId:String(id)});
+    const historic=await transferNotice(manager,'201',params);
+    assert.equal(historic.eventId,301);assert.equal(historic.status,'rejected');assert.equal(historic.canReceive,false);
+    await assert.rejects(()=>transferNotice(other,'201',params),e=>e.status===404);
+  }
+  assert.equal((await notice(manager,201,307)).status,'pending');
+  await pg.exec(`DELETE FROM himoto.vehicle_location_events WHERE id IN(306,307);
+    DELETE FROM himoto.management_mobile_notifications WHERE kind='transfer';
+    ALTER TABLE himoto.vehicle_location_events ENABLE TRIGGER mobile_activity_transfer;`);
+  checks.push('A transfer notice tracks the original dispatch across later transfers, including legacy group and event links, and respects branch and inbox ownership.');
   for(const role of ['anon','authenticated','himoto_scoped']){
    const privileges=(await pg.query(`SELECT has_table_privilege($1,'himoto.management_mobile_push_devices','SELECT') AS devices,has_table_privilege($1,'himoto.management_mobile_push_deliveries','SELECT') AS deliveries,has_table_privilege($1,'himoto.management_mobile_notifications','SELECT') AS inbox,has_table_privilege($1,'himoto.management_mobile_client_errors','SELECT') AS errors`,[role])).rows[0];assert.deepEqual(privileges,{devices:false,deliveries:false,inbox:false,errors:false});
   }
