@@ -42,7 +42,10 @@ def run_bad_debt_recovery_workflows(page, state, base_url, output, checks):
     page.goto(base_url)
     field("Tài khoản").fill("qa");page.get_by_label("Mật khẩu", exact=True).fill("fixture-password")
     button("Đăng nhập").click();expect(page.get_by_role("tab", name="Hợp đồng", exact=True)).to_be_visible()
-    open_editor(8101);button("Trang xe thu hồi tiếp").click();select(26)
+    open_editor(8101)
+    recovery_list=button("Danh sách xe cần thu hồi")
+    expect(recovery_list).to_have_attribute("aria-expanded","false")
+    recovery_list.click();button("Trang xe thu hồi tiếp").click();select(26)
     actual("2026-10-31T09:30");field("Ghi chú thu hồi").fill("  Nhận lại xe QA · đủ phụ kiện  ")
     review();assert state.get("bad_debt_recovery_writes", 0) == 0 and state["bad_debt_recovery_previews"] == 1
     expect(page.get_by_text("Nhận lại xe QA · đủ phụ kiện", exact=True)).to_be_visible()

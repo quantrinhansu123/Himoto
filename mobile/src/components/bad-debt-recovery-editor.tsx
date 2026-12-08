@@ -1,4 +1,5 @@
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
+import { CollapsibleList } from './collapsible-list';
 import {useEffect,useRef,useState} from 'react';
 import {Keyboard,Pressable,Text,View,type ScrollViewInstance} from 'react-native';
 import {router} from 'expo-router';
@@ -98,7 +99,9 @@ function RecoveryForm({id}:{id:string}) {
       {query.isError&&<InlineError message={(query.error as Error).message}/>}
       {query.isFetching&&<Text style={{color:theme.muted}}>Đang tải xe…</Text>}
       {!!data?.blockedReason&&<InlineError message={data.blockedReason}/>}
-      {data?.items.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn thu hồi xe '+(row.license||row.name||('#'+row.vehicleId))}
+      {data&&<CollapsibleList title="Danh sách xe cần thu hồi" count={data.items.total}
+        summary={`${data.items.total} xe · Trang ${data.items.page}/${data.items.pages}`}>
+      {data.items.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn thu hồi xe '+(row.license||row.name||('#'+row.vehicleId))}
         accessibilityState={{checked:selection?.item.id===row.id,disabled:locked||query.isFetching||!row.available}} disabled={locked||query.isFetching||!row.available}
         onPress={()=>{setSelection({order:data,item:row});clearReview();}}
         style={{minHeight:64,gap:6,padding:14,borderRadius:12,borderWidth:selection?.item.id===row.id?2:1,borderColor:selection?.item.id===row.id?theme.primary:theme.border,opacity:row.available?1:0.65}}>
@@ -107,6 +110,7 @@ function RecoveryForm({id}:{id:string}) {
         {!!row.completedAt&&<Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>Đã nhận lại: {dateTime(row.completedAt)}</Text>}
         {!!row.blockedReason&&<Text style={{color:theme.warning,fontSize:14,lineHeight:21}}>{row.blockedReason}</Text>}
       </Pressable>)}
+      </CollapsibleList>}
       {data?.items.total===0&&<Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>Không có dòng xe cần thu hồi.</Text>}
       {data&&<Text style={{color:theme.muted,fontSize:13.5}}>Trang {data.items.page}/{data.items.pages} · {data.items.total} dòng xe</Text>}
       <View style={{flexDirection:'row',gap:10}}>

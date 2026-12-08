@@ -74,7 +74,11 @@ def run_return_workflows(page, state, base_url, output, checks):
     assert latest["review"]["after"]["remainingItems"]==1 and latest["review"]["after"]["depositHeld"]==100000
     assert latest["transactions"][0]["kind"]=="rental_refund"
     acknowledge();checks.append("Partial vehicle return refunds eligible early-rental credit and disables deposit refund while another vehicle remains")
-    open_editor(5103);page.get_by_role("checkbox",name="Chọn trả xe QA-RETURN-1",exact=True).click()
+    open_editor(5103)
+    return_list=button("Danh sách xe để trả")
+    expect(return_list).to_have_attribute("aria-expanded","false")
+    expect(page.get_by_role("checkbox",name="Chọn trả xe QA-RETURN-1",exact=True)).to_have_count(0)
+    return_list.click();page.get_by_role("checkbox",name="Chọn trả xe QA-RETURN-1",exact=True).click()
     button("Trang xe tiếp").click();page.get_by_role("checkbox",name="Chọn trả xe QA-RETURN-26",exact=True).click()
     button("Nhập phí trả xe").click();date();button("Xe được chọn tiếp").click();date();fees()
     assert state.get("return_writes",0)==2

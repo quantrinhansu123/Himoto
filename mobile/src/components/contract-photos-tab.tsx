@@ -7,6 +7,7 @@ import { useSession } from "@/providers/session";
 import { dateTime, useTheme } from "@/theme";
 import { BillPhoto } from "./bill-photo";
 import { Button, Card, InlineError, SkeletonList, StatusBadge } from "./ui";
+import { CollapsibleList } from "./collapsible-list";
 
 export function ContractPhotosTab({ id }: { id: string }) {
   const { api, session } = useSession();
@@ -129,6 +130,8 @@ export function ContractPhotosTab({ id }: { id: string }) {
         </Card>
       )}
 
+      <CollapsibleList key={String(historyMode)} title="Danh sách hồ sơ ảnh và video" count={targetRows.length}
+        summary={`${targetRows.length} lượt ghi nhận`}>
       {targetRows.map((target, index) => {
         const galleryQuery = galleryQueries[index];
         const gallery = galleryQuery?.data;
@@ -193,8 +196,9 @@ export function ContractPhotosTab({ id }: { id: string }) {
               </Text>
             )}
 
-            {gallery &&
-              photos.map((photo) => (
+            {gallery && <CollapsibleList title="Tệp đã lưu" count={photos.length}
+              summary={`${photos.length} tệp`} collapse={photos.length > 2}>
+              {photos.map((photo) => (
                 <View
                   key={photo.slot}
                   style={{
@@ -295,6 +299,7 @@ export function ContractPhotosTab({ id }: { id: string }) {
                   </View>
                 </View>
               ))}
+            </CollapsibleList>}
 
             <View
               style={{
@@ -323,6 +328,7 @@ export function ContractPhotosTab({ id }: { id: string }) {
           </Card>
         );
       })}
+      </CollapsibleList>
     </View>
   );
 }

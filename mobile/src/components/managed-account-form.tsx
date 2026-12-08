@@ -11,6 +11,7 @@ import { Button, Card, InlineError, SegmentedBar } from './ui';
 import { ChoiceField, FormField } from './form-fields';
 import { ConfirmEdit } from './editor-sheet';
 import { AccountIssuedCredentials } from './account-issued-credentials';
+import { CollapsibleList } from './collapsible-list';
 import {
   newManagedAccount,
   managedAccountInput,
@@ -85,6 +86,7 @@ export function ManagedAccountForm({
   const availableStores = options.stores.filter(
     (s) => (!scoped || s.id === session!.user.storeId) && (!ownershipRole || s.kind === 'lease_to_own'),
   );
+  const grantableStores = availableStores.filter(store => form.access_role !== 'branch_manager' || store.kind !== 'lease_to_own');
 
   function selectRole(nextRole: AccessRole) {
     setForm((p) => {
@@ -295,8 +297,10 @@ export function ManagedAccountForm({
                 onChange={selectStore}
               />
               {isAdminActor&&!form.scope_all&&branchGrantRoles.some(role=>role===form.access_role)&&<View style={{gap:8}}>
-                <Text style={{fontWeight:'700',color:theme.text}}>Cơ sở được cấp quyền</Text>
-                {availableStores.filter(s=>form.access_role!=='branch_manager'||s.kind!=='lease_to_own').map(s=>{
+                {grantableStores.length <= 4 && <Text style={{fontWeight:'700',color:theme.text}}>Cơ sở được cấp quyền</Text>}
+                <CollapsibleList title="Cơ sở được cấp quyền" count={grantableStores.length}
+                  summary={`${grantableStores.length} cơ sở · Đã chọn ${grantIds.length || (form.store_id ? 1 : 0)}`}>
+                {grantableStores.map(s=>{
                   const checked=grantIds.length?grantIds.includes(String(s.id)):form.store_id===s.id;
                   return <Pressable key={s.id} accessibilityRole="checkbox" accessibilityState={{checked}} disabled={busy||pending}
                     onPress={()=>toggleGrantStore(String(s.id),!checked)} style={{minHeight:44,flexDirection:'row',alignItems:'center',gap:12}}>
@@ -304,6 +308,7 @@ export function ManagedAccountForm({
                     <Text style={{color:theme.text}}>{s.name}</Text>
                   </Pressable>;
                 })}
+                </CollapsibleList>
               </View>}
               <ChoiceField
                 label="Cho phép tài khoản đăng nhập"
@@ -334,11 +339,16 @@ export function ManagedAccountForm({
                 disabled={busy||pending} onChange={setGrantStore}/>}
               {grantIds.length>1&&<Button secondary label="Áp bộ quyền này cho tất cả cơ sở đã chọn" disabled={busy||pending}
                 onPress={()=>update('store_grants',Object.fromEntries(grantIds.map(id=>[id,permissions])))}/>}
-              {ACCOUNT_PERMISSION_GROUPS.map((g) => (
+              {ACCOUNT_PERMISSION_GROUPS.map((g) => {
+                const groupPermissions = g.permissions.filter(p => p !== 'revenue.read' ||
+                  (canGrantRevenuePermission(form.access_role) && !(form.access_role === 'accounting' && form.scope_all)));
+                if (!groupPermissions.length) return null;
+                return (
                 <Card key={g.title} style={{ gap: 6 }}>
-                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{g.title}</Text>
-                  {g.permissions.map((p) => {
-                    if (p === "revenue.read" && (!canGrantRevenuePermission(form.access_role)||form.access_role==='accounting'&&form.scope_all)) return null;
+                  {groupPermissions.length <= 4 && <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{g.title}</Text>}
+                  <CollapsibleList title={g.title} count={groupPermissions.length}
+                    summary={`${groupPermissions.filter(p => enabledPermissions.has(p)).length}/${groupPermissions.length} quyền đã chọn`}>
+                  {groupPermissions.map((p) => {
                     const isBase = !restrictedCallRole && BASE_WORKSPACE_PERMISSIONS.includes(p);
                     const checked = enabledPermissions.has(p);
                     const restrictedDelete = p === 'contracts.delete' && !['admin', 'accounting'].includes(form.access_role);
@@ -378,8 +388,10 @@ export function ManagedAccountForm({
                       </Pressable>
                     );
                   })}
+                  </CollapsibleList>
                 </Card>
-              ))}
+                );
+              })}
               <Text style={{ color: theme.muted, fontSize: 13 }}>
                 Quản lý Thuê sở hữu được quản lý tài khoản và hợp đồng trong phạm vi cơ sở được giao.
               </Text>

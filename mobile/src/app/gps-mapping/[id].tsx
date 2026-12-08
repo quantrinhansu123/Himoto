@@ -8,6 +8,7 @@ import {useSession} from '@/providers/session';
 import {useTheme} from '@/theme';
 import {Button,Card,InlineError,StateView} from '@/components/ui';
 import {FormField} from '@/components/form-fields';
+import {CollapsibleList} from '@/components/collapsible-list';
 import {useReducedMotion} from '@/hooks/use-reduced-motion';
 import {pendingWrites} from '@/lib/pending-writes';
 import {gpsMappingOperation,type MobileGpsMappingVehicle,type MobileGpsMappingReceipt} from '../../../../shared/mobile-gps-mapping';
@@ -89,7 +90,11 @@ export default function GpsMappingScreen() {
       <Button label="Tìm xe ghép GPS" secondary disabled={busy} onPress={()=>{setAppliedSearch(search);setPage(1);}}/>
       {candidates.error&&<InlineError message={candidates.error.message}/>}
       {candidates.isPending&&<StateView title="Đang tải xe để ghép" loading/>}
-      {candidates.data?.rows.map(vehicle=><Card key={vehicle.id} style={{gap:8}}><Text style={textStyle}>{vehicleLabel(vehicle)}</Text><Text style={muted}>{vehicle.name}</Text><Button label={`Chọn ghép ${vehicle.license||vehicle.name}`} secondary disabled={busy||selected?.id===vehicle.id} onPress={()=>{setSelection(vehicle);scroll.current?.scrollTo({y:0,animated:!reducedMotion});}}/></Card>)}
+      {candidates.data&&<CollapsibleList title="Danh sách xe ghép GPS" count={candidates.data.rows.length}
+        summary={`${candidates.data.rows.length} xe · Trang ${page}`}
+        collapse={candidates.data.rows.length>4||page>1||candidates.data.hasMore}>
+        {candidates.data.rows.map(vehicle=><Card key={vehicle.id} style={{gap:8}}><Text style={textStyle}>{vehicleLabel(vehicle)}</Text><Text style={muted}>{vehicle.name}</Text><Button label={`Chọn ghép ${vehicle.license||vehicle.name}`} secondary disabled={busy||selected?.id===vehicle.id} onPress={()=>{setSelection(vehicle);scroll.current?.scrollTo({y:0,animated:!reducedMotion});}}/></Card>)}
+      </CollapsibleList>}
       {!!candidates.data&&!candidates.data.rows.length&&<Text style={muted}>Không tìm thấy xe phù hợp.</Text>}
       <View style={{gap:10}}><Button label="Trang xe ghép trước" secondary disabled={busy||page<=1} onPress={()=>setPage(old=>old-1)}/><Button label="Trang xe ghép tiếp" secondary disabled={busy||!candidates.data?.hasMore} onPress={()=>setPage(old=>old+1)}/></View>
     </>:null}

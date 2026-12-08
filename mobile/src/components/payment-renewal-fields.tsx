@@ -12,6 +12,7 @@ import {
   StatusBadge,
 } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
+import { CollapsibleList } from "./collapsible-list";
 
 export function PaymentRenewalFields({
   data,
@@ -80,6 +81,8 @@ export function PaymentRenewalFields({
           strong
         />
       </Card>
+      <CollapsibleList title="Danh sách xe cần gia hạn" count={items.length}
+        summary={`${items.length} xe · Đã chọn ${selected} · Trang ${current}/${pages}`}>
       {rows.map((item) => {
         const key = String(item.id);
         const checked = key in picks;
@@ -174,6 +177,7 @@ export function PaymentRenewalFields({
           </Card>
         );
       })}
+      </CollapsibleList>
       {pages > 1 && (
         <PaginationBar
           page={current}

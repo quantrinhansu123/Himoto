@@ -38,6 +38,7 @@ import { ConfirmEdit } from "./editor-sheet";
 import { SectionTabs } from "./section-tabs";
 import { ContractApprovalSummary } from "./contract-approval-summary";
 import { ContractPhotosTab } from "./contract-photos-tab";
+import { CollapsibleList } from "./collapsible-list";
 
 // Exact 11 tabs matching Web ContractDetail.tsx (SECTIONS) in order and labels.
 type ContractTab =
@@ -909,6 +910,8 @@ export function ContractDetailView({
                 <KeyValueRow label="Mốc tính quá hạn" strong valueColor={theme.warning} value={dateTime(record.monitoring.overdueDueAt)} />
               )}
             </Card>
+            <CollapsibleList title="Thông tin xe trong hợp đồng" count={vehicles.length}
+              summary={`${vehicles.length} xe`} collapse={vehicles.length > 2}>
             {vehicles.map((vehicle, index) => (
               <Card key={`${vehicle.id}:${index}`} style={{ gap: 4 }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
@@ -936,6 +939,7 @@ export function ContractDetailView({
                 )}
               </Card>
             ))}
+            </CollapsibleList>
             <Button
               size="sm"
               secondary
@@ -1188,10 +1192,13 @@ export function ContractDetailView({
 
               {detail && detail.extraCharges.length > 0 && (
                 <View style={{ gap: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border }}>
-                  <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>Phí khác trong hợp đồng</Text>
+                  {detail.extraCharges.length <= 4 && <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>Phí khác trong hợp đồng</Text>}
+                  <CollapsibleList title="Phí khác trong hợp đồng" count={detail.extraCharges.length}
+                    summary={`${detail.extraCharges.length} khoản phí`}>
                   {detail.extraCharges.map((ch, idx) => (
                     <KeyValueRow key={idx} label={ch.name || `Phí #${idx + 1}`} value={money(Number(ch.amount || 0))} />
                   ))}
+                  </CollapsibleList>
                 </View>
               )}
 

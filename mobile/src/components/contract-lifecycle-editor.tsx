@@ -1,4 +1,5 @@
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
+import { CollapsibleList } from './collapsible-list';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Text, View, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -160,13 +161,21 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
       {action === 'resume' && <>
         <RentalDateTime label="hạn trả mới" value={resumeEnd} disabled={disabled} onChange={v => changed(() => setResumeEnd(v))} />
         <Text style={text}>Chọn đủ {context.resumeVehicleCount} xe · đã chọn {vehicles.length}</Text>
-        {vehicles.map(v => <View key={v.id} style={{ gap: 8 }}><Text style={text}>#{v.id} · {v.license} · {v.name}</Text><Button secondary danger label={`Bỏ xe thuê lại ${v.license}`} disabled={disabled} onPress={() => changed(() => setVehicles(rows => rows.filter(r => r.id !== v.id)))} /></View>)}
+        <CollapsibleList title="Danh sách xe thuê lại" count={vehicles.length} summary={`Đã chọn ${vehicles.length} xe`}>
+          {vehicles.map(v => <View key={v.id} style={{ gap: 8 }}><Text style={text}>#{v.id} · {v.license} · {v.name}</Text><Button secondary danger label={`Bỏ xe thuê lại ${v.license}`} disabled={disabled} onPress={() => changed(() => setVehicles(rows => rows.filter(r => r.id !== v.id)))} /></View>)}
+        </CollapsibleList>
         <Button secondary label="Chọn xe đang rảnh để thuê lại" disabled={disabled || inventory.isPending || inventory.isError || vehicles.length >= context.resumeVehicleCount} onPress={() => setPicker(true)} />
         {inventory.isPending && <Text style={muted}>Đang tải kho xe…</Text>}
         {inventory.isError && <><InlineError message={inventory.error.message} /><Button secondary label="Tải lại kho xe" disabled={disabled} onPress={() => void inventory.refetch()} /></>}
         {preview.isFetching && <Text style={muted}>Đang tính lịch còn lại…</Text>}
         {preview.isError && <><InlineError message={preview.error.message} /><Button secondary label="Tính lại lịch thuê" disabled={disabled} onPress={() => void preview.refetch()} /></>}
-        {currentPreview && preview.data && <><Text style={text}>Hạn trả mới: {dateTime(preview.data.end)} · {preview.data.totalPeriods} kỳ.</Text>{preview.data.periods.map((p, i) => <Text key={`${p.dueAt}:${i}`} style={muted}>{dateTime(p.dueAt)} · {money(p.amount)}</Text>)}{preview.data.totalPeriods > preview.data.periods.length && <Text style={muted}>Hiển thị {preview.data.periods.length}/{preview.data.totalPeriods} kỳ. Các kỳ còn lại được giữ trong lịch hợp đồng.</Text>}</>}
+        {currentPreview && preview.data && <>
+          <Text style={text}>Hạn trả mới: {dateTime(preview.data.end)} · {preview.data.totalPeriods} kỳ.</Text>
+          <CollapsibleList title="Lịch đóng tiền thuê lại" count={preview.data.periods.length} summary={`${preview.data.periods.length}/${preview.data.totalPeriods} kỳ`}>
+            {preview.data.periods.map((p, i) => <Text key={`${p.dueAt}:${i}`} style={muted}>{dateTime(p.dueAt)} · {money(p.amount)}</Text>)}
+            {preview.data.totalPeriods > preview.data.periods.length && <Text style={muted}>Hiển thị {preview.data.periods.length}/{preview.data.totalPeriods} kỳ. Các kỳ còn lại được giữ trong lịch hợp đồng.</Text>}
+          </CollapsibleList>
+        </>}
       </>}
       <FormField label="Lý do / nội dung đối chiếu trạng thái" value={note} multiline maxLength={1000} editable={!disabled} onChangeText={v => changed(() => setNote(v))} hint="Không bắt buộc; ghi nội dung thực tế để giữ trong lịch sử." />
       <ChoiceField label="Xác nhận đã đối chiếu thực tế" value={confirmed ? 'yes' : 'no'} disabled={disabled} choices={[{ value: 'no', label: 'Chưa xác nhận' }, { value: 'yes', label: action === 'complete_hold' ? 'Đã đối chiếu tổn thất công nợ và đồng ý hoàn thành' : action === 'close_bad_debt' ? 'Đã nhận đủ xe; khoản chưa thanh toán tiếp tục theo dõi và thu hồi' : 'Đã đối chiếu tình trạng xe, tiền và lịch thuê' }]} onChange={v => changed(() => setConfirmed(v === 'yes'))} />

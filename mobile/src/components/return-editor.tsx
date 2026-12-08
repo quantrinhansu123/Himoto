@@ -1,4 +1,5 @@
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
+import { CollapsibleList } from './collapsible-list';
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, Pressable, RefreshControl, Text, View, type ScrollViewInstance } from 'react-native';
 import { router } from 'expo-router';
@@ -474,6 +475,8 @@ function ReturnForm({ id }: { id: string }) {
       {step === 0 && <>
         <Card style={{ gap: 14 }}>
           <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21 }}>Chỉ tích xe khách thực tế trả. Xe chưa chọn tiếp tục thuê; tối đa 50 xe mỗi lượt.</Text>
+          <CollapsibleList title="Danh sách xe để trả" count={data.items.total}
+            summary={`${data.items.total} xe · Đã chọn ${lines.length} · Trang ${data.items.page}/${data.items.pages}`}>
           {data.items.rows.map(row => {
             const checked = lines.some(line => line.vehicle.id === row.id);
             return <Pressable key={row.id} accessibilityRole="checkbox" accessibilityLabel={'Chọn trả xe ' + (row.license || row.name || row.vehicleId)} accessibilityState={{ checked, disabled: locked || !row.available || query.isPlaceholderData }}
@@ -491,6 +494,7 @@ function ReturnForm({ id }: { id: string }) {
               {!!row.blockedReason && <Text style={{ color: theme.danger, fontSize: 13.5, lineHeight: 20 }}>{row.blockedReason}</Text>}
             </Pressable>;
           })}
+          </CollapsibleList>
           {!data.items.rows.length && <Text style={{ color: theme.muted }}>Không có dòng xe để trả.</Text>}
         </Card>
         <Text style={{ color: theme.muted, fontSize: 13.5 }}>Trang {data.items.page}/{data.items.pages}</Text>

@@ -12,6 +12,7 @@ import {dateTime,useTheme} from '@/theme';
 import {Button,Card,InlineError,KeyValueRow,StateView} from './ui';
 import {FormField} from './form-fields';
 import {ConfirmEdit} from './editor-sheet';
+import { CollapsibleList } from './collapsible-list';
 
 export function SwapEditor({id}:{id:string}) {
   const {session,api}=useSession();
@@ -24,6 +25,7 @@ function SwapForm({id}:{id:string}) {
   const [step,setStep]=useState(0),[page,setPage]=useState(1),[candidatePage,setCandidatePage]=useState(1);
   const [selection,setSelection]=useState<{order:MobileSwapPreparation;item:MobileSwapLine}|null>(null);
   const [vehicle,setVehicle]=useState<MobileSwapVehicle|null>(null),[search,setSearch]=useState(''),[applied,setApplied]=useState('');
+  const [rentalOpen,setRentalOpen]=useState(false),[stockOpen,setStockOpen]=useState(false);
   const [review,setReview]=useState<MobileSwapPreview|null>(null),[input,setInput]=useState<MobileSwapInput|null>(null);
   const [previewing,setPreviewing]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[resolving,setResolving]=useState(false),[reload,setReload]=useState(false);
   const alive=useRef(true),running=useRef(false),abort=useRef<AbortController|null>(null);
@@ -52,7 +54,7 @@ function SwapForm({id}:{id:string}) {
     finally{running.current=false;if(alive.current)setPreviewing(false);}
   }
   function reset(){
-    setReload(false);setSelection(null);setVehicle(null);setSearch('');setApplied('');setCandidatePage(1);setPage(1);setStep(0);clearReview();top();
+    setReload(false);setSelection(null);setVehicle(null);setSearch('');setApplied('');setRentalOpen(false);setStockOpen(false);setCandidatePage(1);setPage(1);setStep(0);clearReview();top();
     void query.refetch();
   }
   const overlays=<>
@@ -102,21 +104,25 @@ function SwapForm({id}:{id:string}) {
       {query.isPending&&<Text style={{color:theme.muted}}>Đang tải hợp đồng…</Text>}
       {query.isError&&<InlineError message={(query.error as Error).message}/>}
       {data?.blockedReason&&<InlineError message={data.blockedReason}/>}
-      {data?.items.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn đổi xe '+(row.license||row.name||('#'+row.vehicleId))}
+      {selection&&<KeyValueRow label="Xe đang thuê đã chọn" value={selection.item.license||selection.item.name} emphasize />}
+      {data&&<CollapsibleList title="Danh sách xe đang thuê" count={data.items.total}
+        summary={`${data.items.total} xe · Trang ${data.items.page}/${data.items.pages}`}
+        expanded={rentalOpen} onExpandedChange={setRentalOpen}>
+      {data.items.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn đổi xe '+(row.license||row.name||('#'+row.vehicleId))}
         accessibilityState={{checked:selection?.item.id===row.id,disabled:locked||query.isFetching||!row.available}} disabled={locked||query.isFetching||!row.available}
-        onPress={()=>{setSelection({order:data,item:row});setVehicle(null);setCandidatePage(1);clearReview();}}
+        onPress={()=>{setSelection({order:data,item:row});setVehicle(null);setRentalOpen(false);setCandidatePage(1);clearReview();top();}}
         style={{minHeight:64,gap:6,padding:14,borderRadius:12,borderWidth:selection?.item.id===row.id?2:1,borderColor:selection?.item.id===row.id?theme.primary:theme.border,opacity:row.available?1:0.65}}>
         <Text style={{color:theme.text,fontSize:16,fontWeight:'700'}}>{row.license||('Xe #'+row.vehicleId)}</Text>
         <Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{row.name}</Text>
         {!!row.blockedReason&&<Text style={{color:theme.warning,fontSize:14,lineHeight:21}}>{row.blockedReason}</Text>}
       </Pressable>)}
-      {data&&<Text style={{color:theme.muted,fontSize:13.5}}>Trang {data.items.page}/{data.items.pages} · {data.items.total} dòng xe</Text>}
-      <View style={{flexDirection:'row',gap:10}}>
+      </CollapsibleList>}
+      {data&&data.items.pages>1&&<View style={{flexDirection:'row',gap:10}}>
         <Button size="sm" equalWidth label="Trang xe đang thuê trước" secondary disabled={locked||query.isFetching||page===1} onPress={()=>{setPage(p=>p-1);top();}}/>
-        <Button size="sm" equalWidth label="Trang xe đang thuê tiếp" secondary disabled={locked||query.isFetching||!data||page>=data.items.pages} onPress={()=>{setPage(p=>p+1);top();}}/>
-      </View>
+        <Button size="sm" equalWidth label="Trang xe đang thuê tiếp" secondary disabled={locked||query.isFetching||page>=data.items.pages} onPress={()=>{setPage(p=>p+1);top();}}/>
+      </View>}
       <Button label="Tải lại hợp đồng đổi xe" secondary loading={query.isFetching} disabled={locked} onPress={()=>selection?setReload(true):void query.refetch()}/>
-      <Button label="Tìm xe thay thế" disabled={locked||!selection||query.isFetching||query.isError} onPress={()=>{setStep(1);top();}}/>
+      <Button label="Tìm xe thay thế" disabled={locked||!selection||query.isFetching||query.isError} onPress={()=>{setStockOpen(false);setStep(1);top();}}/>
     </Card>}
     {step===1&&selection&&<>
       <Card style={{gap:12}}>
@@ -126,30 +132,34 @@ function SwapForm({id}:{id:string}) {
         <FormField label="Biển số hoặc tên xe thay thế" value={search} onChangeText={setSearch} maxLength={120} editable={!locked} returnKeyType="search" onSubmitEditing={applySearch}/>
         <Button label="Tìm trong kho thay thế" secondary disabled={locked} onPress={applySearch}/>
       </Card>
+      {vehicle&&<Card style={{gap:4}}>
+        <KeyValueRow label="Xe thay thế đã chọn" value={vehicle.license||vehicle.name} emphasize />
+        <KeyValueRow label="Cơ sở / kho" value={vehicle.storeName} />
+      </Card>}
       <Card style={{gap:14}}>
         {candidates.isError&&<InlineError message={(candidates.error as Error).message}/>}
         {candidates.isFetching&&<Text style={{color:theme.muted}}>Đang kiểm tra kho…</Text>}
         {!candidates.isFetching&&!candidates.isError&&candidates.data?.rows.length===0&&<Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>Không có xe Lưu kho phù hợp. Kiểm tra từ khóa hoặc hoàn tất điều chuyển/nhận kho trước.</Text>}
-        {candidates.data?.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn xe thay thế '+(row.license||row.name||('#'+row.id))}
+        {candidates.data&&candidates.data.rows.length>0&&<CollapsibleList title="Danh sách xe thay thế" count={candidates.data.rows.length}
+          summary={`${candidates.data.rows.length} xe · Trang kho ${candidatePage}`}
+          collapse={candidates.data.rows.length>4||candidatePage>1||candidates.data.hasMore}
+          expanded={stockOpen} onExpandedChange={setStockOpen}>
+        {candidates.data.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn xe thay thế '+(row.license||row.name||('#'+row.id))}
           accessibilityState={{checked:vehicle?.id===row.id,disabled:locked||candidates.isFetching||row.id===selection.item.vehicleId}} disabled={locked||candidates.isFetching||row.id===selection.item.vehicleId}
-          onPress={()=>{setVehicle(row);clearReview();}}
+          onPress={()=>{setVehicle(row);setStockOpen(false);clearReview();top();}}
           style={{minHeight:64,gap:6,padding:14,borderRadius:12,borderWidth:vehicle?.id===row.id?2:1,borderColor:vehicle?.id===row.id?theme.primary:theme.border}}>
           <Text style={{color:theme.text,fontSize:16,fontWeight:'700'}}>{row.license||('Xe #'+row.id)}</Text>
           <Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{[row.name,row.color,row.year].filter(Boolean).join(' · ')}</Text>
           <Text style={{color:theme.text,fontSize:14,lineHeight:21}}>Kho: {row.storeName||('#'+row.storeId)}</Text>
           {!!row.draftHolds?.length&&<Text style={{color:theme.warning,fontSize:13.5,lineHeight:20}}>Đang được giữ trong hợp đồng nháp: {row.draftHolds.map(hold=>[hold.code,hold.customer,hold.storeName].filter(Boolean).join(' · ')).join('; ')}. Kiểm tra trước khi chọn xe.</Text>}
         </Pressable>)}
-        <Text style={{color:theme.muted,fontSize:13.5}}>Trang kho {candidatePage}</Text>
-        <View style={{flexDirection:'row',gap:10}}>
+        </CollapsibleList>}
+        {(candidatePage>1||candidates.data?.hasMore)&&<View style={{flexDirection:'row',gap:10}}>
           <Button size="sm" equalWidth label="Trang kho trước" secondary disabled={locked||candidates.isFetching||candidatePage===1} onPress={()=>{setCandidatePage(p=>p-1);top();}}/>
           <Button size="sm" equalWidth label="Trang kho tiếp" secondary disabled={locked||candidates.isFetching||!candidates.data?.hasMore} onPress={()=>{setCandidatePage(p=>p+1);top();}}/>
-        </View>
+        </View>}
         <Button label="Làm mới xe thay thế" secondary loading={candidates.isFetching} disabled={locked} onPress={()=>{void candidates.refetch();}}/>
       </Card>
-      {vehicle&&<Card style={{gap:4}}>
-        <KeyValueRow label="Xe thay thế đã chọn" value={vehicle.license||vehicle.name} emphasize />
-        <KeyValueRow label="Cơ sở / kho" value={vehicle.storeName} />
-      </Card>}
       <Button label="Rà soát đổi xe" loading={previewing} disabled={locked||!vehicle||candidates.isFetching||candidates.isError} onPress={()=>{void preview();}}/>
       <View style={{flexDirection:'row',gap:10}}>
         <Button size="sm" equalWidth label="Chọn lại xe đang thuê" secondary disabled={locked} onPress={()=>{setStep(0);clearReview();top();}}/>

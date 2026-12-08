@@ -12,6 +12,7 @@ import {useTheme} from '@/theme';
 import {Button,Card,InlineError} from './ui';
 import {BillPhoto} from './bill-photo';
 import {ConfirmEdit} from './editor-sheet';
+import {CollapsibleList} from './collapsible-list';
 
 function Preview({row,store}:{row:BatchPhoto;store:PhotoBatchStore}){
   const[photo,setPhoto]=useState<RecordMediaPhoto|null>(null),[error,setError]=useState('');
@@ -88,7 +89,10 @@ function PhotoBatchForm({adapter,nextSlot,onSaved,onTelegram,onPrepared,onPendin
     {!allowSave&&<Text style={{color:theme.muted,lineHeight:24}}>Ảnh được giữ trên máy. Lưu thông tin nghiệp vụ trước để gắn bộ ảnh vào đúng hồ sơ vừa tạo.</Text>}
     <Button label={pending.some(r=>r.error)?'Thử lưu tiếp phần ảnh lỗi':'Lưu bộ ảnh vào hồ sơ'} disabled={!store||busy||disabled||!allowSave||!pending.length} loading={busy} onPress={()=>{void save();}}/>
     {onTelegram&&<Button label="Gửi toàn bộ ảnh qua Telegram" disabled={!store||busy||disabled||pending.length>0} onPress={onTelegram}/>}
-    {store&&rows.map((row,index)=><View key={row.id} style={{gap:10,paddingVertical:8}}><Text style={{color:theme.text,fontWeight:'700'}}>Ảnh {index+1} · {row.state==='saved'?'Đã lưu':row.error?'Cần thử lại':'Chờ lưu'}</Text><Button secondary label={`${preview===row.id?'Thu gọn':'Xem'} ảnh ${index+1}`} onPress={()=>setPreview(preview===row.id?null:row.id)}/>{preview===row.id&&<Preview row={row} store={store}/>}{!!row.error&&<InlineError message={row.error}/>}{row.state==='queued'&&row.attempt!==null&&<Button secondary label={`Đối chiếu ảnh ${index+1} với máy chủ`} disabled={busy} onPress={()=>{void reconcile(row);}}/>}{row.state==='queued'&&row.attempt===null&&<Button secondary label={`Bỏ ảnh ${index+1} chưa gửi`} disabled={busy} onPress={()=>{void store.remove(row.id).then(refresh).catch(e=>setError(e.message));}}/>}</View>)}
     {store&&saved>0&&!pending.length&&<Button secondary label="Hoàn tất bộ ảnh đã lưu" disabled={busy||disabled||!allowSave} onPress={()=>{void (async()=>{if(disabled||!allowSave)return;for(const row of await store.list())if(row.state==='saved'){if(scope)await pendingWrites.complete(scope,adapter.operation,row.key);await store.remove(row.id);}setPreview(null);await refresh();})().catch(e=>setError(e.message));}}/>}
+    {store&&<CollapsibleList title="Danh sách ảnh trong bộ" count={rows.length}
+      summary={`${rows.length} ảnh · Đã lưu ${saved} · Chờ lưu ${pending.length}`}>
+      {rows.map((row,index)=><View key={row.id} style={{gap:10,paddingVertical:8}}><Text style={{color:theme.text,fontWeight:'700'}}>Ảnh {index+1} · {row.state==='saved'?'Đã lưu':row.error?'Cần thử lại':'Chờ lưu'}</Text><Button secondary label={`${preview===row.id?'Thu gọn':'Xem'} ảnh ${index+1}`} onPress={()=>setPreview(preview===row.id?null:row.id)}/>{preview===row.id&&<Preview row={row} store={store}/>}{!!row.error&&<InlineError message={row.error}/>}{row.state==='queued'&&row.attempt!==null&&<Button secondary label={`Đối chiếu ảnh ${index+1} với máy chủ`} disabled={busy} onPress={()=>{void reconcile(row);}}/>}{row.state==='queued'&&row.attempt===null&&<Button secondary label={`Bỏ ảnh ${index+1} chưa gửi`} disabled={busy} onPress={()=>{void store.remove(row.id).then(refresh).catch(e=>setError(e.message));}}/>}</View>)}
+    </CollapsibleList>}
   </Card>;
 }

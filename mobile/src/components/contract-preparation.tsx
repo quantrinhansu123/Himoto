@@ -23,6 +23,7 @@ import { Button, Card, InlineError, StateView, StatusBadge } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
 import { RentalDateTime } from "./rental-date-time";
 import { ConfirmEdit } from "./editor-sheet";
+import { CollapsibleList } from "./collapsible-list";
 type CollectionRow = {
   key: number;
   purpose: "deposit" | "rental";
@@ -375,6 +376,8 @@ function PreparationForm({ id }: { id: string }) {
               {text(`Cơ sở ghi nhận: ${data.storeName || `#${data.storeId}`}`)}
               <Card style={{ gap: 12 }}>
                 {heading(data.customerName || "Chưa gắn khách hàng")}
+                <CollapsibleList title="Danh sách xe trong hợp đồng" count={data.vehicles.length}
+                  summary={`${data.vehicles.length} xe`}>
                 {data.vehicles.map((row) => (
                   <Text
                     key={row.id}
@@ -383,6 +386,7 @@ function PreparationForm({ id }: { id: string }) {
                     {row.label}
                   </Text>
                 ))}
+                </CollapsibleList>
                 {text(`${dateTime(data.startsAt)} → ${dateTime(data.endsAt)}`)}
                 {text(
                   `Tiền thuê: ${money(data.totalAmount)} · Đã thu: ${money(data.rentalPaid)}`,

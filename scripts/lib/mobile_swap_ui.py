@@ -20,17 +20,27 @@ def run_swap_workflows(page, state, base_url, output, checks):
     def open_editor(index, pending=False):
         tabs();page.get_by_role("tab", name="Hợp đồng", exact=True).click()
         button(f"Xem HD-QA-{index}, Khách hợp đồng QA").click()
-        button("Đổi xe trong hợp đồng").click()
+        button("Đổi xe").click()
         expect(heading("Đổi xe đang chờ đối chiếu" if pending else "1. Chọn xe đang thuê")).to_be_visible()
     def select_old(number=1):
-        radio(f"Chọn đổi xe QA-SWAP-OLD-{number}").click();button("Tìm xe thay thế").click()
+        disclosure = button("Danh sách xe đang thuê")
+        choice = radio(f"Chọn đổi xe QA-SWAP-OLD-{number}")
+        expect(disclosure.or_(choice).first).to_be_visible()
+        if disclosure.is_visible() and disclosure.get_attribute("aria-expanded") == "false":
+            disclosure.click()
+        choice.click();button("Tìm xe thay thế").click()
         expect(heading("2. Chọn xe thay thế")).to_be_visible()
     def select_new(number=1):
-        radio(f"Chọn xe thay thế QA-SWAP-NEW-{number}").click()
+        disclosure = button("Danh sách xe thay thế")
+        choice = radio(f"Chọn xe thay thế QA-SWAP-NEW-{number}")
+        expect(disclosure.or_(choice).first).to_be_visible()
+        if disclosure.is_visible() and disclosure.get_attribute("aria-expanded") == "false":
+            disclosure.click()
+        choice.click()
     def review():
         button("Rà soát đổi xe").click();expect(heading("3. Rà soát đổi xe")).to_be_visible()
     def commit():
-        button("Ghi đổi xe trong hợp đồng").click();button("Xác nhận đổi xe trong hợp đồng").click()
+        button("Đổi xe trong hợp đồng").click();button("Xác nhận đổi xe trong hợp đồng").click()
     def acknowledge():
         button("Xác nhận đã kiểm tra phiếu đổi xe").click()
         page.wait_for_url(re.compile(r"/record/contracts/[1-9][0-9]*$"));tabs()
@@ -42,22 +52,41 @@ def run_swap_workflows(page, state, base_url, output, checks):
     page.get_by_role("textbox", name="Tài khoản", exact=True).fill("qa")
     page.get_by_label("Mật khẩu", exact=True).fill("fixture-password");button("Đăng nhập").click()
     expect(page.get_by_role("tab", name="Hợp đồng", exact=True)).to_be_visible()
-    open_editor(6101);button("Trang xe đang thuê tiếp").click();select_old(26)
+    open_editor(6101)
+    old_list = button("Danh sách xe đang thuê")
+    expect(old_list).to_have_attribute("aria-expanded", "false")
+    expect(radio("Chọn đổi xe QA-SWAP-OLD-1")).to_have_count(0)
+    old_list.click()
+    expect(old_list).to_have_attribute("aria-expanded", "true")
+    expect(radio("Chọn đổi xe QA-SWAP-OLD-1")).to_be_visible()
+    old_list.click()
+    expect(radio("Chọn đổi xe QA-SWAP-OLD-1")).to_have_count(0)
+    button("Trang xe đang thuê tiếp").click();select_old(26)
+    stock_list = button("Danh sách xe thay thế")
+    expect(stock_list).to_have_attribute("aria-expanded", "false")
+    expect(field()).to_be_visible()
+    expect(radio("Chọn xe thay thế QA-SWAP-NEW-1")).to_have_count(0)
+    page.screenshot(path=str(output/"swap-stock-collapsed.png"),full_page=True)
     button("Trang kho tiếp").click();select_new(26)
+    expect(stock_list).to_have_attribute("aria-expanded", "false")
+    expect(radio("Chọn xe thay thế QA-SWAP-NEW-26")).to_have_count(0)
+    expect(page.get_by_text("QA-SWAP-NEW-26", exact=True)).to_be_visible()
+    expect(button("Rà soát đổi xe")).to_be_enabled()
+    checks.append("Long rental and stock lists start collapsed, expose their expanded state and keep search, pagination and the selected vehicle accessible")
     field().fill("_%");button("Tìm trong kho thay thế").click()
     expect(radio("Chọn xe thay thế QA-SWAP-NEW-_%")).to_be_visible()
-    expect(page.get_by_text("Đã chọn: QA-SWAP-NEW-26", exact=True)).to_be_visible()
+    expect(page.get_by_text("QA-SWAP-NEW-26", exact=True)).to_be_visible()
     radio("Chọn xe thay thế QA-SWAP-NEW-_%").click();review()
     assert state.get("swap_writes",0)==0 and not state.get("swap_receipts") and state["swap_previews"]==1
     checks.append("Old-line and stock pagination preserve selection; literal wildcard search is applied explicitly and review creates no write key/history")
-    button("Ghi đổi xe trong hợp đồng").click();button("Tiếp tục chỉnh sửa").click()
+    button("Đổi xe trong hợp đồng").click();button("Tiếp tục chỉnh sửa").click()
     expect(heading("3. Rà soát đổi xe")).to_be_visible()
     assert state.get("swap_writes",0)==0
     for width,height,scheme in [(375,812,"light"),(430,932,"dark"),(812,375,"light"),(1024,768,"dark")]:
         page.set_viewport_size({"width":width,"height":height});page.emulate_media(color_scheme=scheme)
-        button("Ghi đổi xe trong hợp đồng").scroll_into_view_if_needed()
+        button("Đổi xe trong hợp đồng").scroll_into_view_if_needed()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
-        assert button("Ghi đổi xe trong hợp đồng").bounding_box()["height"]>=48
+        assert button("Đổi xe trong hợp đồng").bounding_box()["height"]>=48
         page.screenshot(path=str(output/f"swap-review-{width}-{scheme}.png"),full_page=True)
     page.set_viewport_size({"width":375,"height":812});page.emulate_media(color_scheme="light")
     commit();expect(heading("Đổi xe đã được ghi nhận")).to_be_visible()
@@ -67,7 +96,7 @@ def run_swap_workflows(page, state, base_url, output, checks):
     page.screenshot(path=str(output/"swap-original-receipt.png"),full_page=True)
     acknowledge();checks.append("Confirmation cancellation keeps review; responsive light/dark review fits four viewports and committed original vehicles/warehouse are acknowledged without a financial write")
     open_editor(6102);select_old();select_new();review()
-    expect(page.get_by_text("Kho: Kho Thuê sở hữu QA",exact=True)).to_be_visible()
+    expect(page.get_by_text("Kho Thuê sở hữu QA",exact=True)).to_be_visible()
     page.get_by_role("link",name=re.compile(r", back$")).click();button("Tiếp tục chỉnh sửa").click()
     expect(heading("3. Rà soát đổi xe")).to_be_visible();leave()
     assert state["swap_writes"]==1
@@ -75,8 +104,8 @@ def run_swap_workflows(page, state, base_url, output, checks):
     open_editor(6103);select_old();select_new();state["swap_page_error"]=True;button("Trang kho tiếp").click()
     expect(page.get_by_text("Lỗi tải trang kho QA.",exact=True)).to_be_visible()
     expect(button("Rà soát đổi xe")).to_be_disabled()
-    expect(page.get_by_text("Đã chọn: QA-SWAP-NEW-1",exact=True)).to_be_visible()
-    state["swap_page_error"]=False;button("Tải lại danh sách xe thay thế").click();review();leave()
+    expect(page.get_by_text("QA-SWAP-NEW-1",exact=True)).to_be_visible()
+    state["swap_page_error"]=False;button("Làm mới xe thay thế").click();review();leave()
     checks.append("A stock-page failure keeps the chosen vehicle, disables review and supports explicit reload without clearing the unsent selection")
     open_editor(6104);select_old();select_new();review();state["swap_lose_response"]=True;commit()
     expect(heading("Đổi xe đang chờ đối chiếu")).to_be_visible()
@@ -96,7 +125,7 @@ def run_swap_workflows(page, state, base_url, output, checks):
     state["swap_drop"]=True;commit();expect(heading("Đổi xe đang chờ đối chiếu")).to_be_visible();expect(button("Mở phiếu đổi xe")).to_be_enabled()
     button("Đối chiếu đổi xe với máy chủ").click();button("Đối chiếu với máy chủ").click()
     expect(heading("2. Chọn xe thay thế")).to_be_visible()
-    expect(field()).to_have_value("NEW-2");expect(page.get_by_text("Đã chọn: QA-SWAP-NEW-2",exact=True)).to_be_visible()
+    expect(field()).to_have_value("NEW-2");expect(page.get_by_text("QA-SWAP-NEW-2",exact=True)).to_be_visible()
     delayed=state["swap_delayed"];assert swap_response(**delayed,state=state)[0]==409
     review();commit();expect(heading("Đổi xe đã được ghi nhận")).to_be_visible();acknowledge()
     assert state["swap_writes"]==3
@@ -106,7 +135,7 @@ def run_swap_workflows(page, state, base_url, output, checks):
     button("Rà soát đổi xe").click()
     expect(page.get_by_text("Hợp đồng hoặc xe thay thế QA đã thay đổi. Tải lại để chọn lại xe.",exact=True)).to_be_visible()
     assert state["swap_writes"]==3
-    button("Tải lại danh sách xe thay thế").click();select_new();review();leave()
+    button("Làm mới xe thay thế").click();select_new();review();leave()
     checks.append("A vehicle revision change before review fails read-only before reserving a write key; refreshing and explicitly reselecting uses the current stock revision")
     open_editor(6107);select_old();select_new();review();state["swap_conflict"]=True;commit()
     expect(heading("Đổi xe đang chờ đối chiếu")).to_be_visible();expect(button("Mở phiếu đổi xe")).to_be_enabled()

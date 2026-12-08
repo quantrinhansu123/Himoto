@@ -14,6 +14,7 @@ import {Button,Card,InlineError,StateView} from './ui';
 import {ConfirmEdit,EditorSheet} from './editor-sheet';
 import {BillPhoto} from './bill-photo';
 import {RecordPhotoBatch} from './record-photo-batch';
+import {CollapsibleList} from './collapsible-list';
 
 export function RecordMediaEditor({entity,id,kind,referenceId}:{entity:string;id:string;kind?:string;referenceId?:string}) {
   const {api,session}=useSession();
@@ -106,7 +107,11 @@ function MediaForm({entity,id,initial}:{entity:MobileMediaEntity;id:string;initi
     {targets.isError&&<InlineError message={targets.error.message}/>}
     {entity==='contracts'&&<><Button secondary label={historyTargets?'Ảnh lập, giao, trả và đổi xe':'Ảnh/video gia hạn, phiếu và đổi pin'} disabled={locked} onPress={()=>{setHistoryTargets(v=>!v);setTargetPage(1);setPreviousTargets(undefined);top();}}/>
       {!historyTargets&&<Button secondary label="Lấy giấy tờ từ hồ sơ khách" disabled={locked} onPress={()=>router.push({pathname:'/customer-photo-copy/[id]',params:{id}})}/>}</>}
-    {targetsData?.rows.map(row=><Card key={row.kind+row.referenceId} style={{gap:10}}><Button label={['renewal','renewal_receipt','battery_swap'].includes(row.kind)?row.label:row.label+' · #'+row.referenceId} secondary disabled={locked||targets.isFetching||targets.isError} onPress={()=>{setTarget(row);setPage(1);top();}}/></Card>)}
+    {targetsData&&<CollapsibleList key={String(historyTargets)} title="Danh sách lượt ghi nhận" count={targetsData.rows.length}
+      summary={`${targetsData.rows.length} lượt · Trang ${targetPage}`}
+      collapse={targetsData.rows.length>4||targetPage>1||targetsData.hasMore}>
+      {targetsData.rows.map(row=><Card key={row.kind+row.referenceId} style={{gap:10}}><Button label={['renewal','renewal_receipt','battery_swap'].includes(row.kind)?row.label:row.label+' · #'+row.referenceId} secondary disabled={locked||targets.isFetching||targets.isError} onPress={()=>{setTarget(row);setPage(1);top();}}/></Card>)}
+    </CollapsibleList>}
     {targetsData&&!targetsData.rows.length&&<Text style={{color:theme.muted,fontSize:14}}>Chưa có dòng xe hoặc lượt ghi nhận phù hợp.</Text>}
     {targetsData&&targetsData.page!==targetPage&&<Text style={{color:theme.muted,fontSize:13.5}}>Đang giữ trang {targetsData.page} trong khi tải trang {targetPage}.</Text>}
     <Text style={{color:theme.muted,fontSize:13.5}}>Trang hồ sơ {targetPage}</Text>
@@ -121,13 +126,17 @@ function MediaForm({entity,id,initial}:{entity:MobileMediaEntity;id:string;initi
     {gallery.isPending&&<Text style={{color:theme.muted}}>Đang tải ảnh đã lưu…</Text>}
     {gallery.isError&&<InlineError message={gallery.error.message}/>}
     <Button label="Chọn mục ảnh hoặc video" disabled={locked||!canUpload||!gallery.data||gallery.isFetching||gallery.isError} onPress={()=>setSheet(true)}/>
-    {galleryData?.rows.map(row=><Card key={row.slot} style={{gap:10}}>
+    {galleryData&&<CollapsibleList key={galleryData.target.kind+galleryData.target.referenceId} title="Ảnh và video đã lưu" count={galleryData.rows.length}
+      summary={`${galleryData.rows.length} tệp · Trang ${page}`}
+      collapse={galleryData.rows.length>2||page>1||galleryData.hasMore}>
+    {galleryData.rows.map(row=><Card key={row.slot} style={{gap:10}}>
       <Text style={{color:theme.text,fontSize:17,fontWeight:'700'}}>{row.label}</Text>
       <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>{dateTime(row.updatedAt)} · {row.kind==='video'?'Video':row.bytes?Math.ceil(row.bytes/1024)+' KB':'Ảnh đã lưu'}</Text>
       {!!row.blockedReason&&<Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{row.blockedReason}</Text>}
       {row.readable&&row.kind==='image'&&<BillPhoto context="hồ sơ" previewSource={api!.recordMediaImageSource(galleryData.target,row,true)} source={api!.recordMediaImageSource(galleryData.target,row)} label={row.label}/>}
       <Button size="sm" secondary label={'Mở mục '+row.label} disabled={locked||gallery.isFetching||gallery.isError} onPress={()=>choose(row.slot)}/>
     </Card>)}
+    </CollapsibleList>}
     {galleryData&&!galleryData.rows.length&&<Text style={{color:theme.muted,fontSize:14}}>Chưa có ảnh cho lượt ghi nhận này.</Text>}
     {galleryData&&galleryData.page!==page&&<Text style={{color:theme.muted,fontSize:13.5}}>Đang giữ trang {galleryData.page} trong khi tải trang {page}.</Text>}
     <Text style={{color:theme.muted,fontSize:13.5}}>Trang ảnh {page}</Text>

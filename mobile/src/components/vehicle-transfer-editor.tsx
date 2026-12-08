@@ -1,4 +1,5 @@
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
+import { CollapsibleList } from './collapsible-list';
 import {useEffect,useRef,useState} from 'react';
 import {Keyboard,Pressable,Text,View,type ScrollViewInstance} from 'react-native';
 import {keepPreviousData,useQuery} from '@tanstack/react-query';
@@ -131,11 +132,15 @@ function TransferForm({id}:{id:string}){
         {stores.isError&&<InlineError message={(stores.error as Error).message}/>}
         {stores.isFetching&&<Text style={{color:theme.muted}}>Đang tải kho đến…</Text>}
         {!stores.isFetching&&!stores.isError&&stores.data?.rows.length===0&&<Text style={{color:theme.muted,fontSize:14}}>Không có kho phù hợp với từ khóa.</Text>}
-        {stores.data?.rows.map(store=><Pressable key={store.id} accessibilityRole="radio" accessibilityLabel={'Chọn kho đến '+store.name}
+        {stores.data&&<CollapsibleList title="Danh sách kho đến" count={stores.data.rows.length}
+          summary={`${stores.data.rows.length} kho · Trang ${page}`}
+          collapse={stores.data.rows.length>4||page>1||stores.data.hasMore}>
+        {stores.data.rows.map(store=><Pressable key={store.id} accessibilityRole="radio" accessibilityLabel={'Chọn kho đến '+store.name}
           accessibilityState={{checked:destination?.id===store.id,disabled:locked||stores.isFetching||stores.isError}} disabled={locked||stores.isFetching||stores.isError}
           onPress={()=>{setDestination(store);clearReview();}} style={{minHeight:56,padding:14,borderRadius:12,borderWidth:destination?.id===store.id?2:1,borderColor:destination?.id===store.id?theme.primary:theme.border}}>
           <Text style={{color:theme.text,fontSize:16,fontWeight:'600'}}>{store.name}</Text>
         </Pressable>)}
+        </CollapsibleList>}
         <Text style={{color:theme.muted,fontSize:13.5}}>Trang kho {page}</Text>
         <View style={{flexDirection:'row',gap:10}}>
           <Button size="sm" equalWidth label="Trang cơ sở trước" secondary disabled={locked||stores.isFetching||page===1} onPress={()=>{setPage(p=>p-1);top();}}/>

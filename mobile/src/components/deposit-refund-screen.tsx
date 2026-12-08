@@ -21,6 +21,7 @@ import { ChoiceField, FormField } from './form-fields';
 import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { RentalDateTime } from './rental-date-time';
 import { Button, Card, InlineError, StateView } from './ui';
+import { CollapsibleList } from './collapsible-list';
 
 export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId: string; event?: string }) {
   const { api, session } = useSession();
@@ -260,9 +261,12 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
       {data && <>
         <Card style={{ gap: 10 }}>
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 22, fontWeight: '800' }}>Cọc còn giữ {money(data.held)}</Text>
+          <CollapsibleList title="Phiếu hoàn cọc đã ghi" count={data.vouchers.length}
+            summary={`${data.vouchers.length} phiếu`}>
           {data.vouchers.map(row => <View key={row.id} style={{gap:8}}><Text style={text}>
             Phiếu #{row.id} · {money(row.amount)} · {row.method}{row.account ? ` · ${row.account}` : ''} · {dateTime(row.paid_at)}
           </Text>{!blocked && !intent && <Button secondary label={`Sửa phiếu #${row.id}`} disabled={disabled} onPress={() => update(() => selectVoucher(String(row.id)))}/>}</View>)}
+          </CollapsibleList>
           {data.can_send_telegram &&
             <Button secondary label="Gửi Telegram trả xe" disabled={busy || !!intent}
               onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, eventKind: 'return', returnItemId: itemId, ...(event ? { event } : {}) } })} />}

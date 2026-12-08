@@ -13,6 +13,7 @@ import {BillPhoto} from './bill-photo';
 import {ConfirmEdit} from './editor-sheet';
 import {RecordVideoPlayer} from './record-video-player';
 import {ShiftTelegramStatus} from './shift-telegram-status';
+import {CollapsibleList} from './collapsible-list';
 export function ShiftEvidence({report,initialCategory,onChanged}:{report:ShiftReport;initialCategory?:'batteries'|'cash'|'personal'|'company'|'door';onChanged:()=>void}){
   const{api,session}=useSession(),theme=useTheme(),[stage,setStage]=useState<'pgd'|'audit'>('pgd'),[category,setCategory]=useState<string>(initialCategory??'vehicles'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[deleting,setDeleting]=useState<string|null>(null);
   const latestRevision=useRef<{key:string;revision:number|null}>({key:'',revision:null}),batchKey=`${report.id}:${stage}:${category}`;
@@ -30,8 +31,11 @@ export function ShiftEvidence({report,initialCategory,onChanged}:{report:ShiftRe
     {!writable&&<Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>{stage==='pgd'&&report.status==='submitted'
       ?(report.payload.report_type??'end_shift')==='end_shift'?'Báo cáo đã chốt. Mở lại báo cáo để bổ sung ảnh PGD.':'Báo cáo đã chốt. Ảnh PGD đang ở chế độ xem.'
       :stage==='audit'&&report.status==='draft'?'Chốt báo cáo trước khi thêm minh chứng KTNB.':'Tài khoản hoặc trạng thái hiện tại chỉ cho phép xem minh chứng.'}</Text>}
+    <CollapsibleList key={batchKey} title="Minh chứng đã lưu" count={legacy.length+media.length}
+      summary={`${legacy.length+media.length} tệp`} collapse={legacy.length+media.length>2}>
     {legacy.map(slot=><BillPhoto key={slot} context="minh chứng ca" label={`Ảnh cũ · ${slot}`} source={api!.shiftMediaSource(report.id,slot,true)}/>)}
     {media.map(m=><Card key={m.id} style={{gap:12}}><Text style={{color:theme.text,fontWeight:'700'}}>{m.filename}</Text>{m.mime_type.startsWith('image/')?<BillPhoto context="minh chứng ca" label={m.filename} source={api!.shiftMediaSource(report.id,m.id)}/>:m.mime_type==='video/mp4'?<RecordVideoPlayer source={api!.shiftVideoSource(report.id,m.id,report.revision)} label={`Video ca · ${m.filename}`}/>:<Text style={{color:theme.muted}}>Video cũ chưa có bản MP4.</Text>}{writable&&<Button size="sm" secondary danger label={`Xóa minh chứng ca · ${m.filename}`} disabled={busy} onPress={()=>setDeleting(m.id)}/>}</Card>)}
+    </CollapsibleList>
     <PhotoBatch key={batchKey} cameraOnly captureGps disabled={!writable||busy} adapter={{identity:`shift:${report.id}:${stage}:${category}`,label:'Bộ ảnh minh chứng ca',operation:`shift.media:${report.id}`,conflicts:[`shift.media:${report.id}`,`shift.update:${report.id}`,`shift.audit:${report.id}`],
       prepare:async()=>{if(latestRevision.current.key!==batchKey||latestRevision.current.revision===null)latestRevision.current={key:batchKey,revision:(await api!.shift(String(report.id))).revision};return{revision:latestRevision.current.revision,stage,category};},
       upload:async(row,attempt,bytes)=>{const info=attempt as {revision:number;stage:'pgd'|'audit';category:string};const saved=await api!.saveShiftMedia(report.id,row.id,info.stage,info.category,info.revision,bytes,row.key,row.gps??null);latestRevision.current={key:batchKey,revision:saved.revision};const proof=await api!.shiftResult(row.key);if(proof.receipt.id!==report.id)throw Error('Phiếu minh chứng không khớp báo cáo gốc.');},
