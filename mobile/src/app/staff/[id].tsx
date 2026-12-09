@@ -29,8 +29,11 @@ function StaffDetails({ row }: { row: MobileStaffProfile }) {
       {!!contactError && <InlineError message={contactError} />}
       <StaffLinkedAccounts id={row.id} />
       {!!write.error && <InlineError message={write.error} />}
+      {!!write.error && editable && row.status !== "leave" && !locked && (
+        <Button size="sm" label="Chuyển sang Đã nghỉ việc (giữ lịch sử & khóa tài khoản)" onPress={() => setConfirm("leave")} />
+      )}
       {write.pending && <InlineError message="Nhân sự còn yêu cầu chưa rõ kết quả. Mở Tài khoản để đối chiếu trước khi sửa hoặc xóa." />}
-      {(write.pending || write.error) && <Button size="sm" secondary label="Mở Tài khoản để đối chiếu" onPress={() => router.push("/(tabs)/account")} />}
+      {write.pending && <Button size="sm" secondary label="Mở Tài khoản để đối chiếu" onPress={() => router.push("/(tabs)/account")} />}
       {editable && <>
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>Đã nghỉ việc giữ hồ sơ và khóa tài khoản đã liên kết. Xóa hồ sơ chỉ thực hiện khi không có dữ liệu liên quan.</Text>
         <View style={{ flexDirection: "row", gap: 8 }}>

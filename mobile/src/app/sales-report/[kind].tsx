@@ -15,7 +15,7 @@ function ReportDetail({ kind, filters }: { kind: SalesReportKind; filters: strin
   const [sectionPages, setSectionPages] = useState<Record<string, number>>({});
   if (paging) { query.set("page", String(paging.page)); query.set("size", String(paging.size)); }
   query.set('section_pages', JSON.stringify(sectionPages));
-  const params = query.toString(), allowed = session!.user.permissions.includes("contracts.read");
+  const params = query.toString(), allowed = session!.user.permissions.includes("revenue.read");
   const report = useQuery({ queryKey: ["sales-report", session!.user.id, kind, params], queryFn: ({ signal }) => api!.salesReport(kind, params, signal), enabled: allowed, retry: false });
   const pullRefresh = usePullToRefresh(() => report.refetch());
   if (!allowed) return <StateView title="Không có quyền xem báo cáo" />;

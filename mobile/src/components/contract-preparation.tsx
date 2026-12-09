@@ -18,6 +18,7 @@ import { validDraftTime } from "@himoto/mobile-draft-validation";
 import { historicalReceiptTime } from "../../../shared/rental-time";
 import { useSession } from "@/providers/session";
 import { useContractAction } from "@/hooks/use-contract-action";
+import { formatMoneyDigits } from "@/lib/write-error";
 import { useTheme, money, dateTime } from "@/theme";
 import { Button, Card, InlineError, StateView, StatusBadge } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
@@ -25,6 +26,7 @@ import { RentalDateTime } from "./rental-date-time";
 import { useSafeHeaderHeight } from "./keyboard-form-scroll-view";
 import { ConfirmEdit } from "./editor-sheet";
 import { CollapsibleList } from "./collapsible-list";
+import { InlineRecordMedia } from "./inline-record-media";
 type CollectionRow = {
   key: number;
   purpose: "deposit" | "rental";
@@ -354,7 +356,7 @@ function PreparationForm({ id }: { id: string }) {
       />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         keyboardVerticalOffset={Platform.OS === "ios" ? headerHeight : 0}
       >
         <FlatList
@@ -525,37 +527,29 @@ function PreparationForm({ id }: { id: string }) {
                 />
               )}
               {active && (
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button
-                    size="sm"
-                    equalWidth
-                    secondary
-                    label="Ảnh & video giao xe"
-                    disabled={disabled}
-                    onPress={() =>
-                      router.push({
-                        pathname: "/record-media/[entity]/[id]",
-                        params: {
-                          entity: "contracts",
-                          id,
-                          kind: handover ? "handover" : "rental",
-                          referenceId: id,
-                        },
-                      })
-                    }
-                  />
-                  <Button
-                    size="sm"
-                    equalWidth
-                    secondary
-                    label="Tải lại hợp đồng"
-                    disabled={disabled}
-                    onPress={() => {
-                      if (dirty) setReload(true);
-                      else refresh();
-                    }}
-                  />
-                </View>
+                <InlineRecordMedia
+                  target={{
+                    entity: "contracts",
+                    id: Number(id),
+                    kind: "rental",
+                    referenceId: Number(id),
+                  }}
+                  title={handover ? "Ảnh & video bàn giao xe" : "Ảnh & video hợp đồng / bill"}
+                  description="Chụp hoặc chọn ảnh/video trực tiếp tại đây trước khi xác nhận."
+                  disabled={disabled}
+                />
+              )}
+              {active && (
+                <Button
+                  size="sm"
+                  secondary
+                  label="Tải lại hợp đồng"
+                  disabled={disabled}
+                  onPress={() => {
+                    if (dirty) setReload(true);
+                    else refresh();
+                  }}
+                />
               )}
               {active &&
                 !handover &&
@@ -590,11 +584,11 @@ function PreparationForm({ id }: { id: string }) {
               />
               <FormField
                 label={`Số tiền khoản ${index + 1} (VND)`}
-                value={item.amount}
+                value={formatMoneyDigits(item.amount)}
                 onChangeText={(value) => update(item.key, { amount: value.replace(/\D/g, "") })}
                 keyboardType="number-pad"
                 editable={!disabled}
-                maxLength={13}
+                maxLength={17}
                 hint={validAmount(item.amount) ? `Số tiền: ${money(Number(item.amount))}` : undefined}
               />
               <ChoiceField

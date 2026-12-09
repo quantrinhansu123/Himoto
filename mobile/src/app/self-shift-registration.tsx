@@ -7,6 +7,7 @@ import { REGISTRATION_SHIFTS, registrationCredit, type SelfRegistrationWeek } fr
 import { dutyAddDays, dutyToday, dutyWeekStart } from '../../../shared/mobile-duty-roster';
 import { shiftCreditLabel } from '../../../shared/attendance-shifts';
 import { useSession } from '@/providers/session';
+import { isDefiniteClientRejection } from '@/lib/write-error';
 import { useTheme } from '@/theme';
 import { Button, Card, InlineError, StateView } from '@/components/ui';
 import { ChoiceField } from '@/components/form-fields';
@@ -32,8 +33,7 @@ function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWe
       const result = await api!.saveSelfRegistration({ week: data.week, days: changed.map(date => ({ work_date: date, shift_code: draft[date] || null, revision: data.registrations.find(row => row.work_date === date)?.revision || null })) });
       apply(result); cache.setQueryData(['self-shift-registration', session!.user.id, data.week], result); void cache.invalidateQueries({ queryKey: ['shift-registrations'] }); setMessage('Đã lưu đăng ký ca.');
     } catch (cause) {
-      const status = typeof (cause as { status?: unknown })?.status === 'number' ? (cause as { status: number }).status : 0;
-      if (status !== 400 && status !== 422) {
+      if (!isDefiniteClientRejection(cause)) {
         setError((cause as Error).message + ' Tải lại để đối chiếu trước khi lưu tiếp.');
         setUncertain(true);
       } else {

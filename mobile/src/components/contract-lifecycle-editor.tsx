@@ -59,7 +59,7 @@ export function ContractLifecycleEditor({ id, initialAction }: { id: string; ini
         {context && <>
           <Card style={{ gap: 10 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800' }}>{context.code}</Text>
+              <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800', flex: 1 }}>{context.code}</Text>
               <StatusBadge status={context.status === 'renting' && context.overdue ? 'overdue' : context.status} label={contextualStatusLabel('contracts', context.status === 'renting' && context.overdue ? 'overdue' : context.status)} />
             </View>
             <View style={{ gap: 2 }}>

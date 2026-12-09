@@ -164,7 +164,7 @@ function RecoveryForm({id}:{id:string}) {
       </Card>
       <Card style={{gap:12}}>
         <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8}}>
-          <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Giữ nguyên số dư và cọc</Text>
+          <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700',flex:1}}>Giữ nguyên số dư và cọc</Text>
           <StatusBadge status={review.after.status} label={statuses[review.after.status]||review.after.status} />
         </View>
         <View style={{gap:2}}>

@@ -6,6 +6,7 @@ import type { MobileReturnCorrectionInput, MobileReturnCorrectionResult } from '
 import { contractReturnOperations, lookupContractReturnPending } from '@/lib/contract-return-pending';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 
 export function useReturnCorrectionWrite(id: string, page: number) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `return.correct:${id}`;
@@ -32,15 +33,22 @@ export function useReturnCorrectionWrite(id: string, page: number) {
   async function save(input: MobileReturnCorrectionInput) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.options) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, contractReturnOperations(id), () => uuid.v4().toLowerCase());
       if (!active(version)) return;
       if (reserved.operation !== operation) throw Error('Còn thao tác trả / đổi / thu hồi xe chưa rõ kết quả. Vào Tài khoản để đối chiếu mã gốc.');
       setPending(reserved.key);
       if (!reserved.created) { const found = await api.returnCorrectionResult(reserved.key); if (found.result && found.result.operation !== operation) throw Error('Kết quả sửa không khớp hợp đồng gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
+      reservedKey = reserved.key;
       const found = await api.saveReturnCorrection(id, input, reserved.key);
       if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (active(version)) setPending(null);
+      }
+      if (active(version)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {

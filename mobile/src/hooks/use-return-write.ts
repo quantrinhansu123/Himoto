@@ -4,6 +4,7 @@ import {router,usePreventRemove} from 'expo-router';
 import {useQueryClient} from '@tanstack/react-query';
 import type {MobileReturnRecordInput} from '../../../shared/mobile-return-write';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {contractReturnOperations,lookupContractReturnPending} from '@/lib/contract-return-pending';
 import {useSession} from '@/providers/session';
 
@@ -38,14 +39,19 @@ export function useReturnWrite(id:string,dirty:boolean) {
   async function submit(input:MobileReturnRecordInput){
     if(!api||!scope||!checked||key||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');
+    let reservedKey:string|null=null;
     try{
       const pending=await pendingWrites.reserveExclusive(scope,operation,contractReturnOperations(id),()=>uuid.v4().toLowerCase());
       if(!alive.current)return;
       if(pending.operation!==operation){setChecked(false);throw Error('Còn thao tác trả, đổi hoặc thu hồi xe chưa rõ kết quả. Vào Tài khoản để đối chiếu.');}
       setKey(pending.key);if(!pending.created)return;
+      reservedKey=pending.key;
       await api.recordReturn(id,input,pending.key);
       if(alive.current)openReceipt();
-    }catch(cause){if(alive.current)setError((cause as Error).message);}
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
+      if(alive.current)setError((cause as Error).message);
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve(){

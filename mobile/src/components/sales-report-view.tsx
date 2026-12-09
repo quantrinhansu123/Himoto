@@ -121,7 +121,7 @@ function SectionCharts({ section }: { section: ReportSection }) {
           return (
             <View key={item.key} style={{ gap: 3 }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-                <Text numberOfLines={1} style={{ color: theme.text, fontSize: 13, fontWeight: "600", flex: 1 }}>
+                <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600", flex: 1 }}>
                   #{idx + 1} {item.name}
                 </Text>
                 <Text style={{ color: theme.text, fontSize: 13, fontWeight: "700" }}>

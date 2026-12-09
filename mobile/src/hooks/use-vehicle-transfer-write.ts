@@ -4,6 +4,7 @@ import {router,usePreventRemove} from 'expo-router';
 import {useQueryClient} from '@tanstack/react-query';
 import type {MobileVehicleTransferAction,MobileVehicleTransferRecordInput} from '../../../shared/mobile-vehicle-transfers';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {lookupTransferPending,type TransferPending} from '@/lib/vehicle-transfer-form';
 import {useSession} from '@/providers/session';
 import {vehicleProfileOperations} from '../../../shared/mobile-vehicles';
@@ -34,15 +35,23 @@ export function useVehicleTransferWrite(id:string,dirty:boolean) {
   async function submit(input:MobileVehicleTransferRecordInput){
     if(!api||!scope||!checked||pending.length||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');
+    const operation='vehicle.'+input.action+':'+id;
+    let reservedKey:string|null=null;
     try{
-      const reserved=await pendingWrites.reserveExclusive(scope,'vehicle.'+input.action+':'+id,vehicleProfileOperations(id),()=>uuid.v4().toLowerCase());
+      const reserved=await pendingWrites.reserveExclusive(scope,operation,vehicleProfileOperations(id),()=>uuid.v4().toLowerCase());
       if(!alive.current)return;
       if(!reserved.created){setPending(await lookupTransferPending(scope,id));if(/^vehicle\.(update|status):/.test(reserved.operation))setError('Xe còn yêu cầu sửa hồ sơ hoặc đổi trạng thái chưa rõ kết quả. Vào Tài khoản để đối chiếu trước khi điều chuyển.');return;}
+      reservedKey=reserved.key;
       setPending([{action:input.action,key:reserved.key}]);
       await api.recordVehicleTransfer(id,input,reserved.key);
       void cache.invalidateQueries({queryKey:['notifications']});
       if(alive.current)openReceipt(input.action);
-    }catch(cause){if(alive.current)setError((cause as Error).message);}
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){
+        if(alive.current)setPending([]);
+      }
+      if(alive.current)setError((cause as Error).message);
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve(entry:TransferPending):Promise<boolean>{

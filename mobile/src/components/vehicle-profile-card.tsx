@@ -84,6 +84,7 @@ export function VehicleProfileCard({ profile }: { profile: MobileVehicleProfile 
           <Text style={{ color: theme.muted, fontSize: 13 }}>
             Nền tảng: {profile.gps.provider || "—"} · IMEI: {profile.gps.externalDeviceId || "—"}
             {profile.gps.lastSpeed != null ? ` · Tốc độ: ${profile.gps.lastSpeed} km/h` : ""}
+            {profile.gps.lastIgnition != null ? ` · Khóa điện: ${profile.gps.lastIgnition ? "Bật" : "Tắt"}` : ""}
           </Text>
           <View style={{ gap: 2 }}>
             {!!profile.gps.syncReceivedAt && <Text style={{ color: theme.muted, fontSize: 12 }}>Đồng bộ Himoto: {dateTime(profile.gps.syncReceivedAt)}</Text>}

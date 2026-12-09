@@ -79,10 +79,10 @@ export function ManagedAccountForm({
   const update = <K extends keyof ManagedAccountInput>(k: K, v: ManagedAccountInput[K]) =>
     setForm((p) => ({ ...p, [k]: v }));
 
-  const [grantStore,setGrantStore]=useState('');
-  const grantIds=Object.keys(form.store_grants||{});
-  const grantSelection=grantIds.includes(grantStore)?grantStore:grantIds[0];
-  const permissions=form.store_grants?.[grantSelection]||form.permissions;
+  const [grantStore, setGrantStore] = useState('');
+  const grantIds = Object.keys(form.store_grants || {});
+  const grantSelection = grantIds.includes(grantStore) ? grantStore : grantIds[0];
+  const permissions = form.store_grants?.[grantSelection] || form.permissions;
   const ownershipRole = form.access_role === 'ownership_manager';
   const availableStores = options.stores.filter(
     (s) => (!scoped || s.id === session!.user.storeId) && (!ownershipRole || s.kind === 'lease_to_own'),
@@ -129,18 +129,18 @@ export function ManagedAccountForm({
         permissions: nextPermissions,
         scope_all: value === 'all',
         store_id: nextStoreId,
-        store_grants:nextRole!==p.access_role||nextStoreId===null?p.store_grants?{}:undefined:
-          Object.keys(p.store_grants||{}).length?{...p.store_grants,[nextStoreId]:p.store_grants?.[nextStoreId]??p.permissions}:p.store_grants,
+        store_grants: nextRole !== p.access_role || nextStoreId === null ? p.store_grants ? {} : undefined :
+          Object.keys(p.store_grants || {}).length ? { ...p.store_grants, [nextStoreId]: p.store_grants?.[nextStoreId] ?? p.permissions } : p.store_grants,
       };
     });
   }
 
-  function toggleGrantStore(id:string,checked:boolean){
-    setForm(p=>{
-      const grants=Object.keys(p.store_grants||{}).length?{...p.store_grants}:p.store_id?{[p.store_id]:p.permissions}:{};
-      if(checked)grants[id]=permissions;
+  function toggleGrantStore(id: string, checked: boolean) {
+    setForm(p => {
+      const grants = Object.keys(p.store_grants || {}).length ? { ...p.store_grants } : p.store_id ? { [p.store_id]: p.permissions } : {};
+      if (checked) grants[id] = permissions;
       else delete grants[id];
-      return {...p,scope_all:false,store_id:p.store_id&&grants[p.store_id]?p.store_id:Number(Object.keys(grants)[0])||null,store_grants:grants};
+      return { ...p, scope_all: false, store_id: p.store_id && grants[p.store_id] ? p.store_id : Number(Object.keys(grants)[0]) || null, store_grants: grants };
     });
   }
   function normalizedPayload(): ManagedAccountInput {
@@ -148,9 +148,9 @@ export function ManagedAccountForm({
     return {
       ...form,
       permissions: syncedPermissions,
-      ...(isAdminActor && !form.scope_all && form.access_role !== 'admin' && form.access_role !== 'telesale_queue'
+      ...(isAdminActor && form.access_role !== 'telesale_queue'
         ? { scope_all_revenue: Boolean(form.scope_all_revenue) }
-        : { scope_all_revenue: false }),
+        : { scope_all_revenue: undefined }),
     };
   }
   function review() {
@@ -214,7 +214,7 @@ export function ManagedAccountForm({
         { ...normalizedPayload(), ...(record ? { revision: record.revision } : {}) },
         intent.key,
       );
-      await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
+      await pendingWrites.complete(scope, operation, intent.key).catch(() => { });
       activeKey = '';
       if (!alive.current) return;
       setPending(false);
@@ -231,7 +231,7 @@ export function ManagedAccountForm({
       if (activeKey && status >= 400 && status < 500) {
         const resolved = await api.resolveWrite(activeKey, operation).catch(() => null);
         if (resolved && resolved.status === 'cancelled') {
-          await pendingWrites.complete(scope, operation, activeKey).catch(() => {});
+          await pendingWrites.complete(scope, operation, activeKey).catch(() => { });
           if (alive.current) setPending(false);
         }
       }
@@ -244,7 +244,7 @@ export function ManagedAccountForm({
 
   const restrictedCallRole = form.access_role === 'telesale_queue';
   const displayedPermissions = ACCOUNT_PERMISSION_GROUPS.flatMap(group => [...group.permissions]);
-  const enabledPermissions = restrictedCallRole ? new Set<string>(['calls.work',...form.permissions.filter(permission=>permission==='calls.due')]) : new Set([...permissions, ...BASE_WORKSPACE_PERMISSIONS]);
+  const enabledPermissions = restrictedCallRole ? new Set<string>(['calls.work', ...form.permissions.filter(permission => permission === 'calls.due')]) : new Set([...permissions, ...BASE_WORKSPACE_PERMISSIONS]);
   const selectedPermCount = displayedPermissions.filter(permission => enabledPermissions.has(permission)).length;
 
   return (
@@ -253,82 +253,82 @@ export function ManagedAccountForm({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}
       >
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 22, fontWeight: '800' }}>
-            {record ? 'Cập nhật tài khoản' : 'Tạo tài khoản'}
-          </Text>
-          <SegmentedBar
-            value={part}
-            disabled={busy}
-            options={[
-              { value: 'identity', label: 'Đăng nhập' },
-              { value: 'scope', label: 'Vai trò & Cơ sở' },
-              { value: 'permissions', label: `Quyền (${selectedPermCount})` },
-            ]}
-            onChange={setPart}
-          />
-          {part === 'identity' && (
-            <Card style={{ gap: 14 }}>
-              <FormField label="Tên hiển thị tài khoản" value={form.name} onChangeText={(v) => update('name', v)} maxLength={191} editable={!busy && !pending} />
+        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 22, fontWeight: '800' }}>
+          {record ? 'Cập nhật tài khoản' : 'Tạo tài khoản'}
+        </Text>
+        <SegmentedBar
+          value={part}
+          disabled={busy}
+          options={[
+            { value: 'identity', label: 'Đăng nhập' },
+            { value: 'scope', label: 'Vai trò & Cơ sở' },
+            { value: 'permissions', label: `Quyền (${selectedPermCount})` },
+          ]}
+          onChange={setPart}
+        />
+        {part === 'identity' && (
+          <Card style={{ gap: 14 }}>
+            <FormField label="Tên hiển thị tài khoản" value={form.name} onChangeText={(v) => update('name', v)} maxLength={191} editable={!busy && !pending} />
+            <FormField
+              label="Tên đăng nhập tài khoản"
+              value={form.login_name}
+              onChangeText={(v) => update('login_name', v.toLowerCase())}
+              maxLength={80}
+              autoCapitalize="none"
+              editable={!busy && !pending}
+              hint={record ? undefined : 'Để trống để tự sinh.'}
+            />
+            {!record && (
               <FormField
-                label="Tên đăng nhập tài khoản"
-                value={form.login_name}
-                onChangeText={(v) => update('login_name', v.toLowerCase())}
-                maxLength={80}
+                label="Mật khẩu ban đầu"
+                value={form.password}
+                onChangeText={(v) => update('password', v)}
+                secureTextEntry
                 autoCapitalize="none"
+                maxLength={72}
                 editable={!busy && !pending}
-                hint={record ? undefined : 'Để trống để tự sinh.'}
+                hint="Để trống để tự sinh mật khẩu."
               />
-              {!record && (
-                <FormField
-                  label="Mật khẩu ban đầu"
-                  value={form.password}
-                  onChangeText={(v) => update('password', v)}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  maxLength={72}
-                  editable={!busy && !pending}
-                  hint="Để trống để tự sinh mật khẩu."
-                />
-              )}
-            </Card>
-          )}
-          {part === 'scope' && (
-            <Card style={{ gap: 14 }}>
-              <ChoiceField
-                label="Vai trò tài khoản"
-                value={form.access_role}
-                choices={Object.entries(ACCESS_ROLES)
-                  .filter(([value]) => !scoped || !['admin', 'headquarters_sales', 'headquarters_debt'].includes(value))
-                  .map(([value, r]) => ({ value, label: r.label }))}
-                disabled={busy || pending || record?.id === session!.user.id}
-                onChange={(v) => selectRole(v as AccessRole)}
-              />
-              <ChoiceField
-                label={grantIds.length?"Cơ sở mặc định":"Phạm vi cơ sở tài khoản"}
-                value={form.scope_all ? 'all' : String(form.store_id || '')}
-                choices={[
-                  ...(!scoped && !ownershipRole ? [{ value: '', label: 'Chọn cơ sở' }, { value: 'all', label: 'Tất cả cơ sở' }] : !scoped ? [{ value: '', label: 'Chọn cơ sở thuê sở hữu' }] : []),
-                  ...availableStores.map((s) => ({ value: String(s.id), label: s.name })),
-                ]}
-                searchable
-                disabled={busy || pending || form.access_role === 'admin' || scoped}
-                onChange={selectStore}
-              />
-              {isAdminActor&&!form.scope_all&&branchGrantRoles.some(role=>role===form.access_role)&&<View style={{gap:8}}>
-                {grantableStores.length <= 4 && <Text style={{fontWeight:'700',color:theme.text}}>Cơ sở được cấp quyền</Text>}
-                <CollapsibleList title="Cơ sở được cấp quyền" count={grantableStores.length}
-                  summary={`${grantableStores.length} cơ sở · Đã chọn ${grantIds.length || (form.store_id ? 1 : 0)}`}>
-                {grantableStores.map(s=>{
-                  const checked=grantIds.length?grantIds.includes(String(s.id)):form.store_id===s.id;
-                  return <Pressable key={s.id} accessibilityRole="checkbox" accessibilityState={{checked}} disabled={busy||pending}
-                    onPress={()=>toggleGrantStore(String(s.id),!checked)} style={{minHeight:44,flexDirection:'row',alignItems:'center',gap:12}}>
-                    {checked?<Check size={18} color={theme.primary}/>:<Square size={18} color={theme.muted}/>}
-                    <Text style={{color:theme.text}}>{s.name}</Text>
+            )}
+          </Card>
+        )}
+        {part === 'scope' && (
+          <Card style={{ gap: 14 }}>
+            <ChoiceField
+              label="Vai trò tài khoản"
+              value={form.access_role}
+              choices={Object.entries(ACCESS_ROLES)
+                .filter(([value]) => !scoped || !['admin', 'headquarters_sales', 'headquarters_debt'].includes(value))
+                .map(([value, r]) => ({ value, label: r.label }))}
+              disabled={busy || pending || record?.id === session!.user.id}
+              onChange={(v) => selectRole(v as AccessRole)}
+            />
+            <ChoiceField
+              label={grantIds.length ? "Cơ sở mặc định" : "Phạm vi cơ sở tài khoản"}
+              value={form.scope_all ? 'all' : String(form.store_id || '')}
+              choices={[
+                ...(!scoped && !ownershipRole ? [{ value: '', label: 'Chọn cơ sở' }, { value: 'all', label: 'Tất cả cơ sở' }] : !scoped ? [{ value: '', label: 'Chọn cơ sở thuê sở hữu' }] : []),
+                ...availableStores.map((s) => ({ value: String(s.id), label: s.name })),
+              ]}
+              searchable
+              disabled={busy || pending || form.access_role === 'admin' || scoped}
+              onChange={selectStore}
+            />
+            {isAdminActor && !form.scope_all && branchGrantRoles.some(role => role === form.access_role) && <View style={{ gap: 8 }}>
+              {grantableStores.length <= 4 && <Text style={{ fontWeight: '700', color: theme.text }}>Cơ sở được cấp quyền</Text>}
+              <CollapsibleList title="Cơ sở được cấp quyền" count={grantableStores.length}
+                summary={`${grantableStores.length} cơ sở · Đã chọn ${grantIds.length || (form.store_id ? 1 : 0)}`}>
+                {grantableStores.map(s => {
+                  const checked = grantIds.length ? grantIds.includes(String(s.id)) : form.store_id === s.id;
+                  return <Pressable key={s.id} accessibilityRole="checkbox" accessibilityState={{ checked }} disabled={busy || pending}
+                    onPress={() => toggleGrantStore(String(s.id), !checked)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    {checked ? <Check size={18} color={theme.primary} /> : <Square size={18} color={theme.muted} />}
+                    <Text style={{ color: theme.text }}>{s.name}</Text>
                   </Pressable>;
                 })}
                 </CollapsibleList>
               </View>}
-              {isAdminActor && !form.scope_all && form.access_role !== 'admin' && form.access_role !== 'telesale_queue' && (
+              {isAdminActor && !restrictedCallRole && (
                 <CheckboxField
                   label="Cấp thêm quyền xem doanh thu tất cả cơ sở"
                   checked={Boolean(form.scope_all_revenue)}
@@ -338,136 +338,136 @@ export function ManagedAccountForm({
               )}
               <CheckboxField
                 label="Cho phép tài khoản đăng nhập"
-                checked={form.enabled}
-                disabled={busy || pending || record?.id === session!.user.id}
-                onChange={(checked) => update('enabled', checked)}
-              />
-              <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
-                {form.scope_all
-                  ? 'Truy cập toàn bộ cơ sở theo quyền đã cấp.'
-                  : ownershipRole
-                    ? 'Quản lý thuê sở hữu chỉ gắn với cơ sở Thuê sở hữu và tự động đủ quyền vận hành cơ sở đó.'
-                    : 'Chỉ truy cập cơ sở được phân công theo quyền đã cấp.'}
+              checked={form.enabled}
+              disabled={busy || pending || record?.id === session!.user.id}
+              onChange={(checked) => update('enabled', checked)}
+            />
+            <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+              {form.scope_all
+                ? 'Truy cập toàn bộ cơ sở theo quyền đã cấp.'
+                : ownershipRole
+                  ? 'Quản lý thuê sở hữu chỉ gắn với cơ sở Thuê sở hữu và tự động đủ quyền vận hành cơ sở đó.'
+                  : 'Chỉ truy cập cơ sở được phân công theo quyền đã cấp.'}
+            </Text>
+          </Card>
+        )}
+        {part === 'permissions' && (
+          <>
+            <Text style={{ color: theme.text, fontWeight: '600' }}>
+              {selectedPermCount}/{displayedPermissions.length} quyền
+            </Text>
+            {!!grantSelection && <ChoiceField label="Đang chỉnh quyền của cơ sở" value={grantSelection}
+              choices={grantableStores.filter(s => grantIds.includes(String(s.id))).map(s => ({ value: String(s.id), label: s.name }))}
+              disabled={busy || pending} onChange={setGrantStore} />}
+            {restrictedCallRole && (
+              <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
+                Vai trò Telesale chỉ gọi theo danh sách: mặc định có quyền Gọi khách hàng (calls.work) và tùy chọn cấp thêm quyền nhắc nợ đến hạn (calls.due). Không kế thừa quyền xem danh mục khách, xe hoặc hợp đồng.
               </Text>
-            </Card>
-          )}
-          {part === 'permissions' && (
-            <>
-              <Text style={{ color: theme.text, fontWeight: '600' }}>
-                {selectedPermCount}/{displayedPermissions.length} quyền
-              </Text>
-              {!!grantSelection&&<ChoiceField label="Đang chỉnh quyền của cơ sở" value={grantSelection}
-                choices={grantableStores.filter(s=>grantIds.includes(String(s.id))).map(s=>({value:String(s.id),label:s.name}))}
-                disabled={busy||pending} onChange={setGrantStore}/>}
-              {restrictedCallRole && (
-                <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
-                  Vai trò Telesale chỉ gọi theo danh sách: mặc định có quyền Gọi khách hàng (calls.work) và tùy chọn cấp thêm quyền nhắc nợ đến hạn (calls.due). Không kế thừa quyền xem danh mục khách, xe hoặc hợp đồng.
-                </Text>
-              )}
-              {grantIds.length>1&&<Button secondary label="Áp bộ quyền này cho tất cả cơ sở đã chọn" disabled={busy||pending}
-                onPress={()=>update('store_grants',Object.fromEntries(grantIds.map(id=>[id,permissions])))}/>}
-              {ACCOUNT_PERMISSION_GROUPS.map((g) => {
-                const groupPermissions = g.permissions.filter(p => p !== 'revenue.read' ||
-                  (canGrantRevenuePermission(form.access_role) && !(form.access_role === 'accounting' && form.scope_all)));
-                if (!groupPermissions.length) return null;
-                return (
+            )}
+            {grantIds.length > 1 && <Button secondary label="Áp bộ quyền này cho tất cả cơ sở đã chọn" disabled={busy || pending}
+              onPress={() => update('store_grants', Object.fromEntries(grantIds.map(id => [id, permissions])))} />}
+            {ACCOUNT_PERMISSION_GROUPS.map((g) => {
+              const groupPermissions = g.permissions.filter(p => p !== 'revenue.read' ||
+                (canGrantRevenuePermission(form.access_role) && !(form.access_role === 'accounting' && form.scope_all)));
+              if (!groupPermissions.length) return null;
+              return (
                 <Card key={g.title} style={{ gap: 6 }}>
                   {groupPermissions.length <= 4 && <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{g.title}</Text>}
                   <CollapsibleList title={g.title} count={groupPermissions.length}
                     summary={`${groupPermissions.filter(p => enabledPermissions.has(p)).length}/${groupPermissions.length} quyền đã chọn`}>
-                  {groupPermissions.map((p) => {
-                    const isBase = !restrictedCallRole && BASE_WORKSPACE_PERMISSIONS.includes(p);
-                    const checked = enabledPermissions.has(p);
-                    const restrictedDelete = p === 'contracts.delete' && !['admin', 'accounting'].includes(form.access_role);
-                    const actorMissing = !isAdminActor && !session!.user.permissions.includes(p);
-                    const permDisabled = (restrictedCallRole && p !== 'calls.due') || isBase || busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
-                    return (
-                      <Pressable
-                        key={p}
-                        accessibilityRole="checkbox"
-                        accessibilityLabel={ACCESS_PERMISSION_LABELS[p] + (isBase ? ' (mặc định)' : '')}
-                        accessibilityState={{ checked, disabled: permDisabled }}
-                        disabled={permDisabled}
-                        onPress={() => {
-                          const next=checked?permissions.filter(x=>x!==p):[...permissions,p];
-                          if(grantSelection)update('store_grants',{...form.store_grants,[grantSelection]:next});
-                          else update('permissions',next);
-                        }}
-                        style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: permDisabled ? 0.55 : 1 }}
-                      >
-                        <View
-                          style={{
-                            width: 24,
-                            height: 24,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            borderWidth: 1,
-                            borderColor: theme.controlBorder,
-                            borderRadius: 6,
-                            backgroundColor: checked ? theme.primary : theme.surface,
+                    {groupPermissions.map((p) => {
+                      const isBase = !restrictedCallRole && BASE_WORKSPACE_PERMISSIONS.includes(p);
+                      const checked = enabledPermissions.has(p);
+                      const restrictedDelete = p === 'contracts.delete' && !['admin', 'accounting'].includes(form.access_role);
+                      const actorMissing = !isAdminActor && !session!.user.permissions.includes(p);
+                      const permDisabled = (restrictedCallRole && p !== 'calls.due') || isBase || busy || pending || form.access_role === 'admin' || ownershipRole || restrictedDelete || actorMissing;
+                      return (
+                        <Pressable
+                          key={p}
+                          accessibilityRole="checkbox"
+                          accessibilityLabel={ACCESS_PERMISSION_LABELS[p] + (isBase ? ' (mặc định)' : '')}
+                          accessibilityState={{ checked, disabled: permDisabled }}
+                          disabled={permDisabled}
+                          onPress={() => {
+                            const next = checked ? permissions.filter(x => x !== p) : [...permissions, p];
+                            if (grantSelection) update('store_grants', { ...form.store_grants, [grantSelection]: next });
+                            else update('permissions', next);
                           }}
+                          style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: permDisabled ? 0.55 : 1 }}
                         >
-                          {checked ? <Check size={16} color="white" /> : <Square size={15} color={theme.muted} />}
-                        </View>
-                        <Text style={{ color: theme.text, flex: 1, fontSize: 14, lineHeight: 20 }}>
-                          {ACCESS_PERMISSION_LABELS[p]}{isBase ? ' (mặc định)' : ''}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                          <View
+                            style={{
+                              width: 24,
+                              height: 24,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              borderWidth: 1,
+                              borderColor: theme.controlBorder,
+                              borderRadius: 6,
+                              backgroundColor: checked ? theme.primary : theme.surface,
+                            }}
+                          >
+                            {checked ? <Check size={16} color="white" /> : <Square size={15} color={theme.muted} />}
+                          </View>
+                          <Text style={{ color: theme.text, flex: 1, fontSize: 14, lineHeight: 20 }}>
+                            {ACCESS_PERMISSION_LABELS[p]}{isBase ? ' (mặc định)' : ''}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                   </CollapsibleList>
                 </Card>
-                );
-              })}
-              <Text style={{ color: theme.muted, fontSize: 13 }}>
-                Quản lý Thuê sở hữu được quản lý tài khoản và hợp đồng trong phạm vi cơ sở được giao.
-              </Text>
-            </>
-          )}
-          {!!error && <InlineError message={error} />}
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Button equalWidth secondary label="Hủy" disabled={busy} onPress={() => router.back()} />
-            <Button equalWidth label="Rà soát lưu tài khoản" loading={busy} disabled={pending} onPress={review} />
-          </View>
-          {pending && !busy && (
-            <Button
-              secondary
-              label="Đối chiếu tài khoản trong Tài khoản"
-              onPress={() => {
-                setLeaving(true);
-                prevent();
-                router.push('/(tabs)/account');
-              }}
-            />
-          )}
-          {confirm && (
-            <ConfirmEdit
-              title="Lưu tài khoản và phân quyền?"
-              message={`${form.name} · ${form.login_name || 'Tự sinh tên đăng nhập'}\n${ACCESS_ROLES[form.access_role].label} · ${form.scope_all ? 'Toàn hệ thống' : options.stores.find((s) => s.id === form.store_id)?.name || 'Chưa phân cơ sở'}\n${form.enabled ? 'Cho phép đăng nhập' : 'Khóa đăng nhập'}`}
-              confirmLabel="Xác nhận lưu tài khoản"
-              onCancel={() => setConfirm(false)}
-              onConfirm={() => {
-                void save();
-              }}
-            />
-          )}
-          {exit && (
-            <ConfirmEdit
-              title="Rời phần tài khoản?"
-              message={pending ? 'Mã gốc được giữ trong Tài khoản để đối chiếu.' : 'Các thay đổi chưa lưu sẽ bị bỏ.'}
-              confirmLabel="Rời biểu mẫu tài khoản"
-              onCancel={() => setExit(null)}
-              onConfirm={() => {
-                const repeat = exit;
-                setExit(null);
-                setLeaving(true);
-                prevent();
-                repeat();
-              }}
-            />
-          )}
-          {issued && <AccountIssuedCredentials value={issued} onClose={() => finishToAccount(savedAccountId || 0)} />}
-        </KeyboardFormScrollView>
+              );
+            })}
+            <Text style={{ color: theme.muted, fontSize: 13 }}>
+              Quản lý Thuê sở hữu được quản lý tài khoản và hợp đồng trong phạm vi cơ sở được giao.
+            </Text>
+          </>
+        )}
+        {!!error && <InlineError message={error} />}
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Button equalWidth secondary label="Hủy" disabled={busy} onPress={() => router.back()} />
+          <Button equalWidth label="Rà soát lưu tài khoản" loading={busy} disabled={pending} onPress={review} />
+        </View>
+        {pending && !busy && (
+          <Button
+            secondary
+            label="Đối chiếu tài khoản trong Tài khoản"
+            onPress={() => {
+              setLeaving(true);
+              prevent();
+              router.push('/(tabs)/account');
+            }}
+          />
+        )}
+        {confirm && (
+          <ConfirmEdit
+            title="Lưu tài khoản và phân quyền?"
+            message={`${form.name} · ${form.login_name || 'Tự sinh tên đăng nhập'}\n${ACCESS_ROLES[form.access_role].label} · ${form.scope_all ? 'Toàn hệ thống' : options.stores.find((s) => s.id === form.store_id)?.name || 'Chưa phân cơ sở'}\n${form.enabled ? 'Cho phép đăng nhập' : 'Khóa đăng nhập'}`}
+            confirmLabel="Xác nhận lưu tài khoản"
+            onCancel={() => setConfirm(false)}
+            onConfirm={() => {
+              void save();
+            }}
+          />
+        )}
+        {exit && (
+          <ConfirmEdit
+            title="Rời phần tài khoản?"
+            message={pending ? 'Mã gốc được giữ trong Tài khoản để đối chiếu.' : 'Các thay đổi chưa lưu sẽ bị bỏ.'}
+            confirmLabel="Rời biểu mẫu tài khoản"
+            onCancel={() => setExit(null)}
+            onConfirm={() => {
+              const repeat = exit;
+              setExit(null);
+              setLeaving(true);
+              prevent();
+              repeat();
+            }}
+          />
+        )}
+        {issued && <AccountIssuedCredentials value={issued} onClose={() => finishToAccount(savedAccountId || 0)} />}
+      </KeyboardFormScrollView>
     </SafeAreaView>
   );
 }

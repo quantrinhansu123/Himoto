@@ -93,7 +93,6 @@ export function Button({
     >
       {loading ? <ActivityIndicator size="small" color={textColor} /> : icon}
       <Text
-        numberOfLines={2}
         style={[
           styles.buttonText,
           compact && styles.buttonTextSmall,
@@ -203,11 +202,11 @@ export function Chip({
         <Check size={14} color={theme.primary} accessible={false} />
       )}
       <Text
-        numberOfLines={1}
         style={{
           color: selected ? theme.primary : theme.text,
           fontSize: 13,
           fontWeight: selected ? "700" : "600",
+          flexShrink: 1,
         }}
       >
         {label}
@@ -255,9 +254,6 @@ export function SegmentedBar<T extends string>({
         ]}
       >
         <Text
-          numberOfLines={scrollable ? 1 : 2}
-          adjustsFontSizeToFit={!scrollable}
-          minimumFontScale={0.82}
           style={{
             color: active ? theme.primary : theme.muted,
             fontSize: scrollable ? 13 : 12.5,
@@ -521,7 +517,6 @@ export function PaginationBar({
         </Text>
       </Pressable>
       <Text
-        numberOfLines={2}
         style={{
           color: theme.muted,
           fontSize: 12.5,
@@ -896,7 +891,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 9,
     borderRadius: 999,
-    alignSelf: "flex-start",
+    flexShrink: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

@@ -69,6 +69,7 @@ export function mobileUser(user: SessionUser): MobileUser {
     ...(user.allowed_stores ? { allowedStores:user.allowed_stores } : {}),
     ...(user.scope_all_read === true ? { allStoresRead: true } : {}),
     ...(user.scope_all_contracts_read === true ? { allContractsRead: true } : {}),
+    ...(user.scope_all_revenue === true ? { scopeAllRevenue: true } : {}),
     ...(user.has_hr_position === true ? { has_hr_position: true } : {}),
   };
 }
@@ -169,9 +170,12 @@ export async function requireMobileSession(
   const endpoint = request.nextUrl.pathname;
   if (isRestrictedCallRole(user) &&
       !/^\/api\/mobile\/v1\/call-queue(?:\/|$)/.test(endpoint) &&
+      !/^\/api\/mobile\/v1\/attendance(?:\/|$)/.test(endpoint) &&
+      !/^\/api\/mobile\/v1\/notifications(?:\/|$)/.test(endpoint) &&
+      !/^\/api\/mobile\/v1\/push(?:\/|$)/.test(endpoint) &&
+      !/^\/api\/mobile\/v1\/guide(?:[-/]|$)/.test(endpoint) &&
       !/^\/api\/mobile\/v1\/session(?:\/(?:refresh|password))?$/.test(endpoint) &&
-      endpoint !== '/api/mobile/v1/notifications/device' &&
-      !(request.method === 'GET' && ['/api/mobile/v1/workspace', '/api/mobile/v1/notifications'].includes(endpoint))) {
+      !(request.method === 'GET' && endpoint === '/api/mobile/v1/workspace')) {
     throw new MobileError('Tài khoản chỉ có quyền làm việc trong hàng đợi gọi khách.', 403, 'FORBIDDEN');
   }
   return {

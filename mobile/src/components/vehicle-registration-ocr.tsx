@@ -13,7 +13,7 @@ import { VEHICLE_DOCUMENT_SLOTS } from '../../../shared/vehicle-profile-fields';
 import { mediaOperation, type MobileMediaSlotInfo } from '../../../shared/mobile-record-media';
 import { mediaMutationOperations } from '../../../shared/mobile-media-delete';
 import { nextPhotoInGroup, photoBaseSlot } from '../../../shared/photo-slot-groups';
-import { stagedPhotoWork, stagedPhotoIdentity } from '@/lib/staged-photo-work';
+import { stagedPhotoWork, stagedPhotoIdentity, discardStagedPhotos } from '@/lib/staged-photo-work';
 import { openPhotoBatchStore } from '@/lib/photo-batch-store';
 import { savePhotoBatch, type BatchPhoto, type PhotoBatchAdapter, type PhotoBatchStore } from '@/lib/photo-batch';
 import { selectRecordMediaPhotos, type RecordMediaPhoto } from '@/lib/record-media-photo';
@@ -457,6 +457,33 @@ export function VehicleRegistrationOcr({
       </View>
 
       {!!(error || work.error?.message) && <InlineError message={error || work.error!.message} />}
+      {vehicleId === undefined && !!work.data?.recordId && (
+        <Card style={{ gap: 8, backgroundColor: theme.tint }}>
+          <Text style={{ color: theme.text, fontSize: 13.5, lineHeight: 20 }}>
+            Có bộ ảnh giấy tờ từ lượt thêm xe #{work.data.recordId} chưa hoàn tất tải lên.
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button
+              size="sm"
+              equalWidth
+              label="Mở hồ sơ xe đã lưu"
+              onPress={() => router.push({ pathname: '/vehicle/[id]', params: { id: String(work.data!.recordId) } })}
+            />
+            <Button
+              size="sm"
+              equalWidth
+              secondary
+              label="Bỏ hàng đợi cũ"
+              onPress={() => {
+                if (!scope || !work.data?.recordId) return;
+                void discardStagedPhotos(scope, 'vehicle')
+                  .then(() => work.refetch())
+                  .catch((cause) => { if (alive.current) setError((cause as Error).message); });
+              }}
+            />
+          </View>
+        </Card>
+      )}
       {vehicleId !== undefined && savedMedia.isPending && (
         <Text style={{ color: theme.muted, fontSize: 13 }}>Đang tải ảnh giấy tờ đã lưu…</Text>
       )}

@@ -26,11 +26,13 @@ export function ShiftStockPhotos({
   writable,
   onRevealPreview,
   onScrollToList,
+  onChanged,
 }: {
   report: ShiftReport;
   writable: boolean;
   onRevealPreview?: (relativeY: number) => void;
   onScrollToList?: () => void;
+  onChanged?: () => void;
 }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient();
   const currentDay = isShiftStockDay(report.payload.date);
@@ -118,6 +120,7 @@ export function ShiftStockPhotos({
 
   function refreshReport() {
     void cache.invalidateQueries({ queryKey: ['shifts'] });
+    onChanged?.();
     return cache.invalidateQueries({ queryKey: ['shift', session!.user.id, String(report.id)] });
   }
 
@@ -226,7 +229,6 @@ export function ShiftStockPhotos({
           })}
         >
           <Text
-            numberOfLines={1}
             style={{
               flex: 1,
               color: isSelected ? theme.primary : theme.text,

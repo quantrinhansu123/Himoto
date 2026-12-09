@@ -104,7 +104,18 @@ function ShiftReportsList({ initialReportType }: { initialReportType: ShiftRepor
               <KeyValueRow label="Người lập" value={row.created_by_name} />
             </View>
             <View style={{ flexDirection: 'row', gap: 8, paddingTop: 2 }}>
-              <Button size="sm" equalWidth label="Mở báo cáo" onPress={() => router.push({ pathname: '/shift/[id]', params: { id: String(row.id) } })} />
+              <Button
+                size="sm"
+                equalWidth
+                label="Mở báo cáo"
+                onPress={() =>
+                  router.push(
+                    row.status === 'draft' && options.data?.canWrite
+                      ? { pathname: '/shift-editor/[id]', params: { id: String(row.id) } }
+                      : { pathname: '/shift/[id]', params: { id: String(row.id) } },
+                  )
+                }
+              />
               {row.status === 'submitted' && (
                 <Button size="sm" equalWidth secondary label={options.data?.canReview && row.audit?.status !== 'confirmed' ? 'Đối soát KTNB' : 'Xem đối soát'} onPress={() => router.push({ pathname: '/shift-audit/[id]', params: { id: String(row.id) } })} />
               )}

@@ -122,8 +122,8 @@ function TransferHistory() {
             {session!.user.permissions.some(p => p === "vehicles.transfer" || p === "vehicles.receive") && (
               <Button size="sm" equalWidth secondary label="Điều chuyển" onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id: String(item.vehicle_id) } })} />
             )}
-            {(item.action === 'transfer' || item.action === 'receive') && (
-              <Button size="sm" equalWidth secondary label="Telegram" onPress={() => router.push({ pathname: '/transfer-telegram/[id]/[eventId]', params: { id: String(item.vehicle_id), eventId: String(item.id) } })} />
+            {!!item.telegram_event_id && (
+              <Button size="sm" equalWidth secondary label="Telegram" onPress={() => router.push({ pathname: '/transfer-telegram/[id]/[eventId]', params: { id: String(item.vehicle_id), eventId: String(item.telegram_event_id) } })} />
             )}
           </View>
         </Card>}

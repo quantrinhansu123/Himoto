@@ -642,7 +642,6 @@ export default function Notifications() {
                             />
                           )}
                           <Text
-                            numberOfLines={2}
                             style={{
                               flex: 1,
                               color: theme.text,

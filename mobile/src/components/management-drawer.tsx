@@ -127,6 +127,7 @@ export function ManagementDrawer({
         title: "KẾ TOÁN",
         items: [
           { id: "cashbook", label: "Sổ quỹ / Sổ két", route: "/cashbook", icon: Wallet, permission: "finance.read" },
+          { id: "payment-events", label: "Tiền về qua SePay", route: "/payment-events", icon: Wallet, permission: "finance.read" },
           { id: "staff-sales", label: "Báo cáo doanh thu", route: "/staff-sales", icon: ReceiptText, permission: "revenue.read" },
           { id: "debt-reminders", label: "Gửi nhắc nợ", route: "/debt-reminders", icon: MessageCircle, permission: "contracts.read" },
           { id: "collection-report", label: "Báo cáo nợ chậm", route: "/collection-report", icon: AlertTriangle, permission: "contracts.read" },
@@ -367,13 +368,11 @@ export function ManagementDrawer({
             </View>
             <View style={{ flex: 1 }}>
               <Text
-                numberOfLines={1}
                 style={[styles.userName, { color: theme.text }]}
               >
                 {session?.user?.name || "Nhân viên"}
               </Text>
               <Text
-                numberOfLines={1}
                 style={[styles.userRole, { color: theme.muted }]}
               >
                 {userRoleLabel} · {currentStore}

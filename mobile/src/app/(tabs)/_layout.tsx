@@ -45,10 +45,8 @@ export default function TabLayout() {
         tabBarLabelStyle: { fontSize: 11.5, lineHeight: 15, fontWeight: "600" },
         tabBarLabel: ({ color, children }) => (
           <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.78}
-            style={{ color, fontSize: 11.5, lineHeight: 15, fontWeight: '600', textAlign: 'center', maxWidth: '100%' }}
+            maxFontSizeMultiplier={1.15}
+            style={{ color, fontSize: 11, lineHeight: 14, fontWeight: '600', textAlign: 'center', maxWidth: '100%' }}
           >
             {children}
           </Text>

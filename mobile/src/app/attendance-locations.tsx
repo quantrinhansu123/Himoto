@@ -4,6 +4,7 @@ import { usePreventRemove } from 'expo-router';
 import { Linking, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSession } from '@/providers/session';
+import { isDefiniteClientRejection } from '@/lib/write-error';
 import { useTheme } from '@/theme';
 import { locateAttendance } from '@/lib/attendance-capture';
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from '@/components/ui';
@@ -23,8 +24,7 @@ export default function Route() {
     if (running.current || !valid) return; running.current = true; setBusy(true); setConfirm(false); setError(''); setNotice('');
     try { await api!.saveAttendanceLocation({ storeId: store, latitude: lat, longitude: lng }); await query.refetch(); setNotice('Đã lưu vị trí chấm công của cơ sở.'); }
     catch (cause) {
-      const status = typeof (cause as { status?: unknown })?.status === 'number' ? (cause as { status: number }).status : 0;
-      if (status !== 400 && status !== 422) {
+      if (!isDefiniteClientRejection(cause)) {
         setUncertain(true);
         setError((cause as Error).message + ' Tải lại để đối chiếu trước khi lưu tiếp.');
       } else {
@@ -58,8 +58,8 @@ export default function Route() {
     {query.isPending ? <StateView title="Đang tải vị trí cơ sở…" loading /> : query.isError ? <StateView title="Chưa tải được vị trí cơ sở" message={query.error.message} retry={() => void query.refetch()} /> : <Card style={{ gap: 12 }}>
       <ChoiceField label="Cơ sở" value={store} searchable choices={query.data.map(row => ({ value: String(row.id), label: `${row.store_name} · ${row.latitude != null && row.longitude != null ? 'Đã có GPS' : 'Chưa cấu hình GPS'}` }))} disabled={busy || uncertain} onChange={choose} />
       {selectedRow && <View style={{ gap: 4 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text style={{ color: theme.muted, fontSize: 13 }}>Trạng thái GPS</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>Trạng thái GPS</Text>
           <StatusBadge status={selectedRow.latitude != null && selectedRow.longitude != null ? 'active' : 'warning'} label={selectedRow.latitude != null && selectedRow.longitude != null ? 'Đã cấu hình GPS' : 'Chưa cấu hình'} />
         </View>
         {selectedRow.latitude != null && selectedRow.longitude != null && <KeyValueRow label="Tọa độ đã lưu" value={`${selectedRow.latitude}, ${selectedRow.longitude}`} selectable emphasize />}

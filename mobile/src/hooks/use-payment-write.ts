@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { MobilePaymentInput, MobilePaymentReceipt } from "../../../shared/mobile-finance";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { ApiError } from "@/lib/api";
 
 export function usePaymentWrite(id: string, dirty: boolean,swapFee=false) {
@@ -58,13 +59,18 @@ export function usePaymentWrite(id: string, dirty: boolean,swapFee=false) {
     if (!api || !scope || !checked || running.current || key || receipt) return;
     running.current = true; setBusy(true); setError(""); setNotice("");
     const original = token.current;
+    let reservedKey: string | null = null;
     try {
       const pending = await pendingWrites.reserve(scope, operation, () => uuid.v4().toLowerCase());
       if (!current(original)) return;
+      reservedKey = pending;
       setKey(pending);
       const result = await api.recordPayment(id, input, pending);
       if (current(original)) accept(result);
     } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (current(original)) setKey(null);
+      }
       if (current(original)) {
         setError((cause as Error).message);
         if (cause instanceof ApiError && (cause.status === 0 || cause.status >= 500))

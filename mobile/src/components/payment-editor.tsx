@@ -31,6 +31,7 @@ import { useSession } from "@/providers/session";
 import { usePaymentWrite } from "@/hooks/use-payment-write";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { formatMoneyDigits } from "@/lib/write-error";
 import { money, useTheme } from "@/theme";
 import {
   Button,
@@ -46,6 +47,8 @@ import { CheckboxField, ChoiceField, FormField } from "./form-fields";
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { RentalDateTime } from "./rental-date-time";
 import { ConfirmEdit } from "./editor-sheet";
+import { BillPhoto } from "./bill-photo";
+import { InlineRecordMedia } from "./inline-record-media";
 
 const paymentNow = () =>
   new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
@@ -137,9 +140,7 @@ function PaymentForm({
   );
   const [amount, setAmount] = useState("");
   const [amountTouched, setAmountTouched] = useState(false);
-  const [method, setMethod] = useState<MobileCollectionMethod>(
-    backfill ? "cash" : "transfer",
-  );
+  const [method, setMethod] = useState<MobileCollectionMethod>("cash");
   const [account, setAccount] = useState("");
   const [initialTime] = useState(() => (backfill ? "" : paymentNow()));
   const [paidAt, setPaidAt] = useState(initialTime);
@@ -159,7 +160,7 @@ function PaymentForm({
   const dirty =
     (amountTouched && !!amount) ||
     purpose !== (initialPurpose ?? null) ||
-    method !== (backfill ? "cash" : "transfer") ||
+    method !== "cash" ||
     !!account ||
     paidAt !== initialTime ||
     note !== null ||
@@ -261,6 +262,27 @@ function PaymentForm({
   const available = data?.accounts.filter((row) => row.method === method) ?? [];
   const effectiveAccount =
     account || (available.length === 1 ? `${method}:${available[0].id}` : "");
+  const chosenAccountId = effectiveAccount.includes(":") ? effectiveAccount.split(":")[1] : "";
+  const showInlineQr =
+    !isRefund &&
+    !backfill &&
+    (method === "transfer" || method === "company_transfer") &&
+    Boolean(data && chosenAccountId);
+  const qrQuery = useQuery({
+    queryKey: ["payment-inline-qr", api?.origin, session?.user.id, id, chosenAccountId],
+    queryFn: ({ signal }) =>
+      api!.contractQr(id, new URLSearchParams(chosenAccountId ? { account_id: chosenAccountId } : {}), signal),
+    enabled: Boolean(api && showInlineQr && !action.receipt && !action.key),
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: showInlineQr && !action.receipt && !action.key ? 5000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const debtOverpay =
+    selected === "debt" &&
+    data?.rentalRemaining != null &&
+    /^[1-9]\d{0,12}$/.test(effectiveAmount) &&
+    Number(effectiveAmount) > data.rentalRemaining;
 
   function review(at: number) {
     Keyboard.dismiss();
@@ -749,7 +771,7 @@ function PaymentForm({
                     ? "Số tiền thực chi / hoàn (VND)"
                     : "Số tiền thực thu (VND)"
                 }
-                value={effectiveAmount}
+                value={formatMoneyDigits(effectiveAmount)}
                 onChangeText={(value) => {
                   setAmount(value.replace(/\D/g, ""));
                   setAmountTouched(true);
@@ -757,12 +779,19 @@ function PaymentForm({
                 }}
                 editable={!locked}
                 keyboardType="number-pad"
-                maxLength={13}
+                maxLength={17}
                 hint={
                   /^[1-9]\d{0,12}$/.test(effectiveAmount)
                     ? `Số tiền: ${money(Number(effectiveAmount))}`
                     : "Nhập số tiền nguyên bằng VND."
                 }
+              />
+            )}
+            {debtOverpay && (
+              <InfoBanner
+                tone="warning"
+                title={`Số tiền vượt công nợ hiện tại (${money(data?.rentalRemaining ?? 0)})`}
+                message="Nếu đây là khoản phí phát sinh thêm (không thuộc công nợ cũ), hãy chuyển nghiệp vụ sang «Thu thêm» để cộng vào tổng hợp đồng."
               />
             )}
             <RentalDateTime
@@ -821,6 +850,44 @@ function PaymentForm({
                 message="Chưa có tài khoản hoạt động phù hợp với hình thức và cơ sở này."
               />
             )}
+            {showInlineQr && qrQuery.data?.qrUrl && (
+              <View style={{ gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.background }}>
+                <Text style={{ color: theme.text, fontSize: 14, fontWeight: "800" }}>
+                  Mã QR chuyển khoản & đối soát SePay
+                </Text>
+                <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+                  {qrQuery.data.bank
+                    ? `${qrQuery.data.bank.bankCode} · ${qrQuery.data.bank.accountNumber} · ${qrQuery.data.bank.accountName}`
+                    : ""}
+                  {qrQuery.data.memo ? `${qrQuery.data.bank ? "\n" : ""}Nội dung CK: ${qrQuery.data.memo}` : ""}
+                </Text>
+                <BillPhoto
+                  context="thanh toán"
+                  source={{
+                    uri: (() => {
+                      try {
+                        const u = new URL(qrQuery.data.qrUrl);
+                        if (/^[1-9]\d{0,12}$/.test(effectiveAmount)) u.searchParams.set("amount", effectiveAmount);
+                        return u.toString();
+                      } catch {
+                        return qrQuery.data.qrUrl;
+                      }
+                    })(),
+                  }}
+                  label="Mã QR chuyển khoản"
+                />
+                <Button
+                  size="sm"
+                  secondary
+                  label="Kiểm tra tiền về SePay ngay"
+                  loading={qrQuery.isFetching}
+                  onPress={() => {
+                    void qrQuery.refetch();
+                    void query.refetch();
+                  }}
+                />
+              </View>
+            )}
             <FormField
               label="Nội dung thu/chi"
               value={effectiveNote}
@@ -836,6 +903,15 @@ function PaymentForm({
               Hợp đồng hiện không có nghiệp vụ thu/chi khả dụng.
             </Text>
           </Card>
+        )}
+        {!isRefund && (
+          <InlineRecordMedia
+            target={{ entity: "contracts", id: Number(id), kind: "rental", referenceId: Number(id) }}
+            title="Ảnh hợp đồng đã ký & bill chuyển khoản"
+            slotFilter={(s) => /contract|bill|payment|receipt|document/i.test(s.slot)}
+            allowVideo={false}
+            disabled={locked}
+          />
         )}
       </KeyboardFormScrollView>
 

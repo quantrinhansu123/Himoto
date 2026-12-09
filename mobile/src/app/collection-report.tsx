@@ -125,7 +125,7 @@ function CollectionReport() {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
             <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: '800' }}>{item.code}</Text>
-            <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{item.customer}</Text>
+            <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{item.customer}</Text>
           </View>
           <StatusBadge status="overdue" label={`Trễ ${item.days} ngày`} />
         </View>
@@ -133,13 +133,14 @@ function CollectionReport() {
           <KeyValueRow label="Nợ đến hạn" strong valueColor={theme.danger} value={money(item.amount)} />
           {item.late_fee !== null && <KeyValueRow label="Phí trễ tạm tính" value={money(item.late_fee)} />}
           <KeyValueRow label="Biển số / PGD" value={`${item.vehicle || 'Chưa có BS'} · ${item.store_name}`} />
+          {!!item.started_at && <KeyValueRow label="Ngày thuê" value={dateTime(item.started_at)} />}
           <KeyValueRow label="Hạn trả / GPS" value={`${dateTime(item.due_at)} · ${item.gps.map(state => GPS_STATE_LABELS[state] ?? state).join(', ') || '—'}`} />
           <KeyValueRow label="Xử lý" value={`${CONTACT_STATUSES[item.followup.contact_status]} · ${HANDLING_STATUSES[item.followup.handling_status]}`} />
           {!!(item.followup.customer_condition || item.customer_status) && <KeyValueRow label="Tình trạng" value={item.followup.customer_condition || item.customer_status} />}
         </View>
-        {!!item.followup.notes && <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }} numberOfLines={3}>{item.followup.notes}</Text>}
+        {!!item.followup.notes && <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>{item.followup.notes}</Text>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 2 }}>
-          <Button size="sm" equalWidth secondary={!(user.permissions.includes('contracts.draft') || user.permissions.includes('finance.write'))} label={user.permissions.includes('contracts.draft') || user.permissions.includes('finance.write') ? 'Cập nhật xử lý' : 'Xem ghi chú'} onPress={() => router.push({ pathname: '/collection-followup/[id]', params: { id: String(item.id) } })} />
+          <Button size="sm" equalWidth secondary={!user.permissions.includes('contracts.draft')} label={user.permissions.includes('contracts.draft') ? 'Cập nhật xử lý' : 'Xem ghi chú'} onPress={() => router.push({ pathname: '/collection-followup/[id]', params: { id: String(item.id) } })} />
           <Button size="sm" equalWidth secondary label="Mở HĐ" onPress={() => router.push({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id: String(item.id) } })} />
           {!!item.phone && <Button size="sm" secondary icon={<Phone size={13} color={theme.text} />} label="Gọi" onPress={() => call(item.phone)} />}
         </View>

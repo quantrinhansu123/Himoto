@@ -7,6 +7,7 @@ import { ownershipTermChoices, type MobileOwnershipTermsInput, type MobileOwners
 import { canAdjustIssuedRentalWindow } from '../../../../shared/access-permissions';
 import { useSession } from '@/providers/session';
 import { useOwnershipTermsWrite } from '@/hooks/use-ownership-terms-write';
+import { formatMoneyDigits } from '@/lib/write-error';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InlineError, KeyValueRow, StateView } from '@/components/ui';
 import { ChoiceField, FormField } from '@/components/form-fields';
@@ -52,7 +53,7 @@ function OwnershipTermsEditor({ id }: { id: string }) {
           {!p.can_edit && <Text style={text}>Hồ sơ hoặc vai trò hiện tại chỉ cho xem thời hạn và mức đóng.</Text>}
         </Card>
         <ChoiceField label="Thời hạn thuê sở hữu" value={value.term_months} choices={ownershipTermChoices.map(t => ({ ...t }))} disabled={disabled||!canAdjustIssuedRentalWindow(session?.user)} onChange={v => change({ ...value, term_months: v as MobileOwnershipTerm })} />
-        <FormField label="Tổng mức đóng mỗi ngày (VND)" value={value.daily_amount || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={v => change({ ...value, daily_amount: v.replace(/\D/g, '') || null })} hint={value.daily_amount ? `${money(Number(value.daily_amount))} / ngày · Tổng mức đóng của tất cả xe trong hợp đồng.` : 'Để trống nếu chưa xác định. Nhập tổng mức đóng của tất cả xe trong hợp đồng.'} />
+        <FormField label="Tổng mức đóng mỗi ngày (VND)" value={formatMoneyDigits(value.daily_amount || '')} keyboardType="number-pad" maxLength={17} editable={!disabled} onChangeText={v => change({ ...value, daily_amount: v.replace(/\D/g, '') || null })} hint={value.daily_amount ? `${money(Number(value.daily_amount))} / ngày · Tổng mức đóng của tất cả xe trong hợp đồng.` : 'Để trống nếu chưa xác định. Nhập tổng mức đóng của tất cả xe trong hợp đồng.'} />
         {p.can_edit && <Button label="Kiểm tra thời hạn / mức đóng" disabled={disabled} onPress={check} />}
         <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
         <View style={{ flexDirection: 'row', gap: 10 }}>

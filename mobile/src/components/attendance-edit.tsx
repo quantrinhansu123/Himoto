@@ -3,6 +3,7 @@ import {usePreventRemove} from 'expo-router';
 import {Text} from 'react-native';
 import type {AttendanceEntry} from '../../../shared/mobile-support';
 import {useSession} from '@/providers/session';
+import {isDefiniteClientRejection} from '@/lib/write-error';
 import {useTheme} from '@/theme';
 import {EditorSheet,ConfirmEdit} from './editor-sheet';
 import {KeyboardFormScrollView} from './keyboard-form-scroll-view';
@@ -17,7 +18,7 @@ export function AttendanceEdit({row,onClose,onReload}:{row:AttendanceEntry;onClo
   if(lock.current||uncertain||!row.can_manage)return;
   let input;try{if(method==='PATCH'&&row.clock_out_at&&!end.trim())throw Error('Lượt đã chấm công ra không được xóa trống giờ ra.');input={id:row.id,original_in:row.clock_in_at,original_out:row.clock_out_at,...(method==='PATCH'?{clock_in_at:start===local(row.clock_in_at)?row.clock_in_at:iso(start),clock_out_at:end===(row.clock_out_at?local(row.clock_out_at):'')?row.clock_out_at:iso(end)}:{})};}catch(cause){setConfirm(null);setError((cause as Error).message);return;}
   lock.current=true;setBusy(true);setConfirm(null);setError('');
-  try{await api!.manageAttendance(method,input);onReload();}catch(cause){const status=typeof (cause as {status?:unknown})?.status==='number'?(cause as {status:number}).status:0;if(status!==400&&status!==422){setUncertain(true);setError((cause as Error).message+' Tải lại để đối chiếu trước khi sửa tiếp.');}else{setError((cause as Error).message);}}finally{lock.current=false;setBusy(false);}
+  try{await api!.manageAttendance(method,input);onReload();}catch(cause){if(!isDefiniteClientRejection(cause)){setUncertain(true);setError((cause as Error).message+' Tải lại để đối chiếu trước khi sửa tiếp.');}else{setError((cause as Error).message);}}finally{lock.current=false;setBusy(false);}
  }
  return <EditorSheet title="Sửa chấm công" onClose={()=>{if(!busy)onClose();}}><KeyboardFormScrollView inModal contentContainerStyle={{padding:20,gap:18}}>
   <Text style={{color:theme.text,fontWeight:'700'}}>{row.staff_name} · #{row.id}</Text>

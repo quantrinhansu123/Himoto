@@ -7,7 +7,7 @@ export function IntegrationStatus({settings:r,section}:{settings:IntegrationSett
   const theme=useTheme();
   if(section==='gps')return <Card style={{gap:8,padding:14}}>
     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8}}>
-      <Text style={{color:theme.text,fontSize:16,fontWeight:'800'}}>Lịch đồng bộ Cloud</Text>
+      <Text style={{color:theme.text,fontSize:16,fontWeight:'800',flex:1}}>Lịch đồng bộ Cloud</Text>
       <StatusBadge status={r.scheduler?.enabled?'active':'inactive'} label={r.scheduler?.enabled?'Đang bật':'Đang tắt'}/>
     </View>
     <Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>{r.scheduler?.enabled?'Lịch cloud đang bật, tiếp tục chạy khi điện thoại đóng ứng dụng.':'Lịch cloud đang tắt. Màn GPS và danh sách xe yêu cầu đồng bộ theo lịch hiện có.'}</Text>

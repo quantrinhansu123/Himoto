@@ -168,7 +168,6 @@ export function ChoiceField({
                   <Check size={15} color={theme.primary} accessible={false} />
                 )}
                 <Text
-                  numberOfLines={2}
                   style={{
                     color: active ? theme.primary : theme.text,
                     fontSize: 13.5,
@@ -226,7 +225,7 @@ export function ChoiceField({
           opacity: disabled ? 0.6 : 1,
         }}
       >
-        <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15, flex: 1 }}>
+        <Text style={{ color: theme.text, fontSize: 15, lineHeight: 21, flex: 1 }}>
           {selected}
         </Text>
         <ChevronDown size={18} color={theme.muted} accessible={false} />

@@ -91,7 +91,7 @@ export default function Overview() {
   const canViewRevenue = Boolean(session?.user.permissions.includes("revenue.read"));
   const todayDate = vietnamDate();
   const monthStartDate = `${todayDate.slice(0, 7)}-01`;
-  const revenueStoreParam = session?.user.allStores
+  const revenueStoreParam = (session?.user.allStores || session?.user.scopeAllRevenue)
     ? selectedStore || "all"
     : String(session?.user.storeId || "all");
   const monthDashboardFilters = useMemo(
@@ -325,7 +325,6 @@ export default function Overview() {
               CƠ SỞ VẬN HÀNH
             </Text>
             <Text
-              numberOfLines={1}
               style={{
                 color: theme.text,
                 fontWeight: "700",
@@ -426,7 +425,7 @@ export default function Overview() {
           </Text>
           {(() => {
             const quickActions = [
-              ...(grants.includes("calls.work") || grants.includes("contracts.read")
+              ...(grants.includes("calls.work") || grants.includes("calls.due") || grants.includes("contracts.read")
                 ? [
                     {
                       key: "call-queue",
@@ -525,7 +524,11 @@ export default function Overview() {
                       desc: "Kiểm tra & đổi trạng thái xe",
                       bg: "#F0FDF4",
                       icon: <CarFront size={22} color="#16A34A" />,
-                      onPress: () => router.push("/(tabs)/vehicles"),
+                      onPress: () =>
+                        router.push({
+                          pathname: "/fleet-inventory",
+                          params: { purpose: "status", store: selectedStore },
+                        }),
                     },
                   ]
                 : []),
@@ -963,10 +966,13 @@ export default function Overview() {
         animationType="fade"
         onRequestClose={() => setStoreModalOpen(false)}
       >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setStoreModalOpen(false)}
-        >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Đóng chọn cơ sở"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setStoreModalOpen(false)}
+          />
           <View
             style={[
               styles.modalSheet,
@@ -1062,7 +1068,7 @@ export default function Overview() {
               })}
             </ScrollView>
           </View>
-        </Pressable>
+        </View>
       </Modal>
     </SafeAreaView>
   );

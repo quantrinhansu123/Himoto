@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import type { MobileContractEditInput, MobileContractEditResult } from '../../../shared/mobile-contract-edit';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 
 export function useContractEditWrite(id: string) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `contract.edit:${id}`;
@@ -14,7 +15,8 @@ export function useContractEditWrite(id: string) {
   const active = (version: number) => epoch.current.generation === version;
   const [pending, setPending] = useState<string | null>(null), [receipt, setReceipt] = useState<MobileContractEditResult | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const query = useQuery({ queryKey: ['contract-edit', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
+  const query = useQuery({
+    queryKey: ['contract-edit', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
     enabled: !!api && !!scope, queryFn: async ({ signal }) => {
       const key = await pendingWrites.lookup(scope!, operation);
       if (signal.aborted) throw Error('Đã dừng tải.');
@@ -25,19 +27,27 @@ export function useContractEditWrite(id: string) {
       }
       const [profile, options] = await Promise.all([api!.contractEdit(id, signal), api!.draftOptions(signal)]);
       return { key: null, result: null, profile, options };
-    } });
+    }
+  });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
   function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation']]) void cache.invalidateQueries({ queryKey }); }
   async function save(input: MobileContractEditInput) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.profile) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase());
       if (!active(version)) return; setPending(reserved.key);
       if (!reserved.created) { const found = await api.contractEditResult(reserved.key); if (found.result && found.result.operation !== operation) throw Error('Kết quả sửa không khớp hợp đồng gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
+      reservedKey = reserved.key;
       const found = await api.saveContractEdit(id, input, reserved.key);
       if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (active(version)) setPending(null);
+      }
+      if (active(version)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {

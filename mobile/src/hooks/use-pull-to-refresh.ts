@@ -9,6 +9,7 @@ export function usePullToRefresh(onRefresh: () => Promise<unknown> | unknown) {
   const alive = useRef(true);
   const busy = useRef(false);
   const callback = useRef(onRefresh);
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   useEffect(() => {
     callback.current = onRefresh;
@@ -18,6 +19,8 @@ export function usePullToRefresh(onRefresh: () => Promise<unknown> | unknown) {
     alive.current = true;
     return () => {
       alive.current = false;
+      for (const timer of timers.current) clearTimeout(timer);
+      timers.current = [];
     };
   }, []);
 
@@ -26,17 +29,29 @@ export function usePullToRefresh(onRefresh: () => Promise<unknown> | unknown) {
     busy.current = true;
     setRefreshing(true);
     const started = Date.now();
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      for (const timer of timers.current) clearTimeout(timer);
+      timers.current = [];
+      busy.current = false;
+      if (alive.current) setRefreshing(false);
+    };
+    const watchdog = setTimeout(done, 15_000);
+    timers.current.push(watchdog);
     Promise.resolve()
       .then(() => callback.current())
       .catch(() => {})
       .finally(() => {
-        const remaining = Math.max(0, 180 - (Date.now() - started));
-        const done = () => {
-          busy.current = false;
-          if (alive.current) setRefreshing(false);
-        };
-        if (remaining > 0) setTimeout(done, remaining);
-        else done();
+        if (settled) return;
+        const remaining = Math.max(0, 380 - (Date.now() - started));
+        if (remaining > 0) {
+          const minTimer = setTimeout(done, remaining);
+          timers.current.push(minTimer);
+        } else {
+          done();
+        }
       });
   }, []);
 

@@ -14,8 +14,10 @@ import { CheckboxField, ChoiceField, FormField } from '@/components/form-fields'
 import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 import { RentalDateTime } from '@/components/rental-date-time';
 import { ConfirmEdit } from '@/components/editor-sheet';
+import { InlineRecordMedia } from '@/components/inline-record-media';
 import { useContractOperation } from '@/hooks/use-contract-operation';
 import { useSession } from '@/providers/session';
+import { formatMoneyDigits } from '@/lib/write-error';
 import { dateTime, money, useTheme } from '@/theme';
 
 type Write = ReturnType<typeof useContractOperation>;
@@ -44,7 +46,7 @@ function PaymentFields({ method, onMethod, account, onAccount, accounts, at, onA
 }
 
 function Reservation({ data, write }: { data: Context<'no_show' | 'delete_reservation'>; write: Write }) {
-  const theme = useTheme(), [reason, setReason] = useState(''), [confirm, setConfirm] = useState(false);
+  const theme = useTheme(), [reason, setReason] = useState(''), [acknowledged, setAcknowledged] = useState(false), [confirm, setConfirm] = useState(false);
   const deletion = data.action === 'delete_reservation';
   const label = deletion ? 'Xóa hợp đồng cọc' : 'Chốt khách không đến';
   return <Card style={{ gap: 14 }}>
@@ -58,7 +60,15 @@ function Reservation({ data, write }: { data: Context<'no_show' | 'delete_reserv
     {data.blocked_reason ? <InlineError message={data.blocked_reason} /> : <>
       {!deletion && <FormField label="Lý do / đối chiếu với khách" value={reason} onChangeText={setReason}
         multiline maxLength={1000} editable={!write.locked} />}
-      <Button label={label} danger={deletion} disabled={write.locked} onPress={() => { Keyboard.dismiss(); setConfirm(true); }} />
+      {!deletion && (
+        <CheckboxField
+          label="Xác nhận khách không đến nhận xe và đồng ý chốt giữ tiền cọc theo thỏa thuận"
+          checked={acknowledged}
+          disabled={write.locked}
+          onChange={setAcknowledged}
+        />
+      )}
+      <Button label={label} danger={deletion} disabled={write.locked || (!deletion && !acknowledged)} onPress={() => { Keyboard.dismiss(); setConfirm(true); }} />
     </>}
     {confirm && <ConfirmEdit title={`${label}?`}
       message={`HĐ ${data.code} · ${money(data.paid)}\n${deletion
@@ -73,29 +83,34 @@ function Reservation({ data, write }: { data: Context<'no_show' | 'delete_reserv
 
 function Swap({ data, write, initialSwap }: { data: Context<'battery_swap'>; write: Write; initialSwap?: string }) {
   const theme = useTheme(), id = String(data.id);
-  const [item, setItem] = useState(''), [selected, setSelected] = useState(initialSwap ?? '');
+  const [item, setItem] = useState(''), [selected, setSelected] = useState(initialSwap ?? ''), [mediaBusy, setMediaBusy] = useState(false);
   const target = data.items.find(row => String(row.id) === item) ?? data.items[0];
   const swap = data.swaps.find(row => String(row.id) === (write.receipt?.revision ?? selected));
   const eligible = swap && data.items.some(row => row.id === swap.item_id);
   return <>
     {swap ? <Card style={{ gap: 14 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Lượt #{swap.id} · {swap.license}</Text>
+        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700', flex: 1 }}>Lượt #{swap.id} · {swap.license}</Text>
         <StatusBadge status={swap.status === 'confirmed' ? 'completed' : 'draft'} label={swap.status === 'confirmed' ? 'Đã xác nhận' : 'Bản nháp'} />
       </View>
-      <Button secondary label="Ảnh biển số, pin và video đổi pin" disabled={write.busy}
-        onPress={() => router.push({ pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id, kind: 'battery_swap', referenceId: String(swap.id) } })} />
+      <InlineRecordMedia
+        target={{ entity: 'contracts', id: Number(id), kind: 'battery_swap', referenceId: swap.id }}
+        title="Ảnh biển số, pin & video đổi pin"
+        description="Chụp ảnh biển số xe, % pin lúc nhận và quay video đổi pin ngay tại đây."
+        disabled={write.busy}
+        onBusyChange={setMediaBusy}
+      />
       {swap.status === 'confirmed' ? <>
         <View style={{ gap: 2 }}>
           <KeyValueRow label="Phần trăm pin" value={`${swap.battery_percent}%`} />
           <KeyValueRow label="Phí đổi pin" value={money(swap.fee)} emphasize />
           <KeyValueRow label="Xác nhận lúc" value={dateTime(swap.confirmed_at ?? '')} />
         </View>
-        <Button label="Kiểm tra và gửi Telegram đổi pin" disabled={write.busy}
+        <Button label="Kiểm tra và gửi Telegram đổi pin" disabled={write.busy || mediaBusy}
           onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, event: `battery-swap:${id}:${swap.id}`, onlyEvent: '1' } })} />
-      </> : data.can_write && eligible ? <SwapForm key={swap.id} data={data} swap={swap} write={write} />
+      </> : data.can_write && eligible ? <SwapForm key={swap.id} data={data} swap={swap} write={write} mediaBusy={mediaBusy} />
         : <Text style={{ color: theme.muted }}>Lượt đổi pin đang ở chế độ xem. Kiểm tra xe còn thuê và quyền gia hạn.</Text>}
-      <Button secondary label="Về danh sách lượt đổi pin" disabled={write.busy} onPress={() => { setSelected(''); write.clearReceipt(); }} />
+      <Button secondary label="Về danh sách lượt đổi pin" disabled={write.busy || mediaBusy} onPress={() => { setSelected(''); write.clearReceipt(); }} />
     </Card> : <>
       {data.can_write && target && <Card style={{ gap: 12 }}>
         <ChoiceField label="Xe cần đổi pin" value={String(target.id)} choices={data.items.map(row => ({ value: String(row.id), label: `${row.license} · ${row.name}` }))}
@@ -105,7 +120,7 @@ function Swap({ data, write, initialSwap }: { data: Context<'battery_swap'>; wri
       {!data.items.length && <Text style={{ color: theme.muted, lineHeight: 24 }}>Có thể đổi pin cho xe điện hoặc xe có hợp đồng pin liên kết đang thuê.</Text>}
       {data.swaps.map(row => <Card key={row.id} style={{ gap: 10 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <Text style={{ color: theme.text, fontWeight: '700' }}>Lượt #{row.id} · {row.license}</Text>
+          <Text style={{ color: theme.text, fontWeight: '700', flex: 1 }}>Lượt #{row.id} · {row.license}</Text>
           <StatusBadge status={row.status === 'confirmed' ? 'completed' : 'draft'} label={row.status === 'confirmed' ? 'Đã xác nhận' : 'Chưa xác nhận'} />
         </View>
         {row.status === 'confirmed' && <>
@@ -119,7 +134,7 @@ function Swap({ data, write, initialSwap }: { data: Context<'battery_swap'>; wri
   </>;
 }
 
-function SwapForm({ data, swap, write }: { data: Context<'battery_swap'>; swap: Context<'battery_swap'>['swaps'][number]; write: Write }) {
+function SwapForm({ data, swap, write, mediaBusy = false }: { data: Context<'battery_swap'>; swap: Context<'battery_swap'>['swaps'][number]; write: Write; mediaBusy?: boolean }) {
   const theme = useTheme(), [percent, setPercent] = useState(''), [note, setNote] = useState('');
   const [collect, setCollect] = useState(false), [method, setMethod] = useState<PaymentMethod>('cash');
   const [selected, setSelected] = useState(''), [at, setAt] = useState(vietnamPaymentTime);
@@ -151,7 +166,7 @@ function SwapForm({ data, swap, write }: { data: Context<'battery_swap'>; swap: 
     </>}
     <FormField label="Pin giao / nhận, ghi chú" value={note} maxLength={1000} multiline editable={!write.locked} onChangeText={setNote} />
     {!!error && <InlineError message={error} />}
-    <Button label="Xác nhận đã đổi pin" disabled={write.locked || !valid} onPress={review} />
+    <Button label="Xác nhận đã đổi pin" disabled={write.locked || mediaBusy || !valid} onPress={review} />
     {confirm && <ConfirmEdit title="Xác nhận đã đổi pin?" message={`HĐ ${data.code} · ${swap.license}\nPin lúc nhận ${percent}% · Phí ${money(fee)}${fee ? ` · ${collect ? 'Đã thu' : 'Chưa thu'}` : ''}`}
       confirmLabel="Xác nhận đã đổi pin" onCancel={() => setConfirm(undefined)} onConfirm={() => {
         setConfirm(undefined);
@@ -187,9 +202,9 @@ function Settlement({ data, write, initialMode, onModeChange }: { data: Context<
     Keyboard.dismiss();
     const current = data.items.flatMap(row => vehicles[row.id]?.revision === row.revision ? [vehicles[row.id]] : []);
     if (!/^(0|[1-9]\d{0,12})$/.test(entered) || data.remaining === null ||
-        mode === 'partial' && (Number(entered) <= 0 || Number(entered) >= data.remaining) ||
-        !validDraftTime(at) || receives && !account ||
-        closing && (current.length !== data.items.length || current.some(row => row.status === 'returned' && !validDraftTime(row.returned_at)))) {
+      mode === 'partial' && (Number(entered) <= 0 || Number(entered) >= data.remaining) ||
+      !validDraftTime(at) || receives && !account ||
+      closing && (current.length !== data.items.length || current.some(row => row.status === 'returned' && !validDraftTime(row.returned_at)))) {
       setError('Kiểm tra số tiền, ngày giờ, tài khoản nhận và trạng thái thực tế của từng xe.');
       return;
     }
@@ -220,15 +235,17 @@ function Settlement({ data, write, initialMode, onModeChange }: { data: Context<
         ...(!closed ? [{ value: 'close_unpaid', label: 'Đóng hợp đồng không thu tiền' }] : []),
       ]} disabled={write.locked} onChange={value => { const next = value as ContractSettlementMode; setMode(next); onModeChange(next); }} />
       <InfoBanner tone={mode === 'close_unpaid' ? 'warning' : 'info'} title={title} message={modeDescription} />
-      {mode === 'partial' ? <FormField label="Số tiền thanh toán (VNĐ)" value={amount} maxLength={13} keyboardType="number-pad"
+      {mode === 'partial' ? <FormField label="Số tiền thanh toán (VNĐ)" value={formatMoneyDigits(amount)} maxLength={17} keyboardType="number-pad"
         editable={!write.locked} onChangeText={value => setAmount(value.replace(/\D/g, ''))} />
         : <Text style={text}>Số tiền thu lần này {money(Number(entered))}</Text>}
       {closing && data.items.map(row => <Card key={row.id} style={{ gap: 10 }}>
         <ChoiceField label={`Trạng thái xe ${row.license || row.name}`} value={vehicles[row.id]?.revision === row.revision ? vehicles[row.id].status : ''} placeholder="Chọn trạng thái thực tế"
           choices={[{ value: 'with_customer', label: 'Xe còn ở khách' }, { value: 'returned', label: 'Xe đã trả / thu hồi' }]}
-          disabled={write.locked} onChange={status => setVehicles(current => ({ ...current, [row.id]: {
-            item_id: row.id, revision: row.revision, status: status as ContractSettlementVehicle['status'], ...(status === 'returned' ? { returned_at: at } : {}),
-          } }))} />
+          disabled={write.locked} onChange={status => setVehicles(current => ({
+            ...current, [row.id]: {
+              item_id: row.id, revision: row.revision, status: status as ContractSettlementVehicle['status'], ...(status === 'returned' ? { returned_at: at } : {}),
+            }
+          }))} />
         {vehicles[row.id]?.revision === row.revision && vehicles[row.id].status === 'returned' && <RentalDateTime label="trả / thu hồi xe" disabled={write.locked}
           value={vehicles[row.id].returned_at ?? ''} onChange={returned_at => setVehicles(current => ({ ...current, [row.id]: { ...current[row.id], returned_at } }))} />}
       </Card>)}
@@ -292,7 +309,7 @@ export default function Route() {
   const permissions = session?.user.permissions ?? [];
   const initialMode: ContractSettlementMode | undefined = mode === 'partial' || mode === 'full' || mode === 'close_unpaid' ? mode : undefined;
   if (!api || !session || !isContractOperation(action) || !/^[1-9]\d{0,14}$/.test(id) || !permissions.includes('contracts.read') ||
-      action !== 'battery_swap' && !permissions.includes(CONTRACT_OPERATION_PERMISSIONS[action])) return <StateView title="Không mở được thao tác hợp đồng" />;
+    action !== 'battery_swap' && !permissions.includes(CONTRACT_OPERATION_PERMISSIONS[action])) return <StateView title="Không mở được thao tác hợp đồng" />;
   return <Operation key={`${api.origin}:${session.user.id}:${session.user.storeId}:${session.user.allStores}:${id}:${action}:${swapId ?? ''}:${initialMode ?? ''}`}
     id={id} action={action} swapId={swapId} initialMode={initialMode} />;
 }

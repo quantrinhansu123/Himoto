@@ -14,6 +14,7 @@ import {ShiftAuditExport} from '@/components/shift-audit-export';
 import {ShiftStockPhotos} from '@/components/shift-stock-photos';
 import { ShiftReopen } from "@/components/shift-reopen";
 import { ShiftGpsAlerts } from "@/components/shift-gps-alerts";
+import { ShiftTelegramStatus } from "@/components/shift-telegram-status";
 type EvidenceCategory = "vehicles" | "batteries" | "cash" | "personal" | "company" | "door";
 const EVIDENCE_CATEGORIES: readonly EvidenceCategory[] = ["vehicles", "batteries", "cash", "personal", "company", "door"];
 function Report({id,evidence}:{id:string;evidence?:EvidenceCategory}){
@@ -45,6 +46,7 @@ function Report({id,evidence}:{id:string;evidence?:EvidenceCategory}){
     <ShiftGpsAlerts alerts={report.gps_alerts} />
     {evidence&&proof}
     {report.status==="draft"&&writable&&<Button label="Sửa thông tin / Chốt báo cáo" onPress={()=>router.push({pathname:"/shift-editor/[id]",params:{id}})} />}
+    {report.status==="submitted"&&<ShiftTelegramStatus id={String(report.id)} stage="pgd" />}
     {(report.payload.report_type??"end_shift")==="end_shift"&&writable&&report.status==="submitted"&&<ShiftReopen report={report}/>}
     <View onLayout={(event) => { stockSectionY.current = event.nativeEvent.layout.y; }}>
       <ShiftStockPhotos

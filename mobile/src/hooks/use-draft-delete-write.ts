@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { draftDeleteConflicts, type MobileDraftDeleteInput, type MobileDraftDeleteResult } from '../../../shared/mobile-draft-delete';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 
 export function useDraftDeleteWrite(id: string) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `draft.delete:${id}`;
@@ -31,14 +32,21 @@ export function useDraftDeleteWrite(id: string) {
   async function save(input: MobileDraftDeleteInput) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.profile) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, draftDeleteConflicts(id), () => uuid.v4().toLowerCase());
       if (reserved.operation !== operation) throw Error('Còn yêu cầu sửa, phát hành hoặc ảnh của nháp chưa rõ kết quả. Vào Tài khoản đối chiếu trước khi xóa.');
       if (!active(version)) return; setPending(reserved.key);
       if (!reserved.created) { const found = await api.draftDeleteResult(reserved.key); if (found.result && found.result.operation !== operation) throw Error('Kết quả sửa không khớp hợp đồng gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
+      reservedKey = reserved.key;
       const found = await api.deleteDraft(id, input, reserved.key);
       if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (active(version)) setPending(null);
+      }
+      if (active(version)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {

@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { mobileLifecycleActions, type MobileLifecycleInput, type MobileLifecycleResult } from '../../../shared/mobile-contract-lifecycle';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 
 export function useContractLifecycleWrite(id: string) {
   const { api, session } = useSession(), cache = useQueryClient();
@@ -15,7 +16,8 @@ export function useContractLifecycleWrite(id: string) {
   const active = (version: number) => epoch.current.generation === version;
   const [pending, setPending] = useState<{ key: string; operation: string } | null>(null), [receipt, setReceipt] = useState<MobileLifecycleResult | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const query = useQuery({ queryKey: ['contract-lifecycle', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
+  const query = useQuery({
+    queryKey: ['contract-lifecycle', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
     enabled: !!api && !!scope, queryFn: async ({ signal }) => {
       const entries = (await pendingWrites.list(scope!, true)).filter(e => operations.includes(e.operation));
       if (signal.aborted) throw Error('Đã dừng tải.');
@@ -27,19 +29,27 @@ export function useContractLifecycleWrite(id: string) {
         return { entry, result: found.result, context: null };
       }
       return { entry: null, result: null, context: await api!.contractLifecycle(id, signal) };
-    } });
+    }
+  });
   const entry = pending || query.data?.entry || null, proof = receipt || query.data?.result || null;
   function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['vehicle'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
   async function save(input: MobileLifecycleInput) {
     if (!api || !scope || query.isError || entry || running.current || !query.data?.context) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedEntry: { key: string; operation: string } | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, `lifecycle.${input.action}:${id}`, operations, () => uuid.v4().toLowerCase());
       if (!active(version)) return; setPending({ key: reserved.key, operation: reserved.operation });
       if (!reserved.created) { const found = await api.lifecycleResult(reserved.key); if (found.result && found.result.operation !== reserved.operation) throw Error('Kết quả không khớp thao tác gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
+      reservedEntry = { key: reserved.key, operation: reserved.operation };
       const found = await api.saveContractLifecycle(id, input, reserved.key);
       if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+    } catch (cause) {
+      if (reservedEntry && await releasePendingOnRejection(scope, reservedEntry.operation, reservedEntry.key, cause)) {
+        if (active(version)) setPending(null);
+      }
+      if (active(version)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {

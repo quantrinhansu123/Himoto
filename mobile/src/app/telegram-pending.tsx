@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Send } from 'lucide-react-native';
 import { CONTRACT_EVENT_LABELS, NOTICE_STATUS_LABELS, type ContractEventType } from '../../../shared/contract-telegram';
 import { useSession } from '@/providers/session';
+import { useGlobalBranch } from '@/providers/branch';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { dateTime, useTheme } from '@/theme';
@@ -14,7 +15,11 @@ import { ChoiceField } from '@/components/form-fields';
 
 function Pending() {
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
-  const [store, setStore] = useState(session!.user.allStores ? 'all' : String(session!.user.storeId || 'all'));
+  const canReadAll = Boolean(session!.user.allStores || session!.user.allStoresRead);
+  const defaultStore = canReadAll ? 'all' : String(session!.user.storeId || 'all');
+  const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
+  const store = canReadAll ? (globalStore || 'all') : defaultStore;
+  const setStore = (next: string) => { if (canReadAll) setGlobalStore(next); };
   const [page, setPage] = useState(1);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const query = useQuery({
@@ -30,12 +35,13 @@ function Pending() {
       <ScrollView
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }}
         refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
           Giao dịch chờ gửi, thiếu cấu hình, lỗi hoặc đã thu hồi. Mở từng mục để kiểm tra và gửi.
         </Text>
-        <ChoiceField label="Cơ sở" value={store} choices={[...(session!.user.allStores ? [{ value: 'all', label: 'Tất cả cơ sở' }] : []), ...(workspace.data?.stores || []).filter(s => session!.user.allStores || s.id === session!.user.storeId).map(s => ({ value: String(s.id), label: s.name }))]} searchable onChange={v => { setStore(v); setPage(1); }} />
+        <ChoiceField label="Cơ sở" value={store} choices={[...(canReadAll ? [{ value: 'all', label: 'Tất cả cơ sở' }] : []), ...(workspace.data?.stores || []).filter(s => canReadAll || s.id === session!.user.storeId).map(s => ({ value: String(s.id), label: s.name }))]} searchable onChange={v => { setStore(v); setPage(1); }} />
         {query.isPending ? (
           <SkeletonList count={4} lines={3} />
         ) : query.isError ? (
@@ -48,7 +54,7 @@ function Pending() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
                     <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: '800' }}>{row.code}</Text>
-                    <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{row.customer_name}</Text>
+                    <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{row.customer_name}</Text>
                   </View>
                   <StatusBadge status={row.status === 'failed' ? 'failed' : 'pending'} label={NOTICE_STATUS_LABELS[row.status] || row.status} />
                 </View>

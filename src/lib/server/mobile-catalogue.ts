@@ -127,7 +127,7 @@ export function mobileTableParams(params: URLSearchParams, kind: CatalogueKind =
   const allowed = new Set([
     "page", "size", "search", "status", "store", "sort", "direction",
     ...(kind === "contracts" ? ["scope", "from", "to", "store_basis", "customer_id", "statistics", "rental_type", "ownership_term_months", "contract_type_id", "overdue_bucket", "overdue_days", "overdue_compare", "recent"] : []),
-    ...(kind === "vehicles" ? ["vehicle_type", "year", "warehouse_store_id", "beneficiary_store_id", "missing_contract"] : []),
+    ...(kind === "vehicles" ? ["vehicle_type", "year", "warehouse_store_id", "beneficiary_store_id", "missing_contract", "overdue_days", "overdue_compare"] : []),
   ]);
   for (const [key] of params)
     if (!allowed.has(key) || params.getAll(key).length !== 1) {

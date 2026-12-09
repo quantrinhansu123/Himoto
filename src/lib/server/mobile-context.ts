@@ -41,3 +41,20 @@ export function withMobileReadData<T>(
     task,
   );
 }
+
+export function withMobileRevenueData<T>(
+  user: SessionUser,
+  task: () => Promise<T>,
+) {
+  const crossStoreRead = user.scope_all_revenue === true && user.scope_all !== true;
+  return dataAccess.run(
+    {
+      ...user,
+      store_id: user.store_id ?? null,
+      scope_all: user.scope_all === true || crossStoreRead,
+      ...(crossStoreRead ? { cross_store_read: true } : {}),
+      operation: "",
+    },
+    task,
+  );
+}

@@ -19,7 +19,7 @@ export function ReminderCard({ row, details = false }: { row: DebtReminderRow; d
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
           <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: "800" }}>{row.contract_code}</Text>
-          <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flexShrink: 1 }}>{row.customer_name}</Text>
+          <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flexShrink: 1 }}>{row.customer_name}</Text>
         </View>
         <StatusBadge status={row.status} label={REMINDER_STATUS_LABELS[row.status]} />
       </View>

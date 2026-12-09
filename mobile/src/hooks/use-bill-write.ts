@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { MobileBillReceipt } from "../../../shared/mobile-bills";
 import type { PreparedPhoto } from "@/lib/prepare-photo";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useSession } from "@/providers/session";
 
 export function useBillWrite(id: string, dirty: boolean, returnToRenewal = false, collection = false, returnToCollection = false, backfill=false) {
@@ -52,16 +53,21 @@ export function useBillWrite(id: string, dirty: boolean, returnToRenewal = false
   async function submit(photo:PreparedPhoto,version:number,revision:string,expectedPhotoRevision:string|null){
     if(!api||!scope||!checked||running.current||key||receipt)return;
     running.current=true;setBusy(true);setError("");setNotice("");const at=token.current;
+    let reservedKey:string|null=null;
     try{
       const pending=await pendingWrites.reserve(scope,operation,()=>uuid.v4().toLowerCase());
       if(!current(at))return;
+      reservedKey=pending;
       setKey(pending);
       const bytes=await new File(photo.uri).arrayBuffer();
       if(!current(at))return;
       if(bytes.byteLength!==photo.size||bytes.byteLength>2*1024*1024)throw Error("Ảnh chuẩn bị đã thay đổi. Đối chiếu mã rồi chọn lại ảnh.");
       const saved=await (collection?api.uploadCollectionBill(id,version,revision,expectedPhotoRevision,bytes,pending):api.uploadRenewalBill(id,version,revision,expectedPhotoRevision,bytes,pending,backfill));
       if(current(at))accept(saved);
-    }catch(cause){if(current(at))setError((cause as Error).message);}
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(current(at))setKey(null);}
+      if(current(at))setError((cause as Error).message);
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve(){

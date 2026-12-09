@@ -90,7 +90,6 @@ export function SectionTabs<T extends string = string>({
                 {String(index + 1).padStart(2, "0")}
               </Text>
               <Text
-                numberOfLines={1}
                 style={[
                   styles.tabLabel,
                   {

@@ -61,7 +61,7 @@ function Recovery({id}:{id:string}) {
     finally{running.current=false;if(alive.current&&epoch.current===current)setBusy(false);}
   }
   const openContract=()=>router.dismissTo({pathname:'/record/[kind]/[id]',params:{kind:'contracts',id}});
-  async function acknowledge(next?:'media'|'telegram'){
+  async function acknowledge(next?:'media'|'telegram'|'payment'){
     if(!key||!receipt||receipt.requestId!==key||running.current)return;
     running.current=true;setBusy(true);setError('');const current=epoch.current;
     try{
@@ -70,6 +70,7 @@ function Recovery({id}:{id:string}) {
       for(const queryKey of [['record'],['catalogue'],['overview'],['finance'],['contract-history'],['swap-preparation'],['return-preparation'],['vehicle-profile'],['vehicle-history'],['fleet-inventory']])void cache.invalidateQueries({queryKey});
       if(next==='media')router.replace({pathname:'/record-media/[entity]/[id]',params:{entity:'contracts',id,kind:'swap',referenceId:String(receipt.swapId)}});
       else if(next==='telegram')router.replace({pathname:'/contract-telegram/[id]',params:{id,event:`vehicle-swap:${id}:${receipt.swapId}`,onlyEvent:'1'}});
+      else if(next==='payment')router.replace({pathname:'/payment/[id]',params:{id,purpose:'extra',fromSwap:'1',swap:String(receipt.swapId)}});
       else openContract();
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}
     finally{running.current=false;if(alive.current&&epoch.current===current)setBusy(false);}
@@ -106,9 +107,9 @@ function Recovery({id}:{id:string}) {
         </Card>
         <Button label="Xác nhận đã kiểm tra phiếu đổi xe" loading={busy} onPress={()=>{void acknowledge();}}/>
         {session?.user.permissions.includes('contracts.return')&&<Button secondary label="Phí thêm" disabled={busy}
-          onPress={()=>router.push({pathname:'/payment/[id]',params:{id,purpose:'extra',fromSwap:'1',swap:String(receipt.swapId)}})}/>}
+          onPress={()=>{void acknowledge('payment');}}/>}
         <Button secondary label="Gửi Telegram đổi xe" disabled={busy} onPress={()=>{void acknowledge('telegram');}}/>
-        <Button secondary label="Ảnh & video đổi xe" disabled={busy} onPress={()=>router.push({pathname:'/record-media/[entity]/[id]',params:{entity:'contracts',id,kind:'swap',referenceId:String(receipt.swapId)}})}/>
+        <Button secondary label="Ảnh & video đổi xe" disabled={busy} onPress={()=>{void acknowledge('media');}}/>
         <Button label="Tải lại phiếu đổi xe" secondary loading={busy} onPress={()=>{void load();}}/>
       </>}
     </ScrollView>

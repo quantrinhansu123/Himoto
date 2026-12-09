@@ -36,7 +36,7 @@ export default function Route() {
           query.data.map(row => (
             <Card key={row.id} style={{ gap: 8, padding: 13 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <Text style={{ color: theme.primary, fontSize: 15, fontWeight: '800' }}>HĐ {row.code}</Text>
+                <Text style={{ color: theme.primary, fontSize: 15, fontWeight: '800', flex: 1 }}>HĐ {row.code}</Text>
                 <StatusBadge status={row.mode === 'test' ? 'pending' : 'income'} label={row.mode === 'test' ? 'Demo SePay' : 'Đã nhận tiền'} />
               </View>
               <View style={{ gap: 2 }}>

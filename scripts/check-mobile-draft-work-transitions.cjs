@@ -48,6 +48,7 @@ async function run(){const checks=[];
       if(name==='expo-router')return{router:{dismissTo(){events.push('unexpected-open');}},usePreventRemove(_enabled,callback){prevent=callback;return()=>events.push('disable-prevention');}};
       if(name==='@/providers/session')return{useSession:()=>({api,session:{token,user:{id:7,storeId:23,allStores:false,permissions:['contracts.read','contracts.draft']}}})};
       if(name==='@/lib/pending-writes')return{pendingWrites:{lookup:async()=>null}};
+      if(name==='@/lib/write-error')return{releasePendingOnRejection:async()=>false};
       if(name==='@/lib/api')return{ApiError:class extends Error{}};
       throw Error(name);
     }).useDraftWrite;

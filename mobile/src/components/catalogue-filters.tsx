@@ -21,7 +21,7 @@ import type { MobileContractScope } from '../../../shared/mobile-contract-worksp
 import { VEHICLE_YEAR_OPTIONS } from '../../../shared/vehicle-profile-fields';
 import { statuses, useTheme } from "@/theme";
 import { DateField } from "./date-field";
-import { ChoiceField } from "./form-fields";
+import { ChoiceField, FormField } from "./form-fields";
 
 export interface CatalogueSelection {
   status: string;
@@ -32,6 +32,8 @@ export interface CatalogueSelection {
   rentalType?: string;
   ownershipTerm?: string;
   overdueBucket?: string;
+  overdueDays?: string;
+  overdueCompare?: string;
   sort?: string;
   direction?: string;
   vehicleType?: string;
@@ -88,7 +90,7 @@ export function CatalogueFilters({
     >
       <KeyboardAvoidingView
         style={[styles.scrim, { backgroundColor: theme.scrim }]}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <Pressable
           accessibilityRole="button"
@@ -200,6 +202,19 @@ export function CatalogueFilters({
                     { value: "", label: "Tất cả xe trong kho" },
                     { value: "1", label: "Xe đang thuê nhưng thiếu hợp đồng mở" },
                   ]} onChange={missingContract => setSelection(current => ({ ...current, missingContract }))} />
+                  <ChoiceField label="Lọc ngày quá hạn xe" value={selection.overdueCompare || "eq"} choices={[
+                    { value: "eq", label: "Bằng (=) số ngày quá hạn" },
+                    { value: "gt", label: "Lớn hơn (>) số ngày quá hạn" },
+                    { value: "lt", label: "Nhỏ hơn (<) số ngày quá hạn" },
+                  ]} onChange={overdueCompare => setSelection(current => ({ ...current, overdueCompare }))} />
+                  <FormField
+                    label="Số ngày quá hạn (để trống nếu không lọc)"
+                    value={selection.overdueDays || ""}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                    placeholder="Ví dụ: 3"
+                    onChangeText={value => setSelection(current => ({ ...current, overdueDays: value.replace(/\D/g, "") }))}
+                  />
                   {stores.length > 0 && <>
                     <ChoiceField label="Kho xe hiện tại" value={selection.warehouseStore || ""} choices={[
                       { value: "", label: "Tất cả kho xe" },

@@ -10,7 +10,7 @@ import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
-import { useTheme, money } from "@/theme";
+import { useTheme, money, dateTime } from "@/theme";
 import { Button, Card, Chip, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { ChoiceField } from "@/components/form-fields";
 
@@ -19,7 +19,7 @@ function List({ source }: { source: string }) {
   const workspace = useWorkspace();
   const theme = useTheme();
   const canReadAll = Boolean(session!.user.allStores || session!.user.allStoresRead);
-  const [store, setStore] = useState(session!.user.allStores ? '' : String(session!.user.storeId || ''));
+  const [store, setStore] = useState(canReadAll ? '' : String(session!.user.storeId || ''));
   const [status, setStatus] = useState('');
   const [input, setInput] = useState('');
   const search = useDebouncedValue(input);
@@ -114,14 +114,14 @@ function List({ source }: { source: string }) {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
                     <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: '800' }}>{r.code}</Text>
-                    <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{r.customer_name}</Text>
+                    <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{r.customer_name}</Text>
                   </View>
                   <StatusBadge status={r.status} label={batteryStatusLabel(r.status)} />
                 </View>
                 <View style={{ gap: 2 }}>
                   <KeyValueRow label="Pin / Biển số" value={[r.battery_name, r.vehicle_license].filter(Boolean).join(' · ')} />
                   {!!r.customer_phone && <KeyValueRow label="SĐT khách" value={r.customer_phone} />}
-                  <KeyValueRow label="Thời hạn" value={`${r.starts_at ? r.starts_at.replace('T', ' ') : '—'} → ${r.ends_at ? r.ends_at.replace('T', ' ') : '—'}`} />
+                  <KeyValueRow label="Thời hạn" value={`${r.starts_at ? dateTime(r.starts_at) : '—'} → ${r.ends_at ? dateTime(r.ends_at) : '—'}`} />
                   {!!r.vehicle_contract_code && <KeyValueRow label="HĐ xe liên kết" value={r.vehicle_contract_code} />}
                   <KeyValueRow label="Cơ sở" value={r.store_name} />
                   <KeyValueRow label="Giá thuê" strong value={r.rent_price === null ? 'Chưa ghi' : `${money(r.rent_price)} / ${r.price_unit}`} />

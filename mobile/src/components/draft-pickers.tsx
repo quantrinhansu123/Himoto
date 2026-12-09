@@ -469,6 +469,7 @@ export function DraftVehiclePicker({
             const notInOwnershipStock = Boolean(
               ownershipSet && !historical && !ownershipSet.has(item.storeId),
             );
+            const inTransitBlocked = !historical && item.status === "in_transit";
             const priceLabel =
               monthly && item.monthlyPrice != null
                 ? `Giá tháng: ${money(item.monthlyPrice)}`
@@ -483,6 +484,7 @@ export function DraftVehiclePicker({
                   item.storeName,
                   priceLabel,
                   notInOwnershipStock ? "Chưa vào kho Thuê sở hữu" : "",
+                  inTransitBlocked ? "Xe đang luân chuyển kho — không thể giao" : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -492,6 +494,7 @@ export function DraftVehiclePicker({
                 disabled={
                   selectedIds.includes(item.vehicle.id) ||
                   notInOwnershipStock ||
+                  inTransitBlocked ||
                   (!!lifecycleId && item.status !== "ready")
                 }
                 onPress={() =>

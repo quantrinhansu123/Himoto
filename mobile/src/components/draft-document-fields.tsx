@@ -1054,9 +1054,11 @@ export function DraftFees<T extends MobileContractFormInput>({
   errors,
   editingIssued = false,
   evidencePhotos,
+  pickedVehiclePricing,
 }: Props<T> & {
   editingIssued?: boolean;
   evidencePhotos?: ReactNode;
+  pickedVehiclePricing?: { dailyPrice?: number | null; monthlyPrice?: number | null } | null;
 }) {
   const theme = useTheme();
   const d = input.draft;
@@ -1067,7 +1069,13 @@ export function DraftFees<T extends MobileContractFormInput>({
     value: MobileContractDraft[K],
   ) => change({ ...input, draft: { ...d, [key]: value } });
 
-  const vehicleCount = d.vehicles.length;
+  const quote = draftRentalQuote(d);
+  const vehicleCount =
+    quote?.vehicle_count ??
+    Math.max(
+      d.vehicles.filter((v) => v.id || v.license.trim() || v.name.trim()).length,
+      1,
+    );
   const unitPriceNum = /^\d+$/.test(d.unit_price) ? Number(d.unit_price) : 0;
   const extraChargesSum = (d.extra_charges || []).reduce(
     (sum, item) => sum + (/^\d+$/.test(item.amount) ? Number(item.amount) : 0),
@@ -1078,7 +1086,6 @@ export function DraftFees<T extends MobileContractFormInput>({
   const rentalBaseNum = Math.max(totalAmountNum - extraChargesSum, 0);
 
   const unitLabel = draftBillingUnitLabel(d.package_name);
-  const quote = draftRentalQuote(d);
   const periodCount = quote?.period_count ?? 0;
   const suggestedBase = quote?.rental_amount ?? 0;
   const totalQuotedLocked =
@@ -1092,16 +1099,30 @@ export function DraftFees<T extends MobileContractFormInput>({
   }
 
   function applyUnitAndPackage(nextPackage: string, nextUnitPrice: string) {
+    let resolvedUnitPrice = nextUnitPrice;
+    if (!editingIssued && nextPackage !== d.package_name && pickedVehiclePricing) {
+      const autoPrice =
+        nextPackage === "Theo tháng"
+          ? pickedVehiclePricing.monthlyPrice
+          : nextPackage === "Theo tuần" && pickedVehiclePricing.dailyPrice != null
+            ? pickedVehiclePricing.dailyPrice * 7
+            : nextPackage === "Theo ngày"
+              ? pickedVehiclePricing.dailyPrice
+              : null;
+      if (autoPrice != null && autoPrice > 0) {
+        resolvedUnitPrice = String(autoPrice);
+      }
+    }
     const nextDraft = {
       ...d,
       package_name: nextPackage,
-      unit_price: nextUnitPrice,
+      unit_price: resolvedUnitPrice,
     };
     let nextTotal = d.total_amount;
     if (!editingIssued) {
       if (d.reservation) {
-        if (nextUnitPrice && /^\d+$/.test(nextUnitPrice) && (!d.total_amount || d.total_amount === "0")) {
-          nextTotal = nextUnitPrice;
+        if (resolvedUnitPrice && /^\d+$/.test(resolvedUnitPrice) && (!d.total_amount || d.total_amount === "0")) {
+          nextTotal = resolvedUnitPrice;
         }
       } else {
         const nextQuote = draftRentalQuote(nextDraft);

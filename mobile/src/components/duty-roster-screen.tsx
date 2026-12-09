@@ -10,6 +10,7 @@ import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDutyWrite } from "@/hooks/use-duty-write";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { parseVietnamLocalDateTime } from "@/lib/write-error";
 import { useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, SkeletonList, StateView } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
@@ -27,7 +28,7 @@ async function loadActiveStaffDirectory(
   signal?: AbortSignal,
 ) {
   const all: MobileDirectoryRecord[] = [];
-  for (let page = 1; page <= 10; page++) {
+  for (let page = 1; page <= 40; page++) {
     const qs = new URLSearchParams({ status: "active", page: String(page), ...(storeId && storeId !== "all" ? { store_id: storeId } : {}) }).toString();
     const res = await fetchPage(qs, signal);
     all.push(...res.rows);
@@ -53,14 +54,14 @@ function DutyEditor({ row, date, store, onClose }: { row: MobileDutySchedule | n
   const [confirm, setConfirm] = useState<"save" | "close" | null>(null);
   const dirty = JSON.stringify(form) !== baseline;
   const people = useQuery({
-    queryKey: ["duty-editor-staff", session!.user.id, session!.user.allStores, session!.user.storeId],
-    queryFn: ({ signal }) => loadActiveStaffDirectory((params, s) => api!.directory("staff", params, s), session!.user.allStores ? "all" : String(session!.user.storeId || "all"), signal),
+    queryKey: ["duty-editor-staff", session!.user.id, "all"],
+    queryFn: ({ signal }) => loadActiveStaffDirectory((params, s) => api!.directory("staff", params, s), "all", signal),
   });
   const change = <K extends keyof MobileDutyInput>(key: K, value: MobileDutyInput[K]) => setForm(current => ({ ...current, [key]: value }));
   const stores = (workspace.data?.stores || []).filter(item => ["active", "opening"].includes(String((item as { status?: string }).status || "active")) || item.id === row?.store_id || item.id === form.store_id);
   const staffChoices = (people.data || []).filter(item => item.status === "active").map(item => ({ value: String(item.id), label: `${item.name}${item.storeName ? ` · ${item.storeName}` : ""}` }));
   if (row?.staff_id && !staffChoices.some(item => item.value === String(row.staff_id))) staffChoices.unshift({ value: String(row.staff_id), label: `${row.staff_name} (hiện đang phân công)` });
-  const duration = Date.parse(`${form.ends_at}+07:00`) - Date.parse(`${form.starts_at}+07:00`);
+  const duration = parseVietnamLocalDateTime(form.ends_at) - parseVietnamLocalDateTime(form.starts_at);
   const valid = form.store_id > 0 && form.staff_id > 0 && form.shift_name.trim() && form.role_in_shift.trim() && duration > 0 && duration <= 24 * 3600000;
   const title = row ? "Sửa ca trực" : "Tạo ca trực";
   return <EditorSheet title={title} onClose={() => { if (!writer.busy) { if (dirty) setConfirm("close"); else onClose(); } }}>

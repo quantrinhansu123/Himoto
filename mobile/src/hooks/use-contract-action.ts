@@ -9,6 +9,7 @@ import type {
 } from "@himoto/mobile-contract";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { ApiError } from "@/lib/api";
 
 export function useContractAction(id: string, dirty: boolean) {
@@ -136,15 +137,20 @@ export function useContractAction(id: string, dirty: boolean) {
     setFields({});
     const current = token.current,
       operation = `contract.${action}:${id}`;
+    let reservedKey: string | null = null;
     try {
       const key = await pendingWrites.reserve(scope, operation, () =>
         uuid.v4().toLowerCase(),
       );
       if (!alive.current || current !== token.current) return;
+      reservedKey = key;
       const result = await api.contractAction(id, action, input, key);
       await pendingWrites.complete(scope, operation, key).catch(() => {});
       if (alive.current && current === token.current) open(result);
     } catch (cause) {
+      if (reservedKey) {
+        await releasePendingOnRejection(scope, operation, reservedKey, cause);
+      }
       if (!alive.current || current !== token.current) return;
       setError((cause as Error).message);
       setCode(cause instanceof ApiError ? cause.code : "STORAGE");

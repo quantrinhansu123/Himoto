@@ -12,6 +12,7 @@ import {FormField} from '@/components/form-fields';
 import {CollapsibleList} from '@/components/collapsible-list';
 import {useReducedMotion} from '@/hooks/use-reduced-motion';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {gpsMappingOperation,type MobileGpsMappingVehicle,type MobileGpsMappingReceipt} from '../../../../shared/mobile-gps-mapping';
 import {isAdminAccount} from '../../../../shared/mobile-managed-accounts';
 
@@ -46,17 +47,13 @@ export default function GpsMappingScreen() {
       if(!active(version))return;setPending(reserved.key);
       if(!reserved.created){const result=await api.gpsMappingReceipt(reserved.key);if(active(version)){setReceipt(result.receipt);setNotice('Có mã ghép GPS cần đối chiếu trước khi tiếp tục.');}return;}
       activeKey=reserved.key;
-      const result=await api.saveGpsMapping(id,{snapshot:preparation.snapshot,vehicleId:selected?.id??null,vehicleRevision:selected?.revision??null},reserved.key);
+      await api.saveGpsMapping(id,{snapshot:preparation.snapshot,vehicleId:selected?.id??null,vehicleRevision:selected?.revision??null},reserved.key);
       activeKey='';
-      if(active(version)){setReceipt(result);void invalidateGps();}
+      await pendingWrites.complete(scope,operation,reserved.key).catch(()=>{});
+      if(active(version)){void invalidateGps();setPending(null);setReceipt(null);router.dismissTo('/gps');}
     }catch(cause){
-      const status=typeof (cause as {status?:unknown})?.status==='number'?(cause as {status:number}).status:0;
-      if(activeKey&&status>=400&&status<500){
-        const resolved=await api.resolveWrite(activeKey,operation).catch(()=>null);
-        if(resolved&&resolved.status==='cancelled'){
-          await pendingWrites.complete(scope,operation,activeKey).catch(()=>{});
-          if(active(version))setPending(null);
-        }
+      if(activeKey&&await releasePendingOnRejection(scope,operation,activeKey,cause)){
+        if(active(version))setPending(null);
       }
       if(active(version))setError((cause as Error).message);
     }

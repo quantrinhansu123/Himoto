@@ -22,7 +22,6 @@ export function DutyScheduleCard({
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <Text
           accessibilityRole="header"
-          numberOfLines={1}
           style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}
         >
           {row.staff_name || "Chưa gắn nhân sự"}

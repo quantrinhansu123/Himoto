@@ -5,6 +5,7 @@ import { uuid } from 'expo';
 import type { MobileVehicleImportInput, MobileVehicleImportMode, MobileVehicleImportReceipt } from '../../../shared/mobile-vehicle-import';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 
 export function useVehicleImportWrite(mode: MobileVehicleImportMode, batch: string) {
   const { api, session } = useSession(), cache = useQueryClient();
@@ -25,13 +26,20 @@ export function useVehicleImportWrite(mode: MobileVehicleImportMode, batch: stri
   async function save(input: MobileVehicleImportInput | { revision: string; confirmation: string }) {
     if (!api || running.current || entry || query.isPending || query.isError || ('rows' in input ? input.mode !== mode : mode !== 'reset')) return;
     const version = epoch.current, operation = `vimport.${mode}:${batch}`; running.current = true; setBusy(true); setError('');
+    let reservedEntry: { key: string; operation: string } | null = null;
     try {
       const previous = (await pendingWrites.list(scope, true)).filter(p => p.operation.startsWith('vimport.')).map(p => p.operation);
       const intent = await pendingWrites.reserveExclusive(scope, operation, [...new Set([operation, ...previous])], () => uuid.v4().toLowerCase());
       if (epoch.current !== version) return; setPending({ key: intent.key, operation: intent.operation });
+      if (intent.created) reservedEntry = { key: intent.key, operation: intent.operation };
       const result = intent.created ? 'rows' in input ? await api.saveVehicleImport(batch, input, intent.key) : await api.resetVehicles(batch, input, intent.key) : (await api.vehicleImportResult(intent.key)).receipt;
       const found = checked(result, intent.key, intent.operation); if (epoch.current === version) { setReceipt(found); if (found) invalidate(); }
-    } catch (cause) { if (epoch.current === version) setError((cause as Error).message); }
+    } catch (cause) {
+      if (reservedEntry && await releasePendingOnRejection(scope, reservedEntry.operation, reservedEntry.key, cause)) {
+        if (epoch.current === version) setPending(null);
+      }
+      if (epoch.current === version) setError((cause as Error).message);
+    }
     finally { running.current = false; if (epoch.current === version) setBusy(false); }
   }
   async function resolve() {

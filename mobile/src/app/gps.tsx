@@ -10,6 +10,7 @@ import { Button, Card, Chip, InfoBanner, InlineError, KeyValueRow, PaginationBar
 import { ChoiceField } from '@/components/form-fields';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
+import { useWorkspace } from '@/hooks/use-workspace';
 import { useGps, useGpsHistory, useGpsEventOptions, useGpsSyncState } from '@/hooks/use-gps';
 import { useSession } from '@/providers/session';
 import { useTheme, statuses } from '@/theme';
@@ -19,10 +20,15 @@ import { defaultGpsQuery, GPS_FILTER_STATES, GPS_STATE_LABELS, GPS_SYNC_STALE_MS
 const date = (value: string | null | undefined) => value ? new Date(value).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa có';
 const eventLabels: Record<string, string> = { connection_online: 'Kết nối trở lại', connection_offline: 'Mất kết nối', ignition_on: 'Bật khóa điện', ignition_off: 'Tắt khóa điện' };
 export default function GpsScreen() {
-  const theme = useTheme(), { api, session } = useSession(), cache = useQueryClient();
+  const theme = useTheme(), { api, session } = useSession(), cache = useQueryClient(), workspace = useWorkspace();
   const [filters, setFilters] = useState<MobileGpsQuery>({ ...defaultGpsQuery }), [search, setSearch] = useState(''), debouncedSearch = useDebouncedValue(search, 300), [mode, setMode] = useState<'devices' | 'events'>('devices');
-  const activeFilters: MobileGpsQuery = mode === 'devices' && debouncedSearch !== filters.search ? { ...filters, search: debouncedSearch, page: 1 } : filters;
+  const [searchPaging, setSearchPaging] = useState<{ search: string; page: number }>({ search: '', page: 1 });
+  const devicePage = searchPaging.search === debouncedSearch ? searchPaging.page : 1;
+  const activeFilters: MobileGpsQuery = mode === 'devices'
+    ? { ...filters, search: debouncedSearch, page: devicePage }
+    : filters;
   const query = useGps(activeFilters, mode === 'devices'), history = useGpsHistory(filters, mode === 'events'), options = useGpsEventOptions(filters.store, mode === 'events');
+  const storeOptions = (query.data?.stores?.length ? query.data.stores : workspace.data?.stores || []).map(s => ({ value: String(s.id), label: s.name }));
   const [syncing, setSyncing] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [requestedAt, setRequestedAt] = useState<string | null>(null);
   const syncState = useGpsSyncState(!!requestedAt), currentRead = mode === 'devices' ? query : history, refreshCurrent = currentRead.refetch;
   const pullRefresh = usePullToRefresh(() => refreshCurrent({ cancelRefetch: false }));
@@ -55,7 +61,10 @@ export default function GpsScreen() {
       if (visible.current && AppState.currentState === 'active') void refreshCurrent({ cancelRefetch: false });
     });
   }, [requestedAt, cache, api?.origin, session?.user.id, refreshCurrent]);
-  function filter(patch: Partial<MobileGpsQuery>) { setFilters(old => ({ ...old, ...patch, page: 1 })); }
+  function filter(patch: Partial<MobileGpsQuery>) {
+    setFilters(old => ({ ...old, ...patch, page: 1 }));
+    setSearchPaging({ search: patch.search ?? debouncedSearch, page: 1 });
+  }
   async function sync() {
     if (!api || syncBusy.current) return; syncBusy.current = true; setSyncing(true); setError(''); setNotice(''); let pending = false;
     try {
@@ -84,7 +93,7 @@ export default function GpsScreen() {
       : row.license || row.provider_device_name || row.external_device_id || 'Xe chưa gắn GPS';
     return <Card style={{ gap: 8, padding: 13 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-        <Text numberOfLines={1} style={[titleStyle, { flex: 1 }]}>{deviceTitle}</Text>
+        <Text style={[titleStyle, { flex: 1 }]}>{deviceTitle}</Text>
         <StatusBadge status={state} label={GPS_STATE_LABELS[state] || state} />
       </View>
       <View style={{ gap: 2 }}>
@@ -145,18 +154,18 @@ export default function GpsScreen() {
             )}
           </ScrollView>
           {helpOpen && <InfoBanner tone="info" title="Cách đọc trạng thái GPS" message="GPS tự cập nhật mỗi phút khi mở màn hình. ON/OFF là kết nối thiết bị, độc lập với khóa điện. Dữ liệu quá 10 phút hiện “Chưa cập nhật”. Dừng trên 3 ngày: hơn 72 giờ và tất cả thiết bị còn khả dụng của xe xác nhận." />}
+          <FilteredListExport kind="gps" filters={new URLSearchParams({ ...activeFilters, page: String(activeFilters.page) }).toString()} disabled={query.isFetching || query.isError || !data?.total || search.trim() !== activeFilters.search.trim()} />
           {filtersOpen && <Card style={{ gap: 10 }}>
-            <ChoiceField label="Cơ sở GPS" value={filters.store} choices={[{ value: 'all', label: 'Toàn bộ cơ sở' }, ...(query.data?.stores || []).map(s => ({ value: String(s.id), label: s.name }))]} onChange={store => filter({ store, event_device: '' })} searchable />
+            <ChoiceField label="Cơ sở GPS" value={filters.store} choices={[{ value: 'all', label: 'Toàn bộ cơ sở' }, ...storeOptions]} onChange={store => filter({ store, event_device: '' })} searchable />
             <ChoiceField label="Trạng thái xe" value={filters.vehicle_status} choices={[{ value: 'all', label: 'Tất cả trạng thái xe' }, { value: 'ready', label: 'Lưu kho' }, { value: 'using', label: 'Đang thuê' }, { value: 'repairing', label: 'Bảo dưỡng' }, { value: 'pending', label: 'Đặt trước' }, { value: 'sold', label: 'Đã bán' }, { value: 'bad_debt', label: 'Nợ xấu' }, { value: 'broken', label: 'Hỏng' }, { value: 'in_transit', label: 'Chờ luân chuyển' }]} onChange={vehicle_status => filter({ vehicle_status: vehicle_status as MobileGpsQuery['vehicle_status'] })} />
             <ChoiceField label="Nền tảng GPS" value={filters.provider} choices={[{ value: 'all', label: 'Tất cả' }, { value: 'protrack', label: 'Protrack' }, { value: 'iopgps', label: 'IOPGPS' }]} onChange={provider => filter({ provider: provider as MobileGpsQuery['provider'] })} />
-            <FilteredListExport kind="gps" filters={new URLSearchParams({ ...activeFilters, page: String(activeFilters.page) }).toString()} disabled={query.isFetching || query.isError || !data?.total || search.trim() !== activeFilters.search.trim()} />
           </Card>}
         </>}
         {!!(error || currentRead.error) && <InlineError message={error || currentRead.error?.message || 'Chưa tải được GPS.'} />}
         {!!notice && <InfoBanner tone="info" message={notice} />}
         {!!requestedAt && syncState.isError && <InlineError message="Chưa đọc được tiến độ đồng bộ. Dữ liệu gần nhất vẫn được giữ." />}
         {mode === 'events' ? <Card style={{ gap: 10 }}>
-          <ChoiceField label="Cơ sở GPS" value={filters.store} choices={[{ value: 'all', label: 'Toàn bộ cơ sở' }, ...(query.data?.stores || []).map(s => ({ value: String(s.id), label: s.name }))]} onChange={store => filter({ store, event_device: '' })} searchable />
+          <ChoiceField label="Cơ sở GPS" value={filters.store} choices={[{ value: 'all', label: 'Toàn bộ cơ sở' }, ...storeOptions]} onChange={store => filter({ store, event_device: '' })} searchable />
           <ChoiceField label="Nguồn lịch sử GPS" value={filters.event_source} choices={[{ value: 'all', label: 'Tất cả nguồn' }, { value: 'poll', label: 'Lấy mẫu' }, { value: 'history', label: 'Nhật ký đọc bù' }, { value: 'webhook', label: 'Sự kiện trực tiếp' }]} onChange={event_source => filter({ event_source: event_source as MobileGpsQuery['event_source'] })} />
           <ChoiceField label="Thiết bị trong lịch sử" value={filters.event_device} choices={[{ value: '', label: 'Tất cả thiết bị' }, ...(!options.isPlaceholderData ? options.data?.devices || [] : []).map(d => ({ value: String(d.id), label: d.label }))]} onChange={event_device => filter({ event_device })} searchable />
           {options.isError && <><InlineError message="Chưa tải được bộ chọn thiết bị lịch sử." /><Button size="sm" label="Tải lại bộ chọn thiết bị" secondary onPress={() => void options.refetch()} /></>}
@@ -164,7 +173,7 @@ export default function GpsScreen() {
       </View>}
       renderItem={({ item }) => 'displayState' in item ? device(item) : event(item)}
       ListEmptyComponent={(currentRead.isPending || currentRead.isPlaceholderData) && !currentRead.error ? <SkeletonList count={4} lines={3} /> : <StateView title={mode === 'events' ? 'Chưa có sự kiện phù hợp' : 'Không có GPS phù hợp'} message={currentRead.error?.message} retry={currentRead.error ? () => void refreshCurrent({ cancelRefetch: false }) : undefined} />}
-      ListFooterComponent={mode === 'devices' && data ? <PaginationBar page={data.page} pages={Math.max(1, Math.ceil(data.total / 25))} total={data.total} unit="thiết bị" hasNext={data.hasMore} disabled={query.isFetching} onChange={page => { setFilters(old => ({ ...old, page })); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} /> : undefined}
+      ListFooterComponent={mode === 'devices' && data ? <PaginationBar page={data.page} pages={Math.max(1, Math.ceil(data.total / 25))} total={data.total} unit="thiết bị" hasNext={data.hasMore} disabled={query.isFetching} onChange={page => { setSearchPaging({ search: debouncedSearch, page }); setFilters(old => ({ ...old, page })); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} /> : undefined}
     />
   </SafeAreaView>;
 }

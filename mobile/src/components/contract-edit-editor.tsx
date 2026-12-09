@@ -12,7 +12,7 @@ import { canAdjustIssuedRentalWindow } from '../../../shared/access-permissions'
 import { useSession } from '@/providers/session';
 import { dateTime, money, useTheme } from '@/theme';
 import { useContractEditWrite } from '@/hooks/use-contract-edit-write';
-import { addDraftVehicle, changeDraftTime, chooseDraftCustomer, chooseDraftType, draftSteps, emptyDraftVehicle } from '@/lib/draft-form';
+import { addDraftVehicle, changeDraftTime, chooseDraftCustomer, chooseDraftType, draftSteps, emptyDraftVehicle, shiftDraftStartDate } from '@/lib/draft-form';
 import { contextualStatusLabel } from '@/lib/catalogue-config';
 import { Button, Card, InfoBanner, InlineError, KeyValueRow, SegmentedBar, StateView } from './ui';
 import { ChoiceField, FormField } from './form-fields';
@@ -23,6 +23,7 @@ import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { PrintPaper } from './print-paper';
 import { DraftCustomerPicker, DraftVehiclePicker } from './draft-pickers';
 import { CustomerCreateSheet } from './customer-editor';
+import { InlineRecordMedia } from './inline-record-media';
 import {
   DraftFees,
   DraftParty,
@@ -45,14 +46,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
   const [pendingCustomer, setPendingCustomer] = useState<MobileDraftCustomer | null>(null), [localError, setLocalError] = useState('');
   const [exit, setExit] = useState<(() => void) | null>(null);
   const [printHtml, setPrintHtml] = useState(''), [previewBusy, setPreviewBusy] = useState(false);
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const { api, session } = useSession(), scroll = useRef<ScrollViewInstance>(null);
-
-  useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardVisible(true));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardVisible(false));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
 
   useEffect(() => {
     if (write.key || write.error) {
@@ -189,37 +183,21 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
   const props = value ? { input: value, change, disabled, errors: editErrors } : null;
 
   const footer = value && !write.key ? (
-    keyboardVisible ? (
-      <View style={{ paddingHorizontal: 14, paddingVertical: 8, backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border }}>
-        <View style={{ maxWidth: 724, width: '100%', alignSelf: 'center', flexDirection: 'row', gap: 8 }}>
-          <Button size="sm" secondary label="Ẩn bàn phím" onPress={Keyboard.dismiss} />
-          <Button
-            size="sm"
-            equalWidth
-            label={editMode === 'profile' ? 'Lưu bổ sung hồ sơ' : 'Lưu hợp đồng'}
-            loading={write.busy || profileBusy}
-            disabled={disabled || write.query.isError || write.query.isFetching}
-            onPress={requestSaveConfirm}
-          />
+    <View style={{ padding: 14, gap: 8, backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border }}>
+      <View style={{ maxWidth: 724, width: '100%', alignSelf: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {step > 0 && <Button size="sm" equalWidth secondary label="Quay lại" disabled={write.busy} onPress={() => jump(step - 1)} />}
+          {step < 4 && <Button size="sm" equalWidth secondary label="Tiếp tục" disabled={write.busy} onPress={() => jump(step + 1)} />}
+          <Button size="sm" equalWidth secondary label="Xem mẫu in" loading={previewBusy} disabled={disabled} onPress={() => { void previewPrint(); }} />
         </View>
+        <Button
+          label={editMode === 'profile' ? 'Lưu bổ sung hồ sơ (giữ tiền & kho)' : 'Lưu hợp đồng'}
+          loading={write.busy || profileBusy}
+          disabled={disabled || write.query.isError || write.query.isFetching}
+          onPress={requestSaveConfirm}
+        />
       </View>
-    ) : (
-      <View style={{ padding: 14, gap: 8, backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border }}>
-        <View style={{ maxWidth: 724, width: '100%', alignSelf: 'center', gap: 8 }}>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {step > 0 && <Button size="sm" equalWidth secondary label="Quay lại" disabled={write.busy} onPress={() => jump(step - 1)} />}
-            {step < 4 && <Button size="sm" equalWidth secondary label="Tiếp tục" disabled={write.busy} onPress={() => jump(step + 1)} />}
-            <Button size="sm" equalWidth secondary label="Xem mẫu in" loading={previewBusy} disabled={disabled} onPress={() => { void previewPrint(); }} />
-          </View>
-          <Button
-            label={editMode === 'profile' ? 'Lưu bổ sung hồ sơ (giữ tiền & kho)' : 'Lưu hợp đồng'}
-            loading={write.busy || profileBusy}
-            disabled={disabled || write.query.isError || write.query.isFetching}
-            onPress={requestSaveConfirm}
-          />
-        </View>
-      </View>
-    )
+    </View>
   ) : undefined;
 
   return (
@@ -249,7 +227,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                 }}
               >
                 <Text style={{ fontSize: 13.5, fontWeight: '800', color: index === step ? theme.primary : theme.muted }}>{index + 1}</Text>
-                <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 11, fontWeight: '600', textAlign: 'center', color: index === step ? theme.primary : theme.muted }}>{name}</Text>
+                <Text style={{ fontSize: 11, fontWeight: '600', textAlign: 'center', color: index === step ? theme.primary : theme.muted }}>{name}</Text>
               </Pressable>
             ))}
           </View>
@@ -421,13 +399,20 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   {session?.user.permissions.includes('customers.read') && session.user.permissions.includes('customers.write') && <Button size="sm" equalWidth secondary label="Thêm khách mới" disabled={disabled} onPress={() => setCustomerCreate(true)} />}
                 </View>
                 <DraftParty {...props} editingIssued />
+                <InlineRecordMedia
+                  target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
+                  title="Ảnh giấy tờ khách hàng (CCCD / GPLX)"
+                  slotFilter={s => /cccd|id-card|passport|license|driver/i.test(s.slot)}
+                  allowVideo={false}
+                  disabled={disabled}
+                />
               </>
             )}
 
             {step === 2 && (
               <>
                 <DraftSection title="Thời gian thuê">
-                  <RentalDateTime label="thuê lúc" value={d.start_date} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'start_date', v)); }} />
+                  <RentalDateTime label="thuê lúc" value={d.start_date} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => { setDaysDraft(null); change(shiftDraftStartDate(value, v)); }} />
                   <RentalDateTime label="hẹn trả" value={d.end_date} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'end_date', v)); }} />
                   <FormField label="Số ngày thuê" value={daysDraft ?? rentalDayCount(d.start_date, d.end_date)} keyboardType="number-pad" maxLength={4} editable={!disabled && editMode !== 'profile' && editTime} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(d.start_date, v.trim()); if (nextEnd) { setDaysDraft(null); change(changeDraftTime(value, 'end_date', nextEnd)); } }} />
                   <Text style={muted}>Giữ nguyên dòng xe đã trả và lịch riêng khi không đổi lịch chung. Thêm hoặc bỏ xe sẽ cập nhật dòng xe và kho theo trạng thái hợp đồng.</Text>
@@ -439,15 +424,32 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   onPickVehicle={editMode === 'profile' ? undefined : index => setVehiclePickerIndex(index)}
                 />
                 {editMode !== 'profile' && (
-                  <Button
-                    size="sm"
-                    secondary
-                    icon={<Plus size={15} color={theme.text} />}
-                    label="Thêm xe"
-                    disabled={disabled || d.vehicles.length >= 50}
-                    onPress={() => change({ ...value, draft: { ...d, vehicles: [...d.vehicles, { ...emptyDraftVehicle(), rent_at: d.start_date, return_at: d.end_date }] } })}
-                  />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      icon={<Plus size={15} color={theme.text} />}
+                      label="Thêm xe"
+                      disabled={disabled || d.vehicles.length >= 50}
+                      onPress={() => change({ ...value, draft: { ...d, vehicles: [...d.vehicles, { ...emptyDraftVehicle(), rent_at: d.start_date, return_at: d.end_date }] } })}
+                    />
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      label="Làm mới kho xe"
+                      disabled={disabled}
+                      onPress={() => { void cache.invalidateQueries({ queryKey: ['draft-vehicle-picker'] }); }}
+                    />
+                  </View>
                 )}
+                <InlineRecordMedia
+                  target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
+                  title="Ảnh & video xe khi lập/giao hợp đồng"
+                  slotFilter={s => /vehicle|video|angle|front|back|left|right|odo/i.test(s.slot)}
+                  disabled={disabled}
+                />
               </>
             )}
 
@@ -474,6 +476,13 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
             {step === 4 && (
               <>
                 <DraftSigning {...props} editingIssued customerFound representativeName={resolvedRepName} />
+                <InlineRecordMedia
+                  target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
+                  title="Ảnh bộ hợp đồng đã ký & bill chuyển khoản"
+                  slotFilter={s => /contract|bill|payment|receipt|document/i.test(s.slot)}
+                  allowVideo={false}
+                  disabled={disabled}
+                />
                 <DraftSection title="Kiểm tra trước khi lưu">
                   <Text style={text}>{d.contract_number || 'Chưa có số hợp đồng'} · {contextualStatusLabel('contracts', value.status)}</Text>
                   <Text style={text}>Khách: {d.customer.name || 'Chưa nhập'} · Cơ sở: {branchName || d.store_id}</Text>

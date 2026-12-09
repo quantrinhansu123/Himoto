@@ -1,13 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
-import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronRight, Lock, Search, SlidersHorizontal, Unlock, X } from 'lucide-react-native';
 import { REGISTRATION_SHIFTS, registrationDates, registrationMonthRange, registrationCredit, type RegistrationGrant, type RegistrationInput, type RegisteredStaff, type ShiftRegistration } from '../../../shared/mobile-shift-registration';
 import { dutyToday, dutyWeekStart, dutyAddDays } from '../../../shared/mobile-duty-roster';
 import { shiftCreditLabel } from '../../../shared/attendance-shifts';
 import { useSession } from '@/providers/session';
+import { isDefiniteClientRejection } from '@/lib/write-error';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
@@ -64,8 +65,9 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
       void cache.invalidateQueries({queryKey:['self-shift-registration']});
       setNotice(`Đã chuyển tuần ${lockWeek.split('-').reverse().join('/')} sang trạng thái ${modeLabels[mode]}.`);
     } catch (cause) {
-      setError(cause instanceof Error?cause.message:'Không đổi được trạng thái khóa tuần.');
-      setUncertain(true);
+      const definite = isDefiniteClientRejection(cause);
+      setError(cause instanceof Error ? cause.message : 'Không đổi được trạng thái khóa tuần.');
+      if (!definite) setUncertain(true);
     } finally { running.current=false; setBusy(false); }
   }
   async function grant() {
@@ -113,7 +115,14 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
     try {
       await api!.saveRegistration(plan.input); await query.refetch(); void cache.invalidateQueries({ queryKey: ['self-shift-registration'] });
       setNotice(`Đã lưu ca ${plan.input.shift_code || 'Chưa đăng ký'} cho ${plan.staff.name} (${plan.input.work_date.split('-').reverse().join('/')}).`);
-    } catch (cause) { setError((cause as Error).message + ' Làm mới bảng để đối chiếu trước khi đăng ký tiếp.'); setUncertain(true); }
+    } catch (cause) {
+      if (!isDefiniteClientRejection(cause)) {
+        setError((cause as Error).message + ' Làm mới bảng để đối chiếu trước khi đăng ký tiếp.');
+        setUncertain(true);
+      } else {
+        setError((cause as Error).message);
+      }
+    }
     finally { running.current = false; setBusy(false); }
   }
   const currentMonthRange = registrationMonthRange(month);
@@ -136,7 +145,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
         : data?.stores.find(s => String(s.id) === store)?.name || 'Cơ sở đã chọn';
 
   const pullRefresh = usePullToRefresh(() => reload());
-  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><FlatList data={staff} keyExtractor={person => String(person.id)} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={5} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
+  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><FlatList data={staff} keyExtractor={person => String(person.id)} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={5} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} colors={[theme.primary]} />}
     ListHeaderComponent={<View style={{ gap: 10 }}>
       {/* Compact Month Stepper Bar */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 11, padding: 6 }}>
@@ -211,20 +220,22 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
 
       {/* Search Bar + Filter Toggle + Lock Toggle */}
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 10, borderColor: theme.controlBorder, backgroundColor: theme.surface, paddingHorizontal: 11, minHeight: 44 }}>
-          <Search size={17} color={theme.muted} accessible={false} />
-          <TextInput
-            accessibilityLabel="Tìm nhân viên"
-            placeholder="Tìm nhân viên, chức vụ…"
-            placeholderTextColor={theme.muted}
-            value={search}
-            onChangeText={setSearch}
-            maxLength={120}
-            autoCorrect={false}
-            style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
-          />
-          {!!search && <Pressable onPress={() => setSearch('')} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
-        </View>
+        {writable ? (
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 10, borderColor: theme.controlBorder, backgroundColor: theme.surface, paddingHorizontal: 11, minHeight: 44 }}>
+            <Search size={17} color={theme.muted} accessible={false} />
+            <TextInput
+              accessibilityLabel="Tìm nhân viên"
+              placeholder="Tìm nhân viên, chức vụ…"
+              placeholderTextColor={theme.muted}
+              value={search}
+              onChangeText={setSearch}
+              maxLength={120}
+              autoCorrect={false}
+              style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
+            />
+            {!!search && <Pressable onPress={() => setSearch('')} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+          </View>
+        ) : <View style={{ flex: 1 }} />}
         {canLock && (
           <Pressable
             accessibilityRole="button"
@@ -250,7 +261,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
       {filtersOpen && (
         <Card style={{ gap: 10, padding: 13 }}>
           <ChoiceField label="Chọn nhanh ngày đăng ký" value={selectedDay} choices={dates.map(value => ({ value, label: `${weekdayLabel(value)} · ${value.split('-').reverse().join('/')}` }))} disabled={busy} onChange={setDay} searchable />
-          <ChoiceField label="Cơ sở" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở' }, ...(data?.stores || []).map(s => ({ value: String(s.id), label: s.name })), { value: 'none', label: 'Chưa có cơ sở' }]} onChange={setStore} />
+          {writable && <ChoiceField label="Cơ sở" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở' }, ...(data?.stores || []).map(s => ({ value: String(s.id), label: s.name })), { value: 'none', label: 'Chưa có cơ sở' }]} onChange={setStore} />}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={setFrom} disabled={busy} /></View>
             <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={setTo} disabled={busy} /></View>
@@ -364,7 +375,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
         <Button label="Ghi nhận xác nhận" loading={busy} disabled={locked || !confirmedBy.trim() || !channel.trim() || !note.trim()} onPress={() => void grant()} />
         <Button secondary label="Hủy" disabled={busy} onPress={() => { setGrantTarget(null); setGrantError(''); }} />
       </KeyboardFormScrollView>
-    </EditorSheet>}</SafeAreaView>;
+    </EditorSheet>}</KeyboardAvoidingView></SafeAreaView>;
 }
 export default function Route() {
   const { api, session } = useSession();

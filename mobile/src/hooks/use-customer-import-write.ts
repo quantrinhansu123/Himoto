@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import type { MobileCustomerImportInput, MobileImportReceipt } from '../../../shared/mobile-customer-import';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 export function useCustomerImportWrite(batchId: string | null) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = batchId ? `import.customers:${batchId}` : null;
   const scope = useMemo(() => api && session ? { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores } : null, [api, session]);
@@ -17,15 +18,22 @@ export function useCustomerImportWrite(batchId: string | null) {
   async function save(input: MobileCustomerImportInput) {
     if (!api || !scope || !operation || !batchId || key || query.isPending || query.isError || running.current) return;
     const version = epoch.current; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const previous = (await pendingWrites.list(scope, true)).filter(p => p.operation.startsWith('import.')).map(p => p.operation), conflicts = [...new Set([operation, ...previous])];
       const intent = await pendingWrites.reserveExclusive(scope, operation, conflicts, () => uuid.v4().toLowerCase());
       if (intent.operation !== operation) throw Error('Còn lần nhập Excel chưa được đối chiếu. Mở Tài khoản để xử lý mã gốc trước.');
       if (epoch.current !== version) return; setPending(intent.key);
+      if (intent.created) reservedKey = intent.key;
       const result = intent.created ? await api.importCustomers(batchId, input, intent.key) : (await api.importResult(intent.key)).receipt;
       if (result && (result.operation !== operation || result.actorId !== scope.userId || result.key !== intent.key)) throw Error('Kết quả nhập không khớp lần gửi gốc.');
       if (epoch.current === version) { setReceipt(result); if (result) invalidate(); }
-    } catch (cause) { if (epoch.current === version) setError((cause as Error).message); }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (epoch.current === version) setPending(null);
+      }
+      if (epoch.current === version) setError((cause as Error).message);
+    }
     finally { running.current = false; if (epoch.current === version) setBusy(false); }
   }
   async function resolve() {

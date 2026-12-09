@@ -11,7 +11,7 @@ export function ManagedAccountSummary({ account: r, permissions = false }: { acc
       {!permissions && (
         <Card style={{ gap: 8, padding: 13 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <Text accessibilityRole="header" numberOfLines={1} style={{ color: theme.text, fontSize: 16, fontWeight: '800', flex: 1 }}>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: '800', flex: 1 }}>
               {r.name}
             </Text>
             <StatusBadge status={active ? 'active' : 'cancelled'} label={active ? 'Hoạt động' : 'Đã khóa'} />

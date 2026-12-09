@@ -7,7 +7,7 @@ import type { CashbookAccountKind } from "../../../../../shared/mobile-cashbook"
 import { useSession } from "@/providers/session";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { money, useTheme } from "@/theme";
-import { Card, InlineError, KeyValueRow, SegmentedBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
+import { Button, Card, InlineError, KeyValueRow, SegmentedBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { FileExportButton } from "@/components/file-export-button";
 function Transactions({ kind, id }: { kind: CashbookAccountKind; id: string }) {
@@ -28,6 +28,9 @@ function Transactions({ kind, id }: { kind: CashbookAccountKind; id: string }) {
         <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={setFrom} /></View>
         <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={setTo} /></View>
       </View>
+      {!!(from || to) && (
+        <Button size="sm" secondary label="Xóa lọc ngày" onPress={() => { setFrom(""); setTo(""); }} />
+      )}
       {!valid && <InlineError message="Đến ngày phải bằng hoặc sau Từ ngày." />}
       <Card style={{ gap: 4, padding: 13 }}>
         <KeyValueRow label={`Tổng thu (${income.length} phiếu)`} value={query.data && valid ? money(income.reduce((sum, row) => sum + row.amount, 0)) : "—"} valueColor={theme.success} emphasize />
@@ -47,7 +50,7 @@ function Transactions({ kind, id }: { kind: CashbookAccountKind; id: string }) {
                 type === "income" ? "Thu" : "Chi",
                 r.amount,
                 r.contractCode || "",
-                r.date || "",
+                r.date ? r.date.split("-").reverse().join("/") : "",
                 r.time || "",
                 r.actorName || "",
                 r.content || "",

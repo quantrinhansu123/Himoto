@@ -65,8 +65,8 @@ export function DirectoryScreen({ kind, initialStore }: { kind: MobileDirectoryK
           )}
           {ATTENDANCE_SHIFTS.map(s => (
             <Card key={s.code} style={{ gap: 4 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={{ color: theme.text, fontSize: 16, fontWeight: "800" }}>{s.code} · {s.name}</Text>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <Text style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>{s.code} · {s.name}</Text>
                 <StatusBadge status="active" label={`${shiftCreditLabel(s.credit)} công`} />
               </View>
               <KeyValueRow label="Giờ vào – ra" value={`${s.start || "—"} – ${s.end || "—"}`} />

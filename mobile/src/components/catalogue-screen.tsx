@@ -141,13 +141,12 @@ const RecordCard = memo(function RecordCard({
               <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: "800" }}>
                 {record.code}
               </Text>
-              <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flexShrink: 1 }}>
+              <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flexShrink: 1 }}>
                 {record.name || "Chưa có tên"}
               </Text>
             </View>
           ) : (
             <Text
-              numberOfLines={1}
               style={{
                 color: theme.text,
                 fontSize: 16,
@@ -161,14 +160,14 @@ const RecordCard = memo(function RecordCard({
           )}
           {kind === "vehicles" && (
             <>
-              <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
+              <Text style={{ color: theme.muted, fontSize: 13 }}>
                 {[record.name, record.brand, record.color, record.odometer !== null ? `${record.odometer.toLocaleString("vi-VN")} km` : ""].filter(Boolean).join(" · ")}
               </Text>
               <Text style={{ color: theme.muted, fontSize: 13 }}>Năm sản xuất: {record.year || "—"}</Text>
             </>
           )}
           {kind === "customers" && (
-            <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
+            <Text style={{ color: theme.muted, fontSize: 13 }}>
               {[record.code, record.phone || record.contactDetail].filter(Boolean).join(" · ")}
             </Text>
           )}
@@ -231,17 +230,17 @@ const RecordCard = memo(function RecordCard({
         {kind === "vehicles" && (!!record.holderName || !!record.beneficiaryStoreName || !!record.transferRoute) && (
           <View style={{ gap: 3 }}>
             {!!record.holderName && record.holderName !== "Lưu kho" && (
-              <Text numberOfLines={1} style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>
+              <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>
                 Người giữ: {record.holderName}
               </Text>
             )}
             {!!record.beneficiaryStoreName && (
-              <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 12.5 }}>
+              <Text style={{ color: theme.muted, fontSize: 12.5 }}>
                 Nguồn khách: {record.beneficiaryStoreName}
               </Text>
             )}
             {!!record.transferRoute && (
-              <Text numberOfLines={1} style={{ color: theme.primary, fontSize: 12.5, fontWeight: "700" }}>
+              <Text style={{ color: theme.primary, fontSize: 12.5, fontWeight: "700" }}>
                 Điều chuyển: {record.transferRoute}
               </Text>
             )}
@@ -278,7 +277,6 @@ const RecordCard = memo(function RecordCard({
             <StatusBadge status="overdue" label={`Quá hạn ${record.overdueDays} ngày`} />
           )}
           <Text
-            numberOfLines={1}
             style={{
               color: theme.muted,
               fontSize: 12.5,
@@ -290,13 +288,13 @@ const RecordCard = memo(function RecordCard({
         </View>
 
         {kind === "customers" && !!record.address && (
-          <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 12.5 }}>
+          <Text style={{ color: theme.muted, fontSize: 12.5 }}>
             {record.address}
           </Text>
         )}
 
         {kind === "customers" && !!record.customerNote && (
-          <Text numberOfLines={2} style={{ color: theme.warning, fontSize: 12.5, lineHeight: 17 }}>
+          <Text style={{ color: theme.warning, fontSize: 12.5, lineHeight: 17 }}>
             Lưu ý: {record.customerNote}
           </Text>
         )}
@@ -427,6 +425,8 @@ export function CatalogueScreen({
     rentalType?: string;
     ownershipTerm?: string;
     overdueBucket?: string;
+    overdueDays?: string;
+    overdueCompare?: string;
     sort?: string;
     direction?: string;
     vehicleType?: string;
@@ -512,6 +512,7 @@ export function CatalogueScreen({
         ...(extraFilters.warehouseStore ? { warehouse_store_id: extraFilters.warehouseStore } : {}),
         ...(extraFilters.beneficiaryStore ? { beneficiary_store_id: extraFilters.beneficiaryStore } : {}),
         ...(extraFilters.missingContract ? { missing_contract: extraFilters.missingContract } : {}),
+        ...(extraFilters.overdueDays ? { overdue_days: extraFilters.overdueDays, overdue_compare: extraFilters.overdueCompare || "eq" } : {}),
       }
       : {}),
   }), [kind, extraFilters]);
@@ -671,9 +672,6 @@ export function CatalogueScreen({
 
           <Text
             accessibilityRole="header"
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.82}
             style={[styles.headerTitle, { color: theme.text }]}
           >
             {settings.title}
@@ -682,7 +680,7 @@ export function CatalogueScreen({
       )}
 
       {!compact && (
-        <View style={styles.row}>
+        <View style={[styles.row, { flexWrap: "wrap" }]}>
           <Text style={{ color: theme.muted, fontSize: 12.5, flex: 1 }}>
             {query.data
               ? `${query.data.pages[0].total.toLocaleString("vi-VN")} ${settings.noun}`
@@ -703,7 +701,7 @@ export function CatalogueScreen({
             ]}
           >
             <MapPin size={13} color={theme.primary} />
-            <Text numberOfLines={1} style={{ color: theme.text, fontSize: 12, fontWeight: "600", maxWidth: 145 }}>
+            <Text style={{ color: theme.text, fontSize: 12, fontWeight: "600", flexShrink: 1 }}>
               {storeName}
             </Text>
             <ChevronDown size={13} color={theme.muted} />
@@ -1094,7 +1092,6 @@ export function CatalogueScreen({
       )}
       <View style={styles.row}>
         <Text
-          numberOfLines={2}
           style={{
             color: theme.muted,
             flex: 1,
@@ -1274,6 +1271,8 @@ export function CatalogueScreen({
               warehouseStore: selection.warehouseStore || undefined,
               beneficiaryStore: selection.beneficiaryStore || undefined,
               missingContract: selection.missingContract || undefined,
+              overdueDays: selection.overdueDays || undefined,
+              overdueCompare: selection.overdueDays ? (selection.overdueCompare || "eq") : undefined,
             });
             setFiltersOpen(false);
           }}

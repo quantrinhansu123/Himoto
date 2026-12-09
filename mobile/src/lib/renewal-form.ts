@@ -38,7 +38,7 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
   };
   const extra=parseMoney(form.extraAmount||'0','Phí khác');
   if(extra>0&&!form.extraName?.trim())throw Error('Nhập tên khoản phí khác.');
-  const amount = parseMoney(form.amount, "Phí gia hạn")+extra, outside = parseMoney(form.outsideAmount || "0", "Phí thu ngoài");
+  const amount = parseMoney(form.amount || "0", "Phí gia hạn")+extra, outside = parseMoney(form.outsideAmount || "0", "Phí thu ngoài");
   if (amount + outside > maxAmount || amount>0&&(data.totalAmount === null || data.totalAmount + amount > maxAmount)) throw Error("Tổng tiền sau gia hạn vượt giới hạn hoặc cần đối chiếu.");
   if (outside > 0 && (!form.outsideName.trim() || form.outsideName.trim().length > 100)) throw Error("Nhập tên phí thu ngoài, tối đa 100 ký tự.");
   if (form.note.trim().length > 2000) throw Error("Ghi chú tối đa 2.000 ký tự.");

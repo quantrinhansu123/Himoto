@@ -136,7 +136,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
             <Card key={row.id} style={{ gap: 8, padding: 13 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: "800" }}>{row.code}</Text>
-                <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flex: 1 }}>{row.name}</Text>
+                <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flex: 1 }}>{row.name}</Text>
               </View>
               <View style={{ gap: 2 }}>
                 <KeyValueRow label="SĐT / Cơ sở" value={[row.phone, row.storeName].filter(Boolean).join(" · ")} />

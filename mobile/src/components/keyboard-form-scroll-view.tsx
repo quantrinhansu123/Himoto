@@ -13,16 +13,20 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StyleSheet,
   TextInput,
+  View,
   type ScrollViewInstance,
 } from "react-native";
 import { HeaderHeightContext } from "expo-router/react-navigation";
+import { EditorSheetKeyboardContext } from "./editor-sheet";
 import { KeyboardScrollContext } from "./form-fields";
 
 type Props = ComponentProps<typeof ScrollView> & {
   ref?: Ref<ScrollViewInstance>;
   footer?: ReactNode;
   inModal?: boolean;
+  hideFooterOnKeyboard?: boolean;
   extraBottomPadding?: number;
 };
 
@@ -37,11 +41,13 @@ export function KeyboardFormScrollView({
   ref,
   footer,
   inModal = false,
+  hideFooterOnKeyboard = true,
   extraBottomPadding = 32,
   contentContainerStyle,
   ...props
 }: Props) {
-  const headerHeight = useSafeHeaderHeight(inModal);
+  const insideEditorSheet = useContext(EditorSheetKeyboardContext);
+  const headerHeight = useSafeHeaderHeight(inModal || insideEditorSheet);
   const inner = useRef<ScrollViewInstance>(null);
   const offset = useRef(0);
   const keyboardTop = useRef<number | null>(null);
@@ -137,12 +143,18 @@ export function KeyboardFormScrollView({
     [ref],
   );
 
-  return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={headerHeight}
-    >
+  const flatContentStyle = StyleSheet.flatten(contentContainerStyle);
+  const basePaddingBottom =
+    typeof flatContentStyle?.paddingBottom === "number"
+      ? flatContentStyle.paddingBottom
+      : typeof flatContentStyle?.paddingVertical === "number"
+        ? flatContentStyle.paddingVertical
+        : typeof flatContentStyle?.padding === "number"
+          ? flatContentStyle.padding
+          : 0;
+
+  const content = (
+    <>
       <KeyboardScrollContext.Provider value={scheduleReveal}>
         <ScrollView
           {...props}
@@ -151,7 +163,7 @@ export function KeyboardFormScrollView({
           scrollEventThrottle={16}
           contentContainerStyle={[
             contentContainerStyle,
-            keyboardOpen ? { paddingBottom: extraBottomPadding + 24 } : null,
+            keyboardOpen ? { paddingBottom: basePaddingBottom + extraBottomPadding + 36 } : null,
           ]}
           onScroll={(event) => {
             offset.current = event.nativeEvent.contentOffset.y;
@@ -161,7 +173,21 @@ export function KeyboardFormScrollView({
           {children}
         </ScrollView>
       </KeyboardScrollContext.Provider>
-      {footer}
+      {(!keyboardOpen || !hideFooterOnKeyboard) ? footer : null}
+    </>
+  );
+
+  if (insideEditorSheet) {
+    return <View style={{ flex: 1 }}>{content}</View>;
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === "ios" ? "padding" : inModal ? "height" : undefined}
+      keyboardVerticalOffset={headerHeight}
+    >
+      {content}
     </KeyboardAvoidingView>
   );
 }

@@ -278,6 +278,47 @@ export function chooseDraftCustomer<T extends MobileContractFormInput>(
     },
   };
 }
+export function clearDraftCustomer<T extends MobileContractFormInput>(
+  input: T,
+  nextLookup = "",
+): T {
+  const before = input.draft.customer;
+  const blankCustomer: MobileContractDraft["customer"] = {
+    customer_type: before.customer_type || "vietnam",
+    name: "",
+    phone: "",
+    email: "",
+    address: "",
+    id_card: "",
+    id_card_issued_on: "",
+    id_card_issued_by: "",
+    driver_license_number: "",
+    driver_license_issued_on: "",
+    birthday: "",
+    relatives_text: "",
+    warning_note: "",
+    nationality: "",
+    contact_channel: "",
+    contact_detail: "",
+  };
+  return {
+    ...input,
+    draft: {
+      ...input.draft,
+      customer_id: null,
+      customer_lookup: nextLookup,
+      customer: blankCustomer,
+      relatives: [
+        { name: "", relationship: "", phone: "" },
+        { name: "", relationship: "", phone: "" },
+      ],
+      vehicles: input.draft.vehicles.map((vehicle) => ({
+        ...vehicle,
+        ...driverForCustomer(vehicle, before, blankCustomer),
+      })),
+    },
+  };
+}
 function driverForCustomer(
   vehicle: MobileDraftVehicle,
   before: MobileContractDraft["customer"],

@@ -97,7 +97,7 @@ function Receipt({id}:{id:string}) {
         </Card>
         <Card style={{gap:12}}>
           <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8}}>
-            <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Số dư được giữ nguyên khi thu hồi</Text>
+            <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700',flex:1}}>Số dư được giữ nguyên khi thu hồi</Text>
             <StatusBadge status={receipt.review.after.status} label={statuses[receipt.review.after.status]||receipt.review.after.status} />
           </View>
           <View style={{gap:2}}>

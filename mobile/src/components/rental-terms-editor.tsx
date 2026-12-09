@@ -9,6 +9,7 @@ import { addRentalDays, rentalDayCount } from '../../../shared/rental-time';
 import { canAdjustIssuedRentalWindow } from '../../../shared/access-permissions';
 import { useSession } from '@/providers/session';
 import { useRentalTermsWrite } from '@/hooks/use-rental-terms-write';
+import { formatMoneyDigits, parseVietnamLocalDateTime } from '@/lib/write-error';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InfoBanner, InlineError, StateView } from './ui';
 import { ChoiceField, FormField } from './form-fields';
@@ -67,8 +68,8 @@ function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { i
   function choose(id: number) { setDaysDraft(null); setInput(defaults(initial, id)); onDirty(false); setError(''); }
   function review() {
     Keyboard.dismiss(); if (!input || !line) return;
-    if (!validDraftTime(input.start_at) || !validDraftTime(input.end_at) || Date.parse(`${input.end_at}+07:00`) <= Date.parse(`${input.start_at}+07:00`)) { setError('Nhập thời gian hợp lệ; hẹn trả phải sau ngày nhận xe.'); return; }
-    if (line.completed_at && Date.parse(`${input.start_at}+07:00`) >= Date.parse(line.completed_at)) { setError('Ngày nhận phải trước thời điểm xe đã thực tế trả.'); return; }
+    if (!validDraftTime(input.start_at) || !validDraftTime(input.end_at) || parseVietnamLocalDateTime(input.end_at) <= parseVietnamLocalDateTime(input.start_at)) { setError('Nhập thời gian hợp lệ; hẹn trả phải sau ngày nhận xe.'); return; }
+    if (line.completed_at && parseVietnamLocalDateTime(input.start_at) >= Date.parse(line.completed_at)) { setError('Ngày nhận phải trước thời điểm xe đã thực tế trả.'); return; }
     if (!/^(0|[1-9]\d{0,12})$/.test(input.total_amount) || input.unit_price !== '' && !/^(0|[1-9]\d{0,12})$/.test(input.unit_price)) { setError('Nhập số tiền nguyên VND từ 0 đến 9.999.999.999.999.'); return; }
     if (!input.reason.trim()) { setError('Nhập lý do sửa tiền / ngày thuê.'); return; }
     const baseline = defaults(initial, input.item_id);
@@ -84,8 +85,8 @@ function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { i
         <RentalDateTime label="hẹn trả cần sửa" value={input.end_at} disabled={disabled || !editTime} onChange={end_at => { setDaysDraft(null); change({ ...input, end_at }); }} />
         <FormField label="Số ngày thuê" value={days} keyboardType="number-pad" maxLength={4} editable={!disabled && editTime} onChangeText={v => { const cleaned = v.replace(/\D/g, ''); setDaysDraft(cleaned); const nextEnd = addRentalDays(input.start_at, cleaned); if (nextEnd) { setDaysDraft(null); change({ ...input, end_at: nextEnd }); } }} hint="Nhập số ngày để tự tính lại hạn trả xe." />
         {!editTime && <Text style={muted}>Chỉ quản lý được sửa thời gian thuê trên hợp đồng đã phát hành.</Text>}
-        <FormField label="Đơn giá dòng xe (VND)" value={input.unit_price} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={unit_price => change({ ...input, unit_price: unit_price.replace(/\D/g, '') })} hint="Để trống để giữ đơn giá cũ; 0 là sửa đơn giá về 0." />
-        <FormField label="Tổng tiền hợp đồng sau sửa (VND)" value={input.total_amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={total_amount => change({ ...input, total_amount: total_amount.replace(/\D/g, '') })} hint={money(Number(input.total_amount || 0))} />
+        <FormField label="Đơn giá dòng xe (VND)" value={formatMoneyDigits(input.unit_price)} keyboardType="number-pad" maxLength={17} editable={!disabled} onChangeText={unit_price => change({ ...input, unit_price: unit_price.replace(/\D/g, '') })} hint="Để trống để giữ đơn giá cũ; 0 là sửa đơn giá về 0." />
+        <FormField label="Tổng tiền hợp đồng sau sửa (VND)" value={formatMoneyDigits(input.total_amount)} keyboardType="number-pad" maxLength={17} editable={!disabled} onChangeText={total_amount => change({ ...input, total_amount: total_amount.replace(/\D/g, '') })} hint={money(Number(input.total_amount || 0))} />
         {overpaidAfterEdit && (
           <InfoBanner
             tone="warning"

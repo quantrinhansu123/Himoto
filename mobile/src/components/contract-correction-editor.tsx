@@ -9,6 +9,7 @@ import { validDraftTime } from '@himoto/mobile-draft-validation';
 import { addRentalDuration } from '../../../shared/rental-time';
 import { DEFAULT_RENEWAL_HOURLY_RATE, renewalRateSuggestion } from '../../../shared/renewal-duration';
 import { useContractCorrectionWrite } from '@/hooks/use-contract-correction-write';
+import { formatMoneyDigits } from '@/lib/write-error';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InlineError, StateView } from './ui';
 import { ChoiceField, FormField } from './form-fields';
@@ -88,14 +89,14 @@ function CorrectionRouting({ value, accounts, disabled, label, optional = false,
 }
 function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initial: MobileReceiptCorrections; disabled: boolean; onDirty: () => void; onReview: (input: MobileReceiptCorrectionInput | MobileReceiptReclassificationInput) => void }) {
   const theme = useTheme(), [input, setInput] = useState<MobileReceiptCorrectionInput>(() => ({ revision: initial.revision, deposit_amount: initial.depositAmount, reason: '', receipts: initial.receipts.map(r => ({ ...r, parts: r.parts.map(p => ({ ...p })) })) }));
-  const [selected, setSelected] = useState(String(initial.receipts[0]?.id || '')), [error, setError] = useState('');
+  const [error, setError] = useState('');
   const [reclassifying, setReclassifying] = useState<{ id: number; reason: string } | null>(null);
-  const row = input.receipts.find(r => String(r.id) === selected), text = { color: theme.text, fontSize: 16, lineHeight: 24 }, muted = { color: theme.muted, fontSize: 14, lineHeight: 22 };
+  const text = { color: theme.text, fontSize: 16, lineHeight: 24 }, muted = { color: theme.muted, fontSize: 14, lineHeight: 22 };
   const reclassifiableIds = initial.reclassifiableReceiptIds ?? [];
   const hasEdits = input.deposit_amount !== initial.depositAmount || JSON.stringify(input.receipts) !== JSON.stringify(initial.receipts);
   const reclassifyTarget = reclassifying ? initial.receipts.find(r => r.id === reclassifying.id) : undefined;
   function change(next: MobileReceiptCorrectionInput) { if (!disabled) { setInput(next); setError(''); onDirty(); } }
-  function parts(next: MobileReceiptSplit[]) { if (row) change({ ...input, receipts: input.receipts.map(r => r.id === row.id ? { ...r, parts: next } : r) }); }
+  function updateParts(receiptId: number, next: MobileReceiptSplit[]) { change({ ...input, receipts: input.receipts.map(r => r.id === receiptId ? { ...r, parts: next } : r) }); }
   const sums = input.receipts.reduce((s, r) => { for (const p of r.parts) { const n = Number(p.amount) || 0; s[r.deposit ? 'deposit' : 'rental'] += n; s[p.method === 'cash' ? 'cash' : 'transfer'] += n; } return s; }, { deposit: 0, rental: 0, cash: 0, transfer: 0 });
   function review() {
     Keyboard.dismiss(); if (!input.reason.trim()) { setError('Nhập lý do sửa khoản thu.'); return; }
@@ -134,12 +135,11 @@ function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
       <Text style={text}>{initial.code}</Text>
       {initial.balances && <Text style={muted}>Cọc còn giữ: {money(initial.balances.depositHeld)} · Thuê đã thu: {initial.balances.rentalPaid === null ? 'Chưa đối chiếu' : money(initial.balances.rentalPaid)} · Công nợ: {initial.balances.remaining === null ? 'Chưa đối chiếu' : money(initial.balances.remaining)}</Text>}
       <Text style={muted}>Sửa ngày thu, số tiền và tài khoản thực tế thanh toán trên phiếu cũ. Phiếu gia hạn, thu khác và hoàn tiền xử lý riêng.</Text>
-      <FormField label="Tiền cọc thỏa thuận (VND)" value={input.deposit_amount} keyboardType="number-pad" editable={!disabled} maxLength={13} onChangeText={v => change({ ...input, deposit_amount: v.replace(/\D/g, '') })} />
+      <FormField label="Tiền cọc thỏa thuận (VND)" value={formatMoneyDigits(input.deposit_amount)} keyboardType="number-pad" editable={!disabled} maxLength={17} onChangeText={v => change({ ...input, deposit_amount: v.replace(/\D/g, '') })} />
     </Card>
-    {input.receipts.length > 0 ? <>
-      <ChoiceField label="Phiếu thu cần sửa" value={selected} choices={input.receipts.map(r => ({ value: String(r.id), label: `#${r.id} · ${r.deposit ? 'Tiền cọc' : 'Tiền thuê'} · ${dateTime(r.paid_at)}` }))} disabled={disabled} searchable onChange={setSelected} />
-      {row && <Card style={{ gap: 16 }}>
-        <Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>Phiếu #{row.id} · {row.deposit ? 'Tiền cọc' : 'Tiền thuê'}</Text>
+    {input.receipts.length > 0 ? input.receipts.map(row => (
+      <Card key={row.id} style={{ gap: 14 }}>
+        <Text accessibilityRole="header" style={{ ...text, fontSize: 18, fontWeight: '800' }}>Phiếu #{row.id} · {row.deposit ? 'Tiền cọc' : 'Tiền thuê'}</Text>
         <RentalDateTime
           label="thu (giờ Việt Nam)"
           value={localTime(row.paid_at)}
@@ -151,18 +151,18 @@ function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
           }}
         />
         {reclassifiableIds.includes(row.id) && <>
-          <Button secondary label={`Đổi loại sang ${MOBILE_RECEIPT_KIND_LABEL[row.deposit ? 'rental' : 'deposit']}`} disabled={disabled || hasEdits} onPress={() => { setError(''); setReclassifying({ id: row.id, reason: '' }); }} />
+          <Button size="sm" secondary label={`Đổi loại sang ${MOBILE_RECEIPT_KIND_LABEL[row.deposit ? 'rental' : 'deposit']}`} disabled={disabled || hasEdits} onPress={() => { setError(''); setReclassifying({ id: row.id, reason: '' }); }} />
           {hasEdits && <Text style={muted}>Lưu hoặc tải lại phiếu mới nhất trước khi đổi loại phiếu.</Text>}
         </>}
-        {row.parts.map((p, i) => <View key={i} style={{ gap: 12, borderTopWidth: i ? 1 : 0, borderTopColor: theme.border, paddingTop: i ? 16 : 0 }}>
-          <FormField label={`Số tiền phiếu ${row.id} khoản ${i + 1}`} value={p.amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={v => parts(row.parts.map((part, j) => j === i ? { ...part, amount: v.replace(/\D/g, '') } : part))} hint={money(Number(p.amount || 0))} />
-          <CorrectionRouting label={`phiếu ${row.id} khoản ${i + 1}`} value={p} accounts={initial.accounts} disabled={disabled} optional onChange={next => parts(row.parts.map((part, j) => j === i ? { ...part, ...next } : part))} />
-          {row.parts.length > 1 && <Button secondary label={`Bỏ khoản ${i + 1} của phiếu ${row.id}`} disabled={disabled} onPress={() => parts(row.parts.filter((_, j) => j !== i))} />}
+        {row.parts.map((p, i) => <View key={i} style={{ gap: 12, borderTopWidth: i ? 1 : 0, borderTopColor: theme.border, paddingTop: i ? 14 : 0 }}>
+          <FormField label={`Số tiền phiếu ${row.id} khoản ${i + 1}`} value={formatMoneyDigits(p.amount)} keyboardType="number-pad" maxLength={17} editable={!disabled} onChangeText={v => updateParts(row.id, row.parts.map((part, j) => j === i ? { ...part, amount: v.replace(/\D/g, '') } : part))} hint={money(Number(p.amount || 0))} />
+          <CorrectionRouting label={`phiếu ${row.id} khoản ${i + 1}`} value={p} accounts={initial.accounts} disabled={disabled} optional onChange={next => updateParts(row.id, row.parts.map((part, j) => j === i ? { ...part, ...next } : part))} />
+          {row.parts.length > 1 && <Button size="sm" secondary label={`Bỏ khoản ${i + 1} của phiếu ${row.id}`} disabled={disabled} onPress={() => updateParts(row.id, row.parts.filter((_, j) => j !== i))} />}
         </View>)}
-        <Button secondary label="Tách thêm khoản tiền mặt / chuyển khoản" disabled={disabled || row.parts.length >= 10} onPress={() => { const cashAccounts = initial.accounts.filter(a => a.method === 'cash'); parts([...row.parts, { amount: '', method: 'cash', account_id: cashAccounts.length === 1 ? cashAccounts[0].id : 0 }]); }} />
+        <Button size="sm" secondary label="Tách thêm khoản tiền mặt / chuyển khoản" disabled={disabled || row.parts.length >= 10} onPress={() => { const cashAccounts = initial.accounts.filter(a => a.method === 'cash'); updateParts(row.id, [...row.parts, { amount: '', method: 'cash', account_id: cashAccounts.length === 1 ? cashAccounts[0].id : 0 }]); }} />
         <Text style={muted}>Có thể giữ khoản chưa phân bổ tài khoản/két. Dòng trống hoặc bằng 0 được bỏ khỏi tổng khi còn dòng dương.</Text>
-      </Card>}
-    </> : <Card><Text style={text}>Chưa có phiếu thu cọc / tiền thuê thông thường để sửa.</Text></Card>}
+      </Card>
+    )) : <Card><Text style={text}>Chưa có phiếu thu cọc / tiền thuê thông thường để sửa.</Text></Card>}
     <Card style={{ gap: 10 }}><Text accessibilityLiveRegion="polite" style={text}>Cọc đã thu: {money(sums.deposit)} · Thuê đã thu: {money(sums.rental)}</Text><Text style={text}>Tiền mặt: {money(sums.cash)} · Chuyển khoản: {money(sums.transfer)}</Text><Text style={muted}>Tổng của {input.receipts.length} phiếu đang sửa; giữ lựa chọn và nội dung khi đổi phiếu.</Text></Card>
     <FormField label="Lý do sửa khoản thu" value={input.reason} multiline maxLength={500} editable={!disabled} onChangeText={reason => change({ ...input, reason })} />
     {!!error && <InlineError message={error} />}
@@ -295,9 +295,9 @@ function RenewalCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
             />
             <FormField
               label={calcUnit === 'day' ? 'Đơn giá ngày để tính gợi ý (VND)' : 'Đơn giá giờ để tính gợi ý (VND)'}
-              value={effectiveRate}
+              value={formatMoneyDigits(effectiveRate)}
               keyboardType="number-pad"
-              maxLength={10}
+              maxLength={14}
               editable={!disabled && feeEditable}
               onChangeText={rateText => {
                 const cleaned = rateText.replace(/\D/g, '');
@@ -310,8 +310,8 @@ function RenewalCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
           </View>;
         })()}
         {collecting && <RentalDateTime label="thực hiện khoản thu" value={form.paidAt} disabled={disabled} onChange={paidAt => change({ ...form, paidAt })} />}
-        <FormField label="Số tiền thực tế đã thu (VND)" value={form.collected} keyboardType="number-pad" editable={!disabled} maxLength={13} onChangeText={collected => change({ ...form, collected: collected.replace(/\D/g, '') })} hint={form.collected ? money(Number(form.collected || 0)) : 'Để trống nếu khách chưa thanh toán'} />
-        <FormField label="Phí gia hạn của kỳ (VND)" value={form.amount} keyboardType="number-pad" maxLength={13} editable={!disabled && feeEditable} onChangeText={amount => change({ ...form, amount: amount.replace(/\D/g, '') })} hint={feeEditable ? 'Phí hợp đồng của kỳ, khác với số thực thu trên phiếu.' : 'Kỳ này không cho sửa phí tại đây (phiếu đã hủy, xe đã trả hoặc hợp đồng đã chốt).'} />
+        <FormField label="Số tiền thực tế đã thu (VND)" value={formatMoneyDigits(form.collected)} keyboardType="number-pad" editable={!disabled} maxLength={17} onChangeText={collected => change({ ...form, collected: collected.replace(/\D/g, '') })} hint={form.collected ? money(Number(form.collected || 0)) : 'Để trống nếu khách chưa thanh toán'} />
+        <FormField label="Phí gia hạn của kỳ (VND)" value={formatMoneyDigits(form.amount)} keyboardType="number-pad" maxLength={17} editable={!disabled && feeEditable} onChangeText={amount => change({ ...form, amount: amount.replace(/\D/g, '') })} hint={feeEditable ? 'Phí hợp đồng của kỳ, khác với số thực thu trên phiếu.' : 'Kỳ này không cho sửa phí tại đây (phiếu đã hủy, xe đã trả hoặc hợp đồng đã chốt).'} />
         {collecting && <CorrectionRouting label={receipt ? `phiếu gia hạn ${receipt.id}` : `kỳ gia hạn v${renewal!.version}`} value={form} accounts={initial.accounts} disabled={disabled} onChange={routing => change({ ...form, ...routing })} />}
         {receipt?.status === 'cancelled' && <Text style={muted}>Phiếu đã hủy: có thể sửa dữ liệu lịch sử của phiếu theo điều kiện cho phép.</Text>}
       </Card>

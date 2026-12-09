@@ -1,14 +1,16 @@
 import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { StagedPhotoPicker } from './staged-photo-picker';
-import { guardStagedPhotos, linkStagedPhotos, bindStagedPhotos } from '@/lib/staged-photo-work';
+import { guardStagedPhotos, linkStagedPhotos, bindStagedPhotos, unlinkStagedPhotos } from '@/lib/staged-photo-work';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useEffect, useRef, useState } from "react";
 import { router, usePreventRemove } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Text, View } from "react-native";
 import { addRentalMonths, batteryPaymentAccounts, BATTERY_COLLECTION_METHODS, type BatteryWorkflowContext, type MobileBatteryAction, type BatteryCollectionMethod } from "../../../shared/mobile-battery";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useTheme, money } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, StatusBadge } from "./ui";
 import { CheckboxField, ChoiceField, FormField } from "./form-fields";
@@ -16,7 +18,7 @@ import { RentalDateTime } from "./rental-date-time";
 import { ShiftNumberField } from "./shift-number-field";
 import { ConfirmEdit } from "./editor-sheet";
 export function BatteryActionForm({ context, mode, initialRenewalId }: { context: BatteryWorkflowContext; mode: 'renew' | 'collect_renewal' | 'return'; initialRenewalId?: string }) {
-  const { api, session } = useSession(), theme = useTheme(), contract = context.contract, base = contract.ends_at || contract.starts_at;
+  const { api, session } = useSession(), cache = useQueryClient(), theme = useTheme(), contract = context.contract, base = contract.ends_at || contract.starts_at;
   const unpaidRenewals = context.history.filter(e => e.action === 'renew' && Number(e.remaining) > 0);
   const initialEvent = (initialRenewalId ? unpaidRenewals.find(e => e.request_id === initialRenewalId) : undefined) || (mode === 'collect_renewal' && unpaidRenewals.length === 1 ? unpaidRenewals[0] : undefined);
   const [unit, setUnit] = useState(contract.price_unit === 'ngày' ? 'day' : 'month'), [count, setCount] = useState(1), [ends, setEnds] = useState<string | null>(null), [amount, setAmount] = useState<number | null>(() => initialEvent?.remaining ?? null), [touched, setTouched] = useState(() => !!initialEvent), [choice, setChoice] = useState(''), [method, setMethod] = useState<BatteryCollectionMethod>('cash'), [account, setAccount] = useState(''), [now] = useState(() => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16)), [paidAt, setPaidAt] = useState(now), [returnedAt, setReturnedAt] = useState(now), [received, setReceived] = useState(false), [renewal, setRenewal] = useState(() => initialEvent?.request_id || ''), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState(''), [plan, setPlan] = useState<MobileBatteryAction | null>(null);
@@ -51,8 +53,36 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
     } catch (cause) { setError((cause as Error).message); }
   }
   async function save() {
-    if (!api || !session || running.current || !plan || photosBusy) return; const input = plan; setPlan(null); running.current = true; setBusy(true); setError(''); const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores }, operation = `battery.${mode}:${contract.id}`;
-    try { await guardStagedPhotos(scope, photoNamespace); const intent = await pendingWrites.reserveExclusive(scope, operation, ['update', 'delete', 'renew', 'collect_renewal', 'return'].map(a => `battery.${a}:${contract.id}`), () => uuid.v4().toLowerCase()); if (!alive.current) return; setPending(true); if (!intent.created) throw Error('Còn thao tác pin / sạc chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.'); await linkStagedPhotos(scope, intent.key, photoNamespace); const result = await api.batteryAction(String(contract.id), input, intent.key); await bindStagedPhotos(scope, result.id, intent.key, photoNamespace); if (!alive.current) return; setLeaving(true); prevent(); router.replace({ pathname: '/battery-result/[key]', params: { key: intent.key } }); } catch (cause) { if (alive.current) setError((cause as Error).message); } finally { running.current = false; if (alive.current) setBusy(false); }
+    if (!api || !session || running.current || !plan || photosBusy) return;
+    const input = plan; setPlan(null); running.current = true; setBusy(true); setError('');
+    const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores }, operation = `battery.${mode}:${contract.id}`;
+    let reservedKey: string | null = null;
+    try {
+      await guardStagedPhotos(scope, photoNamespace);
+      const intent = await pendingWrites.reserveExclusive(scope, operation, ['update', 'delete', 'renew', 'collect_renewal', 'return'].map(a => `battery.${a}:${contract.id}`), () => uuid.v4().toLowerCase());
+      if (!alive.current) return;
+      setPending(true);
+      if (!intent.created) throw Error('Còn thao tác pin / sạc chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.');
+      reservedKey = intent.key;
+      await linkStagedPhotos(scope, intent.key, photoNamespace);
+      const result = await api.batteryAction(String(contract.id), input, intent.key);
+      const photoBatchId = await bindStagedPhotos(scope, result.id, intent.key, photoNamespace);
+      if (!alive.current) return;
+      if (!photoBatchId) {
+        await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
+        for (const key of [['batteries'], ['battery'], ['cashbook'], ['cashbook-accounts'], ['cashbook-account'], ['cashbook-account-transactions']]) void cache.invalidateQueries({ queryKey: key });
+        setLeaving(true); prevent();
+        router.replace({ pathname: '/battery/[id]', params: { id: String(result.id) } });
+        return;
+      }
+      setLeaving(true); prevent(); router.replace({ pathname: '/battery-result/[key]', params: { key: intent.key } });
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        await unlinkStagedPhotos(scope, reservedKey, photoNamespace).catch(() => {});
+        if (alive.current) setPending(false);
+      }
+      if (alive.current) setError((cause as Error).message);
+    } finally { running.current = false; if (alive.current) setBusy(false); }
   }
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
     <Card style={{ gap: 8 }}>

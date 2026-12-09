@@ -1,5 +1,5 @@
 import {useCallback,useState} from 'react';
-import {ScrollView,Text,View} from 'react-native';
+import {Text,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {router,useFocusEffect,useLocalSearchParams} from 'expo-router';
 import {useQuery} from '@tanstack/react-query';
@@ -11,6 +11,7 @@ import {dateTime,useTheme} from '@/theme';
 import {Button,Card,InlineError,KeyValueRow,StateView,StatusBadge} from '@/components/ui';
 import {ChoiceField,FormField} from '@/components/form-fields';
 import {ConfirmEdit} from '@/components/editor-sheet';
+import {KeyboardFormScrollView} from '@/components/keyboard-form-scroll-view';
 import {TelegramAttachments} from '@/components/telegram-attachments';
 function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:string;initialEvent:string;preferredKind?:string;returnItemId?:string;onlyEvent:boolean}){
   const {api,session}=useSession(),theme=useTheme(),write=useTelegramWrite(`telegram.contract:${id}`),[selected,setSelected]=useState(initialEvent),[focused,setFocused]=useState(false),[confirm,setConfirm]=useState<{command:MobileTelegramCommand;message:string}|null>(null),[resolving,setResolving]=useState(false);
@@ -20,7 +21,7 @@ function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:str
   const events=onlyEvent?available.filter(e=>e.key===initialEvent)
     :returnItemId?available.filter(e=>e.kind==='return'&&e.phases.includes(`return-${returnItemId}`)):available;
   const event=events.find(e=>e.key===selected)||(preferredKind?events.find(e=>e.kind===preferredKind):undefined)||events[0],locked=write.busy||!!write.key||!write.checked,muted={color:theme.muted,fontSize:14,lineHeight:21};
-  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><ScrollView contentContainerStyle={{padding:16,paddingBottom:40,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
+  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:40,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
     <Text style={muted}>Kiểm tra giao dịch, nội dung, nhóm nhận và toàn bộ ảnh/video đã lưu trước khi gửi.</Text>
     {!!write.error&&<InlineError message={write.error}/>}
     {!!write.notice&&<Text style={muted}>{write.notice}</Text>}
@@ -37,10 +38,10 @@ function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:str
     {confirm&&<ConfirmEdit title={confirm.command.action==='retract'?'Thu hồi lần gửi Telegram?':'Xác nhận thao tác Telegram?'} message={confirm.message} confirmLabel={confirm.command.action==='retract'?'Xác nhận thu hồi Telegram':'Xác nhận xếp gửi Telegram'} onCancel={()=>setConfirm(null)} onConfirm={()=>{const command=confirm.command;setConfirm(null);void write.submit(key=>api!.saveContractTelegram(id,command,key));}}/>}
     {resolving&&<ConfirmEdit title="Đối chiếu yêu cầu Telegram?" message="Nếu đã ghi, mở xác nhận gốc. Nếu chưa ghi, khóa mã cũ trước khi rà soát lại. Xác nhận đã xếp hàng chưa có nghĩa Telegram đã nhận tin." confirmLabel="Đối chiếu với máy chủ" onCancel={()=>setResolving(false)} onConfirm={()=>{setResolving(false);void write.resolve().then(cancelled=>{if(cancelled)void query.refetch();});}}/>}
     {write.exit&&<ConfirmEdit title="Rời Telegram hợp đồng?" busy={write.busy} message="Mã đã gửi vẫn được giữ trong Tài khoản để đối chiếu. Việc rời màn hình không hủy yêu cầu đã xếp hàng." confirmLabel="Rời Telegram hợp đồng" onCancel={write.dismissExit} onConfirm={write.leave}/>}
-  </ScrollView></SafeAreaView>;
+  </KeyboardFormScrollView></SafeAreaView>;
 }
 function Event({id,event:e,locked,onReview}:{id:string;event:ContractTelegramEvent;locked:boolean;onReview:(command:MobileTelegramCommand,message:string)=>void}){
-  const theme=useTheme(),{session}=useSession(),[gallery,setGallery]=useState(false),[history,setHistory]=useState(false),[absent,setAbsent]=useState(false),[resumeChecked,setResumeChecked]=useState(false),[reason,setReason]=useState('');
+  const theme=useTheme(),{session}=useSession(),[gallery,setGallery]=useState(true),[history,setHistory]=useState(false),[absent,setAbsent]=useState(false),[resumeChecked,setResumeChecked]=useState(false),[reason,setReason]=useState('');
   const text={color:theme.text,fontSize:15,lineHeight:23},muted={color:theme.muted,fontSize:14,lineHeight:21},stored=e.deliveries?.find(d=>d.id===e.notice_id);
   const uncertainResume=['TELEGRAM_TIMEOUT','TELEGRAM_NETWORK','TELEGRAM_INVALID_RESPONSE','SEND_UNCERTAIN'].includes(e.delivery_error||'');
   function command(action:'send'|'resume'|'retry_confirmed_absent'){const input:MobileTelegramCommand={action,event_key:e.key,hash:e.hash,...(action==='send'?{}:{notice_id:e.notice_id}),...(action==='retry_confirmed_absent'?{confirmed_absent:true as const}:{})};onReview(input,`${e.label}\nNơi nhận: ${e.destination_label||'Theo cấu hình giao dịch'}\n${e.photo_count} ảnh · ${e.video_count||0} video\n${action==='resume'?'Gửi tiếp đúng nội dung, tệp và nhóm của lần trước; bỏ qua các tệp Telegram đã nhận.':action==='retry_confirmed_absent'?'Đã xác nhận kiểm tra nhóm và chưa có tin này. Yêu cầu gửi lại được ghi vào lịch sử.':'Gửi toàn bộ nội dung và tệp hiện tại. Máy chủ kiểm lại nội dung trước khi xếp hàng.'}`);}
@@ -61,6 +62,7 @@ function Event({id,event:e,locked,onReview}:{id:string;event:ContractTelegramEve
       <Text selectable style={text}>{e.text}</Text>
     </Card>
     {e.kind==='renewal'&&session!.user.permissions.some(p=>p==='finance.write'||p==='contracts.renew')&&<Button secondary label="Kiểm tra ngày và tiền phiếu gia hạn" disabled={locked} onPress={()=>router.push({pathname:'/contract-correction/[kind]/[id]',params:{kind:'renewal',id}})}/>}
+    {e.kind==='vehicle_swap'&&session!.user.permissions.some(p=>p==='contracts.return'||p==='finance.write')&&(()=>{const swapMatch=/(\d+)$/.exec(e.key);return <Button secondary label="Thu phí thêm cho lượt đổi xe" disabled={locked} onPress={()=>router.push({pathname:'/payment/[id]',params:{id,fromSwap:'1',...(swapMatch?{swapId:swapMatch[1]}:{})}})}/>;})()}
     {e.can_resume?<Card style={{gap:12}}><Text style={{...text,fontWeight:'700'}}>Gửi chưa hoàn tất</Text><Text style={muted}>Telegram đã nhận {e.delivery_message_count||0}/{e.delivery_attachment_count||0} tệp. Gửi tiếp dùng nội dung, tệp và nhóm đã lưu; không dựng lại từ hồ sơ hiện tại.</Text>{uncertainResume&&<><InlineError message="Kiểm tra nhóm trước: phần album vừa mất phản hồi có thể đã tới nhóm và bị trùng một phần khi gửi tiếp."/><ChoiceField label="Xác nhận kiểm tra nhóm trước khi gửi tiếp" value={resumeChecked?'yes':'no'} disabled={locked} choices={[{value:'no',label:'Chưa kiểm tra nhóm'},{value:'yes',label:'Đã kiểm tra nhóm, đồng ý gửi tiếp phần còn thiếu'}]} onChange={v=>setResumeChecked(v==='yes')}/></>}{stored&&<Text selectable style={text}>{stored.text}</Text>}<Button label={(e.delivery_attachment_count||0)===(e.delivery_message_count||0)?'Gửi tiếp nội dung Telegram':'Gửi tiếp phần Telegram còn thiếu'} disabled={locked||(uncertainResume&&!resumeChecked)} onPress={()=>command('resume')}/></Card>:e.status==='unknown'?<Card style={{gap:12}}><InlineError message="Chưa xác định Telegram đã nhận hay chưa. Kiểm tra nhóm bằng mã hợp đồng trước khi xử lý."/>{e.can_retry_confirmed_absent?<><ChoiceField label="Đối chiếu tin trong nhóm Telegram" value={absent?'yes':'no'} disabled={locked} choices={[{value:'no',label:'Chưa đối chiếu'},{value:'yes',label:'Đã kiểm tra nhóm: chưa có tin này'}]} onChange={v=>setAbsent(v==='yes')}/><Button label="Gửi lại Telegram sau đối chiếu" disabled={locked||!absent} onPress={()=>command('retry_confirmed_absent')}/></>:<Text style={muted}>Chưa đủ điều kiện gửi lại. Kiểm tra lịch sử lần gửi và tải lại trạng thái.</Text>}</Card>:null}
     {!!e.delivery_error&&<Text style={{...muted,color:theme.danger}}>Lỗi lần trước: {e.delivery_error}{e.delivery_error_description?` · ${e.delivery_error_description}`:''}</Text>}
     {e.unchanged&&['sent','pending','sending'].includes(e.status||'')&&<Text style={muted}>{e.status==='sent'?'Telegram đã nhận nội dung và tệp này. Nút gửi được khóa để tránh gửi trùng.':'Nội dung và tệp đã vào hàng đợi. Chờ Telegram trả kết quả.'}</Text>}

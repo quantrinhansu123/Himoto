@@ -12,12 +12,13 @@ import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { renewalLocalTime } from "@/lib/renewal-form";
 import { reviewRenewalCollection } from "@/lib/renewal-collection-form";
 import { pendingWrites } from "@/lib/pending-writes";
+import { formatMoneyDigits } from "@/lib/write-error";
 import { dateTime, money, useTheme } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from "./ui";
 import { FormField, ChoiceField } from "./form-fields";
 import { RentalDateTime } from "./rental-date-time";
 import { ConfirmEdit } from "./editor-sheet";
-import { BillPhoto } from "./bill-photo";
+import { InlineRenewalBill } from "./inline-record-media";
 
 const methods = [{ value: "cash", label: "Tiền mặt" }, { value: "transfer", label: "CK tài khoản cá nhân" }, { value: "company_transfer", label: "CK tài khoản công ty" }];
 export function RenewalCollectionEditor({ id, version }: { id: string; version?: string }) {
@@ -31,7 +32,7 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
   const targetVersion = version && /^[1-9]\d{0,14}$/.test(version) && Number(version) >= 2 ? Number(version) : null;
   const [customAmount, setAmount] = useState<string | null>(null), [method, setMethod] = useState<MobileCollectionMethod>("transfer"), [account, setAccount] = useState("");
   const [initialPaidAt] = useState(() => renewalLocalTime(Date.now())), [paidAt, setPaidAt] = useState(initialPaidAt), [customNote, setNote] = useState<string | null>(null);
-  const [readyBill, setReadyBill] = useState(""), [reviewedBill, setReviewedBill] = useState(""), [imageEpoch, setImageEpoch] = useState(0);
+  const [reviewedBill, setReviewedBill] = useState("");
   const [localError, setLocalError] = useState(""), [confirm, setConfirm] = useState<MobileRenewalCollectionInput | null>(null), [resolving, setResolving] = useState(false);
   const [billLedger, setBillLedger] = useState<{checked:boolean;pending:boolean;error:string}>({checked:false,pending:false,error:""});
   const action = useRenewalCollectionWrite(id, customAmount !== null || method !== "transfer" || !!account || paidAt !== initialPaidAt || customNote !== null);
@@ -46,7 +47,7 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
   useFocusEffect(useCallback(() => {
     let cancelled=false;
     void cache.invalidateQueries({ queryKey: ["renewal-collection"] }); void cache.invalidateQueries({ queryKey: ["renewal-collection-bill"] });
-    setReviewedBill(""); setImageEpoch(value => value + 1);
+    setReviewedBill("");
     setBillLedger({checked:false,pending:false,error:""});
     if(api&&session)void pendingWrites.lookup({origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},`payment.bill:${id}`)
       .then(key=>{if(!cancelled)setBillLedger({checked:true,pending:!!key,error:""});})
@@ -62,13 +63,14 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
   const amount = customAmount ?? (data ? String(data.period.remaining) : ""), note = customNote ?? (data ? `Thu gia hạn #${data.period.version} · ${data.code}` : "");
   const availableAccounts = data?.accounts.filter(row => row.method === method) || [];
   const effectiveAccount = account || (availableAccounts.length === 1 ? `${method}:${availableAccounts[0].id}` : "");
-  const billKey = bill.data?.photoRevision ? `${bill.data.version}:${bill.data.photoRevision}:${imageEpoch}` : "";
+  const billKey = bill.data?.photoRevision ? `${bill.data.version}:${bill.data.photoRevision}` : "";
+  const effectiveReviewedBill = reviewedBill || billKey;
   function review() {
     Keyboard.dismiss(); setLocalError("");
     if (!data || locked || !billLedger.checked || billLedger.pending || billLedger.error || query.isFetching || query.isError || bill.isFetching || bill.isError) return;
     try {
       setConfirm(reviewRenewalCollection(data, { amount, method, account: effectiveAccount, paidAt, note,
-        reviewedBill: billKey && readyBill === billKey && reviewedBill === billKey ? { version: bill.data!.version, revision: bill.data!.photoRevision! } : null }, Date.now()));
+        reviewedBill: effectiveReviewedBill && bill.data?.photoRevision ? { version: bill.data.version, revision: bill.data.photoRevision } : null }, Date.now()));
     } catch (cause) { setLocalError((cause as Error).message); }
   }
   const overlays = <>
@@ -116,7 +118,6 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
     if (!action.checked || query.isPending && targetVersion !== null) return <StateView title="Đang kiểm tra khoản thu theo kỳ" loading />;
     return <StateView title={targetVersion === null ? "Chưa chọn kỳ gia hạn" : "Chưa tải được số tiền còn thu"} message={query.error?.message || action.error || "Mở kỳ gia hạn đã lưu để kiểm tra số còn thu."} retry={targetVersion === null ? undefined : () => { void query.refetch(); }} />;
   }
-  const source = bill.data?.photoRevision && api ? api.renewalBillImageSource(id, data.period.version, bill.data.photoRevision, true) : null;
   const chosenAccount = confirm && data.accounts.find(row => row.method === confirm.method && row.id === confirm.account_id);
   return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardFormScrollView
@@ -148,25 +149,32 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
           <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>Khoản này thu cho kỳ đã lưu, không cộng lại phí hoặc đổi ngày hẹn trả.</Text>
         </Card>
         <Card style={{ gap: 16 }}>
-          <FormField label="Số tiền thu cho kỳ (VND)" value={amount} onChangeText={v => setAmount(v.replace(/\D/g, ""))} editable={!locked && data.available} keyboardType="number-pad" maxLength={13} />
+          <FormField label="Số tiền thu cho kỳ (VND)" value={formatMoneyDigits(amount)} onChangeText={v => setAmount(v.replace(/\D/g, ""))} editable={!locked && data.available} keyboardType="number-pad" maxLength={17} />
           <ChoiceField label="Hình thức thu theo kỳ" value={method} choices={methods} disabled={locked} onChange={value => { setMethod(value as MobileCollectionMethod); setAccount(""); }} />
           <ChoiceField label="Tài khoản nhận khoản thu theo kỳ" value={effectiveAccount} disabled={locked} searchable choices={availableAccounts.map(row => ({ value: `${row.method}:${row.id}`, label: row.label }))} onChange={setAccount} />
           {availableAccounts.length === 0 && <InlineError message={method === "company_transfer" ? "Chưa có tài khoản công ty đang hoạt động. Đổi hình thức hoặc thêm TK công ty trong Sổ quỹ." : "Chưa có tài khoản nhận đúng cơ sở hợp đồng cho hình thức này."} />}
           <RentalDateTime label="thực thu theo kỳ" value={paidAt} onChange={setPaidAt} disabled={locked} />
           <FormField label="Nội dung thu theo kỳ" value={note} onChangeText={setNote} editable={!locked} multiline maxLength={2000} />
         </Card>
-        <Card style={{ gap: 16 }}>
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "700" }}>Bill cho kỳ gia hạn #{data.period.version}</Text>
+        <Card style={{ gap: 14 }}>
           {(billLedger.pending||!!billLedger.error)&&<InlineError message={billLedger.error||"Có lần lưu bill chưa được xác nhận. Mở bước bill và kiểm tra kết quả trước khi ghi khoản thu."}/>}
-          {bill.isError && <InlineError message={bill.error.message} />}
-          {source ? <BillPhoto key={billKey} source={source} label="Bill khoản thu theo kỳ" onReady={ready => setReadyBill(ready ? billKey : "")} /> : <Text style={{ color: theme.muted }}>{bill.isPending ? "Đang kiểm tra bill…" : "Chưa có bill chính cho kỳ này."}</Text>}
-          <Button secondary label={billLedger.pending?"Đối chiếu bill đang chờ xác nhận":"Chọn hoặc thay bill khoản thu theo kỳ"} disabled={locked} onPress={() => { Keyboard.dismiss(); router.push({ pathname: "/collection-bill/[id]", params: { id, version: String(data.period.version), returnTo: "collection" } }); }} />
-          <Button secondary label={billKey && reviewedBill === billKey ? "Đã rà soát bill khoản thu theo kỳ" : "Xác nhận bill đúng khoản thu theo kỳ"} disabled={locked || !billKey || readyBill !== billKey || bill.isError || bill.isFetching} onPress={() => setReviewedBill(billKey)} />
+          <InlineRenewalBill
+            contractId={id}
+            version={data.period.version}
+            orderRevision={data.revision}
+            collection
+            disabled={locked || billLedger.pending}
+            onUploaded={(rev) => {
+              setReviewedBill(`${data.period.version}:${rev}`);
+              void bill.refetch();
+            }}
+          />
+          {billLedger.pending && <Button size="sm" secondary label="Đối chiếu bill đang chờ xác nhận" disabled={locked} onPress={() => { Keyboard.dismiss(); router.push({ pathname: "/collection-bill/[id]", params: { id, version: String(data.period.version), returnTo: "collection" } }); }} />}
         </Card>
         <Button secondary label="Gửi Telegram kỳ gia hạn" disabled={action.busy || action.checking} onPress={() => router.push({ pathname: "/contract-telegram/[id]", params: { id, event: `renewal:${id}:${data.period.version}`, onlyEvent: "1" } })} />
         <View style={{ flexDirection: "row", gap: 10 }}>
           <Button size="sm" equalWidth secondary label="Ẩn bàn phím" onPress={Keyboard.dismiss} />
-          <Button size="sm" equalWidth secondary label="Tải lại số liệu thu theo kỳ" loading={query.isFetching || bill.isFetching} disabled={action.busy || action.checking} onPress={() => { setReviewedBill(""); setImageEpoch(value => value + 1); void query.refetch(); void bill.refetch(); }} />
+          <Button size="sm" equalWidth secondary label="Tải lại số liệu thu theo kỳ" loading={query.isFetching || bill.isFetching} disabled={action.busy || action.checking} onPress={() => { setReviewedBill(""); void query.refetch(); void bill.refetch(); }} />
         </View>
       </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title="Xác nhận khoản đã thu theo kỳ?" message={`${data.code} · kỳ gia hạn #${confirm.version}. Thực nhận ${money(Number(confirm.amount))} · ${chosenAccount?.label || ""} · ${confirm.paid_at.replace("T", " ")}. Phí kỳ còn thiếu sau lần thu: ${money(data.period.remaining - Number(confirm.amount))}. Tổng hợp đồng và hẹn trả được giữ nguyên.${confirm.acknowledge_overpayment ? ` Khoản thu vượt số tiền hợp đồng còn thiếu ${money(Number(confirm.amount) - data.rentalRemaining!)}; chỉ xác nhận khi tiền đã thực nhận đúng như trên.` : ""}`}

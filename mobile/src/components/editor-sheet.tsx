@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from "react";
+import { createContext, type PropsWithChildren } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -9,12 +9,15 @@ import {
   Text,
   View,
 } from "react-native";
+
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
 import { haptics } from "@/lib/haptics";
 import { useTheme } from "@/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { Button } from "./ui";
+
+export const EditorSheetKeyboardContext = createContext(false);
 
 export function EditorSheet({
   title,
@@ -73,7 +76,9 @@ export function EditorSheet({
               <X size={23} color={theme.text} accessible={false} />
             </Pressable>
           </View>
-          {children}
+          <EditorSheetKeyboardContext.Provider value={true}>
+            {children}
+          </EditorSheetKeyboardContext.Provider>
         </KeyboardAvoidingView>
       </SafeAreaView>
       </SafeAreaProvider>

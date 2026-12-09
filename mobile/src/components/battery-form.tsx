@@ -1,14 +1,16 @@
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import {StagedPhotoPicker} from './staged-photo-picker';
-import {guardStagedPhotos,linkStagedPhotos,bindStagedPhotos} from '@/lib/staged-photo-work';
+import {guardStagedPhotos,linkStagedPhotos,bindStagedPhotos,unlinkStagedPhotos} from '@/lib/staged-photo-work';
 import { useEffect,useRef,useState } from "react";
 import { router,usePreventRemove } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Modal,Platform,Pressable,Text,View } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BATTERY_PRODUCT_PRESETS,BATTERY_STATUSES,BATTERY_COLLECTION_METHODS,DEFAULT_BATTERY_NAME,batteryPaymentAccounts,batteryInputFromRow,addRentalMonths,parseBatteryInput,type BatteryContract,type MobileBatteryInput,type MobileBatteryOptions,type BatteryContractPrefill } from "../../../shared/mobile-battery";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useTheme,money } from "@/theme";
 import { DateField } from "./date-field";
 import {BatteryCustomerPicker,BatteryStaffPicker} from './battery-people';
@@ -20,13 +22,13 @@ import { ConfirmEdit } from "./editor-sheet";
 import { PrintPaper } from "./print-paper";
 function blank(store:number,actorName:string,prefill?:BatteryContractPrefill):MobileBatteryInput{const now=new Date(Date.now()+7*3600000).toISOString().slice(0,16);const value:MobileBatteryInput={store_id:store,customer_id:null,status:'renting',signed_on:now.slice(0,10),signed_place:'',customer_name:'',customer_phone:'',customer_address:'',customer_id_card:'',id_card_issued_on:'',id_card_issued_by:'',battery_name:DEFAULT_BATTERY_NAME,vehicle_license:'',vehicle_brand:'',vehicle_type:'',vehicle_color:'',vehicle_year:'',starts_at:now,ends_at:'',rent_price:null,price_unit:'tháng',package_name:'',paid_amount:null,paid_method:'',deposit_amount:null,deposit_note:'',deposit_method:'',notes:'',paid_account_type:'',paid_account_id:null,deposit_account_type:'',deposit_account_id:null,collected_at:now,...prefill,staff_name:actorName||prefill?.staff_name||''};if(!value.ends_at){value.ends_at=addRentalMonths(value.starts_at,1);if(!value.package_name)value.package_name='1 tháng';}return value;}
 export function BatteryForm({record,options,prefill}:{record:BatteryContract|null;options:MobileBatteryOptions;prefill?:BatteryContractPrefill}){
-  const{api,session}=useSession(),theme=useTheme(),[form,setForm]=useState<MobileBatteryInput>(()=>record?batteryInputFromRow(record):blank(prefill?.store_id||options.defaultStoreId||0,session!.user.name,prefill)),[baseline]=useState(()=>JSON.stringify(form)),[part,setPart]=useState('general'),[busy,setBusy]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[exit,setExit]=useState<(()=>void)|null>(null),[leaving,setLeaving]=useState(false);
+  const{api,session}=useSession(),cache=useQueryClient(),theme=useTheme(),[form,setForm]=useState<MobileBatteryInput>(()=>record?batteryInputFromRow(record):blank(prefill?.store_id||options.defaultStoreId||0,session!.user.name,prefill)),[baseline]=useState(()=>JSON.stringify(form)),[part,setPart]=useState('general'),[busy,setBusy]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[exit,setExit]=useState<(()=>void)|null>(null),[leaving,setLeaving]=useState(false);
   const[photosBusy,setPhotosBusy]=useState(false);const photoNamespace='battery-create';
   const[customProduct,setCustomProduct]=useState(()=>Boolean(record&&!BATTERY_PRODUCT_PRESETS.some(p=>p.name===record.battery_name)));
   const[previewHtml,setPreviewHtml]=useState('');const[previewLoading,setPreviewLoading]=useState(false);const[saveAndPrint,setSaveAndPrint]=useState(false);
   const alive=useRef(true),running=useRef(false);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);const prevent=usePreventRemove(!leaving&&(busy||pending||JSON.stringify(form)!==baseline),({repeat})=>{if(!busy)setExit(()=>repeat);});
   const update=<K extends keyof MobileBatteryInput>(key:K,value:MobileBatteryInput[K])=>setForm(previous=>({...previous,[key]:value}));
-  const text=(key:keyof MobileBatteryInput,label:string,max=255,placeholder?:string)=><FormField key={key} label={label} value={String(form[key]??'')} onChangeText={v=>update(key,v as never)} editable={!busy&&!pending} maxLength={max} placeholder={placeholder} keyboardType={key==='customer_phone'?'phone-pad':key==='vehicle_year'||key==='customer_id_card'?'number-pad':'default'} autoCapitalize={key==='vehicle_license'?'characters':'none'} multiline={key==='customer_address'||key==='notes'||key==='deposit_note'} />;
+  const text=(key:keyof MobileBatteryInput,label:string,max=255,placeholder?:string)=><FormField key={key} label={label} value={String(form[key]??'')} onChangeText={v=>update(key,v as never)} editable={!busy&&!pending} maxLength={max} placeholder={placeholder} keyboardType={key==='customer_phone'?'phone-pad':key==='vehicle_year'?'number-pad':'default'} autoCapitalize={key==='vehicle_license'?'characters':'none'} multiline={key==='customer_address'||key==='notes'||key==='deposit_note'} />;
   function preview(openPrintAfter=false){
     try{
       parseBatteryInput({...form,...(record?{revision:record.revision}:{request_id:'00000000-0000-4000-8000-000000000001'})},!!record,{paid:record?.legacy_paid_amount||0,deposit:record?.legacy_deposit_amount||0});
@@ -35,12 +37,47 @@ export function BatteryForm({record,options,prefill}:{record:BatteryContract|nul
       if(form.deposit_account_id&&!batteryPaymentAccounts(options.accounts,form.store_id,form.deposit_account_type||'').some(a=>a.id===form.deposit_account_id))
         throw Error('Tài khoản thu cọc không thuộc cơ sở đã chọn.');
       setError('');setSaveAndPrint(openPrintAfter);setConfirm(true);
-    }catch(cause){setError((cause as Error).message);}
+    }catch(cause){
+      const msg=(cause as Error).message;
+      setError(msg);
+      const lower=msg.toLowerCase();
+      if(lower.includes('cơ sở')||lower.includes('trạng thái')||lower.includes('ngày ký'))setPart('general');
+      else if(lower.includes('khách')||lower.includes('cccd')||lower.includes('số điện thoại'))setPart('customer');
+      else if(lower.includes('pin / sạc')||lower.includes('sản phẩm')||lower.includes('biển số')||lower.includes('xe'))setPart('product');
+      else if(lower.includes('tiền')||lower.includes('cọc')||lower.includes('tài khoản')||lower.includes('thuê')||lower.includes('bắt đầu')||lower.includes('kết thúc')||lower.includes('giá'))setPart('payment');
+    }
   }
   async function loadPrintPreview(){if(!api||previewLoading)return;setPreviewLoading(true);setError('');try{const result=await api.batteryPrintPreview({...form,...(record?{code:record.code}:{})});if(alive.current)setPreviewHtml(result.html);}catch(cause){if(alive.current)setError((cause as Error).message);}finally{if(alive.current)setPreviewLoading(false);}}
   async function printPreviewHtml(){if(!previewHtml||Platform.OS==='web')return;try{const Print=await import('expo-print');await Print.printAsync({html:previewHtml,width:595.28,height:841.89,orientation:Print.Orientation.portrait});}catch(cause){if(alive.current)setError((cause as Error).message);}}
   async function save(){if(!api||!session||running.current||photosBusy)return;running.current=true;setBusy(true);setError('');setConfirm(false);const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=record?`battery.update:${record.id}`:'battery.create';
-    try{if(!record)await guardStagedPhotos(scope,photoNamespace);const conflicts=record?['update','delete','renew','collect_renewal','return'].map(a=>`battery.${a}:${record.id}`):[operation],intent=await pendingWrites.reserveExclusive(scope,operation,conflicts,()=>uuid.v4().toLowerCase());if(!alive.current)return;setPending(true);if(!intent.created)throw Error('Còn thao tác pin / sạc chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.');if(!record)await linkStagedPhotos(scope,intent.key,photoNamespace);const result=await api.saveBattery(record?String(record.id):null,{...form,...(record?{revision:record.revision}:{})},intent.key);if(!record)await bindStagedPhotos(scope,result.id,intent.key,photoNamespace);if(!alive.current)return;setLeaving(true);prevent();router.replace({pathname:'/battery-result/[key]',params:{key:intent.key,...(saveAndPrint?{print:'1'}:{})}});}catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy(false);}
+    let reservedKey:string|null=null;
+    try{
+      if(!record)await guardStagedPhotos(scope,photoNamespace);
+      const conflicts=record?['update','delete','renew','collect_renewal','return'].map(a=>`battery.${a}:${record.id}`):[operation],intent=await pendingWrites.reserveExclusive(scope,operation,conflicts,()=>uuid.v4().toLowerCase());
+      if(!alive.current)return;
+      setPending(true);
+      if(!intent.created)throw Error('Còn thao tác pin / sạc chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.');
+      reservedKey=intent.key;
+      if(!record)await linkStagedPhotos(scope,intent.key,photoNamespace);
+      const result=await api.saveBattery(record?String(record.id):null,{...form,...(record?{revision:record.revision}:{})},intent.key);
+      const photoBatchId=!record?await bindStagedPhotos(scope,result.id,intent.key,photoNamespace):null;
+      if(!alive.current)return;
+      if(!photoBatchId){
+        await pendingWrites.complete(scope,operation,intent.key).catch(()=>{});
+        for(const key of [['batteries'],['battery'],['cashbook'],['cashbook-accounts'],['cashbook-account'],['cashbook-account-transactions']])void cache.invalidateQueries({queryKey:key});
+        setLeaving(true);prevent();
+        if(saveAndPrint)router.replace({pathname:'/print/[kind]/[id]',params:{kind:'battery-contracts',id:String(result.id)}});
+        else router.replace({pathname:'/battery/[id]',params:{id:String(result.id)}});
+        return;
+      }
+      setLeaving(true);prevent();router.replace({pathname:'/battery-result/[key]',params:{key:intent.key,...(saveAndPrint?{print:'1'}:{})}});
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){
+        if(!record)await unlinkStagedPhotos(scope,reservedKey,photoNamespace).catch(()=>{});
+        if(alive.current)setPending(false);
+      }
+      if(alive.current)setError((cause as Error).message);
+    }finally{running.current=false;if(alive.current)setBusy(false);}
   }
   function account(purpose:'paid'|'deposit',label:string){const method=form[`${purpose}_account_type`]||'',accounts=batteryPaymentAccounts(options.accounts,form.store_id,method),amount=form[purpose==='paid'?'paid_amount':'deposit_amount'],baseline=purpose==='paid'?record?.legacy_paid_amount:record?.legacy_deposit_amount;return <Card style={{gap:14}}><ShiftNumberField label={label} value={amount} nullable disabled={busy||pending} onChange={v=>update(purpose==='paid'?'paid_amount':'deposit_amount',v)} /><ChoiceField label={`Hình thức ${label.toLowerCase()}`} value={method} choices={[...BATTERY_COLLECTION_METHODS]} disabled={busy||pending} onChange={v=>{const methodVal=v as NonNullable<typeof form.paid_account_type>;const nextAccounts=batteryPaymentAccounts(options.accounts,form.store_id,methodVal);setForm(previous=>({...previous,[`${purpose}_account_type`]:methodVal,[`${purpose}_account_id`]:nextAccounts.length===1?nextAccounts[0].id:null,[`${purpose}_method`]:methodVal==='cash'?'TM':methodVal?'CK':''}));}} />{!!method&&<><ChoiceField label={`Tài khoản ${label.toLowerCase()}`} value={String(form[`${purpose}_account_id`]||'')} choices={[{value:'',label:Number(baseline)>0?'Giữ khoản thu từ app cũ':'Chọn tài khoản nhận tiền'},...accounts.map(a=>({value:String(a.id),label:a.label}))]} disabled={busy||pending} onChange={v=>update(`${purpose}_account_id`,v?Number(v):null)} searchable />{accounts.length===0&&<InlineError message="Không có tài khoản đang hoạt động phù hợp với cơ sở đã chọn." />}</>}{Number(baseline)>0&&<Text style={{color:theme.muted,lineHeight:24}}>Đã thu app cũ: {money(Number(baseline))}. Chỉ chọn tài khoản mới khi thu tăng thêm.</Text>}</Card>;}
   return <SafeAreaView edges={['bottom','left','right']} style={{flex:1,backgroundColor:theme.background}}><KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:40,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>

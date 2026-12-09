@@ -34,6 +34,7 @@ import { useDraftWrite } from "@/hooks/use-draft-write";
 import { ApiError } from "@/lib/api";
 import {
   addDraftVehicle,
+  clearDraftCustomer,
   emptyDraftVehicle,
   changeDraftTime,
   chooseDraftCustomer,
@@ -64,6 +65,7 @@ import type { DraftWorkController, WorkLocalPhoto } from "@/lib/draft-work-contr
 import { useContractPhotos } from "@/hooks/use-contract-photos";
 import { ContractPhotoFields } from "./contract-photo-fields";
 import { ContractPhotoSave } from "./contract-photo-save";
+import { InlineRecordMedia } from "./inline-record-media";
 import { CustomerPhotoCopyStage } from "./customer-photo-copy";
 import { addRentalDays, addRentalDuration, rentalDayCount } from "../../../shared/rental-time";
 import { plateSelectionIndex } from "../../../shared/mobile-plate-ocr";
@@ -213,26 +215,26 @@ function DraftForm({
       (profile
         ? restoreDraftType(profile.input, options)
         : (() => {
-            const value = newDraftInput(options);
-            if (defaultStore && options.stores.some((s) => String(s.id) === defaultStore)) {
-              value.draft.store_id = defaultStore;
-              value.draft.vehicle_store_id = defaultStore;
-              value.draft.customer_source_url =
-                options.stores.find((s) => String(s.id) === defaultStore)?.name ?? "";
-            }
-            if (backfill) value.draft.backfill = { note: "" };
-            else if (reservation) {
-              value.draft.reservation = true;
-              const nextStart = addRentalDuration(value.draft.start_date, 1, "day") || value.draft.start_date;
-              const nextEnd = addRentalDuration(nextStart, 1, "day") || value.draft.end_date;
-              value.draft = alignDraftWindow({
-                ...value.draft,
-                start_date: nextStart,
-                end_date: nextEnd,
-              });
-            }
-            return value;
-          })());
+          const value = newDraftInput(options);
+          if (defaultStore && options.stores.some((s) => String(s.id) === defaultStore)) {
+            value.draft.store_id = defaultStore;
+            value.draft.vehicle_store_id = defaultStore;
+            value.draft.customer_source_url =
+              options.stores.find((s) => String(s.id) === defaultStore)?.name ?? "";
+          }
+          if (backfill) value.draft.backfill = { note: "" };
+          else if (reservation) {
+            value.draft.reservation = true;
+            const nextStart = addRentalDuration(value.draft.start_date, 1, "day") || value.draft.start_date;
+            const nextEnd = addRentalDuration(nextStart, 1, "day") || value.draft.end_date;
+            value.draft = alignDraftWindow({
+              ...value.draft,
+              start_date: nextStart,
+              end_date: nextEnd,
+            });
+          }
+          return value;
+        })());
     if (raw.draft.tls_staff_id && raw.draft.customer_source !== "TLS") {
       return { ...raw, draft: { ...raw.draft, customer_source: "TLS" } };
     }
@@ -269,25 +271,13 @@ function DraftForm({
     draftId?: number;
   } | null>(null);
   const [localError, setLocalError] = useState("");
+  const [pickedVehiclePricing, setPickedVehiclePricing] = useState<{
+    dailyPrice?: number | null;
+    monthlyPrice?: number | null;
+  } | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
   const { width, height } = useWindowDimensions();
   const compact = width > height && height < 500;
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-
-  useEffect(() => {
-    const show = Keyboard.addListener(
-      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
-      () => setKeyboardVisible(true),
-    );
-    const hide = Keyboard.addListener(
-      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide",
-      () => setKeyboardVisible(false),
-    );
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
 
   const d = input.draft;
   const inputRef = useRef(input);
@@ -335,18 +325,18 @@ function DraftForm({
       const idCardChanged =
         Boolean(merged.applied.id_card) &&
         merged.applied.id_card!.replace(/\s/g, "") !==
-          (current.draft.customer.id_card || "").replace(/\s/g, "");
+        (current.draft.customer.id_card || "").replace(/\s/g, "");
       const nextVehicles = current.draft.vehicles.map((v) => ({
         ...v,
         ...(!v.driver_name || v.driver_name === current.draft.customer.name
           ? { driver_name: nextCustomer.name }
           : {}),
         ...(!v.driver_license_number ||
-        v.driver_license_number === current.draft.customer.driver_license_number
+          v.driver_license_number === current.draft.customer.driver_license_number
           ? { driver_license_number: nextCustomer.driver_license_number }
           : {}),
         ...(!v.driver_license_issued_on ||
-        v.driver_license_issued_on === current.draft.customer.driver_license_issued_on
+          v.driver_license_issued_on === current.draft.customer.driver_license_issued_on
           ? { driver_license_issued_on: nextCustomer.driver_license_issued_on }
           : {}),
       }));
@@ -393,7 +383,7 @@ function DraftForm({
     if (work && dirty && !work.metadataReceipt()) work.schedule();
   }, [work, input, step, dirty]);
   useEffect(() => () => {
-    if (work) void work.detach().catch(() => {});
+    if (work) void work.detach().catch(() => { });
   }, [work]);
 
   function reset(next: MobileDraftInput) {
@@ -664,45 +654,7 @@ function DraftForm({
   const mediaBusy = photos.picking || photos.pickingVideo || photos.reading;
   const props = { input, change, disabled, errors };
 
-  const footerContent = keyboardVisible ? (
-    <View
-      style={{
-        paddingHorizontal: 14,
-        paddingVertical: 8,
-        borderTopWidth: 1,
-        borderTopColor: theme.border,
-        backgroundColor: theme.surface,
-      }}
-    >
-      <View
-        style={{
-          maxWidth: 724,
-          width: "100%",
-          alignSelf: "center",
-          flexDirection: "row",
-          gap: 8,
-        }}
-      >
-        <Button size="sm" secondary label="Ẩn bàn phím" onPress={Keyboard.dismiss} />
-        <Button
-          size="sm"
-          equalWidth
-          label={needsApproval && !canIssue ? "Lưu nháp chờ duyệt" : "Lưu nháp"}
-          loading={write.busy}
-          disabled={
-            !write.checked ||
-            !!write.receipt ||
-            !!pendingCustomer ||
-            customerCreate ||
-            mediaBusy ||
-            localSave.scopeChanged ||
-            localSave.waiting
-          }
-          onPress={() => save()}
-        />
-      </View>
-    </View>
-  ) : (
+  const footerContent = (
     <View
       style={{
         paddingHorizontal: 14,
@@ -898,9 +850,6 @@ function DraftForm({
                 {index + 1}
               </Text>
               <Text
-                numberOfLines={2}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
                 style={{
                   fontSize: 11.5,
                   fontWeight: "600",
@@ -942,9 +891,42 @@ function DraftForm({
         </View>
 
         {!!Object.keys(errors).length && (
-          <InlineError
-            message={Object.values(errors).filter(Boolean).join("\n") || "Kiểm tra các mục được đánh dấu."}
-          />
+          <Card
+            style={{
+              gap: 8,
+              borderColor: theme.danger,
+              backgroundColor: theme.dangerBackground,
+              padding: 12,
+            }}
+          >
+            <Text style={{ color: theme.danger, fontSize: 13.5, fontWeight: "800" }}>
+              Cần kiểm tra các mục sau (chạm để chuyển tới bước tương ứng):
+            </Text>
+            {Object.entries(errors)
+              .filter(([, msg]) => Boolean(msg))
+              .map(([fieldKey, msg]) => {
+                const targetStep = errorDraftStep({ [fieldKey]: msg });
+                return (
+                  <Pressable
+                    key={fieldKey}
+                    accessibilityRole="button"
+                    onPress={() => jump(targetStep)}
+                    style={({ pressed }) => ({
+                      paddingVertical: 6,
+                      paddingHorizontal: 10,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: theme.danger,
+                      backgroundColor: pressed ? theme.tint : theme.surface,
+                    })}
+                  >
+                    <Text style={{ color: theme.danger, fontSize: 13, lineHeight: 19, fontWeight: "600" }}>
+                      Bước {targetStep + 1} ({draftSteps[targetStep]}): {msg}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+          </Card>
         )}
         {!!localError && <InlineError message={localError} />}
         {!!write.error && (
@@ -980,7 +962,7 @@ function DraftForm({
             <Button
               label={
                 photos.photos.some((row) => row.savedTo !== write.receipt?.id) ||
-                photos.videos.some((row) => row.savedTo !== write.receipt?.id)
+                  photos.videos.some((row) => row.savedTo !== write.receipt?.id)
                   ? "Hoàn tất ảnh & video bản nháp đã lưu"
                   : d.customer_id
                     ? "Hoàn tất giấy tờ bản nháp đã lưu"
@@ -1294,12 +1276,9 @@ function DraftForm({
                     setLookup(value);
                     setSubmittedLookup("");
                     autoAppliedLookup.current = "";
-                    if (d.customer_id && value.trim()) {
+                    if (d.customer_id) {
                       setSelectedCustomerInfo(null);
-                      change({
-                        ...input,
-                        draft: { ...d, customer_id: null, customer_lookup: value },
-                      });
+                      change(clearDraftCustomer(input, value));
                     }
                   }}
                   onSubmitEditing={() => {
@@ -1392,7 +1371,7 @@ function DraftForm({
                       borderWidth: 1,
                       borderColor:
                         selectedCustomerInfo.status === "blacklist" ||
-                        selectedCustomerInfo.status === "bad_debt"
+                          selectedCustomerInfo.status === "bad_debt"
                           ? theme.danger
                           : selectedCustomerInfo.status === "warning"
                             ? theme.warning
@@ -1402,14 +1381,14 @@ function DraftForm({
                     }}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
+                      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", flex: 1 }}>
                         Hồ sơ khách hàng #{d.customer_id}
                       </Text>
                       <StatusBadge
                         status={selectedCustomerInfo.status}
                         label={
                           selectedCustomerInfo.status === "blacklist" ||
-                          selectedCustomerInfo.status === "bad_debt"
+                            selectedCustomerInfo.status === "bad_debt"
                             ? "Khách bị chặn / Nợ xấu"
                             : selectedCustomerInfo.status === "warning"
                               ? "Có cảnh báo"
@@ -1421,15 +1400,15 @@ function DraftForm({
                     </View>
                     {(selectedCustomerInfo.status === "blacklist" ||
                       selectedCustomerInfo.status === "bad_debt") && (
-                      <InlineError message="Cảnh báo: khách hàng bị chặn / có nợ xấu. Kiểm tra kỹ lịch sử trước khi giao xe." />
-                    )}
+                        <InlineError message="Cảnh báo: khách hàng bị chặn / có nợ xấu. Kiểm tra kỹ lịch sử trước khi giao xe." />
+                      )}
                     <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
                       Cơ sở nguồn khách (hồ sơ): {selectedCustomerInfo.storeName || "Chưa xác định"}
                       {"\n"}
                       Cơ sở ghi nhận doanh thu HĐ: {branchName || "Chưa chọn"}
                       {selectedCustomerInfo.storeId &&
-                      d.store_id &&
-                      String(selectedCustomerInfo.storeId) !== d.store_id
+                        d.store_id &&
+                        String(selectedCustomerInfo.storeId) !== d.store_id
                         ? "\nLưu ý: Khách thuộc cơ sở khác với cơ sở lập hợp đồng."
                         : ""}
                     </Text>
@@ -1673,6 +1652,7 @@ function DraftForm({
         {step === 3 && (
           <DraftFees
             {...props}
+            pickedVehiclePricing={pickedVehiclePricing}
             evidencePhotos={
               <ContractPhotoFields
                 photos={photos}
@@ -1704,6 +1684,14 @@ function DraftForm({
                 />
               }
             />
+            {id && (
+              <InlineRecordMedia
+                target={{ entity: "contracts", id: Number(id), kind: "rental", referenceId: Number(id) }}
+                title="Ảnh & video đã lưu trong bản nháp"
+                description="Xem, bổ sung hoặc xóa trực tiếp ảnh/video đã lưu trên hệ thống của bản nháp này."
+                disabled={disabled}
+              />
+            )}
             <DraftSection title="Rà soát bản nháp">
               <Summary label="Loại hợp đồng" value={d.contract_type_name || "Chưa chọn"} />
               <Summary label="Cơ sở" value={branchName || "Chưa chọn"} />
@@ -1880,6 +1868,12 @@ function DraftForm({
                   vehicles: d.vehicles.map((v, i) => (i === targetIdx ? mergedLine : v)),
                 },
               };
+              if (targetIdx === 0) {
+                setPickedVehiclePricing({
+                  dailyPrice: meta?.dailyPrice ?? null,
+                  monthlyPrice: meta?.monthlyPrice ?? null,
+                });
+              }
               if (targetIdx === 0 && d.package_name !== "Tùy chọn") {
                 const pickedRate =
                   d.package_name === "Theo tháng"
@@ -1967,8 +1961,8 @@ function DraftForm({
           onConfirm={
             write.reload
               ? () => {
-                  void write.loadLatest();
-                }
+                void write.loadLatest();
+              }
               : write.leave
           }
           confirmLabel={write.reload ? "Tải bản nháp mới" : "Rời bản nháp"}

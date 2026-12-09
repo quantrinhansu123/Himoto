@@ -25,15 +25,19 @@ function ApprovalForm({ id }: { id: string }) {
   const active = (version: number) => epoch.current.generation === version;
   const [pending, setPending] = useState<string | null>(null), [receipt, setReceipt] = useState<MobileContractApprovalResult | null>(null);
   const [busy, setBusy] = useState(false), [confirm, setConfirm] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const query = useQuery({ queryKey: ['contract-approval', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0,
+  const query = useQuery({
+    queryKey: ['contract-approval', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0,
     enabled: !!api && !!scope, queryFn: async ({ signal }) => {
       const key = await pendingWrites.lookup(scope!, operation);
       if (signal.aborted) throw Error('Đã dừng tải.');
-      if (key) { const found = await api!.contractApprovalResult(key, signal);
+      if (key) {
+        const found = await api!.contractApprovalResult(key, signal);
         if (found.result && found.result.operation !== operation) throw Error('Kết quả duyệt không khớp hồ sơ. Giữ mã để đối chiếu.');
-        return { key, result: found.result, context: null }; }
+        return { key, result: found.result, context: null };
+      }
       return { key: null, result: null, context: await api!.contractApproval(id, signal) };
-    } });
+    }
+  });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
   const state = proof?.approval || query.data?.context?.approval || null;
   function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval']]) void cache.invalidateQueries({ queryKey }); }
@@ -99,7 +103,7 @@ function ApprovalForm({ id }: { id: string }) {
       </Card>}
       {state && <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800' }}>{state.code}</Text>
+          <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800', flex: 1 }}>{state.code}</Text>
           <StatusBadge status={state.status} label={contextualStatusLabel('contracts', state.status)} />
         </View>
         <View style={{ gap: 2 }}>

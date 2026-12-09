@@ -5,6 +5,7 @@ import {customerPhotoCopyOperation,type MobileCustomerPhotoCopyReview,type Mobil
 import type {DraftWorkController} from '@/lib/draft-work-controller';
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
+import {isDefiniteClientRejection} from '@/lib/write-error';
 import {mediaMutationOperations} from '../../../shared/mobile-media-delete';
 
 export function useCustomerPhotoCopy(id:number,{expectedRevision,onComplete,autoFinish=false,work=null}:{work?:DraftWorkController|null;expectedRevision?:string;onComplete:()=>Promise<void>;autoFinish?:boolean}){
@@ -37,6 +38,7 @@ export function useCustomerPhotoCopy(id:number,{expectedRevision,onComplete,auto
   }
   async function save(){
     if(!api||!scope||running.current||!checked||key||receipt)return;running.current=true;setBusy(true);setError('');setNotice('Đang lấy giấy tờ vào đúng hợp đồng đã lưu.');const at=token.current;
+    let reservedKey:string|null=null;
     try{
       const prepared=review??await api.customerPhotoCopyReview(id);if(!current(at))return;setReview(prepared);
       if(expectedRevision&&prepared.revision!==expectedRevision)throw Error('Hợp đồng đã đổi sau lần lưu. Giữ bản nháp đã có; mở lại hồ sơ để kiểm tra trước khi lấy giấy tờ.');
@@ -44,9 +46,17 @@ export function useCustomerPhotoCopy(id:number,{expectedRevision,onComplete,auto
       if(reserved.operation!==operation)throw Error('Còn thao tác ảnh trên hợp đồng này. Vào Tài khoản để đối chiếu trước khi lấy giấy tờ.');
       setKey(reserved.key);
       if(!reserved.created)throw Error('Còn yêu cầu giấy tờ chưa đối chiếu trên hợp đồng này. Giữ mã để kiểm tra.');
+      reservedKey=reserved.key;
       const proof=await api.copyCustomerPhotos(prepared,reserved.key);if(!current(at))return;verify(proof);setReceipt(proof);setNotice(`Đã bổ sung ${proof.copied} ảnh giấy tờ; các ảnh hợp đồng đã có được giữ.`);
       if(autoFinish)await finish(proof,reserved.key);
-    }catch(cause){if(current(at)){setError((cause as Error).message);setNotice('Chưa xác nhận kết quả lấy giấy tờ. Hợp đồng đã lưu được giữ; đối chiếu hoặc tải lại trước khi tiếp tục.');}}
+    }catch(cause){
+      if(reservedKey&&isDefiniteClientRejection(cause)){
+        if(work)await work.cancel(reservedKey).catch(()=>{});
+        else await pendingWrites.complete(scope,operation,reservedKey).catch(()=>{});
+        if(current(at))setKey(null);
+      }
+      if(current(at)){setError((cause as Error).message);setNotice(reservedKey&&isDefiniteClientRejection(cause)?'':'Chưa xác nhận kết quả lấy giấy tờ. Hợp đồng đã lưu được giữ; đối chiếu hoặc tải lại trước khi tiếp tục.');}
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve(){

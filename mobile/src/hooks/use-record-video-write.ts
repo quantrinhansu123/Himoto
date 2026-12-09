@@ -8,6 +8,7 @@ import { mediaMutationOperations } from '../../../shared/mobile-media-delete';
 import type { MobileMediaSlotInfo } from '../../../shared/mobile-record-media';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 import { uploadSignedRecordVideo, type RecordVideo } from '@/lib/record-video';
 import {isDirectVideoCandidate,putDirectRecordVideo} from '@/lib/direct-record-video';
 import {ApiError} from '@/lib/api';
@@ -31,10 +32,12 @@ export function useRecordVideoWrite(id:number, dirty:boolean) {
     if(!api||!session||!scope||!checked||key||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');const controller=new AbortController();abort.current=controller;
     const timeout=setTimeout(()=>controller.abort(),240000);
+    let reservedKey:string|null=null;
     try{
       const reserved=await pendingWrites.reserveExclusive(scope,operation,mediaMutationOperations('contracts',id),()=>uuid.v4().toLowerCase());if(!alive.current)return;
       if(reserved.operation!==operation)throw Error('Còn thao tác tệp trên hồ sơ. Vào Tài khoản để đối chiếu trước khi lưu video.');
       setKey(reserved.key);if(!reserved.created)throw Error('Có mã lưu video cũ. Đối chiếu trước khi gửi lại.');
+      reservedKey=reserved.key;
       setStage('Chuẩn bị tải video…');const config=await api.videoUploadConfig(info,reserved.key,controller.signal);if(!alive.current)return;
       let cloud:MobileVideoCloudReceipt|MobileVideoBrowserReceipt|undefined;
       if(config.direct&&await isDirectVideoCandidate(video)) {
@@ -56,7 +59,10 @@ export function useRecordVideoWrite(id:number, dirty:boolean) {
       setStage('Đang lưu vào hồ sơ…');const receipt=await api.saveRecordVideo(info,cloud,reserved.key);if(!alive.current)return;
       if(receipt.actorId!==session.user.id)throw Error('Phiếu không khớp người lưu. Giữ mã để đối chiếu.');
       void cache.invalidateQueries({queryKey:['record-media']});openReceipt();
-    }catch(cause){if(alive.current)setError(controller.signal.aborted?'Tải video chưa được xác nhận. Giữ mã để đối chiếu với máy chủ.':(cause as Error).message);}
+    }catch(cause){
+      if(!controller.signal.aborted&&reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
+      if(alive.current)setError(controller.signal.aborted?'Tải video chưa được xác nhận. Giữ mã để đối chiếu với máy chủ.':(cause as Error).message);
+    }
     finally{clearTimeout(timeout);running.current=false;if(alive.current){setBusy(false);setStage('');}}
   }
   async function resolve(){

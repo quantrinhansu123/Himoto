@@ -1,12 +1,13 @@
 import { router } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   BookOpen,
   CloudOff,
   KeyRound,
   LogOut,
+  Menu,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react-native";
@@ -24,20 +25,26 @@ import {
 import { DraftWorkList } from "@/components/draft-work-list";
 import { BiometricSettings } from "@/components/biometric-settings";
 import { PendingWriteRecovery } from "@/components/pending-write-recovery";
+import { ManagementDrawer } from "@/components/management-drawer";
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, roles, useTheme } from "@/theme";
 
 export default function Account() {
   const theme = useTheme();
-  const { api, session, logout } = useSession();
+  const { api, session, logout, restore } = useSession();
   const workspace = useWorkspace();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
   const updateState = Updates.useUpdates();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([workspace.refetch(), restore(true)]);
+  });
   useEffect(() => {
     const host = globalThis as { __himotoTabPressListeners?: Map<string, Set<() => void>> };
     if (!host.__himotoTabPressListeners) host.__himotoTabPressListeners = new Map();
@@ -119,6 +126,7 @@ export default function Account() {
     >
       <ScrollView
         ref={scrollRef}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
         contentContainerStyle={{
           padding: 16,
           paddingBottom: 36,
@@ -133,14 +141,35 @@ export default function Account() {
             flexDirection: "row",
             justifyContent: "space-between",
             alignItems: "center",
+            gap: 10,
           }}
         >
-          <Text
-            accessibilityRole="header"
-            style={{ color: theme.text, fontSize: 22, fontWeight: "800" }}
-          >
-            Tài khoản
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Mở danh mục quản lý"
+              onPress={() => setDrawerOpen(true)}
+              style={({ pressed }) => ({
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.surface,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.65 : 1,
+              })}
+            >
+              <Menu size={20} color={theme.text} accessible={false} />
+            </Pressable>
+            <Text
+              accessibilityRole="header"
+              style={{ color: theme.text, fontSize: 22, fontWeight: "800" }}
+            >
+              Tài khoản
+            </Text>
+          </View>
           <Text style={{ color: theme.muted, fontSize: 12.5, fontWeight: "600" }}>
             Himoto {versionText}
           </Text>
@@ -171,14 +200,12 @@ export default function Account() {
             </View>
             <View style={{ flex: 1, gap: 3 }}>
               <Text
-                numberOfLines={1}
                 style={{ color: theme.text, fontSize: 18, fontWeight: "800" }}
               >
                 {session?.user.name}
               </Text>
               <Text
                 selectable
-                numberOfLines={1}
                 style={{ color: theme.muted, fontSize: 13 }}
               >
                 {session?.user.email}
@@ -311,6 +338,7 @@ export default function Account() {
           }}
         />
       </ScrollView>
+      <ManagementDrawer visible={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </SafeAreaView>
   );
 }

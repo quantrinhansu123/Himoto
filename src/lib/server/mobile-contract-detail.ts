@@ -5,6 +5,7 @@ import { contractStaffStoreId, createContractDraft } from "@/lib/management/cont
 import { CONTRACT_LIST_SQL } from "./contract-drafts";
 import { contractVehicleDetailsSql } from "./contract-vehicle-reads";
 import { readContractHistory } from "./contract-history";
+import { readOwnershipTerms } from "./ownership-terms";
 import { mobileContractId } from "./mobile-contracts";
 import { withMobileReadData } from "./mobile-context";
 import { himotoPool } from "./himoto-database";
@@ -56,6 +57,10 @@ export async function readMobileContractDetail(
         "SELECT count(*)::int AS count FROM himoto.management_battery_contracts WHERE vehicle_contract_id=$1 AND deleted_at IS NULL",
         [id],
       ).catch(() => ({ rows: [{ count: 0 }] }));
+      const ownershipTerms =
+        row.status !== "draft" && ["ownership", "ownership_cd"].includes(text(row.rental_type))
+          ? await readOwnershipTerms(client, id, user).catch(() => null)
+          : null;
 
       const liveVehicles = JSON.parse(String(row.vehicles_json || "[]")) as Record<string, unknown>[];
       const legacyVehicles = JSON.parse(String(row.legacy_items_json || "[]")) as Record<string, unknown>[];
@@ -101,7 +106,8 @@ export async function readMobileContractDetail(
         vehicleStoreName: storeNames.get(Number(vehicleStoreId)) || text(row.store_name),
         rentalType: text(row.rental_type),
         contractTypeName: draft.contract_type_name || text(row.contract_type_name),
-        ownershipTermMonths: text(draft.ownership_term_months || row.ownership_term_months),
+        ownershipTermMonths: text(ownershipTerms?.term_months || draft.ownership_term_months || row.ownership_term_months),
+        ownershipDailyAmount: ownershipTerms ? ownershipTerms.daily_amount : null,
         signedOn: draft.signed_on,
         createdOn: draft.created_on || text(row.created_at).slice(0, 10),
         customerSource: draft.customer_source,
@@ -115,6 +121,7 @@ export async function readMobileContractDetail(
         endDate: draft.end_date || text(row.end_date),
         totalAmount: num(row.total_amount),
         paidAmount: num(row.paid_amount),
+        returnAdjustmentAmount: num(row.return_adjustment_amount),
         depositAmount: num(draft.deposit_amount !== "" ? draft.deposit_amount : row.deposit_amount),
         depositPaid,
         depositRefunded,
@@ -161,6 +168,10 @@ export async function readMobileContractDetail(
           phone: draft.customer.phone || text(row.customer_phone),
           email: draft.customer.email,
           address: draft.customer.address,
+          customerType: draft.customer.customer_type || text(row.customer_type) || "vietnam",
+          nationality: draft.customer.nationality || text(row.nationality),
+          contactChannel: draft.customer.contact_channel || text(row.contact_channel),
+          contactDetail: draft.customer.contact_detail || text(row.contact_detail),
           idCard: draft.customer.id_card,
           idCardIssuedOn: draft.customer.id_card_issued_on,
           idCardIssuedBy: draft.customer.id_card_issued_by,

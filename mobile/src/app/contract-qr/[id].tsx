@@ -63,7 +63,7 @@ function ContractQr({ id }: { id: string }) {
       {paidInFull && <InfoBanner tone="success" title="Hợp đồng đã thanh toán đủ" message={`Đã thu ${money(p.paid)} / ${money(p.total)}. Chỉ tạo mã QR mới nếu có khoản thu phát sinh thêm.`} />}
       <Card style={{ gap: 8 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>{p.code}</Text>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '800', flex: 1 }}>{p.code}</Text>
           <StatusBadge status={paidInFull ? 'completed' : 'active'} label={paidInFull ? 'Đã thu đủ' : 'Đang chờ thu'} />
         </View>
         <KeyValueRow label="Giá trị hợp đồng" value={money(p.total)} />

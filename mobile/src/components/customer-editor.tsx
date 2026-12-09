@@ -35,6 +35,7 @@ import {
   type CustomerErrors,
 } from "@/lib/customer-form";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { ApiError } from "@/lib/api";
 import { useTheme } from "@/theme";
 import { Button, Card, InlineError, StateView } from "./ui";
@@ -46,6 +47,7 @@ import { CustomerMatches, CustomerMatchDetails } from "./customer-matches";
 import {useCustomerDocuments} from '@/hooks/use-customer-documents';
 import {CustomerDocumentFields} from './customer-document-fields';
 import {CustomerDocumentSave} from './customer-document-save';
+import {InlineRecordMedia} from './inline-record-media';
 import {mergeCustomerOcr} from '../../../shared/mobile-customer-ocr';
 
 type CreateCustomerFlow = {
@@ -432,17 +434,20 @@ function CustomerForm({
     const cleanedRelatives = effectiveForm.relatives.filter(
       (r) => r.name.trim() || r.relationship.trim() || r.phone.trim(),
     );
+    const allowIncomplete = Boolean((createFlow || profile?.status === "draft") && effectiveForm.status === "draft");
+    let reservedKey = "";
     try {
       const key = await pendingWrites.reserve(scope, operation, () =>
         uuid.v4().toLowerCase(),
       );
+      reservedKey = key;
       if (!alive.current || token.current !== submittedToken) return;
       const result = await api.saveCustomer(
         id,
         {
           ...effectiveForm,
           relatives: cleanedRelatives,
-          allow_incomplete: effectiveForm.status === "draft",
+          allow_incomplete: allowIncomplete,
           ...(id ? { revision } : {}),
         },
         key,
@@ -483,6 +488,7 @@ function CustomerForm({
         params: { kind: "customers", id: String(result.id) },
       });
     } catch (failure) {
+      if (reservedKey) void releasePendingOnRejection(scope, operation, reservedKey, failure);
       if (!alive.current || token.current !== submittedToken) return;
       setError((failure as Error).message);
       setErrorCode(failure instanceof ApiError ? failure.code : "STORAGE");
@@ -847,7 +853,16 @@ function CustomerForm({
           />
         </Card>
 
-        <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} />
+        {id === null ? (
+          <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} />
+        ) : (
+          <InlineRecordMedia
+            target={{ entity: "customers", id: Number(id), kind: "customer", referenceId: Number(id) }}
+            title={foreign ? "Ảnh hộ chiếu / giấy tờ & GPLX đã lưu" : "Ảnh CCCD & GPLX đã lưu"}
+            description="Chụp bổ sung hoặc thay từng mặt giấy tờ ngay tại đây. Ảnh cũ trên máy chủ được giữ nguyên."
+            disabled={disabled}
+          />
+        )}
 
         <Card style={{ gap: 14 }}>
           <FormField
@@ -905,7 +920,9 @@ function CustomerForm({
           />
         </Card>
 
-        <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} license />
+        {id === null && (
+          <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} license />
+        )}
 
         <Card style={{ gap: 14 }}>
           <DateField
@@ -948,7 +965,7 @@ function CustomerForm({
           <ChoiceField
             label="Trạng thái hồ sơ *"
             value={form.status}
-            choices={[...customerStatuses]}
+            choices={customerStatuses.filter((item) => item.value !== "draft" || Boolean(createFlow) || profile?.status === "draft")}
             disabled={disabled}
             onChange={(value) =>
               update("status", value as MobileCustomerInput["status"])

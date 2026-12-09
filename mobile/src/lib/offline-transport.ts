@@ -43,7 +43,11 @@ export function createOfflineTransport(store: OfflineStore, scope: string, activ
       } catch (error) {
         if(readable&&error instanceof ApiError&&[401,403,404].includes(error.status))await store.invalidateRead(scope,path).catch(()=>{});
         const network = error instanceof ApiError && !['INVALID_RESPONSE', 'CONFIGURATION', 'SESSION_CHANGED'].includes(error.code) && (error.status === 0 || error.status >= 500 || error.status === 429);
-        if (queued) await store.failed(scope, queued.key, (error as Error).message, network, queued.attempts);
+        const validationRejected = error instanceof ApiError && [400, 403, 404, 413, 415, 422].includes(error.status);
+        if (queued) {
+          if (validationRejected) await store.remove(scope, queued.key).catch(() => {});
+          else await store.failed(scope, queued.key, (error as Error).message, network, queued.attempts);
+        }
         if (!await active() || options.signal?.aborted) throw error;
         if (error instanceof ApiError && error.status === 0) {
           lastFailedAt = Date.now();

@@ -15,7 +15,7 @@ export function ContractApprovalSummary({ id }: { id: string }) {
   if (!state || state.status === 'cancelled') return null;
   return <Card style={{ gap: 10 }}>
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-      <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>Duyệt thuê sở hữu</Text>
+      <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: '800', flex: 1 }}>Duyệt thuê sở hữu</Text>
       <StatusBadge status={state.approved_at ? 'approved' : 'pending'} label={state.approved_at ? 'Đã duyệt' : 'Chờ duyệt'} />
     </View>
     <KeyValueRow label="Chi tiết duyệt" value={state.approved_at ? `${state.approved_by || 'Chưa rõ người duyệt'} · ${dateTime(state.approved_at)}` : state.status === 'draft' ? 'Bản nháp cần được kiểm tra và phát hành trước.' : 'Hợp đồng chưa được duyệt.'} />

@@ -377,7 +377,7 @@ export default function CallQueueScreen() {
   }, []);
 
   const reloadSale = useCallback(() => {
-    void queueQuery.refetch();
+    return queueQuery.refetch();
   }, [queueQuery]);
 
   async function handleDial(item: CallQueueItem) {
@@ -675,7 +675,7 @@ export default function CallQueueScreen() {
     setManagerError('');
     try {
       const res = await api.previewWinbackCandidates({
-        store_id: campStoreId ? Number(campStoreId) : selectedStore !== 'all' ? Number(selectedStore) : null,
+        store_id: campStoreId ? Number(campStoreId) : null,
         rental_type: campRentalType,
         min_days_since_return: Number(campMinDays || 30),
       });
@@ -706,7 +706,7 @@ export default function CallQueueScreen() {
         name: campName.trim(),
         staff_ids: selectedStaffIds,
         per_staff_limit: Number(campPerStaff || 100),
-        store_id: campStoreId ? Number(campStoreId) : selectedStore !== 'all' ? Number(selectedStore) : null,
+        store_id: campStoreId ? Number(campStoreId) : null,
         rental_type: campRentalType,
         min_days_since_return: Number(campMinDays || 30),
       });
@@ -1021,28 +1021,32 @@ export default function CallQueueScreen() {
 
                       {currentItem.target_kind === 'due' && currentItem.order_id && (
                         <>
-                          <Pressable
-                            onPress={() =>
-                              router.push({
-                                pathname: '/contract/[id]',
-                                params: { id: String(currentItem.order_id) },
-                              })
-                            }
-                            style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
-                          >
-                            <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Xem HĐ</Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() =>
-                              router.push({
-                                pathname: '/reminder-editor/[id]',
-                                params: { id: String(currentItem.order_id) },
-                              })
-                            }
-                            style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
-                          >
-                            <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Gửi nhắc nợ / QR</Text>
-                          </Pressable>
+                          {session?.user.permissions.includes('contracts.read') && (
+                            <Pressable
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/record/[kind]/[id]',
+                                  params: { kind: 'contracts', id: String(currentItem.order_id) },
+                                })
+                              }
+                              style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+                            >
+                              <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Xem HĐ</Text>
+                            </Pressable>
+                          )}
+                          {session?.user.permissions.some((p) => p === 'contracts.draft' || p === 'finance.write') && (
+                            <Pressable
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/reminder-editor/[id]',
+                                  params: { id: String(currentItem.order_id) },
+                                })
+                              }
+                              style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+                            >
+                              <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Gửi nhắc nợ / QR</Text>
+                            </Pressable>
+                          )}
                         </>
                       )}
                     </View>

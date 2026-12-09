@@ -17,7 +17,7 @@ import { SalesReportView } from "./sales-report-view";
 const contractKinds: SalesReportKind[] = ["contracts", "by-staff", "by-store", "new-customers", "assigned"];
 export function SalesReportScreen() {
   const { api, session } = useSession(), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
-  const canReadAll = Boolean(session!.user.allStores);
+  const canReadAll = Boolean(session!.user.allStores || session!.user.scopeAllRevenue);
   const defaultStore = canReadAll ? "all" : String(session!.user.storeId || "all");
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
   const store = canReadAll ? (globalStore || "all") : defaultStore;
@@ -30,7 +30,7 @@ export function SalesReportScreen() {
   const [category, setCategory] = useState(""), [method, setMethod] = useState(""), [side, setSide] = useState("in"), [view, setView] = useState("stores"), [department, setDepartment] = useState(""), [source, setSource] = useState(""), [presence, setPresence] = useState("");
   const [sort, setSort] = useState("revenue"), [direction, setDirection] = useState("desc"), [paging, setPaging] = useState<Record<string, { filter: string; page: number; size: string }>>({});
   const [sectionPaging, setSectionPaging] = useState<Record<string, { filter: string; pages: Record<string, number> }>>({});
-  const allowed = session!.user.permissions.includes("contracts.read"), options = useQuery({ queryKey: ["report-options", session!.user.id], queryFn: ({ signal }) => api!.reportOptions(signal), enabled: allowed });
+  const allowed = session!.user.permissions.includes("revenue.read"), options = useQuery({ queryKey: ["report-options", session!.user.id], queryFn: ({ signal }) => api!.reportOptions(signal), enabled: allowed });
   const query = new URLSearchParams({ from, to, store_id: store });
   if (["ledger", "vehicles", "new-customers"].includes(kind)) query.set("search", search);
   if (kind === "ledger") { query.set("category", category); query.set("method", method); query.set("side", side); }

@@ -13,6 +13,8 @@ import { useSession } from '@/providers/session';
 import { useReturnWrite } from '@/hooks/use-return-write';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { formatMoneyDigits } from '@/lib/write-error';
+import { InlineRecordMedia } from './inline-record-media';
 import {
   earlyEstimateText,
   emptyReturnMoney,
@@ -365,11 +367,11 @@ function ReturnForm({ id }: { id: string }) {
     return <View style={{ gap: 14 }}>
       <FormField
         label={isSplit ? 'Tiền mặt đã hoàn (VNĐ)' : 'Số tiền thực tế (VNĐ)'}
-        value={depositRefund.amount}
+        value={formatMoneyDigits(depositRefund.amount)}
         onChangeText={amount => changeCash({ amount: amount.replace(/\D/g, '') })}
         keyboardType="number-pad"
         editable={!locked}
-        maxLength={13}
+        maxLength={17}
       />
       <ChoiceField
         label="Hình thức hoàn"
@@ -392,11 +394,11 @@ function ReturnForm({ id }: { id: string }) {
       {isSplit && depositRefundTransfer && <>
         <FormField
           label="Tiền chuyển khoản đã hoàn (VNĐ)"
-          value={depositRefundTransfer.amount}
+          value={formatMoneyDigits(depositRefundTransfer.amount)}
           onChangeText={amount => changeBank({ amount: amount.replace(/\D/g, '') })}
           keyboardType="number-pad"
           editable={!locked}
-          maxLength={13}
+          maxLength={17}
         />
         <ChoiceField
           label="Hình thức chuyển khoản"
@@ -475,7 +477,7 @@ function ReturnForm({ id }: { id: string }) {
       : methods;
     const methodAccounts = isOffset ? [] : (data?.accounts ?? []).filter(row => row.method === value.method);
     return <View style={{ gap: 14 }}>
-      <FormField label="Số tiền thực tế (VNĐ)" value={value.amount} onChangeText={amount => change({ amount: amount.replace(/\D/g, '') } as Partial<T>)} keyboardType="number-pad" editable={!locked} maxLength={13} />
+      <FormField label="Số tiền thực tế (VNĐ)" value={formatMoneyDigits(value.amount)} onChangeText={amount => change({ amount: amount.replace(/\D/g, '') } as Partial<T>)} keyboardType="number-pad" editable={!locked} maxLength={17} />
       <ChoiceField label={refund ? 'Hình thức hoàn' : 'Hình thức thu'} value={value.method} choices={methodChoices} disabled={locked} onChange={method => {
         if (method === 'deposit_offset') {
           change({ method: 'deposit_offset' as MobileReturnReceiptMethod, account: '0' } as Partial<T>);
@@ -612,8 +614,13 @@ function ReturnForm({ id }: { id: string }) {
           <RentalDateTime label="khách trả thực tế" value={selected.returnedAt} disabled={locked} onChange={changeReturnedAt} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <Button size="sm" secondary label="Đặt giờ hiện tại" disabled={locked} onPress={() => changeReturnedAt(returnLocalTime())} />
-            <Button size="sm" secondary label="Ảnh & video trả xe" disabled={locked} onPress={() => router.push({ pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id, kind: 'return', referenceId: String(selected.vehicle.id) } })} />
           </View>
+          <InlineRecordMedia
+            target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: selected.vehicle.id }}
+            title={`Ảnh & video trả xe (${selected.vehicle.license || selected.vehicle.name})`}
+            description="Chụp ảnh/quay video xe lúc khách trả trực tiếp tại đây trước khi xác nhận."
+            disabled={locked}
+          />
           <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
             Nhập đúng giờ khách trả thực tế. Không lấy giờ hiện tại nếu khách đã trả trước mà giờ mới ghi nhận.
           </Text>
@@ -661,20 +668,20 @@ function ReturnForm({ id }: { id: string }) {
               <FormField
                 label="Đơn giá trễ / giờ — gợi ý (VNĐ)"
                 hint="Chỉ để gợi ý phí quá hạn. Số tiền thu thực tế nhập bên dưới, không bắt khớp gợi ý."
-                value={selected.hourlyRate}
+                value={formatMoneyDigits(selected.hourlyRate)}
                 keyboardType="number-pad"
                 editable={!locked}
-                maxLength={7}
+                maxLength={10}
                 onChangeText={hourlyRate => editLine({ hourlyRate: hourlyRate.replace(/\D/g, '') })}
                 onBlur={() => { if (!selected.hourlyRate.trim()) editLine({ hourlyRate: '20000' }); }}
               />
               <FormField
                 label="Phí quá hạn ghi vào hợp đồng (+)"
                 hint={estimate.suggested > 0 ? `Để trống sẽ áp dụng gợi ý ${money(estimate.suggested)}. Nhập 0 nếu không thu.` : 'Nhập phí quá hạn thực tế (0 nếu không thu).'}
-                value={selected.lateOverride}
+                value={formatMoneyDigits(selected.lateOverride)}
                 keyboardType="number-pad"
                 editable={!locked}
-                maxLength={13}
+                maxLength={17}
                 onChangeText={lateOverride => editLine({ lateOverride: lateOverride.replace(/\D/g, '') })}
               />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -708,10 +715,10 @@ function ReturnForm({ id }: { id: string }) {
                     ? `Gợi ý theo số ngày chưa dùng: ${money(estimate.suggested)}. Có thể sửa hoặc chọn 0đ.`
                     : 'Nhập số tiền giảm do trả sớm (VNĐ), để trống hoặc 0 nếu không giảm.'
                 }
-                value={selected.earlyDiscount}
+                value={formatMoneyDigits(selected.earlyDiscount)}
                 keyboardType="number-pad"
                 editable={!locked}
-                maxLength={13}
+                maxLength={17}
                 onChangeText={earlyDiscount => editLine({ earlyDiscount: earlyDiscount.replace(/\D/g, ''), earlyTouched: true })}
               />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -735,7 +742,7 @@ function ReturnForm({ id }: { id: string }) {
             </>
           )}
 
-          <FormField label="Thu sửa chữa do khách làm hỏng (VNĐ)" value={selected.repairFee} keyboardType="number-pad" editable={!locked} maxLength={13} onChangeText={repairFee => editLine({ repairFee: repairFee.replace(/\D/g, '') })} />
+          <FormField label="Thu sửa chữa do khách làm hỏng (VNĐ)" value={formatMoneyDigits(selected.repairFee)} keyboardType="number-pad" editable={!locked} maxLength={17} onChangeText={repairFee => editLine({ repairFee: repairFee.replace(/\D/g, '') })} />
           {(Number(selected.repairFee || 0) > 0 || Boolean(selected.repairNote.trim())) && (
             <FormField label="Nội dung hư hỏng / sửa chữa" value={selected.repairNote} multiline editable={!locked} maxLength={1000} onChangeText={repairNote => editLine({ repairNote })} />
           )}
@@ -878,7 +885,12 @@ function ReturnForm({ id }: { id: string }) {
               disabled={locked}
               onPress={() => {
                 if (!rentalRefund) {
-                  setRentalRefund(defaultMoney(fees.after.rentalRefundable > 0 ? String(fees.after.rentalRefundable) : '', true));
+                  setRentalRefund({
+                    ...defaultMoney(fees.after.rentalRefundable > 0 ? String(fees.after.rentalRefundable) : '', true),
+                    bank: depositRefund?.bank || depositRefundTransfer?.bank || deferredRecipient.bank,
+                    recipientAccount: depositRefund?.recipientAccount || depositRefundTransfer?.recipientAccount || deferredRecipient.recipientAccount,
+                    recipientName: depositRefund?.recipientName || depositRefundTransfer?.recipientName || deferredRecipient.recipientName,
+                  });
                   clearReview();
                 }
               }}
@@ -913,7 +925,12 @@ function ReturnForm({ id }: { id: string }) {
                 disabled={locked || !depositRefundAllowed}
                 onPress={() => {
                   if (!depositRefund && depositRefundAllowed) {
-                    setDepositRefund(defaultMoney(String(effectiveDepositHeld), false));
+                    setDepositRefund({
+                      ...defaultMoney(String(effectiveDepositHeld), false),
+                      bank: deferredRecipient.bank || rentalRefund?.bank || '',
+                      recipientAccount: deferredRecipient.recipientAccount || rentalRefund?.recipientAccount || '',
+                      recipientName: deferredRecipient.recipientName || rentalRefund?.recipientName || '',
+                    });
                     setDepositRefundTransfer(null);
                     clearReview();
                   }

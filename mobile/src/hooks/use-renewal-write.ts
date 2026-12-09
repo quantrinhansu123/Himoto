@@ -4,6 +4,7 @@ import { router, usePreventRemove } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { MobileRenewalInput, MobileRenewalReceipt } from "../../../shared/mobile-renewal-write";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useSession } from "@/providers/session";
 
 export function useRenewalWrite(id: string, dirty: boolean) {
@@ -54,13 +55,20 @@ export function useRenewalWrite(id: string, dirty: boolean) {
   async function submit(input: MobileRenewalInput) {
     if (!api || !scope || !checked || running.current || key || receipt) return;
     running.current = true; setBusy(true); setError(""); setNotice(""); const at = token.current;
+    let reservedKey: string | null = null;
     try {
       const pending = await pendingWrites.reserve(scope, operation, () => uuid.v4().toLowerCase());
       if (!current(at)) return;
+      reservedKey = pending;
       setKey(pending);
       const saved = await api.recordRenewal(id, input, pending);
       if (current(at)) accept(saved);
-    } catch (cause) { if (current(at)) setError((cause as Error).message); }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (current(at)) setKey(null);
+      }
+      if (current(at)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (alive.current) setBusy(false); }
   }
   async function resolve() {

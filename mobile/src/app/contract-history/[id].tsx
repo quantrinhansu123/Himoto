@@ -99,7 +99,7 @@ function ContractHistoryView({ id, mode }: { id: string; mode: 'changes' | 'cash
       renderItem={({ item }) => <Card style={{ gap: 8 }}>{item.change ? <>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <StatusBadge status={CHANGE_STATUS_TONES[item.change.kind] || 'active'} label={CHANGE_LABELS[item.change.kind] || item.change.kind} />
-          <Text style={{ color: theme.muted, fontSize: 12.5 }}>{dateTime(item.change.at)} · {item.change.actor}</Text>
+          <Text style={{ color: theme.muted, fontSize: 12.5, flex: 1, textAlign: 'right' }}>{dateTime(item.change.at)} · {item.change.actor}</Text>
         </View>
         <Text accessibilityRole="header" style={{ ...text, fontSize: 16.5, fontWeight: '700' }}>
           {item.change.title}

@@ -5,8 +5,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { MobileVehicleInput } from "../../../shared/mobile-vehicles";
 import { vehicleProfileOperations } from "../../../shared/mobile-vehicles";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useSession } from "@/providers/session";
-import {guardStagedPhotos,linkStagedPhotos,bindStagedPhotos} from '@/lib/staged-photo-work';
+import {guardStagedPhotos,linkStagedPhotos,bindStagedPhotos,unlinkStagedPhotos} from '@/lib/staged-photo-work';
 
 export function useVehicleProfileWrite(id: string | null, dirty: boolean) {
   const { api, session } = useSession(), cache = useQueryClient();
@@ -31,19 +32,38 @@ export function useVehicleProfileWrite(id: string | null, dirty: boolean) {
   async function save(input: MobileVehicleInput) {
     if (!api || !scope || running.current || checking || pending) return;
     running.current = true; setBusy(true); setError("");
+    let reservedKey: string | null = null;
     try {
       if(id===null)await guardStagedPhotos(scope);
       const reserved = await pendingWrites.reserveExclusive(scope, operation, id === null ? [operation] : vehicleProfileOperations(id), () => uuid.v4().toLowerCase());
       if (!alive.current) return;
+      if (!reserved.created) {
+        setPending(true);
+        throw Error("Xe còn yêu cầu chưa rõ kết quả. Vào Tài khoản để đối chiếu trước khi lưu tiếp.");
+      }
+      reservedKey = reserved.key;
       setPending(true);
-      if (!reserved.created) throw Error("Xe còn yêu cầu chưa rõ kết quả. Vào Tài khoản để đối chiếu trước khi lưu tiếp.");
       if(id===null)await linkStagedPhotos(scope,reserved.key);
       const receipt=await api.saveVehicle(id, input, reserved.key);
-      if(id===null)await bindStagedPhotos(scope,receipt.id,reserved.key);
+      const photoBatch = id===null ? await bindStagedPhotos(scope,receipt.id,reserved.key) : null;
+      if (!photoBatch) {
+        await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
+      }
       if (!alive.current) return;
       for (const queryKey of [["catalogue"], ["overview"], ["record"], ["vehicle-profile"], ["vehicle-history"], ["transfer-history"]]) void cache.invalidateQueries({ queryKey });
-      disable(); router.replace({ pathname: "/vehicle-result/[key]", params: { key: reserved.key, ...(id===null?{savePhotos:'1'}:{}) } });
-    } catch (cause) { if (alive.current) setError((cause as Error).message); }
+      disable();
+      if (photoBatch) {
+        router.replace({ pathname: "/vehicle-result/[key]", params: { key: reserved.key, savePhotos: '1' } });
+      } else {
+        router.replace({ pathname: "/vehicle/[id]", params: { id: String(receipt.id) } });
+      }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (id === null) await unlinkStagedPhotos(scope, reservedKey).catch(() => {});
+        if (alive.current) setPending(false);
+      }
+      if (alive.current) setError((cause as Error).message);
+    }
     finally { running.current = false; if (alive.current) setBusy(false); }
   }
   return { busy, checking, pending, error, save, exit, cancelExit: () => setExit(null), leave: () => { if (busy) return; const repeat = exit; disable(); setExit(null); repeat?.(); } };

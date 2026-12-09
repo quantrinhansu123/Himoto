@@ -14,6 +14,7 @@ import { CONTRACT_CUSTOMER_NAME_SQL } from './contract-customer-read';
 import { readDraftVehicleRentals } from './draft-vehicle-rentals';
 import type {MobileVehicleContracts} from '../../../shared/mobile-vehicles';
 import { readVehicleHistory, VehicleHistoryError } from "./vehicle-history";
+import { readPendingVehicleTransfer } from "./vehicle-transfers";
 import { readTransferHistory, parseTransferHistory, TransferHistoryError } from "./vehicle-transfer-history";
 import {readAllExportRows} from './mobile-filtered-workbook';
 import { VEHICLE_HISTORY_ACTIONS, isVehicleProfile, type MobileVehicleProfile, type MobileVehicleOptions, type MobileVehicleResult, type MobileVehicleHistory, type MobileTransferHistory } from "../../../shared/mobile-vehicles";
@@ -55,7 +56,7 @@ async function profile(client: PoolClient, user: SessionUser, id: number): Promi
       COALESCE(${CONTRACT_CUSTOMER_NAME_SQL}, '') AS holder_name,
       bs.store_name AS beneficiary_store_name,
       CASE WHEN o.order_status IN ('renting','overdue') AND d.return_at < now()
-        THEN GREATEST(1, CEIL(EXTRACT(EPOCH FROM (now() - d.return_at)) / 86400.0))::int
+        THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (now() - d.return_at)) / 86400.0))::int
         ELSE NULL END AS overdue_days
     FROM himoto.order_vehicle_details d
     JOIN himoto.orders o ON o.id = d.order_id
@@ -65,10 +66,24 @@ async function profile(client: PoolClient, user: SessionUser, id: number): Promi
       AND o.order_status IN ('renting','overdue','wait_payment','pending','deposit_contract')
     ORDER BY d.rent_at DESC, o.id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null).catch(() => null);
   const draftRentals = await readDraftVehicleRentals(client, [id]).catch(() => []);
-  const gpsRow = await client.query(`SELECT management_status, provider, external_device_id, last_speed, last_latitude, last_longitude, sync_received_at, heartbeat_at, position_recorded_at
-    FROM himoto.vehicle_gps_devices
-    WHERE vehicle_id = $1 AND deleted_at IS NULL
-    ORDER BY sync_received_at DESC NULLS LAST, id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null).catch(() => null);
+  const pendingTransferRow = status === "in_transit"
+    ? await readPendingVehicleTransfer(client, id).catch(() => null)
+    : null;
+  const gpsRow = await client.query(`SELECT
+      CASE WHEN g.provider_status='not_visible_in_account' THEN 'unavailable'
+        WHEN COALESCE(a.last_success_at,g.sync_received_at) IS NULL OR COALESCE(a.last_success_at,g.sync_received_at)<now()-interval '10 minutes' THEN 'stale'
+        ELSE g.management_status END AS normalized_status,
+      g.provider, g.external_device_id, g.last_speed, g.last_ignition,
+      g.last_latitude, g.last_longitude,
+      CASE WHEN g.provider_status='not_visible_in_account' THEN g.sync_received_at ELSE COALESCE(a.last_success_at,g.sync_received_at) END AS synced_at,
+      g.heartbeat_at, g.position_recorded_at
+    FROM himoto.gps_devices g
+    LEFT JOIN himoto.management_gps_accounts a ON a.id = g.source_account_id
+    WHERE g.vehicle_id = $1
+    ORDER BY (g.provider_status IS DISTINCT FROM 'not_visible_in_account') DESC,
+      CASE WHEN g.management_status IN ('online','stopped')
+        AND COALESCE(a.last_success_at,g.sync_received_at)>=now()-interval '10 minutes' THEN 1 ELSE 0 END DESC,
+      COALESCE(a.last_success_at,g.sync_received_at) DESC NULLS LAST, g.heartbeat_at DESC NULLS LAST, g.id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null).catch(() => null);
   const iso = (v: unknown) => v == null ? null : v instanceof Date ? v.toISOString() : String(v);
   const result: MobileVehicleProfile = {
     id: Number(row.id), revision: String(row.revision), values: {
@@ -80,17 +95,27 @@ async function profile(client: PoolClient, user: SessionUser, id: number): Promi
     typeLabel: VEHICLE_TYPES.find(type => type.value === (row.type === "electric" ? "xe_dien" : row.type))?.label || text(row.type),
     holderName: extraRow?.holder_name ? String(extraRow.holder_name) : null,
     beneficiaryStoreName: extraRow?.beneficiary_store_name ? String(extraRow.beneficiary_store_name) : text(row.owner_store_name) || null,
-    overdueDays: extraRow?.overdue_days != null ? Number(extraRow.overdue_days) : null,
+    overdueDays: extraRow?.overdue_days != null && Number(extraRow.overdue_days) > 0 ? Number(extraRow.overdue_days) : null,
     hasDraftContract: draftRentals.length > 0,
     canDelete: hasPermission(user, "settings.write"),
+    pendingTransfer: pendingTransferRow ? {
+      id: Number(pendingTransferRow.id),
+      fromStoreId: pendingTransferRow.from_store_id == null ? null : Number(pendingTransferRow.from_store_id),
+      toStoreId: pendingTransferRow.to_store_id == null ? null : Number(pendingTransferRow.to_store_id),
+      fromStoreName: text(pendingTransferRow.from_store_name),
+      toStoreName: text(pendingTransferRow.to_store_name),
+      actorId: pendingTransferRow.created_by == null ? null : Number(pendingTransferRow.created_by),
+      receivable: Number(pendingTransferRow.receivable) === 1,
+    } : null,
     gps: gpsRow ? {
-      status: text(gpsRow.management_status || "unknown"),
+      status: text(gpsRow.normalized_status || "unknown"),
       provider: text(gpsRow.provider),
       externalDeviceId: text(gpsRow.external_device_id),
       lastSpeed: gpsRow.last_speed == null ? null : Number(gpsRow.last_speed),
+      lastIgnition: typeof gpsRow.last_ignition === "boolean" ? gpsRow.last_ignition : null,
       lastLatitude: gpsRow.last_latitude == null ? null : Number(gpsRow.last_latitude),
       lastLongitude: gpsRow.last_longitude == null ? null : Number(gpsRow.last_longitude),
-      syncReceivedAt: iso(gpsRow.sync_received_at),
+      syncReceivedAt: iso(gpsRow.synced_at),
       heartbeatAt: iso(gpsRow.heartbeat_at),
       positionRecordedAt: iso(gpsRow.position_recorded_at),
     } : null,
@@ -212,7 +237,9 @@ export async function readMobileTransferHistory(user: SessionUser, params: URLSe
     if (data.page > pages) data = await readTransferHistory(client, new URLSearchParams({ ...Object.fromEntries(params), page: String(pages) }));
     return { rows: data.rows.map(row => ({ id: row.id, vehicle_id: row.vehicle_id, vehicle_name: row.vehicle_name, license: row.license,
       from_store_id: row.from_store_id, to_store_id: row.to_store_id, from_store: row.from_store, to_store: row.to_store, action: row.action,
-      label: row.label, at: row.at, actor: row.actor, note: row.note, changes: row.changes.map(change => ({ field: change.field, label: change.label, from: change.from, to: change.to })),
+      label: row.label, at: row.at, actor: row.actor, note: row.note,
+      ...(row.telegram_event_id ? { telegram_event_id: row.telegram_event_id } : {}),
+      changes: row.changes.map(change => ({ field: change.field, label: change.label, from: change.from, to: change.to })),
     })), total: data.total, scopeCount: data.scopeCount, page: data.page, pages, size: data.size, from: query.from, to: query.to };
   });
 }

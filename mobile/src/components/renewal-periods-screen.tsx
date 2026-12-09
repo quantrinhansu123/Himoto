@@ -1,4 +1,4 @@
-import { FlatList, Text, View } from "react-native";
+import { FlatList, RefreshControl, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -27,7 +27,7 @@ function Periods({ id }: { id: string }) {
   const stale = query.isError && !query.isFetchNextPageError;
   return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}>
     <FlatList data={rows} keyExtractor={row => String(row.version)} contentContainerStyle={{ padding: 20, gap: 16, maxWidth: 760, width: "100%", alignSelf: "center" }}
-      refreshing={pull.refreshing} onRefresh={pull.onRefresh}
+      refreshControl={<RefreshControl {...pull} tintColor={theme.primary} colors={[theme.primary]} />}
       ListHeaderComponent={<View style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>{data.code}</Text>
         <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>Các kỳ đã gia hạn, mới nhất trước. Thu tiếp phần phí còn thiếu của đúng kỳ; phí và ngày hẹn trả giữ nguyên.</Text>
@@ -63,7 +63,7 @@ function Periods({ id }: { id: string }) {
       ListEmptyComponent={<Card><Text style={{ color: theme.muted, fontSize: 14, lineHeight: 21 }}>Chưa có kỳ gia hạn đã lưu. Mở Gia hạn ở hồ sơ hợp đồng để lập kỳ mới.</Text></Card>}
       renderItem={({ item }) => <Card style={{ gap: 10 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "800" }}>Kỳ gia hạn #{item.version}</Text>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "800", flex: 1 }}>Kỳ gia hạn #{item.version}</Text>
           <StatusBadge status={item.remaining > 0 ? "overdue" : "paid"} label={item.remaining > 0 ? "Còn thu" : "Đã thu đủ"} />
         </View>
         <View style={{ gap: 2 }}>

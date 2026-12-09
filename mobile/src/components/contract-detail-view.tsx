@@ -113,6 +113,29 @@ const FOLLOWUP_HANDLING_LABELS: Record<string, string> = {
   closed: "Đã xử lý xong",
 };
 
+function parseStampMillis(value: string): number {
+  if (!value) return NaN;
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
+    ? `${value}:00+07:00`
+    : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)
+      ? `${value.slice(0, 10)}T${value.slice(11, 16)}:00+07:00`
+      : value;
+  return Date.parse(normalized);
+}
+
+function formatRentalDuration(start: string, end: string): string {
+  const from = parseStampMillis(start);
+  const to = parseStampMillis(end);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+    const fallback = rentalDayCount(start.slice(0, 16), end.slice(0, 16));
+    return fallback ? `${fallback} ngày` : "—";
+  }
+  const minutes = Math.round((to - from) / 60_000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.ceil((minutes % 1440) / 60);
+  return hours === 24 ? `${days + 1} ngày` : `${days} ngày${hours ? ` ${hours} giờ` : ""}`;
+}
+
 function InlineFollowupCard({ id, status }: { id: string; status: string }) {
   const theme = useTheme();
   const { api, session } = useSession();
@@ -196,7 +219,7 @@ function InlineChangesTab({ id }: { id: string }) {
           >
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
               <StatusBadge status={CHANGE_TONES[change.kind] || "active"} label={CHANGE_LABELS[change.kind] || change.kind} />
-              <Text style={{ color: theme.muted, fontSize: 12 }}>{dateTime(change.at)} · {change.actor}</Text>
+              <Text style={{ color: theme.muted, fontSize: 12, flex: 1, textAlign: "right" }}>{dateTime(change.at)} · {change.actor}</Text>
             </View>
             <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "700" }}>
               {change.title}
@@ -638,8 +661,8 @@ export function ContractDetailView({
         {/* Quick Priority Action Bar matching Web ContractDetail footer button labels */}
         {(isRenting || isBadDebt) && (
           <Card style={[styles.priorityCard, { borderColor: theme.primary, backgroundColor: theme.surface }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800" }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800", flex: 1 }}>
                 Thao tác tại quầy
               </Text>
               <StatusBadge
@@ -757,8 +780,8 @@ export function ContractDetailView({
         {/* Quick Action Card for completed / reserved / cancelled contracts matching Web ContractDetail footer */}
         {!isRenting && !isBadDebt && !isDraft && (
           <Card style={[styles.priorityCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800" }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800", flex: 1 }}>
                 Thao tác tại quầy
               </Text>
               <StatusBadge status={status} label={contextualStatusLabel("contracts", status)} />
@@ -908,6 +931,9 @@ export function ContractDetailView({
               <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 4 }]}>Thời gian thuê</Text>
               <KeyValueRow label="Thuê lúc" value={dateTime(detail?.startDate || record.startsAt)} />
               <KeyValueRow label="Hẹn trả" strong value={dateTime(detail?.endDate || record.endsAt)} />
+              {!!(detail?.startDate || record.startsAt) && !!(detail?.endDate || record.endsAt) && (
+                <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(detail?.startDate || record.startsAt, detail?.endDate || record.endsAt)} />
+              )}
               {record.monitoring?.basis === "return" && (record.monitoring.overdueMinutes ?? 0) > 0 && !!record.monitoring.overdueDueAt && dateTime(record.monitoring.overdueDueAt) !== dateTime(detail?.endDate || record.endsAt) && (
                 <KeyValueRow label="Mốc tính quá hạn" strong valueColor={theme.warning} value={dateTime(record.monitoring.overdueDueAt)} />
               )}
@@ -916,8 +942,8 @@ export function ContractDetailView({
               summary={`${vehicles.length} xe`} collapse={vehicles.length > 2}>
             {vehicles.map((vehicle, index) => (
               <Card key={`${vehicle.id}:${index}`} style={{ gap: 4 }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <Text style={[styles.cardTitle, { color: theme.text }]}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                  <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>
                     Thông tin xe thuê số {index + 1}
                   </Text>
                   {vehicle.completedAt ? <StatusBadge status="completed" label="Đã trả" /> : null}
@@ -937,7 +963,7 @@ export function ContractDetailView({
                 <KeyValueRow label="Thuê lúc" value={vehicle.rentAt ? dateTime(vehicle.rentAt) : "—"} />
                 <KeyValueRow label={vehicle.completedAt ? "Đã trả" : "Hẹn trả"} strong value={vehicle.completedAt ? dateTime(vehicle.completedAt) : vehicle.returnAt ? dateTime(vehicle.returnAt) : "—"} />
                 {!!vehicle.rentAt && !!(vehicle.completedAt || vehicle.returnAt) && (
-                  <KeyValueRow label="Số ngày thuê" value={`${rentalDayCount(vehicle.rentAt.slice(0, 16), (vehicle.completedAt || vehicle.returnAt).slice(0, 16)) || "—"} ngày`} />
+                  <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(vehicle.rentAt, vehicle.completedAt || vehicle.returnAt)} />
                 )}
               </Card>
             ))}
@@ -960,12 +986,25 @@ export function ContractDetailView({
               <KeyValueRow label="Mã hợp đồng / Số HĐ giấy" strong selectable value={detail?.code || record.code} />
               <KeyValueRow label="Trạng thái hợp đồng" value={contextualStatusLabel("contracts", status)} />
               <KeyValueRow label="Loại hợp đồng" value={detail?.contractTypeName || record.monitoring?.contractTypeName || "Thuê ngày / tháng"} />
-              {isOwnership && !!detail?.ownershipTermMonths && (
-                <KeyValueRow label="Thời hạn sở hữu" value={detail.ownershipTermMonths === "custom" ? "Chưa phân loại" : `${detail.ownershipTermMonths} tháng`} />
+              {isOwnership && (
+                <>
+                  <KeyValueRow
+                    label="Thời hạn sở hữu"
+                    value={detail?.ownershipTermMonths && detail.ownershipTermMonths !== "custom" ? `${detail.ownershipTermMonths} tháng` : "Chưa phân loại"}
+                  />
+                  {status !== "draft" && (
+                    <KeyValueRow
+                      label="Số tiền đóng mỗi ngày"
+                      strong
+                      value={detail?.ownershipDailyAmount != null ? `${money(detail.ownershipDailyAmount)} / ngày` : "Chưa xác định"}
+                    />
+                  )}
+                </>
               )}
               <KeyValueRow label="Ngày ký hợp đồng" value={detail?.signedOn} />
               <KeyValueRow label="Ngày tạo / nhập hợp đồng" value={detail?.createdOn} />
               {!!detail?.customerSource && <KeyValueRow label="Nguồn khách" value={detail.customerSource} />}
+              {!!detail?.customerSourceUrl && <KeyValueRow label="Liên kết nguồn khách" selectable value={detail.customerSourceUrl} />}
               <KeyValueRow label="Cơ sở nguồn khách / doanh thu" value={detail?.storeName || record.storeName} />
               {!!detail?.vehicleStoreName && detail.vehicleStoreName !== detail.storeName && (
                 <KeyValueRow label="Cửa hàng xe" value={detail.vehicleStoreName} />
@@ -1080,8 +1119,16 @@ export function ContractDetailView({
               <KeyValueRow label="Cơ sở nguồn khách / doanh thu" value={detail?.storeName || record.storeName} />
               {!!detail?.staffName && <KeyValueRow label="Đại diện ủy quyền Bên A" value={detail.staffName} />}
               <KeyValueRow label="Tên khách hàng" strong value={detail?.customer.name || record.name || "Chưa ghi nhận"} />
+              {detail?.customer.customerType === "foreign" && <KeyValueRow label="Phân loại khách" value="Khách nước ngoài" />}
+              {!!detail?.customer.nationality && <KeyValueRow label="Quốc tịch" value={detail.customer.nationality} />}
               <KeyValueRow label="SĐT" strong selectable valueColor={theme.primary} value={displayPhone} />
-              <KeyValueRow label="Số CMTND/CCCD" selectable strong value={detail?.customer.idCard} />
+              {!!(detail?.customer.contactChannel || record.contactChannel) && (
+                <KeyValueRow label="Kênh liên hệ" value={detail?.customer.contactChannel || record.contactChannel} />
+              )}
+              {!!(detail?.customer.contactDetail || record.contactDetail) && (
+                <KeyValueRow label="Tài khoản / ID liên hệ" selectable value={detail?.customer.contactDetail || record.contactDetail} />
+              )}
+              <KeyValueRow label={detail?.customer.customerType === "foreign" ? "Số hộ chiếu / giấy tờ" : "Số CMTND/CCCD"} selectable strong value={detail?.customer.idCard} />
               {!!detail?.customer.idCardIssuedOn && <KeyValueRow label="Ngày cấp CCCD" value={detail.customer.idCardIssuedOn} />}
               {!!detail?.customer.idCardIssuedBy && <KeyValueRow label="Nơi cấp CCCD" value={detail.customer.idCardIssuedBy} />}
               {!!detail?.customer.driverLicenseNumber && <KeyValueRow label="Số giấy phép lái xe" selectable value={detail.customer.driverLicenseNumber} />}
@@ -1182,6 +1229,16 @@ export function ContractDetailView({
               </View>
 
               <View style={{ gap: 2 }}>
+                {!!(detail?.startDate || record.startsAt) && !!(detail?.endDate || record.endsAt) && (
+                  <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(detail?.startDate || record.startsAt, detail?.endDate || record.endsAt)} />
+                )}
+                {detail?.returnAdjustmentAmount != null && detail.returnAdjustmentAmount !== 0 && (
+                  <KeyValueRow
+                    label="Phát sinh trả xe (+ trễ / − trả sớm)"
+                    valueColor={detail.returnAdjustmentAmount > 0 ? theme.warning : theme.success}
+                    value={`${detail.returnAdjustmentAmount > 0 ? "+" : "−"}${money(Math.abs(detail.returnAdjustmentAmount))}`}
+                  />
+                )}
                 <KeyValueRow label="Còn thiếu tiền thuê" strong valueColor={remaining && remaining > 0 ? theme.danger : theme.text} value={money(remaining)} />
                 {detail?.packageName ? <KeyValueRow label="Gói thuê / Đơn giá áp dụng" value={`${detail.packageName}${detail.unitPrice != null ? ` · ${money(detail.unitPrice)}` : ""}`} /> : null}
                 <KeyValueRow label="Số tiền đặt cọc" value={money(detail?.depositAmount ?? null)} />

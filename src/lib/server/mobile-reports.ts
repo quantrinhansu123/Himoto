@@ -2,7 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import type { SessionUser } from "./management-session";
 import { hasPermission, canViewOwnedFleetRevenue } from "@/lib/management/permissions";
-import { withMobileData } from "./mobile-context";
+import { withMobileRevenueData } from "./mobile-context";
 import { himotoPool, ownerDatabase } from "./himoto-database";
 import { MobileError } from "./mobile-session";
 import { rentalRevenue, RentalRevenueError } from "./rental-revenue";
@@ -49,7 +49,7 @@ export function reportQuery(kind: SalesReportKind, raw: URLSearchParams, user?: 
   reportSectionPages(query.get('section_pages'));
   query.delete('section_pages');
   if (query.get("store_id") === "all") query.delete("store_id");
-  if (user && !user.scope_all && query.has("store_id") && query.get("store_id") !== String(user.store_id)) throw new MobileError("Cơ sở nằm ngoài phạm vi xem doanh thu.", 403, "FORBIDDEN");
+  if (user && !user.scope_all && !user.scope_all_revenue && query.has("store_id") && query.get("store_id") !== String(user.store_id)) throw new MobileError("Cơ sở nằm ngoài phạm vi xem doanh thu.", 403, "FORBIDDEN");
   if (kind === "ledger" && !query.get("side")) query.set("side", "in");
   if (query.has("detail") && query.get("detail") !== "1") throw new MobileError("Mục chi tiết báo cáo không hợp lệ.");
   const from = query.get("from") || "", to = query.get("to") || "";
@@ -60,7 +60,7 @@ export function reportQuery(kind: SalesReportKind, raw: URLSearchParams, user?: 
 }
 async function read<T>(user: SessionUser, kind: SalesReportKind | null, run: (client: PoolClient) => Promise<T>) {
   permission(user, kind || undefined);
-  return withMobileData(user, "", async () => {
+  return withMobileRevenueData(user, async () => {
     // Exactly the web's individual, read-only exception. Never widen workspace scope.
     const client = await (kind === "fleet" ? ownerDatabase : himotoPool).connect();
     try {

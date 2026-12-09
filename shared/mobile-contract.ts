@@ -12,6 +12,7 @@ export interface MobileUser {
   allowedStores?: {id:number;name:string}[];
   allStoresRead?: boolean;
   allContractsRead?: boolean;
+  scopeAllRevenue?: boolean;
   has_hr_position?: boolean;
 }
 export interface MobileSession {
@@ -171,6 +172,7 @@ export interface MobileContractDetail {
   rentalType: string;
   contractTypeName: string;
   ownershipTermMonths: string;
+  ownershipDailyAmount?: number | null;
   signedOn: string;
   createdOn: string;
   customerSource: string;
@@ -184,6 +186,7 @@ export interface MobileContractDetail {
   endDate: string;
   totalAmount: number | null;
   paidAmount: number | null;
+  returnAdjustmentAmount?: number | null;
   depositAmount: number | null;
   depositPaid: number | null;
   depositRefunded: number | null;
@@ -224,6 +227,10 @@ export interface MobileContractDetail {
     phone: string;
     email: string;
     address: string;
+    customerType?: string;
+    nationality?: string;
+    contactChannel?: string;
+    contactDetail?: string;
     idCard: string;
     idCardIssuedOn: string;
     idCardIssuedBy: string;

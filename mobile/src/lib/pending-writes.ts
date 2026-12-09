@@ -92,7 +92,9 @@ async function read(): Promise<Entry[]> {
         return unreadable();
       const entries: Entry[] = [];
       for (const key of keys) {
-        const entry = JSON.parse((await get(entryKey(key))) || "null");
+        const rawEntry = await get(entryKey(key));
+        if (rawEntry === null) return unreadable();
+        const entry = JSON.parse(rawEntry);
         if (
           !entry ||
           !validScope(entry.scope) ||
@@ -205,7 +207,8 @@ export const pendingWrites = {
       if (previous.length > 1)
         throw new Error("Có nhiều thao tác kho chưa rõ kết quả. Vào Tài khoản để đối chiếu từng mã trước khi tiếp tục.");
       if (previous.length) return { operation: previous[0].operation, key: previous[0].key, created: false };
-      if (entries.length >= 8) throw new Error("Còn nhiều lần lưu chưa được xác nhận trên thiết bị. Vào Tài khoản để đối chiếu.");
+      if (entries.length >= 8)
+        throw new Error("Còn nhiều lần lưu chưa được xác nhận trên thiết bị. Vào Tài khoản để đối chiếu.");
       const key = makeKey();
       if (!validKey(key) || entries.some(entry => entry.key === key)) throw new Error("Không tạo được mã lần lưu an toàn.");
       await workGuard?.reserve(scope,operation,conflicts,key);

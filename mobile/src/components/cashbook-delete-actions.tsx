@@ -6,6 +6,7 @@ import { Text, View } from "react-native";
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { CASHBOOK_DELETE_OPERATION, CASHBOOK_DELETE_BATCH_SIZE, type VoucherDeleteRow } from "../../../shared/mobile-cashbook-delete";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useSession } from "@/providers/session";
 import { money, useTheme } from "@/theme";
 import { Button, Card, InlineError } from "./ui";
@@ -24,6 +25,7 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
     if (!api || !session || running.current || pending || !ready || complete || plan.rows === null && confirm.trim().toUpperCase() !== "XOA") return;
     running.current = true; setBusy(true); setError("");
     const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores };
+    let activeKey: string | null = null;
     try {
       for (let index = 0; index < rows.length; index += CASHBOOK_DELETE_BATCH_SIZE) {
         if (!alive.current) return;
@@ -32,6 +34,7 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
         if (!alive.current) return;
         setPending(true);
         if (!intent.created) throw Error("Còn đợt xóa phiếu chưa rõ kết quả. Mở Tài khoản để đối chiếu mã gốc trước khi tiếp tục.");
+        activeKey = intent.key;
         await api.deleteCashbookVouchers(ids, intent.key);
         if (!alive.current) return;
         const proof = await api.cashbookDeletion(intent.key);
@@ -40,12 +43,18 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
         // The one confirmation authorizes this frozen list. Each batch's own
         // committed receipt is read before clearing its exact UUID or proceeding.
         await pendingWrites.complete(scope, CASHBOOK_DELETE_OPERATION, intent.key);
+        activeKey = null;
         if (!alive.current) return;
         setPending(false); setDone(index + ids.length);
         for (const queryKey of [["cashbook"], ["cashbook-accounts"], ["cashbook-account"], ["cashbook-account-transactions"], ["finance"], ["catalogue"], ["record"]]) void cache.invalidateQueries({ queryKey });
       }
       if (alive.current) { setComplete(true); onDeleted(); }
-    } catch (cause) { if (alive.current) setError((cause as Error).message); }
+    } catch (cause) {
+      if (activeKey && await releasePendingOnRejection(scope, CASHBOOK_DELETE_OPERATION, activeKey, cause)) {
+        if (alive.current) setPending(false);
+      }
+      if (alive.current) setError((cause as Error).message);
+    }
     finally { running.current = false; if (alive.current) setBusy(false); }
   }
   return <EditorSheet title={complete ? "Kết quả xóa phiếu" : "Rà soát xóa phiếu sổ quỹ"} onClose={() => { if (!busy) onClose(); }}>

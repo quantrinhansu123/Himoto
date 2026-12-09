@@ -11,6 +11,8 @@ import {usePullToRefresh} from '@/hooks/use-pull-to-refresh';
 import {Button,Card,InlineError,PaginationBar,SegmentedBar,SkeletonList,StateView,StatusBadge} from '@/components/ui';
 import {ChoiceField,FormField} from '@/components/form-fields';
 import {EditorSheet,ConfirmEdit} from '@/components/editor-sheet';
+import {KeyboardFormScrollView} from '@/components/keyboard-form-scroll-view';
+import {isDefiniteClientRejection} from '@/lib/write-error';
 import {selectRecordMediaPhotos,type RecordMediaPhoto} from '@/lib/record-media-photo';
 import {supportFormData} from '@/lib/support-form-data';
 import {GUIDE_WORKFLOWS} from '../../../shared/user-guide';
@@ -31,12 +33,12 @@ function FaqEditor({row,name,onClose,onSaved}:{row:GuideFaq|null;name:string;onC
       const fields:Record<string,string>=row?{action:'answer',id:String(row.id),revision:String(row.revision),answer,keep_images:JSON.stringify(keep)}:{action:'ask',category,question,request_id:request.current};
       const body=await supportFormData(fields,undefined,photos);
       await api!.saveGuideFaq(body);if(alive.current)onSaved();
-    }catch(failure){if(alive.current){setUncertain(true);setError((failure as Error).message);}}
+    }catch(failure){if(alive.current){if(!isDefiniteClientRejection(failure))setUncertain(true);setError((failure as Error).message);}}
     finally{lock.current=false;if(alive.current)setBusy(false);}
   }
   const disabled=busy||uncertain;
   return <EditorSheet title={row?'Trả lời câu hỏi':'Đặt câu hỏi'} onClose={()=>{if(!busy)setClosing(true);}}>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:16}}>
+    <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:16}}>
       {row?<>
         <Text style={{color:theme.text,fontSize:18,fontWeight:'700',lineHeight:26}}>{row.question}</Text><Text style={{color:theme.muted}}>{row.asker_name} · {row.category}</Text>
         <FormField label="Câu trả lời" value={answer} onChangeText={setAnswer} editable={!disabled} multiline maxLength={10000}/>
@@ -53,7 +55,7 @@ function FaqEditor({row,name,onClose,onSaved}:{row:GuideFaq|null;name:string;onC
       {!!error&&<InlineError message={error}/>}
       {uncertain&&<Text style={{color:theme.muted,lineHeight:23}}>Nội dung và ảnh đang được giữ. Thử lại với cùng dữ liệu; nếu máy chủ báo phiên bản đã thay đổi, đóng biểu mẫu và làm mới để kiểm tra.</Text>}
       <Button label={uncertain?'Thử lại cùng nội dung':row?'Lưu câu trả lời':'Gửi câu hỏi'} loading={busy} disabled={row?!answer.trim()&&!keep.length&&!photos.length:!question.trim()} onPress={()=>{void save();}}/>
-    </ScrollView>
+    </KeyboardFormScrollView>
     {closing&&<ConfirmEdit title="Đóng biểu mẫu?" message="Thông tin chưa xác nhận và ảnh mới đang chọn sẽ không được giữ trong biểu mẫu. Nếu vừa gửi bị mất kết nối, làm mới danh sách để kiểm tra kết quả." confirmLabel="Đóng biểu mẫu" onCancel={()=>setClosing(false)} onConfirm={onClose}/>}
   </EditorSheet>;
 }
@@ -116,7 +118,7 @@ export default function Guide() {
     <View style={{paddingHorizontal:16,paddingTop:12,paddingBottom:6,gap:8,maxWidth:760,width:'100%',alignSelf:'center'}}>
       <SegmentedBar value={tab} onChange={setTab} options={[{value:'guide',label:'Quy trình'},{value:'manual',label:'Sổ tay (17)'},{value:'faq',label:'Hỏi đáp'}]} />
     </View>
-    {tab==='faq'?<FaqList onZoom={(uri,headers)=>setZoomImage({uri,headers})}/>:tab==='manual'?<ScrollView contentContainerStyle={{padding:16,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
+    {tab==='faq'?<FaqList onZoom={(uri,headers)=>setZoomImage({uri,headers})}/>:tab==='manual'?<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
       {manualQuery.isPending?<SkeletonList count={3} lines={4}/>:manualQuery.isError?<StateView title="Chưa tải được sổ tay" message={manualQuery.error.message} retry={()=>void manualQuery.refetch()}/>:<>
         <ChoiceField label="Chương sổ tay hướng dẫn" value={activeChapter?.id||''} choices={chapters.map(c=>({value:c.id,label:c.title}))} searchable onChange={setChapterId}/>
         {activeChapter&&<Card style={{gap:12}}>
@@ -162,7 +164,7 @@ export default function Guide() {
           })}
         </Card>}
       </>}
-    </ScrollView>:<ScrollView contentContainerStyle={{padding:16,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
+    </ScrollView>:<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
       <FormField label="Tìm nhanh quy trình / bước thao tác" value={guideSearch} onChangeText={v=>{setGuideSearch(v);setStep(0);}} placeholder="Nhập từ khóa: thuê xe, gia hạn, trả xe, chấm công…" maxLength={120}/>
       <ChoiceField label="Nghiệp vụ cần hướng dẫn" value={selected.id} choices={matchingWorkflows.map(item=>({value:item.id,label:item.name}))} onChange={value=>{setWorkflow(value);setStep(0);}}/>
       <Text style={{color:theme.muted,fontSize:15,lineHeight:24}}>{selected.description}</Text>

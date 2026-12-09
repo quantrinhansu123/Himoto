@@ -5,6 +5,7 @@ import {uuid} from 'expo';
 import {SHIFT_PHOTOS,type ShiftReport} from '../../../shared/mobile-shift-reports';
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
+import {isDefiniteClientRejection} from '@/lib/write-error';
 import {useTheme} from '@/theme';
 import {Button,Card,Chip,InlineError,KeyValueRow,SegmentedBar} from './ui';
 import {PhotoBatch} from './photo-batch';
@@ -24,8 +25,8 @@ export function ShiftEvidence({report,initialCategory,initialStage='pgd',onChang
   const videoCount=media.filter(m=>m.mime_type.startsWith('video/')).length;
   const stagePhotoCount=(report.legacy_photos||[]).filter(()=>stage==='pgd').length+(report.media||[]).filter(m=>m.stage===stage&&m.mime_type.startsWith('image/')).length;
   const photoLimitReached=stagePhotoCount>=60;
-  async function remove(){if(!api||!session||!deleting||busy)return;const file=report.media?.find(m=>m.id===deleting);if(!file)return;setBusy(true);setError('');setDeleting(null);const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=`shift.media:${report.id}`;
-    try{const intent=await pendingWrites.reserveExclusive(scope,operation,[operation,`shift.update:${report.id}`,`shift.audit:${report.id}`],()=>uuid.v4().toLowerCase());if(!intent.created)throw Error('Còn thao tác báo cáo ca chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.');await api.deleteShiftMedia(report.id,file.id,file.stage,file.category,report.revision,intent.key);const proof=await api.shiftResult(intent.key);if(proof.receipt.id!==report.id)throw Error('Phiếu không khớp báo cáo.');await pendingWrites.complete(scope,operation,intent.key);onChanged();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  async function remove(){if(!api||!session||!deleting||busy)return;const file=report.media?.find(m=>m.id===deleting);if(!file)return;setBusy(true);setError('');setDeleting(null);const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=`shift.media:${report.id}`;let reservedKey:string|undefined;
+    try{const intent=await pendingWrites.reserveExclusive(scope,operation,[operation,`shift.update:${report.id}`,`shift.audit:${report.id}`],()=>uuid.v4().toLowerCase());if(!intent.created)throw Error('Còn thao tác báo cáo ca chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.');reservedKey=intent.key;await api.deleteShiftMedia(report.id,file.id,file.stage,file.category,report.revision,intent.key);const proof=await api.shiftResult(intent.key);if(proof.receipt.id!==report.id)throw Error('Phiếu không khớp báo cáo.');await pendingWrites.complete(scope,operation,intent.key);onChanged();}catch(e){if(reservedKey&&isDefiniteClientRejection(e))await pendingWrites.complete(scope,operation,reservedKey).catch(()=>{});setError((e as Error).message);}finally{setBusy(false);}}
   return <View style={{gap:14}}><Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'800'}}>Minh chứng PGD / KTNB</Text>
     <SegmentedBar value={stage} options={[{value:'pgd',label:'PGD kiểm kê'},{value:'audit',label:'KTNB đối soát'}]} disabled={busy} onChange={v=>setStage(v)}/>
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>

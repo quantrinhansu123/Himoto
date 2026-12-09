@@ -6,6 +6,7 @@ import type { MobileWriteReceipt } from '../../../shared/mobile-contract';
 import { contractOperationKey, type ContractOperation, type ContractOperationInput } from '../../../shared/mobile-contract-operations';
 import { ApiError } from '@/lib/api';
 import { pendingWrites } from '@/lib/pending-writes';
+import { isDefiniteClientRejection } from '@/lib/write-error';
 import { useSession } from '@/providers/session';
 
 export function useContractOperation(id: string, action: ContractOperation) {
@@ -61,8 +62,8 @@ export function useContractOperation(id: string, action: ContractOperation) {
       key = intent.key;
       await accepted(key, await api!.saveContractOperation(id, action, input, key));
     } catch (cause) {
-      if (key && cause instanceof ApiError &&
-          ['CONTRACT_OPERATION_REJECTED', 'REQUEST_CANCELLED', 'NOT_FOUND'].includes(cause.code)) {
+      if (key && (isDefiniteClientRejection(cause) || (cause instanceof ApiError &&
+          ['CONTRACT_OPERATION_REJECTED', 'REQUEST_CANCELLED', 'NOT_FOUND'].includes(cause.code)))) {
         await clear(key).catch(() => {});
         refresh();
       }

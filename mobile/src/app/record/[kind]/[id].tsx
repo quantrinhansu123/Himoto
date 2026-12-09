@@ -32,12 +32,23 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { ConfirmEdit } from "@/components/editor-sheet";
+import { InlineRecordMedia } from "@/components/inline-record-media";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useSession } from "@/providers/session";
 import { dateTime, money, useTheme } from "@/theme";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { recordPreviewKey } from "@/lib/record-preview";
 import { ContractDetailView } from "@/components/contract-detail-view";
+
+function formatVnDate(value?: string | null) {
+  if (!value) return "";
+  const iso = String(value).slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, m, d] = iso.split("-");
+    return `${d}/${m}/${y}`;
+  }
+  return String(value);
+}
 
 function CustomerDetailScreen({
   id,
@@ -79,7 +90,7 @@ function CustomerDetailScreen({
         new URLSearchParams({ customer_id: id, status: "", store: "all", size: "50", page: "1" }).toString(),
         signal,
       ),
-    enabled: !!api && canReadContracts && tab === "contracts",
+    enabled: !!api && canReadContracts && (tab === "contracts" || tab === "payments"),
     staleTime: 30_000,
     retry: false,
   });
@@ -287,11 +298,18 @@ function CustomerDetailScreen({
                 CCCD / Hộ chiếu & GPLX
               </Text>
               <KeyValueRow label="Số CCCD / Hộ chiếu" selectable strong value={detail?.id_card} />
-              <KeyValueRow label="Ngày cấp CCCD" value={detail?.id_card_issued_on} />
+              <KeyValueRow label="Ngày cấp CCCD" value={formatVnDate(detail?.id_card_issued_on)} />
               <KeyValueRow label="Nơi cấp CCCD" value={detail?.id_card_issued_by} />
               <KeyValueRow label="Số GPLX" selectable value={detail?.driver_license_number} />
-              <KeyValueRow label="Ngày cấp GPLX" value={detail?.driver_license_issued_on} />
+              <KeyValueRow label="Ngày cấp GPLX" value={formatVnDate(detail?.driver_license_issued_on)} />
             </Card>
+
+            <InlineRecordMedia
+              target={{ entity: "customers", id: Number(id), kind: "customer", referenceId: Number(id) }}
+              title="Ảnh CCCD / Hộ chiếu & GPLX"
+              description="Xem và bổ sung ảnh giấy tờ khách hàng trực tiếp tại đây."
+              readOnly={!canWrite}
+            />
 
             {detail && detail.relatives.length > 0 && (
               <Card style={{ gap: 8 }}>
@@ -356,7 +374,7 @@ function CustomerDetailScreen({
             ) : (
               <>
                 <Card style={{ gap: 4 }}>
-                  <KeyValueRow label="Tổng số hợp đồng" strong value={contractsQuery.data.total.toLocaleString("vi-VN")} />
+                  <KeyValueRow label="Tổng số hợp đồng" strong value={contracts.length.toLocaleString("vi-VN")} />
                   <KeyValueRow label="Tổng tiền thuê" value={money(totalContractAmount)} />
                   <KeyValueRow label="Đã thanh toán" valueColor={theme.success} value={money(totalContractPaid)} />
                   <KeyValueRow label="Còn nợ" strong valueColor={totalContractDebt > 0 ? theme.danger : theme.text} value={money(totalContractDebt)} />
@@ -372,7 +390,7 @@ function CustomerDetailScreen({
                     >
                       <Card style={{ gap: 6 }}>
                         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                          <Text style={{ color: theme.primary, fontSize: 15, fontWeight: "800" }}>{item.code}</Text>
+                          <Text style={{ color: theme.primary, fontSize: 15, fontWeight: "800", flex: 1 }}>{item.code}</Text>
                           <StatusBadge status={item.status} label={contextualStatusLabel("contracts", item.status)} />
                         </View>
                         <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>
@@ -415,6 +433,14 @@ function CustomerDetailScreen({
                   <KeyValueRow label="Tổng thu đã duyệt" strong valueColor={theme.success} value={money(approvedIncome)} />
                   <KeyValueRow label="Tổng chi / hoàn đã duyệt" strong valueColor={theme.danger} value={money(approvedExpense)} />
                   <KeyValueRow label="Thực thu ròng" strong value={money(approvedIncome - approvedExpense)} />
+                  {canReadContracts && !contractsQuery.isPending && !contractsQuery.isError && (
+                    <KeyValueRow
+                      label="Còn nợ theo hợp đồng"
+                      strong
+                      valueColor={totalContractDebt > 0 ? theme.danger : theme.text}
+                      value={money(totalContractDebt)}
+                    />
+                  )}
                 </Card>
                 {payments.length === 0 ? (
                   <StateView title="Chưa có giao dịch thanh toán" />

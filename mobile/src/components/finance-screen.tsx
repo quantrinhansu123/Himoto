@@ -1,4 +1,4 @@
-import { FlatList, Text, View } from "react-native";
+import { FlatList, RefreshControl, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -146,8 +146,7 @@ function FinanceContent({ id }: { id: string }) {
           width: "100%",
           alignSelf: "center",
         }}
-        refreshing={pull.refreshing}
-        onRefresh={pull.onRefresh}
+        refreshControl={<RefreshControl {...pull} tintColor={theme.primary} colors={[theme.primary]} />}
         ListHeaderComponent={
           <View style={{ gap: 12 }}>
             <View
