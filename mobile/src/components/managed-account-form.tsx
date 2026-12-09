@@ -1,14 +1,15 @@
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { router, usePreventRemove } from 'expo-router';
 import { uuid } from 'expo';
 import { Check, Square } from 'lucide-react-native';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
 import { useTheme } from '@/theme';
+import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { Button, Card, InlineError, SegmentedBar } from './ui';
-import { ChoiceField, FormField } from './form-fields';
+import { CheckboxField, ChoiceField, FormField } from './form-fields';
 import { ConfirmEdit } from './editor-sheet';
 import { AccountIssuedCredentials } from './account-issued-credentials';
 import { CollapsibleList } from './collapsible-list';
@@ -230,11 +231,10 @@ export function ManagedAccountForm({
 
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-        >
+      <KeyboardFormScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}
+      >
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 22, fontWeight: '800' }}>
             {record ? 'Cập nhật tài khoản' : 'Tạo tài khoản'}
           </Text>
@@ -267,7 +267,7 @@ export function ManagedAccountForm({
                   onChangeText={(v) => update('password', v)}
                   secureTextEntry
                   autoCapitalize="none"
-                  maxLength={128}
+                  maxLength={72}
                   editable={!busy && !pending}
                   hint="Để trống để tự sinh mật khẩu."
                 />
@@ -310,15 +310,11 @@ export function ManagedAccountForm({
                 })}
                 </CollapsibleList>
               </View>}
-              <ChoiceField
+              <CheckboxField
                 label="Cho phép tài khoản đăng nhập"
-                value={form.enabled ? 'yes' : 'no'}
-                choices={[
-                  { value: 'yes', label: 'Cho phép đăng nhập' },
-                  { value: 'no', label: 'Khóa đăng nhập' },
-                ]}
+                checked={form.enabled}
                 disabled={busy || pending || record?.id === session!.user.id}
-                onChange={(v) => update('enabled', v === 'yes')}
+                onChange={(checked) => update('enabled', checked)}
               />
               <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
                 {form.scope_all
@@ -437,8 +433,7 @@ export function ManagedAccountForm({
             />
           )}
           {issued && <AccountIssuedCredentials value={issued} onClose={() => finishToAccount(savedAccountId || 0)} />}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardFormScrollView>
     </SafeAreaView>
   );
 }

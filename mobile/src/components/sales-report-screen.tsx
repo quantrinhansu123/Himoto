@@ -7,6 +7,7 @@ import { SALES_REPORTS, REPORT_PRESETS, salesReportPeriod, type ReportSection, t
 import { useGlobalBranch } from "@/providers/branch";
 import { useSession } from "@/providers/session";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, SkeletonList, StateView } from "./ui";
 import { DateField } from "./date-field";
@@ -43,6 +44,7 @@ export function SalesReportScreen() {
   query.set('section_pages', JSON.stringify(sectionPaging[slot]?.filter === filter ? sectionPaging[slot].pages : {}));
   const valid = !!from && !!to && from <= to && from <= today && to <= today, params = query.toString();
   const report = useQuery({ queryKey: ["sales-report", session!.user.id, kind, params], queryFn: ({ signal }) => api!.salesReport(kind, params, signal), enabled: allowed && valid, retry: false });
+  const pullRefresh = usePullToRefresh(() => Promise.allSettled([report.refetch(), options.refetch()]));
   if (!allowed) return <StateView title="Không có quyền xem báo cáo thuê xe" />;
   function chooseKind(value: SalesReportKind) { setKind(value); setInput(""); setCategory(""); setMethod(""); setSide("in"); setView("stores"); setDepartment(""); setSource(""); setPresence(""); setSort("revenue"); setDirection("desc"); setPaging({}); }
   function changePage(next: number, nextSize: number, section?: string) {
@@ -72,7 +74,7 @@ export function SalesReportScreen() {
   }
   const mainChoices = SALES_REPORTS.filter(row => !["by-staff", "by-store", "new-customers", "assigned"].includes(row.value) && (row.value !== "fleet" || options.data?.canViewFleet));
   const storeName = store === "all" ? "Tất cả cơ sở" : (options.data?.stores || []).find(r => String(r.id) === store)?.name || "Cơ sở đã chọn";
-  return <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, width: "100%", maxWidth: 760, alignSelf: "center" }} refreshControl={<RefreshControl refreshing={report.isRefetching || options.isRefetching} tintColor={theme.primary} onRefresh={() => { void report.refetch(); void options.refetch(); }} />}>
+  return <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, width: "100%", maxWidth: 760, alignSelf: "center" }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}>
     <Text style={{ color: theme.muted, fontSize: 13 }}>{storeName} · {from.split("-").reverse().join("/")} → {to.split("-").reverse().join("/")}</Text>
     {/* Horizontal Report Kind Chips */}
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>

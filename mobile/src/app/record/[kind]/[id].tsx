@@ -32,6 +32,7 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { ConfirmEdit } from "@/components/editor-sheet";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useSession } from "@/providers/session";
 import { dateTime, money, useTheme } from "@/theme";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
@@ -161,6 +162,15 @@ function CustomerDetailScreen({
     .filter((p) => p.status_code === "approved" && p.type === "expense")
     .reduce((sum, p) => sum + (p.amount ?? 0), 0);
 
+  const pullRefresh = usePullToRefresh(async () => {
+    onRefreshFallback();
+    await Promise.allSettled([
+      detailQuery.refetch(),
+      ...(tab === "contracts" ? [contractsQuery.refetch()] : []),
+      ...(tab === "payments" ? [paymentsQuery.refetch()] : []),
+    ]);
+  });
+
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
       <Stack.Screen options={{ title: displayName }} />
@@ -175,13 +185,7 @@ function CustomerDetailScreen({
         }}
         refreshControl={
           <RefreshControl
-            refreshing={isFallbackRefreshing || detailQuery.isRefetching || contractsQuery.isRefetching || paymentsQuery.isRefetching}
-            onRefresh={() => {
-              onRefreshFallback();
-              void detailQuery.refetch();
-              if (tab === "contracts") void contractsQuery.refetch();
-              if (tab === "payments") void paymentsQuery.refetch();
-            }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }

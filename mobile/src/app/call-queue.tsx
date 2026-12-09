@@ -62,6 +62,7 @@ import { haptics } from '@/lib/haptics';
 import { useGlobalBranch } from '@/providers/branch';
 import { useSession } from '@/providers/session';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { dateTime, useTheme } from '@/theme';
 
 const VOICE_RECORDING_OPTIONS: RecordingOptions = {
@@ -541,7 +542,15 @@ export default function CallQueueScreen() {
         const file=draft.recordingFile,extension=callRecordingExtension(file.name);
         if (!extension) throw new Error('Định dạng bản ghi chưa được hỗ trợ.');
         const body=new FormData();
-        body.append('audio',file.file||({uri:file.uri,name:file.name,type:CALL_RECORDING_TYPES[extension]} as unknown as Blob),file.file?file.name:undefined);
+        const nativePart = file.file
+          ? file.file
+          : ({
+              uri: file.uri,
+              name: file.name,
+              type: CALL_RECORDING_TYPES[extension],
+              bytes: async () => new Uint8Array(await new ExpoFile(normalizeNativeUri(file.uri)).arrayBuffer()),
+            } as unknown as Blob);
+        body.append('audio',nativePart,file.file?file.name:undefined);
         body.append('consent','confirmed');
         try {
           await api.uploadCallRecording(savedId,body);
@@ -677,6 +686,12 @@ export default function CallQueueScreen() {
     }
   }
 
+  const pullRefresh = usePullToRefresh(async () => {
+    if (dialBusy || saveBusy || recording || voiceBusy || voiceStarting) return;
+    if (mode === 'manage') await managerQuery.refetch();
+    else reloadSale();
+  });
+
   if (!allowed) {
     return (
       <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -697,12 +712,7 @@ export default function CallQueueScreen() {
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
-            refreshing={mode === 'manage' ? managerQuery.isRefetching : queueQuery.isRefetching}
-            onRefresh={() => {
-              if (actionPending) return;
-              if (mode === 'manage') void managerQuery.refetch();
-              else reloadSale();
-            }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }

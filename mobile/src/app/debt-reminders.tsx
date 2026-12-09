@@ -9,6 +9,7 @@ import type { MobileRecord } from "../../../shared/mobile-contract";
 import { useGlobalBranch } from "@/providers/branch";
 import { useSession } from "@/providers/session";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useTheme, money } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, PaginationBar, SegmentedBar, SkeletonList, StateView } from "@/components/ui";
 import { ChoiceField } from "@/components/form-fields";
@@ -43,6 +44,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
   const contractParams = filters.toString();
   const history = useQuery({ queryKey: ["reminder-history", session!.user.id, params], queryFn: ({ signal }) => api!.reminderHistory(params, signal), enabled: allowed && tab === "history", retry: false });
   const contracts = useQuery({ queryKey: ["reminder-contracts", session!.user.id, contractParams], queryFn: ({ signal }) => api!.reminderContracts(contractParams, signal), enabled: canSend && tab === "compose", retry: false });
+  const pullRefresh = usePullToRefresh(() => (tab === "history" ? history : contracts).refetch());
   if (!allowed) return <StateView title="Không có quyền xem lịch sử nhắc nợ" />;
   const current = tab === "history" ? history : contracts, total = current.data?.total || 0, pages = current.data?.pages || 1, selected = Object.values(selection);
   const toggle = (row: MobileRecord) => setSelection(previous => { const next = { ...previous }; if (next[row.id]) delete next[row.id]; else next[row.id] = row; return next; });
@@ -59,7 +61,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: "100%", alignSelf: "center" }}
-        refreshControl={<RefreshControl refreshing={current.isRefetching} tintColor={theme.primary} onRefresh={() => { void current.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13 }}>{storeName} · {total} {tab === "history" ? "lần gửi" : "hợp đồng đến hạn"}</Text>
         {canSend && (

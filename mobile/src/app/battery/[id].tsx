@@ -5,6 +5,7 @@ import { uuid } from "expo";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useSession } from "@/providers/session";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { pendingWrites } from "@/lib/pending-writes";
 import { useTheme, money } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from "@/components/ui";
@@ -13,7 +14,7 @@ import { ConfirmEdit } from "@/components/editor-sheet";
 import { BatterySummary } from "@/components/battery-summary";
 function Profile({ id }: { id: string }) {
   const { api, session } = useSession(), theme = useTheme(), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState(''), alive = useRef(true), running = useRef(false); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const query = useQuery({ queryKey: ['battery', session!.user.id, id], queryFn: ({ signal }) => api!.battery(id, signal), enabled: session!.user.permissions.includes('contracts.read'), retry: false }); if (!session!.user.permissions.includes('contracts.read')) return <StateView title="Không có quyền xem hợp đồng pin" />; if (query.isPending) return <StateView title="Đang mở hồ sơ pin / sạc" loading />; if (query.isError) return <StateView title="Chưa mở được hồ sơ pin" message={query.error.message} retry={() => { void query.refetch(); }} />; const context = query.data, r = context.contract;
+  const query = useQuery({ queryKey: ['battery', session!.user.id, id], queryFn: ({ signal }) => api!.battery(id, signal), enabled: session!.user.permissions.includes('contracts.read'), retry: false }); const pullRefresh = usePullToRefresh(() => query.refetch()); if (!session!.user.permissions.includes('contracts.read')) return <StateView title="Không có quyền xem hợp đồng pin" />; if (query.isPending) return <StateView title="Đang mở hồ sơ pin / sạc" loading />; if (query.isError) return <StateView title="Chưa mở được hồ sơ pin" message={query.error.message} retry={() => { void query.refetch(); }} />; const context = query.data, r = context.contract;
   async function remove() { if (!api || !session || running.current) return; running.current = true; setBusy(true); setConfirm(false); setError(''); try { const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores }, operation = `battery.delete:${id}`, intent = await pendingWrites.reserveExclusive(scope, operation, ['update', 'delete', 'renew', 'collect_renewal', 'return'].map(a => `battery.${a}:${id}`), () => uuid.v4().toLowerCase()); if (!alive.current) return; setPending(true); if (!intent.created) throw Error('Còn thao tác pin chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.'); await api.deleteBattery(id, r.revision, intent.key); if (!alive.current) return; router.replace({ pathname: '/battery-result/[key]', params: { key: intent.key } }); } catch (cause) { if (alive.current) setError((cause as Error).message); } finally { running.current = false; if (alive.current) setBusy(false); } }
   const historyNewestFirst = [...context.history].reverse();
   const methodLabel = (m?: string) => m === 'cash' ? 'Tiền mặt' : m === 'company_transfer' ? 'CK công ty' : m === 'transfer' ? 'Chuyển khoản' : '';
@@ -25,7 +26,7 @@ function Profile({ id }: { id: string }) {
   const canRenew = session!.user.permissions.includes('contracts.renew');
   const canReturn = session!.user.permissions.includes('contracts.return');
   const canDraft = session!.user.permissions.includes('contracts.draft');
-  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}>
+  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}>
     <BatterySummary record={r} />
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       <Button size="sm" equalWidth secondary label="Xem / In hợp đồng" disabled={pending || busy} onPress={() => router.push({ pathname: '/print/[kind]/[id]', params: { kind: 'battery-contracts', id } })} />

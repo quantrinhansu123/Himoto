@@ -6,6 +6,7 @@ import { CheckSquare, ChevronDown, SlidersHorizontal, Square } from "lucide-reac
 import { CASHBOOK_SORTS, cashbookRentalTotals, type MobileCashbookVoucher, type CashbookBreakdown } from "../../../shared/mobile-cashbook";
 import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { money, useTheme } from "@/theme";
@@ -69,6 +70,12 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
   const accountParams = new URLSearchParams({store_id:store,status:accountStatus}).toString();
   const accounts = useQuery({queryKey:['cashbook-accounts',session!.user.id,store,accountStatus],
     queryFn:({signal})=>api!.cashbookAccounts(accountParams,signal),enabled:allowed});
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([
+      ...(valid ? [query.refetch()] : []),
+      accounts.refetch(),
+    ]);
+  });
   if (!allowed) return <StateView title="Không có quyền xem sổ quỹ" />;
   const data = valid ? query.data : undefined, current = data?.[kind], totals = data ? cashbookRentalTotals(data.breakdown) : null;
   const stores = (workspace.data?.stores || []).filter(row => canReadAll || row.id === session!.user.storeId), paging = kind === "income" ? income : expense;
@@ -80,7 +87,7 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
   const totalAccountExpense = balances.reduce((sum, row) => sum + row.expense, 0);
   const activeFilterCount = Number(Boolean(input.trim())) + Number(Boolean(actor)) + Number(Boolean(from)) + Number(Boolean(to)) + Number(store !== defaultStore);
   return <FlatList ref={list} data={current?.rows || []} keyExtractor={row => row.id} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, width: "100%", maxWidth: 760, alignSelf: "center" }}
-    refreshControl={<RefreshControl refreshing={query.isRefetching||accounts.isRefetching} onRefresh={() => { if(valid) void query.refetch(); void accounts.refetch(); }} tintColor={theme.primary} />}
+    refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
     ListHeaderComponent={<View style={{ gap: 12 }}>
       <Text style={{ color: theme.muted, fontSize: 13 }}>{stores.find(row => String(row.id) === store)?.name || "Tất cả cơ sở"} · Theo ngày thực thu / thực chi</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>

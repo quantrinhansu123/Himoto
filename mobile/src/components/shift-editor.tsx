@@ -8,7 +8,7 @@ import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
 import { requireShiftPhotosSaved } from '@/lib/shift-photo-work';
 import { useTheme, money } from "@/theme";
-import { ChoiceField, FormField } from "./form-fields";
+import { CheckboxField, ChoiceField, FormField } from "./form-fields";
 import { DateField } from "./date-field";
 import { ShiftNumberField } from "./shift-number-field";
 import { Button, Card, InlineError } from "./ui";
@@ -71,7 +71,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
   const [baseline] = useState(() => JSON.stringify(input)), [tab, setTab] = useState("information"), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState(""), [confirm, setConfirm] = useState<"draft" | "submitted" | null>(null), [exit, setExit] = useState<(() => void) | null>(null), [filled, setFilled] = useState<Record<string, ShiftAutofillResult>>({}), [leaving, setLeaving] = useState(false);
   const [inventoryDetailOpen, setInventoryDetailOpen] = useState(false);
   const [reviewing, setReviewing] = useState(false), [stockIssue, setStockIssue] = useState(""), [duplicate, setDuplicate] = useState(false);
-  const [evidence, setEvidence] = useState<"batteries" | "cash" | "personal" | "company" | "door" | undefined>();
+  const [evidence, setEvidence] = useState<"vehicles" | "batteries" | "cash" | "personal" | "company" | "door" | undefined>();
   const scroll = useRef<ScrollViewInstance>(null);
   const inventoryPositions = useRef<Partial<Record<NonNullable<ShiftFormIssue["inventory"]>, number>>>({});
   const targetInventory = useRef<ShiftFormIssue["inventory"]>(undefined);
@@ -163,7 +163,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
   const issues = [...fieldIssues, ...stockMissing];
   const savePayload = () => parseShiftInput(endShift ? serializeShiftDraft(input, stockPhotosRequired, session!.user.name || "") : input);
 
-  function review(status: "draft" | "submitted", category?: "batteries" | "cash" | "personal" | "company" | "door") {
+  function review(status: "draft" | "submitted", category?: "vehicles" | "batteries" | "cash" | "personal" | "company" | "door") {
     setError("");
     setEvidence(category);
     try {
@@ -194,7 +194,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
     }
   }
 
-  function openEvidence(category: "batteries" | "cash" | "personal" | "company" | "door") {
+  function openEvidence(category: "vehicles" | "batteries" | "cash" | "personal" | "company" | "door") {
     if (record) router.push({ pathname: "/shift/[id]", params: { id: String(record.id), evidence: category } });
     else review("draft", category);
   }
@@ -300,7 +300,10 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
           <Text style={{ color: theme.muted, lineHeight: 22 }}>Số xe Lưu kho được xác nhận theo từng ảnh biển số khớp kho.</Text>
           <Button secondary label={record ? 'Mở hồ sơ để chụp ảnh' : 'Lưu nháp để bắt đầu chụp'} disabled={busy || pending}
             onPress={() => record ? router.push({ pathname: '/shift/[id]', params: { id: String(record.id) } }) : review('draft')} />
-        </View> : n("vehicles", "Lưu kho thực tế")}
+        </View> : <>
+          {n("vehicles", "Lưu kho thực tế")}
+          <Button secondary label={record ? "Ảnh xe lưu kho" : "Lưu nháp để thêm ảnh xe"} disabled={busy || pending} onPress={() => openEvidence("vehicles")} />
+        </>}
         {n("other_vehicles", "Xe khác / thuê sở hữu")}
         <Text style={{ color: theme.text, fontWeight: "700", fontSize: 16 }}>Tổng số xe: {shiftVehicleTotal(stockPhotosRequired ? { ...input, vehicles: record?.stock_captures?.length ?? 0 } : input) ?? "Chưa đủ số liệu"} (gồm cả xe giữ bên ngoài)</Text>
         {inventoryFilled?.inventory && <View style={{ gap: 10 }}>
@@ -378,13 +381,13 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
       </View>
     </Card>}
     {tab === "safety" && <Card style={{ gap: 16 }}>
+      <CheckboxField label="Đã tắt thiết bị điện" checked={input.electricity_off} disabled={busy || pending} onChange={v => update("electricity_off", v)} />
       <FormField label="Thiết bị điện đã tắt gồm" value={input.electrical_devices || ""} onChangeText={v => update("electrical_devices", v)} editable={!busy && !pending} maxLength={1000} multiline />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         {["Điều hòa, quạt, đèn biển hiệu, máy tính, sạc pin", "Toàn bộ đèn, quạt, máy tính, khóa cửa chính"].map(preset => (
           <Button key={preset} size="sm" secondary label={`+ ${preset.slice(0, 26)}…`} disabled={busy || pending} onPress={() => update("electrical_devices", preset)} />
         ))}
       </View>
-      <ChoiceField label="Xác nhận an toàn cuối ca" value={input.electricity_off ? "yes" : "no"} choices={[{ value: "no", label: "Chưa xác nhận đã tắt thiết bị điện" }, { value: "yes", label: "Đã tắt thiết bị điện" }]} disabled={busy || pending} onChange={v => update("electricity_off", v === "yes")} />
       <Button secondary label={record ? "Ảnh an toàn cuối ca" : "Lưu nháp để thêm ảnh an toàn"} disabled={busy || pending} onPress={() => openEvidence("door")} />
       <FormField label="Bất thường / chênh lệch (nếu có)" value={input.notes} onChangeText={v => update("notes", v)} editable={!busy && !pending} maxLength={5000} multiline />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>

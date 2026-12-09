@@ -1,5 +1,6 @@
 import { useEffect,useRef,useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { useQuery } from '@tanstack/react-query';
 import { router, usePreventRemove } from 'expo-router';
 import { uuid } from 'expo';
@@ -28,7 +29,7 @@ export function ContractTypeManager({onClose,onCreated}:{onClose?:()=>void;onCre
   let content;
   if(!api||!session||!allowed)content=<StateView title="Không có quyền xem loại hợp đồng" />;
   else if(requestKey)content=<ContractTypeResult requestKey={requestKey} onDone={(current,operation)=>{setPending(false);setRequestKey('');reset();if(operation==='ctype.create'&&current.active&&onCreated)onCreated(current);}} />;
-  else content=<KeyboardAvoidingView enabled={!onClose} style={{flex:1,backgroundColor:theme.background}} behavior={Platform.OS==='ios'?'padding':'height'}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:36,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}}>
+  else content=<KeyboardFormScrollView inModal={!!onClose} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:36,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}}>
     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:10}}>
       <View style={{flex:1,gap:2}}>
         {!!onClose&&<Text accessibilityRole="header" style={{color:theme.text,fontSize:20,fontWeight:'800'}}>Loại hợp đồng</Text>}
@@ -70,7 +71,7 @@ export function ContractTypeManager({onClose,onCreated}:{onClose?:()=>void;onCre
         <Button size="sm" equalWidth secondary label={t.active?'Ẩn loại':'Hiện lại'} disabled={busy||pending||editor} onPress={()=>setPlan({editing:true,input:{id:t.id,revision:t.revision,label:t.label,active:!t.active}})} />
       </View>}
     </Card>)}
-  </ScrollView></KeyboardAvoidingView>;
+  </KeyboardFormScrollView>;
   const body=<>{content}{plan&&<ConfirmEdit title="Lưu loại hợp đồng?" message={`${plan.input.label}\n${'rental_type'in plan.input?CONTRACT_TYPE_BILLING.find(t=>t.value===('rental_type'in plan.input?plan.input.rental_type:''))?.label||'':plan.input.active?'Đang dùng':'Ẩn khỏi lựa chọn mới'}\nHợp đồng đã lưu giữ nguyên nội dung.`} confirmLabel="Xác nhận lưu loại hợp đồng" onCancel={()=>setPlan(null)} onConfirm={()=>{void save();}} />}{exit&&<ConfirmEdit title="Rời danh mục loại hợp đồng?" message={pending?'Mã gốc vẫn giữ trong Tài khoản để đối chiếu trước khi lưu tiếp.':'Thay đổi chưa lưu sẽ bị bỏ.'} confirmLabel="Rời phần sửa loại hợp đồng" onCancel={()=>setExit(null)} onConfirm={()=>{const repeat=exit;setExit(null);setLeaving(true);prevent();repeat();}} />}</>;
   return onClose?<EditorSheet title="Quản lý loại hợp đồng" onClose={close}>{body}</EditorSheet>:body;
 }

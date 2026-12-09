@@ -52,6 +52,7 @@ import { catalogueConfig, catalogueStatuses, catalogueAllLabel, activeRentalCoun
 import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, money, statuses, useTheme } from "@/theme";
 import { rememberRecordPreview } from '@/lib/record-preview';
 import { ManagementDrawer } from "@/components/management-drawer";
@@ -576,6 +577,14 @@ export function CatalogueScreen({
     if (contentSize.height > 0 && contentSize.height - contentOffset.y - layoutMeasurement.height <= layoutMeasurement.height * 0.4)
       fetchMore();
   }, [fetchMore]);
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([
+      restore(true),
+      query.refetch(),
+      ...(kind === 'contracts' ? [statistics.refetch()] : []),
+      ...(kind === 'vehicles' ? [cache.invalidateQueries({ queryKey: ['record-media', 'vehicle-thumbnail'] })] : []),
+    ]);
+  });
   if (!allowed)
     return (
       <StateView
@@ -1147,13 +1156,7 @@ export function CatalogueScreen({
         ItemSeparatorComponent={CatalogueSeparator}
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching && !query.isFetchingNextPage}
-            onRefresh={() => {
-              void restore(true);
-              void query.refetch();
-              if (kind === 'contracts') void statistics.refetch();
-              if (kind === 'vehicles') void cache.invalidateQueries({ queryKey: ['record-media', 'vehicle-thumbnail'] });
-            }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }

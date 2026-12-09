@@ -11,6 +11,7 @@ import {
   Wallet,
 } from "lucide-react-native";
 import { useSession } from "@/providers/session";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, money, useTheme } from "@/theme";
 import {
   Button,
@@ -68,6 +69,7 @@ function FinanceContent({ id }: { id: string }) {
         ? last.history.page + 1
         : undefined,
   });
+  const pull = usePullToRefresh(query.refetch);
 
   if (query.isPending)
     return (
@@ -144,10 +146,8 @@ function FinanceContent({ id }: { id: string }) {
           width: "100%",
           alignSelf: "center",
         }}
-        refreshing={query.isRefetching && !query.isFetchingNextPage}
-        onRefresh={() => {
-          if (!query.isFetching) void query.refetch();
-        }}
+        refreshing={pull.refreshing}
+        onRefresh={pull.onRefresh}
         ListHeaderComponent={
           <View style={{ gap: 12 }}>
             <View

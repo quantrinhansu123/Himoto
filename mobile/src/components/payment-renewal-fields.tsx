@@ -11,7 +11,7 @@ import {
   PaginationBar,
   StatusBadge,
 } from "./ui";
-import { ChoiceField, FormField } from "./form-fields";
+import { CheckboxField, FormField } from "./form-fields";
 import { CollapsibleList } from "./collapsible-list";
 
 export function PaymentRenewalFields({
@@ -133,17 +133,13 @@ export function PaymentRenewalFields({
                 />
               )}
             </View>
-            <ChoiceField
-              label={`Chọn gia hạn ${item.license || key}`}
-              value={checked ? "yes" : "no"}
-              choices={[
-                { value: "no", label: "Không gia hạn" },
-                { value: "yes", label: "Gia hạn & thu tiền" },
-              ]}
+            <CheckboxField
+              label={`Gia hạn & thu tiền · ${item.license || key}`}
+              checked={checked}
               disabled={disabled || (!checked && selected >= 50)}
-              onChange={(value) => {
+              onChange={(nextChecked) => {
                 const nextPicks = { ...picks };
-                if (value === "yes") nextPicks[key] = suggested;
+                if (nextChecked) nextPicks[key] = suggested;
                 else delete nextPicks[key];
                 onPicks(nextPicks);
               }}

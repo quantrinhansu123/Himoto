@@ -41,6 +41,7 @@ import { Brand, Button, Card, InlineError } from "@/components/ui";
 import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { cardShadow, money, useTheme, roles } from "@/theme";
 import { ManagementDrawer } from "@/components/management-drawer";
 import { backfillActions } from "../../../../shared/mobile-backfill";
@@ -133,16 +134,6 @@ export default function Overview() {
   const unreadNotifications = notificationsQuery.data?.unreadCount ?? 0;
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const refresh = () => {
-    void restore(true);
-    void workspace.refetch();
-    void operationsQuery.refetch();
-    void notificationsQuery.refetch();
-    if (canViewRevenue) {
-      void monthKpiQuery.refetch();
-      void todayKpiQuery.refetch();
-    }
-  };
   const refreshLight = () => {
     void notificationsQuery.refetch();
     if (canViewRevenue) {
@@ -191,6 +182,16 @@ export default function Overview() {
   const branchStores = session?.user.allowedStores ?? workspace.data?.stores;
   const canSwitchStore = canReadAllStores || (branchStores && branchStores.length > 1);
 
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([
+      restore(true),
+      workspace.refetch(),
+      operationsQuery.refetch(),
+      notificationsQuery.refetch(),
+      ...(canViewRevenue ? [monthKpiQuery.refetch(), todayKpiQuery.refetch()] : []),
+    ]);
+  });
+
   return (
     <SafeAreaView
       edges={["top", "left", "right"]}
@@ -202,12 +203,7 @@ export default function Overview() {
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
-            refreshing={
-              workspace.isRefetching ||
-              operationsQuery.isRefetching ||
-              monthKpiQuery.isRefetching
-            }
-            onRefresh={refresh}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }

@@ -9,6 +9,7 @@ import { Image } from 'expo-image';
 import { CalendarDays, Camera, Clock3, History, MapPin, SlidersHorizontal } from 'lucide-react-native';
 import { useSession } from '@/providers/session';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { Button, Card, Chip, InfoBanner, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import { ChoiceField, FormField } from '@/components/form-fields';
 import { DateField } from '@/components/date-field';
@@ -257,6 +258,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
       if (alive.current) setDeleteBusy(false);
     }
   }
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   const copy = (text: string) => <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>{text}</Text>;
   const listRef = useRef<FlatList<AttendanceEntry>>(null);
   const shiftSummaryLabel = query.data
@@ -269,7 +271,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
           : 'Chưa đăng ký ca hôm nay'
     : 'Đang tải…';
   return <>
-    <FlatList ref={listRef} keyboardShouldPersistTaps="handled" data={historyOnly ? query.data?.rows || [] : []} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
+    <FlatList ref={listRef} keyboardShouldPersistTaps="handled" data={historyOnly ? query.data?.rows || [] : []} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 12 }}>
         {!historyOnly && <>
           {liveClockLabel ? (

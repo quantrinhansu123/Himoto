@@ -29,6 +29,7 @@ import {
 import { PaymentRenewalFields } from "./payment-renewal-fields";
 import { useSession } from "@/providers/session";
 import { usePaymentWrite } from "@/hooks/use-payment-write";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { money, useTheme } from "@/theme";
 import {
@@ -41,7 +42,7 @@ import {
   StateView,
   StatusBadge,
 } from "./ui";
-import { ChoiceField, FormField } from "./form-fields";
+import { CheckboxField, ChoiceField, FormField } from "./form-fields";
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { RentalDateTime } from "./rental-date-time";
 import { ConfirmEdit } from "./editor-sheet";
@@ -194,6 +195,10 @@ function PaymentForm({
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+  });
+  const pull = usePullToRefresh(async () => {
+    setLocalError("");
+    await query.refetch();
   });
 
   const data = query.data;
@@ -485,13 +490,44 @@ function PaymentForm({
         }}
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching}
+            refreshing={pull.refreshing}
             tintColor={theme.primary}
-            onRefresh={() => {
-              setLocalError("");
-              void query.refetch();
-            }}
+            onRefresh={pull.onRefresh}
           />
+        }
+        footer={
+          <View
+            style={{
+              padding: 14,
+              borderTopWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.surface,
+            }}
+          >
+            <View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
+              {action.key ? (
+                <Button
+                  label={
+                    action.busy ? "Đang ghi thu/chi" : "Đối chiếu yêu cầu thu/chi"
+                  }
+                  loading={action.busy || action.checking}
+                  disabled={action.busy || action.checking}
+                  onPress={() => setResolving(true)}
+                />
+              ) : (
+                <Button
+                  label={submitLabel}
+                  disabled={
+                    locked ||
+                    query.isError ||
+                    query.isFetching ||
+                    data.purposes.length === 0
+                  }
+                  onPress={() => review(Date.now())}
+                />
+              )}
+            </View>
+          </View>
         }
       >
         <View
@@ -728,21 +764,12 @@ function PaymentForm({
               />
             )}
             {backfill && (
-              <ChoiceField
-                label="Xác nhận giao dịch thu chi lịch sử"
-                value={backfillConfirmed ? "yes" : "no"}
-                choices={[
-                  {
-                    value: "no",
-                    label: "Chưa xác nhận khoản tiền đã phát sinh",
-                  },
-                  {
-                    value: "yes",
-                    label: "Xác nhận tiền đã thực thu hoặc thực chi",
-                  },
-                ]}
+              <CheckboxField
+                label="Xác nhận tiền đã thực thu hoặc thực chi"
+                hint="Chỉ tích xác nhận khi giao dịch thu/chi lịch sử này đã thực tế phát sinh."
+                checked={backfillConfirmed}
                 disabled={locked}
-                onChange={(value) => setBackfillConfirmed(value === "yes")}
+                onChange={setBackfillConfirmed}
               />
             )}
             <RentalDateTime
@@ -771,39 +798,6 @@ function PaymentForm({
           </Card>
         )}
       </KeyboardFormScrollView>
-
-      <View
-        style={{
-          padding: 14,
-          borderTopWidth: 1,
-          borderColor: theme.border,
-          backgroundColor: theme.surface,
-        }}
-      >
-        <View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
-          {action.key ? (
-            <Button
-              label={
-                action.busy ? "Đang ghi thu/chi" : "Đối chiếu yêu cầu thu/chi"
-              }
-              loading={action.busy || action.checking}
-              disabled={action.busy || action.checking}
-              onPress={() => setResolving(true)}
-            />
-          ) : (
-            <Button
-              label={submitLabel}
-              disabled={
-                locked ||
-                query.isError ||
-                query.isFetching ||
-                data.purposes.length === 0
-              }
-              onPress={() => review(Date.now())}
-            />
-          )}
-        </View>
-      </View>
 
       {confirm && (
         <ConfirmEdit

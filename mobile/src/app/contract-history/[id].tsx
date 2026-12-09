@@ -5,6 +5,7 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import type { MobileHistoryChange, MobileHistoryCashflow } from '../../../../shared/mobile-contract-history';
 import { useSession } from '@/providers/session';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import { FormField } from '@/components/form-fields';
@@ -51,11 +52,12 @@ function ContractHistoryView({ id, mode }: { id: string; mode: 'changes' | 'cash
       ? data.cashflow.map(cashflow => ({ key: String(cashflow.id), cashflow }))
       : data.changes.map(change => ({ key: change.id, change }))
     : [];
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   function applySearch() { Keyboard.dismiss(); setFilter(search.trim()); setPage(1); }
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title: isCashflow ? 'Lịch sử thu chi' : 'Lịch sử chỉnh sửa' }} />
     <FlatList ref={listRef} data={rows} keyExtractor={r => r.key} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 36 }}
-      refreshControl={<RefreshControl refreshing={query.isFetching && !query.isPending} onRefresh={() => void query.refetch()} tintColor={theme.primary} />}
+      refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 14, marginBottom: 4 }}>
         <View style={{ gap: 4 }}>
           <Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '800' }}>{data?.code || `Hợp đồng #${id}`}</Text>

@@ -2,14 +2,16 @@ import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { Text, type ScrollViewInstance, type TextInputInstance } from "react-native";
+import { Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { STAFF_PROFILE_STATUSES, staffProfileValues, validateStaffProfile, type MobileStaffProfile, type MobileStaffOptions, type MobileStaffInput } from "../../../shared/mobile-staff";
 import { useSession } from "@/providers/session";
 import { useStaffWrite } from "@/hooks/use-staff-write";
 import { useTheme } from "@/theme";
-import { Button, Card, InlineError, StateView } from "./ui";
+import { Button, Card, Chip, InlineError, StateView } from "./ui";
 import { FormField, ChoiceField } from "./form-fields";
+import { isAdminAccount } from "../../../shared/mobile-managed-accounts";
+import { staffRoles } from "../../../shared/staff-positions";
 import { DateField } from "./date-field";
 import { ConfirmEdit } from "./editor-sheet";
 import { StaffIssuedCredentials } from "./staff-issued-credentials";
@@ -23,7 +25,15 @@ function StaffForm({ profile, options, defaultStore }: { profile: MobileStaffPro
   const write = useStaffWrite(profile ? String(profile.id) : null, dirty), locked = write.busy || write.checking || write.pending;
   const stores = [{ value: "", label: "Trụ sở công ty / Chưa phân bổ" }, ...options.stores.map(row => ({ value: String(row.id), label: row.name }))];
   if (profile?.storeId && !stores.some(row => row.value === String(profile.storeId))) stores.push({ value: String(profile.storeId), label: profile.storeName || `Cơ sở #${profile.storeId}` });
-  const positions = [...new Set([...options.positions, form.position].filter(Boolean))].map(value => ({ value, label: value }));
+  const selectedRoles = form.position.split("/").map(s => s.trim()).filter(Boolean);
+  const roleChoices = [...new Set([...options.positions.flatMap(p => p.split("/").map(s => s.trim())), ...selectedRoles].filter(Boolean))];
+  function toggleRole(role: string) {
+    const has = selectedRoles.some(r => r.toLocaleLowerCase("vi") === role.toLocaleLowerCase("vi"));
+    const next = has
+      ? selectedRoles.filter(r => r.toLocaleLowerCase("vi") !== role.toLocaleLowerCase("vi"))
+      : [...selectedRoles, role];
+    change("position", next.join(" / "));
+  }
   const change = (key: keyof typeof form, value: string) => { setForm(current => ({ ...current, [key]: value })); setErrors(current => ({ ...current, [key]: "" })); };
   function input(): MobileStaffInput {
     return { ...staffProfileValues(form), ...(profile ? { revision: profile.revision } : { joined_at: form.joined_at }) };
@@ -31,6 +41,10 @@ function StaffForm({ profile, options, defaultStore }: { profile: MobileStaffPro
   function review() {
     const next = validateStaffProfile(input());
     if (!session!.user.allStores && Number(form.store_id) !== session!.user.storeId) next.store_id = "Chọn cơ sở trong phạm vi tài khoản.";
+    const hadLeader = profile ? staffRoles(profile.position).includes("Leader") : false;
+    if (!isAdminAccount(session?.user) && !hadLeader && staffRoles(form.position).includes("Leader")) {
+      next.position = "Chỉ quản trị viên được gán chức vụ Leader.";
+    }
     setErrors(next);
     if (Object.keys(next).length) { scroll.current?.scrollTo({ y: 0 }); requestAnimationFrame(() => inputs.current[Object.keys(next)[0]]?.focus()); return; }
     setConfirm(true);
@@ -44,7 +58,26 @@ function StaffForm({ profile, options, defaultStore }: { profile: MobileStaffPro
       {(write.pending && !write.issued || write.error) && <Button secondary label="Mở Tài khoản để đối chiếu" onPress={() => router.push("/(tabs)/account")} />}
       <Card style={{ gap: 16 }}>
         {([{ key: "name", label: "Họ và tên" }, { key: "phone", label: "Số điện thoại nhân sự" }, { key: "email", label: "Email nhân sự" }, { key: "position", label: "Chức vụ" }] as const).map(field => <FormField key={field.key} label={field.label} value={form[field.key]} onChangeText={value => change(field.key, value)} editable={!locked} maxLength={191} keyboardType={field.key === "phone" ? "phone-pad" : field.key === "email" ? "email-address" : "default"} autoCapitalize={field.key === "email" ? "none" : "sentences"} error={errors[field.key]} inputRef={value => { inputs.current[field.key] = value; }} />)}
-        <ChoiceField label="Gợi ý chức vụ" value={form.position} choices={[{ value: "", label: "Chọn gợi ý hoặc gõ chức vụ ở trên" }, ...positions]} onChange={value => change("position", value)} searchable disabled={locked} />
+        {roleChoices.length > 0 && (
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>Chọn nhanh chức vụ (chọn nhiều nếu kiêm nhiệm)</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {roleChoices.map(role => {
+                const active = selectedRoles.some(r => r.toLocaleLowerCase("vi") === role.toLocaleLowerCase("vi"));
+                const leaderBlocked = role.toLocaleLowerCase("vi") === "leader" && !isAdminAccount(session?.user) && !active;
+                return (
+                  <Chip
+                    key={role}
+                    label={role}
+                    selected={active}
+                    disabled={locked || leaderBlocked}
+                    onPress={() => toggleRole(role)}
+                  />
+                );
+              })}
+            </View>
+          </View>
+        )}
         <Text style={{ color: theme.muted, lineHeight: 22 }}>Kiêm nhiệm: ngăn cách bằng dấu /. Chức vụ ghi nhận công việc; quyền tài khoản được quản lý riêng.</Text>
       </Card>
       <Card style={{ gap: 16 }}>

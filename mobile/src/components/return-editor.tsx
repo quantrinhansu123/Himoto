@@ -11,6 +11,7 @@ import type { MobileReturnPreview, MobileReturnPreviewInput } from '../../../sha
 import type { MobileReturnSettlementInput, MobileReturnSettlementPreview } from '../../../shared/mobile-return-settlement';
 import { useSession } from '@/providers/session';
 import { useReturnWrite } from '@/hooks/use-return-write';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import {
   earlyEstimateText,
@@ -135,6 +136,7 @@ function ReturnForm({ id }: { id: string }) {
     staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false, refetchOnReconnect: false
   });
   const data = query.data, locked = previewing || action.busy || !action.checked || !!action.key;
+  const pull = usePullToRefresh(query.refetch);
   const [qrPending, setQrPending] = useState<Record<string, boolean>>({});
   useEffect(() => { alive.current = true; return () => { alive.current = false; abort.current?.abort(); }; }, []);
   // Auto-select single available vehicle matching Web ContractRowReturnDialog.tsx:80-81.
@@ -305,6 +307,8 @@ function ReturnForm({ id }: { id: string }) {
     const transferTarget = depositRefundTransfer ?? depositRefund;
     const showRecipient = isSplit || depositRefund.method !== 'cash';
     const bankMethods = methods.filter(m => m.value !== 'cash');
+    const primaryAccounts = (data?.accounts ?? []).filter(row => row.method === depositRefund.method);
+    const splitBankAccounts = depositRefundTransfer ? (data?.accounts ?? []).filter(row => row.method === depositRefundTransfer.method) : [];
     return <View style={{ gap: 14 }}>
       <FormField
         label={isSplit ? 'Tiền mặt đã hoàn (VNĐ)' : 'Số tiền thực tế (VNĐ)'}
@@ -325,9 +329,12 @@ function ReturnForm({ id }: { id: string }) {
         label={isSplit ? 'Két chi tiền mặt' : 'Tài khoản / két chi hoàn'}
         value={depositRefund.account}
         disabled={locked}
-        choices={(data?.accounts ?? []).filter(row => row.method === depositRefund.method).map(row => ({ value: String(row.id), label: row.label }))}
+        choices={primaryAccounts.map(row => ({ value: String(row.id), label: row.label }))}
         onChange={account => changeCash({ account })}
       />
+      {primaryAccounts.length === 0 && (
+        <InlineError message="Chưa có tài khoản / két hoạt động phù hợp với hình thức này." />
+      )}
       <RentalDateTime label={isSplit ? 'chi tiền mặt' : 'thực tế thu / hoàn'} value={depositRefund.paidAt} disabled={locked} onChange={paidAt => changeCash({ paidAt })} />
       {isSplit && depositRefundTransfer && <>
         <FormField
@@ -352,9 +359,12 @@ function ReturnForm({ id }: { id: string }) {
           label="Tài khoản chi chuyển khoản"
           value={depositRefundTransfer.account}
           disabled={locked}
-          choices={(data?.accounts ?? []).filter(row => row.method === depositRefundTransfer.method).map(row => ({ value: String(row.id), label: row.label }))}
+          choices={splitBankAccounts.map(row => ({ value: String(row.id), label: row.label }))}
           onChange={account => changeBank({ account })}
         />
+        {splitBankAccounts.length === 0 && (
+          <InlineError message="Chưa có tài khoản ngân hàng hoạt động phù hợp với hình thức này." />
+        )}
         <RentalDateTime label="chuyển khoản" value={depositRefundTransfer.paidAt} disabled={locked} onChange={paidAt => changeBank({ paidAt })} />
         <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>
           Tổng hoàn cọc {money(depositRefundSelected)} / {money(fees?.after.depositHeld ?? 0)}.
@@ -402,13 +412,17 @@ function ReturnForm({ id }: { id: string }) {
 
   function moneyFields(value: ReturnMoneyDraft, onChange: (next: ReturnMoneyDraft) => void, label: string, refund = false) {
     const change = (patch: Partial<ReturnMoneyDraft>) => { onChange({ ...value, ...patch }); clearReview(); };
+    const methodAccounts = (data?.accounts ?? []).filter(row => row.method === value.method);
     return <View style={{ gap: 14 }}>
       <FormField label="Số tiền thực tế (VNĐ)" value={value.amount} onChangeText={amount => change({ amount })} keyboardType="number-pad" editable={!locked} maxLength={13} />
       <ChoiceField label={refund ? 'Hình thức hoàn' : 'Hình thức thu'} value={value.method} choices={methods} disabled={locked} onChange={method => {
         const first = data?.accounts.find(row => row.method === method);
         change({ method: method as ReturnMoneyDraft['method'], account: first ? String(first.id) : '' });
       }} />
-      <ChoiceField label={refund ? 'Tài khoản / két chi hoàn' : 'Tài khoản / két nhận tiền'} value={value.account} disabled={locked} choices={(data?.accounts ?? []).filter(row => row.method === value.method).map(row => ({ value: String(row.id), label: row.label }))} onChange={account => change({ account })} />
+      <ChoiceField label={refund ? 'Tài khoản / két chi hoàn' : 'Tài khoản / két nhận tiền'} value={value.account} disabled={locked} choices={methodAccounts.map(row => ({ value: String(row.id), label: row.label }))} onChange={account => change({ account })} />
+      {methodAccounts.length === 0 && (
+        <InlineError message="Chưa có tài khoản / két hoạt động phù hợp với hình thức này." />
+      )}
       <RentalDateTime label="thực tế thu / hoàn" value={value.paidAt} disabled={locked} onChange={paidAt => change({ paidAt })} />
       {refund && value.method !== 'cash' && <>
         {lines[0] && <RefundQrReader id={id} itemId={lines[0].vehicle.id} value={value} onPendingChange={pending => setQrPending(old => old[label] === pending ? old : { ...old, [label]: pending })} onRead={(fields, before) => { onChange(mergeMobileRefundRecipient(value, fields, before)); clearReview(); }} />}
@@ -459,8 +473,8 @@ function ReturnForm({ id }: { id: string }) {
       contentContainerStyle={{ padding: 20, gap: 18, maxWidth: 760, width: '100%', alignSelf: 'center' }}
       refreshControl={
         <RefreshControl
-          refreshing={query.isRefetching}
-          onRefresh={() => { void query.refetch(); }}
+          refreshing={pull.refreshing}
+          onRefresh={pull.onRefresh}
           tintColor={theme.primary}
         />
       }

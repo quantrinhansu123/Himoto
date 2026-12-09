@@ -1,40 +1,218 @@
-import {useState} from 'react';
-import {Platform,Text,View} from 'react-native';
-import {useTheme} from '@/theme';
-import type {useCustomerDocuments} from '@/hooks/use-customer-documents';
-import {Button,Card,InlineError} from './ui';
-import {BillPhoto} from './bill-photo';
-import {ConfirmEdit} from './editor-sheet';
+import { useState } from 'react';
+import { Platform, Text, View } from 'react-native';
+import { Camera, ImagePlus, RotateCcw, Trash2 } from 'lucide-react-native';
+import { useTheme } from '@/theme';
+import type { useCustomerDocuments } from '@/hooks/use-customer-documents';
+import { Button, Card, InlineError } from './ui';
+import { BillPhoto } from './bill-photo';
+import { ConfirmEdit } from './editor-sheet';
 
-export function CustomerDocumentFields({documents,disabled,license=false,foreign=false}:{documents:ReturnType<typeof useCustomerDocuments>;disabled:boolean;license?:boolean;foreign?:boolean}){
-  const theme=useTheme();const [removing,setRemoving]=useState<string|null>(null);
-  const rows=documents.photos.filter(row=>license?row.slot.startsWith('driver_license'):!row.slot.startsWith('driver_license'));
-  const controls=license?[['driver_license','GPLX']]:[['id_front',foreign?'trang hộ chiếu':'CCCD mặt trước'],['id_back',foreign?'trang bổ sung':'CCCD mặt sau']];
-  const locked=disabled||documents.picking;
-  return <View style={{gap:14}}>
-    {!license&&<>
-      <Text style={{color:theme.muted,fontSize:15,lineHeight:23}}>Chọn giấy tờ của cùng một khách. AI đọc tối đa 3 ảnh đầu; kiểm tra lại thông tin, địa chỉ hiện tại nhập bằng tay. Ảnh chỉ gắn vào hồ sơ sau khi lưu khách.</Text>
-      <Button secondary label="Chọn nhiều ảnh · AI đọc cùng lúc" disabled={locked||documents.reading} loading={documents.picking} onPress={()=>{void documents.pick('id_front',false,true);}}/>
-      {!!documents.error&&<InlineError message={documents.error}/>}
-      {!!documents.notice&&<Text accessibilityLiveRegion="polite" style={{color:theme.muted,fontSize:15,lineHeight:24}}>{documents.notice}</Text>}
-      {documents.reading&&<Button secondary label="Bỏ qua AI" onPress={documents.skip}/>}
-    </>}
-    {controls.map(([slot,label])=><View key={slot} style={{flexDirection:'row',gap:8}}>
-      <Button size="sm" equalWidth secondary label={`Chọn ảnh ${label}`} disabled={locked||documents.reading} onPress={()=>{void documents.pick(slot);}}/>
-      {Platform.OS!=='web'&&<Button size="sm" equalWidth secondary label={`Chụp ảnh ${label}`} disabled={locked||documents.reading} onPress={()=>{void documents.pick(slot,true);}}/>}
-    </View>)}
-    {rows.map((row,index)=>{
-      const slotLabel=license?'Giấy phép lái xe':row.slot.startsWith('id_front')?foreign?'Trang hộ chiếu':'CCCD mặt trước':foreign?'Trang bổ sung':'CCCD mặt sau';
-      return <Card key={row.id} style={{gap:10}}>
-        <Text style={{color:theme.text,fontSize:15.5,fontWeight:'700'}}>{slotLabel} · ảnh {index+1}</Text>
-        <BillPhoto context="giấy tờ" source={{uri:row.photo.uri}} label={`Giấy tờ đang chọn ${slotLabel}`}/>
-        <Text style={{color:theme.muted,fontSize:13}}>{row.photo.width} × {row.photo.height} · {Math.ceil(row.photo.size/1024)} KB</Text>
-        <View style={{flexDirection:'row',gap:8}}>
-          <Button size="sm" equalWidth secondary label={`Đọc lại ${slotLabel.toLowerCase()}`} disabled={locked||documents.reading} onPress={()=>{void documents.read([row]);}}/>
-          <Button size="sm" equalWidth secondary danger label={`Bỏ ảnh ${index+1}`} disabled={locked||documents.reading} onPress={()=>setRemoving(row.id)}/>
+export function CustomerDocumentFields({
+  documents,
+  disabled,
+  license = false,
+  foreign = false,
+}: {
+  documents: ReturnType<typeof useCustomerDocuments>;
+  disabled: boolean;
+  license?: boolean;
+  foreign?: boolean;
+}) {
+  const theme = useTheme();
+  const [removing, setRemoving] = useState<string | null>(null);
+  const locked = disabled || documents.picking;
+  const slots = license
+    ? [{ key: 'driver_license', label: 'Giấy phép lái xe' }]
+    : foreign
+      ? [
+          { key: 'id_front', label: 'Trang hộ chiếu / giấy tờ' },
+          { key: 'id_back', label: 'Trang bổ sung (nếu có)' },
+        ]
+      : [
+          { key: 'id_front', label: 'CCCD mặt trước' },
+          { key: 'id_back', label: 'CCCD mặt sau' },
+        ];
+
+  return (
+    <View style={{ gap: 12 }}>
+      {!license && (
+        <Card style={{ gap: 10 }}>
+          <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+            Chọn ảnh CCCD, hộ chiếu hoặc GPLX của cùng một khách. AI đọc tối đa 3 ảnh đầu để tự điền; kiểm tra lại thông tin trước khi lưu. Địa chỉ hiện tại nhập bằng tay.
+          </Text>
+          <Button
+            size="sm"
+            secondary
+            icon={<ImagePlus size={16} color={theme.text} />}
+            label="Chọn ảnh · AI đọc giấy tờ"
+            disabled={locked || documents.reading}
+            loading={documents.picking}
+            onPress={() => {
+              void documents.pick('id_front', false, true);
+            }}
+          />
+          {!!documents.error && <InlineError message={documents.error} />}
+          {!!documents.notice && (
+            <Text accessibilityLiveRegion="polite" style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+              {documents.notice}
+            </Text>
+          )}
+          {documents.reading && (
+            <Button size="sm" secondary label="Bỏ qua đọc giấy tờ" onPress={documents.skip} />
+          )}
+        </Card>
+      )}
+
+      <Card style={{ gap: 12 }}>
+        <View style={{ gap: 4 }}>
+          <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700' }}>
+            {license
+              ? 'Chụp GPLX · Tự điền bằng AI'
+              : foreign
+                ? 'Chụp hộ chiếu · Tự điền bằng AI'
+                : 'Chụp CCCD · Tự điền bằng AI'}
+          </Text>
+          <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
+            {license
+              ? 'Chụp hoặc chọn ảnh giấy phép lái xe để AI tự điền số và ngày cấp.'
+              : 'Chọn nhiều ảnh từ thư viện hoặc chụp từng mặt. Ảnh sẽ được lưu cùng hồ sơ khách hàng.'}
+          </Text>
         </View>
-      </Card>;
-    })}
-    {removing&&<ConfirmEdit title="Bỏ ảnh đang chọn?" message="Ảnh này sẽ không được gắn vào hồ sơ. Ảnh gốc trên thiết bị được giữ nguyên." confirmLabel="Bỏ ảnh này" onCancel={()=>setRemoving(null)} onConfirm={()=>{documents.remove(removing);setRemoving(null);}}/>}
-  </View>;
+
+        {!license && (
+          <Button
+            size="sm"
+            secondary
+            icon={<ImagePlus size={15} color={theme.text} />}
+            label="Chọn nhiều ảnh"
+            disabled={locked || documents.reading}
+            onPress={() => {
+              void documents.pick('id_front', false, true);
+            }}
+          />
+        )}
+
+        {license && (
+          <>
+            {!!documents.error && <InlineError message={documents.error} />}
+            {!!documents.notice && (
+              <Text accessibilityLiveRegion="polite" style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+                {documents.notice}
+              </Text>
+            )}
+            {documents.reading && (
+              <Button size="sm" secondary label="Bỏ qua đọc giấy tờ" onPress={documents.skip} />
+            )}
+          </>
+        )}
+
+        {slots.map((slot) => {
+          const slotRows = documents.photos.filter(
+            (row) => row.slot === slot.key || row.slot.startsWith(`${slot.key}-extra-`),
+          );
+          return (
+            <View
+              key={slot.key}
+              style={{
+                gap: 8,
+                paddingTop: 8,
+                borderTopWidth: 1,
+                borderTopColor: theme.border,
+              }}
+            >
+              <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>
+                {slot.label}
+                {slotRows.length > 0 ? ` (${slotRows.length})` : ''}
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {Platform.OS !== 'web' && (
+                  <Button
+                    size="sm"
+                    equalWidth
+                    secondary
+                    icon={<Camera size={15} color={theme.text} />}
+                    label="Chụp ảnh"
+                    disabled={locked || documents.reading}
+                    onPress={() => {
+                      void documents.pick(slot.key, true);
+                    }}
+                  />
+                )}
+                <Button
+                  size="sm"
+                  equalWidth
+                  secondary
+                  icon={<ImagePlus size={15} color={theme.text} />}
+                  label="Chọn ảnh"
+                  disabled={locked || documents.reading}
+                  onPress={() => {
+                    void documents.pick(slot.key, false);
+                  }}
+                />
+              </View>
+              {slotRows.map((row, index) => (
+                <View
+                  key={row.id}
+                  style={{
+                    gap: 8,
+                    padding: 10,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    backgroundColor: theme.background,
+                  }}
+                >
+                  <BillPhoto
+                    context="giấy tờ"
+                    source={{ uri: row.photo.uri }}
+                    label={`${slot.label} · ảnh ${index + 1}`}
+                  />
+                  <Text style={{ color: theme.muted, fontSize: 12.5 }}>
+                    {slot.label} · ảnh {index + 1} · {row.photo.width} × {row.photo.height} ·{' '}
+                    {Math.ceil(row.photo.size / 1024)} KB
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      icon={<RotateCcw size={14} color={theme.text} />}
+                      label="Đọc lại ảnh"
+                      disabled={locked || documents.reading}
+                      onPress={() => {
+                        void documents.read([row]);
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      danger
+                      icon={<Trash2 size={14} color={theme.danger} />}
+                      label="Bỏ ảnh"
+                      disabled={locked || documents.reading}
+                      onPress={() => setRemoving(row.id)}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          );
+        })}
+      </Card>
+
+      {removing && (
+        <ConfirmEdit
+          title="Bỏ ảnh đang chọn?"
+          message="Ảnh này sẽ không được gắn vào hồ sơ. Ảnh gốc trên thiết bị được giữ nguyên."
+          confirmLabel="Bỏ ảnh này"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            documents.remove(removing);
+            setRemoving(null);
+          }}
+        />
+      )}
+    </View>
+  );
 }

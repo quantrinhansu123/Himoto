@@ -7,6 +7,7 @@ import { AlertTriangle, ChevronRight } from 'lucide-react-native';
 import { NOTIFICATION_KINDS, NOTIFICATION_LABELS, type MobileNotificationKind, type MobileNotificationRow } from '../../../../shared/mobile-notifications';
 import { useSession } from '@/providers/session';
 import { useScreenActive } from '@/hooks/use-screen-active';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { openNotificationTarget } from '@/lib/notification-routing';
 import { useTheme } from '@/theme';
 import { ChoiceField } from '@/components/form-fields';
@@ -21,6 +22,7 @@ export default function NotificationList() {
   const valid = NOTIFICATION_KINDS.includes(kind);
   const query = useQuery({queryKey:['notifications',session?.user.id,kind,page,store],
     queryFn:({signal})=>api!.notificationList(kind,page,signal,store),enabled:!!api&&valid&&active,staleTime:0});
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!valid) return <StateView title="Không tìm thấy nhóm thông báo"/>;
   const isGps = kind === 'gps_alert';
   const openRow = (row: MobileNotificationRow) => {
@@ -35,7 +37,7 @@ export default function NotificationList() {
     }
     else openNotificationTarget('contract', { id: String(row.id) }, kind);
   };
-  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><Stack.Screen options={{ title: NOTIFICATION_LABELS[kind] }} /><ScrollView ref={scrollRef} contentContainerStyle={{padding:16,paddingBottom:32,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={()=>{void query.refetch();}} tintColor={theme.primary}/> }>
+  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><Stack.Screen options={{ title: NOTIFICATION_LABELS[kind] }} /><ScrollView ref={scrollRef} contentContainerStyle={{padding:16,paddingBottom:32,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary}/> }>
     {isGps && <Text style={{color:theme.muted,fontSize:13}}>Sai lệch vị trí vượt phạm vi 200 m sau khi tính sai số GPS, trong 7 ngày gần nhất.</Text>}
     {query.isPending ? <SkeletonList count={4} lines={2}/> : query.error ? <><InlineError message={query.error.message}/><Button secondary label="Thử lại" onPress={()=>{void query.refetch();}}/></> : <>
       {(!!store || (query.data.stores?.length ?? 0) > 1) && <ChoiceField label="Cơ sở" mode="modal" searchable value={store}

@@ -7,6 +7,7 @@ import {Image} from 'expo-image';
 import {openURL} from 'expo-linking';
 import {useSession} from '@/providers/session';
 import {useDebouncedValue} from '@/hooks/use-debounced-value';
+import {usePullToRefresh} from '@/hooks/use-pull-to-refresh';
 import {Button,Card,InlineError,PaginationBar,SegmentedBar,SkeletonList,StateView,StatusBadge} from '@/components/ui';
 import {ChoiceField,FormField} from '@/components/form-fields';
 import {EditorSheet,ConfirmEdit} from '@/components/editor-sheet';
@@ -63,8 +64,9 @@ function FaqList({onZoom}:{onZoom:(uri:string,headers?:Record<string,string>)=>v
   const debounced=useDebouncedValue(search,300);
   const listRef=useRef<FlatList<GuideFaq>>(null);
   const query=useQuery({queryKey:['guide-faq',session!.user.id,category,status,debounced,page],queryFn:({signal})=>api!.guideFaq(new URLSearchParams({category,status,search:debounced,page:String(page)}).toString(),signal)});
+  const pullRefresh=usePullToRefresh(()=>query.refetch());
   return <>
-    <FlatList ref={listRef} data={query.data?.rows||[]} keyExtractor={row=>String(row.id)} contentContainerStyle={{padding:20,gap:16,maxWidth:800,width:'100%',alignSelf:'center'}} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={()=>{void query.refetch();}} tintColor={theme.primary}/>}
+    <FlatList ref={listRef} data={query.data?.rows||[]} keyExtractor={row=>String(row.id)} contentContainerStyle={{padding:20,gap:16,maxWidth:800,width:'100%',alignSelf:'center'}} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary}/>}
       ListHeaderComponent={<View style={{gap:16}}>
         <Button label="Đặt câu hỏi" onPress={()=>setEditor({row:null})}/>
         <FormField label="Tìm câu hỏi" value={search} onChangeText={value=>{setSearch(value);setPage(1);}} maxLength={120} placeholder="Câu hỏi, câu trả lời, người hỏi…"/>

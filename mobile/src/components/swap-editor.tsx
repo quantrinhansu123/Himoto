@@ -25,7 +25,8 @@ function SwapForm({id}:{id:string}) {
   const [step,setStep]=useState(0),[page,setPage]=useState(1),[candidatePage,setCandidatePage]=useState(1);
   const [selection,setSelection]=useState<{order:MobileSwapPreparation;item:MobileSwapLine}|null>(null);
   const [vehicle,setVehicle]=useState<MobileSwapVehicle|null>(null),[search,setSearch]=useState(''),[applied,setApplied]=useState('');
-  const [rentalOpen,setRentalOpen]=useState(false),[stockOpen,setStockOpen]=useState(false);
+  const [rentalOpen,setRentalOpen]=useState(true),[stockOpen,setStockOpen]=useState(true);
+  const autoPicked=useRef(false);
   const [review,setReview]=useState<MobileSwapPreview|null>(null),[input,setInput]=useState<MobileSwapInput|null>(null);
   const [previewing,setPreviewing]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[resolving,setResolving]=useState(false),[reload,setReload]=useState(false);
   const alive=useRef(true),running=useRef(false),abort=useRef<AbortController|null>(null);
@@ -39,6 +40,16 @@ function SwapForm({id}:{id:string}) {
     enabled:action.checked&&!action.key&&!!selection&&step===1,placeholderData:keepPreviousData,staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
   const locked=previewing||action.busy||!action.checked||!!action.key;
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[]);
+  useEffect(()=>{
+    const d=query.data;
+    if(!d||autoPicked.current||selection)return;
+    const avail=d.items.rows.filter(r=>r.available);
+    if(d.items.total===1&&avail.length===1){
+      autoPicked.current=true;
+      const timer=setTimeout(()=>setSelection(prev=>prev??{order:d,item:avail[0]}),0);
+      return ()=>clearTimeout(timer);
+    }
+  },[query.data,selection]);
   const top=()=>{Keyboard.dismiss();scroll.current?.scrollTo({y:0,animated:!reduced});};
   function clearReview(){setReview(null);setInput(null);setError('');}
   function applySearch(){if(locked)return;Keyboard.dismiss();setApplied(search.trim());setCandidatePage(1);}
@@ -122,7 +133,7 @@ function SwapForm({id}:{id:string}) {
         <Button size="sm" equalWidth label="Trang xe đang thuê tiếp" secondary disabled={locked||query.isFetching||page>=data.items.pages} onPress={()=>{setPage(p=>p+1);top();}}/>
       </View>}
       <Button label="Tải lại hợp đồng đổi xe" secondary loading={query.isFetching} disabled={locked} onPress={()=>selection?setReload(true):void query.refetch()}/>
-      <Button label="Tìm xe thay thế" disabled={locked||!selection||query.isFetching||query.isError} onPress={()=>{setStockOpen(false);setStep(1);top();}}/>
+      <Button label="Tìm xe thay thế" disabled={locked||!selection||query.isFetching||query.isError} onPress={()=>{setStockOpen(true);setStep(1);top();}}/>
     </Card>}
     {step===1&&selection&&<>
       <Card style={{gap:12}}>

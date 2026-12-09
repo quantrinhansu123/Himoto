@@ -9,6 +9,7 @@ import { dutyToday } from "../../../shared/mobile-duty-roster";
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { ChoiceField } from "@/components/form-fields";
@@ -30,6 +31,7 @@ function TransferHistory() {
     queryFn: ({ signal }) => api!.transferHistory(new URLSearchParams({ from, to, page: String(page), store, from_store: fromStore, to_store: toStore, action, search }).toString(), signal),
     enabled: allowed && validDates,
   });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem điều chuyển" />;
   const stores = workspace.data?.stores.map(row => ({ value: String(row.id), label: row.name })) || [];
   const filterCount = Number(store !== "all") + Number(!!fromStore) + Number(!!toStore) + Number(!!action);
@@ -43,7 +45,7 @@ function TransferHistory() {
         keyExtractor={row => String(row.id)}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, width: "100%", maxWidth: 760, alignSelf: "center" }}
-        refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
         ListHeaderComponent={<View style={{ gap: 11 }}>
           <Text style={{ color: theme.muted, fontSize: 13 }}>
             {query.data ? `${query.data.total}/${query.data.scopeCount} sự kiện · ${query.data.from.split("-").reverse().join("/")} → ${query.data.to.split("-").reverse().join("/")}` : "Theo dõi chuyển, nhận, từ chối và hủy điều chuyển xe"}

@@ -6,6 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Plus } from "lucide-react-native";
 import { useGlobalBranch } from "@/providers/branch";
 import { useSession } from "@/providers/session";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { money, useTheme } from "@/theme";
 import { Button, Card, KeyValueRow, SegmentedBar, SkeletonList, StateView } from "@/components/ui";
@@ -26,6 +27,7 @@ function Accounts({ initialStore,initialStatus }: { initialStore?: string;initia
   };
   const [status, setStatus] = useState(initialStatus);
   const allowed = session!.user.permissions.includes("finance.read"), query = useQuery({ queryKey: ["cashbook-accounts", session!.user.id, store, status], queryFn: ({ signal }) => api!.cashbookAccounts(new URLSearchParams({ store_id: store, status }).toString(), signal), enabled: allowed });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem tài khoản sổ quỹ" />;
   const stores = (workspace.data?.stores || []).filter(row => canReadAll || row.id === session!.user.storeId), rows = query.data?.rows || [];
   const total = rows.reduce((sum, row) => sum + row.balance, 0);
@@ -33,7 +35,7 @@ function Accounts({ initialStore,initialStatus }: { initialStore?: string;initia
   const totalIncome = rows.reduce((sum, row) => sum + row.income, 0);
   const totalExpense = rows.reduce((sum, row) => sum + row.expense, 0);
   return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}><FlatList data={rows} keyExtractor={row => `${row.kind}:${row.id}`} contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12, maxWidth: 760, width: "100%", alignSelf: "center" }}
-    refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
+    refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
     ListHeaderComponent={<View style={{ gap: 12 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>Số dư = đầu kỳ + tổng thu − tổng chi</Text>

@@ -9,7 +9,7 @@ import { useGlobalBranch } from "@/providers/branch";
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDutyWrite } from "@/hooks/use-duty-write";
-import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, SkeletonList, StateView } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
@@ -32,25 +32,25 @@ function DutyEditor({ row, date, store, onClose }: { row: MobileDutySchedule | n
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
   const writer = useDutyWrite();
   const [form, setForm] = useState(() => dutyForm(row, date, store));
-  const [staffSearch, setStaffSearch] = useState(""), [confirm, setConfirm] = useState<"save" | "close" | null>(null);
-  const search = useDebouncedValue(staffSearch, 300);
+  const [baseline] = useState(() => JSON.stringify(form));
+  const [confirm, setConfirm] = useState<"save" | "close" | null>(null);
+  const dirty = JSON.stringify(form) !== baseline;
   const people = useQuery({ queryKey: ["shift-registrations", session!.user.id, date.slice(0,7)], queryFn: ({ signal }) => api!.registrationMonth(date.slice(0,7), signal) });
   const change = <K extends keyof MobileDutyInput>(key: K, value: MobileDutyInput[K]) => setForm(current => ({ ...current, [key]: value }));
-  const stores = (workspace.data?.stores || []);
-  const staffChoices = people.data?.staff.filter(item => item.status === "active" && `${item.name} ${item.store_name}`.toLocaleLowerCase("vi-VN").includes(search.toLocaleLowerCase("vi-VN"))).map(item => ({ value: String(item.id), label: `${item.name} · ${item.store_name}` })) || [];
+  const stores = (workspace.data?.stores || []).filter(item => ["active", "opening"].includes(String((item as { status?: string }).status || "active")) || item.id === row?.store_id || item.id === form.store_id);
+  const staffChoices = people.data?.staff.filter(item => item.status === "active").map(item => ({ value: String(item.id), label: `${item.name} · ${item.store_name}` })) || [];
   if (row?.staff_id && !staffChoices.some(item => item.value === String(row.staff_id))) staffChoices.unshift({ value: String(row.staff_id), label: `${row.staff_name} (hiện đang phân công)` });
   const duration = Date.parse(`${form.ends_at}+07:00`) - Date.parse(`${form.starts_at}+07:00`);
   const valid = form.store_id > 0 && form.staff_id > 0 && form.shift_name.trim() && form.role_in_shift.trim() && duration > 0 && duration <= 24 * 3600000;
   const title = row ? "Sửa ca trực" : "Tạo ca trực";
-  return <EditorSheet title={title} onClose={() => { if (!writer.busy) setConfirm("close"); }}>
+  return <EditorSheet title={title} onClose={() => { if (!writer.busy) { if (dirty) setConfirm("close"); else onClose(); } }}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
       <ChoiceField label="Cơ sở ca trực" value={String(form.store_id)} choices={stores.map(item => ({ value: String(item.id), label: item.name }))} onChange={value => change("store_id", Number(value))} disabled={writer.busy} searchable />
       {workspace.isError && <><InlineError message="Chưa tải được cơ sở." /><Button secondary label="Tải lại cơ sở" onPress={() => { void workspace.refetch(); }} /></>}
-      <FormField label="Tìm nhân sự đang hoạt động" value={staffSearch} onChangeText={setStaffSearch} maxLength={120} editable={!writer.busy} />
-      <ChoiceField label="Nhân sự trực" value={String(form.staff_id)} choices={staffChoices} onChange={value => change("staff_id", Number(value))} disabled={writer.busy || people.isPending} />
+      <ChoiceField label="Nhân sự trực" value={String(form.staff_id)} choices={staffChoices} onChange={value => change("staff_id", Number(value))} disabled={writer.busy || people.isPending} searchable />
       {people.isError && <><InlineError message={people.error.message} /><Button secondary label="Tải lại nhân sự" onPress={() => { void people.refetch(); }} /></>}
-      <FormField label="Tên ca" value={form.shift_name} onChangeText={value => change("shift_name", value)} maxLength={80} editable={!writer.busy} />
       <ChoiceField label="Ca chấm công" value={attendanceShift(form.shift_name)?.code||''} choices={[{value:'',label:'Ca tùy chỉnh'},...ATTENDANCE_SHIFTS.filter(item=>item.start).map(item=>({value:item.code,label:`${item.code} · ${item.name} · ${item.start}–${item.end} · ${shiftCreditLabel(item.credit)} công`}))]} disabled={writer.busy} onChange={value=>{const shift=attendanceShift(value);if(shift?.start&&shift.end)setForm(current=>({...current,shift_name:shift.code,starts_at:current.starts_at.slice(0,10)+'T'+shift.start,ends_at:current.starts_at.slice(0,10)+'T'+shift.end}));}}/>
+      <FormField label="Tên ca" value={form.shift_name} onChangeText={value => change("shift_name", value)} maxLength={80} editable={!writer.busy} />
       <FormField label="Vai trò trong ca" value={form.role_in_shift} onChangeText={value => change("role_in_shift", value)} maxLength={100} editable={!writer.busy} />
       <DateField label="Ngày bắt đầu" value={form.starts_at.slice(0, 10)} onChange={value => change("starts_at", value + form.starts_at.slice(10))} disabled={writer.busy} />
       <TimeField label="Giờ bắt đầu" value={form.starts_at.slice(11, 16)} onChange={value => change("starts_at", form.starts_at.slice(0, 11) + value)} disabled={writer.busy} />
@@ -86,6 +86,7 @@ export function DutyRosterScreen({initialStore}:{initialStore?:string}={}) {
   const [day, setDay] = useState("all"), [editor, setEditor] = useState<{ row: MobileDutySchedule | null } | null>(null), [deleting, setDeleting] = useState<MobileDutySchedule | null>(null);
   const readable = session!.user.permissions.includes("hr.read"), writable = session!.user.permissions.includes("hr.write");
   const roster = useQuery({ queryKey: ["duty-roster", session!.user.id, week, store], queryFn: ({ signal }) => api!.dutyRoster(new URLSearchParams({ week, ...(store === "all" ? {} : { store_id: store }) }).toString(), signal), enabled: readable });
+  const pullRefresh = usePullToRefresh(() => roster.refetch());
   if (!readable) return <StateView title="Không có quyền xem lịch trực" />;
   const days = Array.from({ length: 7 }, (_, index) => dutyAddDays(week, index));
   const staffOptions = [...new Map((roster.data?.schedules || []).map(r => [String(r.staff_id), r.staff_name])).entries()].map(([value, label]) => ({ value, label }));
@@ -101,7 +102,7 @@ export function DutyRosterScreen({initialStore}:{initialStore?:string}={}) {
   const shortDay = (d: string, i: number) => `${["T2", "T3", "T4", "T5", "T6", "T7", "CN"][i]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
   return <>
     <FlatList data={visible} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: "100%", alignSelf: "center" }}
-      refreshControl={<RefreshControl refreshing={roster.isRefetching} onRefresh={() => { void roster.refetch(); }} tintColor={theme.primary} />}
+      refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 11 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>{visible.length} ca · {week.split("-").reverse().join("/")} → {days[6].split("-").reverse().join("/")}</Text>

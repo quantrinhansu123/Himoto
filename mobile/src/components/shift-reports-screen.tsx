@@ -8,6 +8,7 @@ import { SHIFT_REPORT_DESCRIPTION, SHIFT_REPORT_PROGRESS, matchesShiftReportProg
 import { shiftReportTypeLabel, type ShiftReportType } from '../../../shared/mobile-shift-reports';
 import { useSession } from '@/providers/session';
 import { useGlobalBranch } from '@/providers/branch';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme, money } from '@/theme';
 import { Button, Card, Chip, InlineError, KeyValueRow, SegmentedBar, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import { ChoiceField } from '@/components/form-fields';
@@ -28,6 +29,7 @@ function ShiftReportsList({ initialReportType }: { initialReportType: ShiftRepor
   const options = useQuery({ queryKey: ['shift-options', session!.user.id, session!.user.allStores, session!.user.allStoresRead], queryFn: ({ signal }) => api!.shiftOptions(signal), enabled: allowed });
   const params = new URLSearchParams({ report_type: reportType, ...(store !== 'all' ? { store_id: store } : {}), ...(date ? { date } : {}) }).toString();
   const query = useQuery({ queryKey: ['shifts', session!.user.id, session!.user.allStores, session!.user.allStoresRead, params], queryFn: ({ signal }) => api!.shifts(params, signal), enabled: allowed, retry: false });
+  const pullRefresh = usePullToRefresh(() => Promise.allSettled([query.refetch(), options.refetch()]));
   if (!allowed) return <StateView title="Không có quyền xem báo cáo ca" />;
   const midShift = reportType === 'mid_shift';
   const title = midShift ? 'Báo cáo giữa ca' : 'Báo cáo Hết ca';
@@ -37,7 +39,7 @@ function ShiftReportsList({ initialReportType }: { initialReportType: ShiftRepor
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title }} />
     <FlatList data={rows} keyExtractor={row => String(row.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-      refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); void options.refetch(); }} />}
+      refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 12 }}>
         <SegmentedBar
           value={reportType}

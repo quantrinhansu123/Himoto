@@ -11,6 +11,7 @@ import { ChoiceField } from '@/components/form-fields';
 import { EditorSheet } from '@/components/editor-sheet';
 import { FileExportButton } from '@/components/file-export-button';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useScreenActive } from '@/hooks/use-screen-active';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useGlobalBranch } from '@/providers/branch';
@@ -62,10 +63,12 @@ function CollectionReport() {
     }
   }
 
+  const pullRefresh = usePullToRefresh(() => query.refetch());
+
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
     <FlatList data={rows} keyExtractor={row => String(row.id)} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-      refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
+      refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 11 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>

@@ -9,6 +9,7 @@ import { BATTERY_STATUSES, batteryStatusLabel } from "../../../shared/mobile-bat
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useTheme, money } from "@/theme";
 import { Button, Card, Chip, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { ChoiceField } from "@/components/form-fields";
@@ -30,6 +31,7 @@ function List({ source }: { source: string }) {
   const params = new URLSearchParams({ ...source ? { vehicle_contract_id: source } : store ? { store_id: store } : {}, status, search, page: String(page) }).toString();
   const query = useQuery({ queryKey: ['batteries', session!.user.id, session!.user.allStoresRead, params], queryFn: ({ signal }) => api!.batteries(params, signal), enabled: allowed, retry: false });
   const filterStores = (canReadAll && workspace.data?.stores.length ? workspace.data.stores : options.data?.stores || []).filter(s => canReadAll || s.id === session!.user.storeId);
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem hợp đồng pin / sạc" />;
 
   return (
@@ -38,7 +40,7 @@ function List({ source }: { source: string }) {
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-        refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13 }}>
           {query.data ? `${query.data.scopeCount} hợp đồng trong phạm vi` : 'Đang tải…'}{source ? ` · HĐ xe #${source}` : ''}

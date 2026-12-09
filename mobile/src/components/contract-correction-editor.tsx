@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
+import { AccessibilityInfo, Keyboard, Text, View, type ScrollViewInstance } from 'react-native';
+import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, usePreventRemove } from 'expo-router';
 import { MOBILE_RECEIPT_KIND_LABEL, type MobileCorrectionKind, type MobileReceiptCorrections, type MobileReceiptCorrectionInput, type MobileReceiptReclassificationInput, type MobileReceiptKind, type MobileRenewalCorrections, type MobileRenewalCorrectionInput, type MobileRenewalCorrectionPeriod, type MobileRenewalCorrectionReceipt, type MobileCorrectionAccount, type MobileReceiptSplit } from '../../../shared/mobile-contract-corrections';
@@ -47,8 +48,7 @@ export function ContractCorrectionEditor({ id, kind }: { id: string; kind: Mobil
   }
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title }} />
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 36 }}>
+    <KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 36 }}>
         {!!(write.error || write.query.error) && <InlineError message={write.error || write.query.error?.message || 'Chưa tải được khoản thu.'} />}
         {!!write.notice && <Text accessibilityLiveRegion="polite" style={text}>{write.notice}</Text>}
         {write.query.isPending && <StateView title="Đang đối chiếu khoản thu và lần sửa trước" loading />}
@@ -69,8 +69,7 @@ export function ContractCorrectionEditor({ id, kind }: { id: string; kind: Mobil
           <Button size="sm" equalWidth secondary label="Gửi Telegram hợp đồng" disabled={disabled} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
           <Button size="sm" equalWidth secondary label="Tải lại phiếu mới nhất" disabled={disabled || write.query.isFetching} onPress={() => setReload(true)} />
         </View>}
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu thu?' : 'Xác nhận sửa phiếu đã ghi?'} message={`${context?.code || `Hợp đồng #${id}`}\n${reviewDetails}\nLý do: ${confirm.reason}\n\n${isReclassifyConfirm ? 'Giữ nguyên số tiền, thời điểm thu và tài khoản nhận. Hệ thống sẽ tính lại cọc còn giữ, tiền thuê đã thu, công nợ và trạng thái hợp đồng.' : kind === 'receipts' ? 'Cọc và các khoản chia sẽ thay thế số liệu thực nhận của phiếu đang sửa. Ngày thu, loại phiếu và cơ sở cũ được giữ.' : 'Đối chiếu ngày thực hiện và số tiền thực tế đã thu riêng với phí và khoảng gia hạn. Tiền hợp đồng, tổng đã thu và hạn trả cập nhật theo các trường thay đổi.'}\n\nLịch sử trước–sau và người sửa được giữ. Tin Telegram đã gửi được giữ để đối chiếu.`} confirmLabel={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu' : 'Xác nhận sửa khoản thu'} busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setSubmittedReclassify('operation' in input && input.operation === 'reclassify'); setConfirm(null); void write.save(input); }} />}
     {exit && <ConfirmEdit title={write.busy ? 'Đang sửa khoản thu' : 'Rời màn sửa khoản thu?'} message={write.busy ? 'Chờ máy chủ xác nhận trước khi rời.' : 'Nội dung chưa gửi sẽ mất. Mã đã gửi được giữ để đối chiếu trong Tài khoản.'} confirmLabel="Rời màn sửa khoản thu" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) exit(); }} />}
     {reload && <ConfirmEdit title="Tải lại phiếu thu mới nhất?" message="Nội dung đang sửa sẽ thay bằng số liệu mới nhất trên máy chủ. Mã chưa đối chiếu phải được xử lý trước khi tải lại." confirmLabel="Tải lại phiếu thu" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void write.query.refetch().then(result => { if (result.data?.context) { setDirty(false); setFormVersion(v => v + 1); } }); }} />}
@@ -84,6 +83,7 @@ function CorrectionRouting({ value, accounts, disabled, label, optional = false,
       const next = accounts.filter(a => a.method === method); onChange({ method: method as MobileCollectionMethod, account_id: next.length === 1 ? next[0].id : 0 });
     }} />
     <ChoiceField label={`Tài khoản / két ${label}`} value={String(value.account_id || '')} choices={[{ value: '', label: optional ? 'Chưa phân bổ tài khoản / két' : 'Chọn tài khoản / két nhận' }, ...rows.map(a => ({ value: String(a.id), label: a.label })), ...(!selected && value.account_id ? [{ value: String(value.account_id), label: `Tài khoản đã lưu #${value.account_id} (cần kiểm tra)` }] : [])]} disabled={disabled} searchable onChange={account => onChange({ ...value, account_id: Number(account) })} />
+    {rows.length === 0 && <InlineError message="Chưa có tài khoản / két đang hoạt động phù hợp với hình thức này." />}
   </>;
 }
 function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initial: MobileReceiptCorrections; disabled: boolean; onDirty: () => void; onReview: (input: MobileReceiptCorrectionInput | MobileReceiptReclassificationInput) => void }) {
@@ -242,18 +242,22 @@ function RenewalCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
         {collecting && <CorrectionRouting label={receipt ? `phiếu gia hạn ${receipt.id}` : `kỳ gia hạn v${renewal!.version}`} value={form} accounts={initial.accounts} disabled={disabled} onChange={routing => change({ ...form, ...routing })} />}
         <RentalDateTime label="bắt đầu kỳ gia hạn" value={form.before} disabled={disabled} onChange={before => { setCountDraft(null); change({ ...form, before }); }} />
         <RentalDateTime label="kết thúc kỳ gia hạn" value={form.end} disabled={disabled} onChange={end => { setCountDraft(null); change({ ...form, end }); }} />
-        {feeEditable && !!form.before && validDraftTime(form.before) && (
-          <View style={{ padding: 12, borderRadius: 10, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, gap: 10 }}>
+        {!!form.before && validDraftTime(form.before) && (() => {
+          const beforeIso = new Date(`${form.before}:00+07:00`).toISOString();
+          const currentUnits = renewalDurationUnits(beforeIso, form.end || '', calcUnit);
+          const effectiveRate = calcRate !== '' ? calcRate : (currentUnits && Number(form.amount) > 0 ? String(Math.round(Number(form.amount) / currentUnits)) : (calcUnit === 'hour' ? DEFAULT_RENEWAL_HOURLY_RATE : ''));
+          return <View style={{ padding: 12, borderRadius: 10, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, gap: 10 }}>
             <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>Tính nhanh thời lượng & phí gia hạn</Text>
+            {!!currentUnits && <Text style={{ color: theme.muted, fontSize: 13 }}>Thời lượng hiện tại: {currentUnits} {calcUnit === 'day' ? 'ngày' : 'giờ'}</Text>}
             <ChoiceField label="Đơn vị tính" value={calcUnit} choices={[{ value: 'day', label: 'Theo ngày' }, { value: 'hour', label: 'Theo giờ' }]} disabled={disabled} onChange={v => {
               const nextUnit = v as 'day' | 'hour';
               setCalcUnit(nextUnit);
               setCountDraft(null);
-              if (nextUnit === 'hour' && !calcRate) setCalcRate(DEFAULT_RENEWAL_HOURLY_RATE);
+              setCalcRate(nextUnit === 'hour' ? DEFAULT_RENEWAL_HOURLY_RATE : '');
             }} />
             <FormField
               label={calcUnit === 'day' ? 'Số ngày gia hạn' : 'Số giờ gia hạn'}
-              value={countDraft ?? String(renewalDurationUnits(new Date(`${form.before}:00+07:00`).toISOString(), form.end || '', calcUnit) || '')}
+              value={countDraft ?? String(currentUnits || '')}
               keyboardType="number-pad"
               maxLength={3}
               editable={!disabled}
@@ -262,29 +266,27 @@ function RenewalCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
                 setCountDraft(cleaned);
                 const count = Number(cleaned);
                 if (!count || count < 1) return;
-                const beforeIso = new Date(`${form.before}:00+07:00`).toISOString();
                 const nextEnd = addRentalDuration(beforeIso, count, calcUnit);
-                const suggested = calcRate ? renewalRateSuggestion(beforeIso, nextEnd, calcRate, calcUnit) : null;
+                const suggested = feeEditable && effectiveRate ? renewalRateSuggestion(beforeIso, nextEnd, effectiveRate, calcUnit) : null;
                 setCountDraft(null);
                 change({ ...form, end: nextEnd, ...(suggested !== null ? { amount: String(suggested) } : {}) });
               }}
             />
-            <FormField
+            {feeEditable && <FormField
               label={calcUnit === 'day' ? 'Đơn giá ngày để tính gợi ý (VND)' : 'Đơn giá giờ để tính gợi ý (VND)'}
-              value={calcRate}
+              value={effectiveRate}
               keyboardType="number-pad"
               maxLength={10}
               editable={!disabled}
               onChangeText={rateText => {
                 const cleaned = rateText.replace(/\D/g, '');
                 setCalcRate(cleaned);
-                const beforeIso = new Date(`${form.before}:00+07:00`).toISOString();
                 const suggested = cleaned ? renewalRateSuggestion(beforeIso, form.end, cleaned, calcUnit) : null;
                 if (suggested !== null) change({ ...form, amount: String(suggested) });
               }}
-            />
-          </View>
-        )}
+            />}
+          </View>;
+        })()}
         <FormField label="Phí gia hạn của kỳ (VND)" value={form.amount} keyboardType="number-pad" maxLength={13} editable={!disabled && feeEditable} onChangeText={amount => change({ ...form, amount: amount.replace(/\D/g, '') })} hint={feeEditable ? 'Phí hợp đồng của kỳ, khác với số thực thu trên phiếu.' : 'Kỳ này không cho sửa phí tại đây (phiếu đã hủy, xe đã trả hoặc hợp đồng đã chốt).'} />
         {receipt?.status === 'cancelled' && <Text style={muted}>Phiếu đã hủy giữ nguyên ngày và tiền thực thu; chỉ chỉnh thông tin gia hạn/hình thức theo điều kiện cho phép.</Text>}
       </Card>

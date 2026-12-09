@@ -31,6 +31,7 @@ import {
 import type { MobileRecord } from "@himoto/mobile-contract";
 import { rentalDayCount } from "../../../shared/rental-time";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useSession } from "@/providers/session";
 import { dateTime, money, useTheme } from "@/theme";
 import { Button, Card, InfoBanner, InlineError, KeyValueRow, StatusBadge } from "./ui";
@@ -554,6 +555,11 @@ export function ContractDetailView({
         },
       ];
 
+  const pullRefresh = usePullToRefresh(async () => {
+    onRefresh();
+    await detailQuery.refetch();
+  });
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
       {/* Contract Top Header */}
@@ -598,12 +604,8 @@ export function ContractDetailView({
         contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl
-            refreshing={isRefetching || detailQuery.isRefetching}
+            {...pullRefresh}
             tintColor={theme.primary}
-            onRefresh={() => {
-              onRefresh();
-              void detailQuery.refetch();
-            }}
           />
         }
       >

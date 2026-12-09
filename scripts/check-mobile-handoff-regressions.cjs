@@ -16,6 +16,7 @@ const deps = {
   'expo-router': { router: { push: value => pushed.push(value) }, Stack: { Screen: 'Screen' }, usePreventRemove() {} },
   'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'lucide-react-native': primitive,
   '@/lib/catalogue-config': config, '@/lib/print-feedback': { printFailure },
+  '@/hooks/use-pull-to-refresh': { usePullToRefresh: (onRefresh) => ({ refreshing: false, onRefresh }) },
   '@/providers/session': { useSession: () => ({ api: {}, session: { user: { permissions: ['contracts.read'] } } }) },
   '@/theme': { useTheme: () => primitive, dateTime: String, money: String }, './ui': { Button: 'Button', Card: 'Card', InfoBanner: 'InfoBanner', InlineError: 'InlineError', KeyValueRow: 'KeyValueRow', StateView: 'StateView', StatusBadge: 'StatusBadge' },
   './editor-sheet': { ConfirmEdit: 'ConfirmEdit' },

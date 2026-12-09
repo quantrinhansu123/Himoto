@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -23,6 +23,7 @@ import { ChoiceField, FormField } from "./form-fields";
 function PickRow({
   title,
   subtitle,
+  badge,
   label,
   onPress,
   selected = false,
@@ -30,6 +31,7 @@ function PickRow({
 }: {
   title: string;
   subtitle: string;
+  badge?: ReactNode;
   label: string;
   onPress: () => void;
   selected?: boolean;
@@ -65,6 +67,7 @@ function PickRow({
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
           {subtitle}
         </Text>
+        {!!badge && <View style={{ alignSelf: "flex-start" }}>{badge}</View>}
       </View>
       {selected ? (
         <Check size={21} color={theme.primary} accessible={false} />
@@ -440,19 +443,15 @@ export function DraftVehiclePicker({
               void query.fetchNextPage();
           }}
           renderItem={({ item }) => (
-            <View>
-              <PickRow
-                title={`${item.vehicle.license} · ${item.vehicle.name}`}
-                subtitle={[item.storeName, item.dailyPrice != null ? `Giá ngày: ${money(item.dailyPrice)}` : ""].filter(Boolean).join(" · ")}
-                label={`Chọn xe ${item.vehicle.license}`}
-                selected={selectedIds.includes(item.vehicle.id)}
-                disabled={selectedIds.includes(item.vehicle.id) || !!lifecycleId && item.status !== 'ready'}
-                onPress={() => onPick(item.vehicle, { dailyPrice: item.dailyPrice })}
-              />
-              <View style={{ paddingHorizontal: 18, paddingBottom: 10 }}>
-                <StatusBadge status={item.status} />
-              </View>
-            </View>
+            <PickRow
+              title={`${item.vehicle.license} · ${item.vehicle.name}`}
+              subtitle={[item.storeName, item.dailyPrice != null ? `Giá ngày: ${money(item.dailyPrice)}` : ""].filter(Boolean).join(" · ")}
+              badge={<StatusBadge status={item.status} />}
+              label={`Chọn xe ${item.vehicle.license}`}
+              selected={selectedIds.includes(item.vehicle.id)}
+              disabled={selectedIds.includes(item.vehicle.id) || !!lifecycleId && item.status !== 'ready'}
+              onPress={() => onPick(item.vehicle, { dailyPrice: item.dailyPrice })}
+            />
           )}
           ListEmptyComponent={
             <StateView

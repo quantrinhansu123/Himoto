@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { Keyboard, Text, View } from 'react-native';
+import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { ownershipTermChoices, type MobileOwnershipTermsInput, type MobileOwnershipTerm } from '../../../../shared/mobile-ownership-terms';
@@ -31,7 +32,7 @@ function OwnershipTermsEditor({ id }: { id: string }) {
   }
   const term = (v: string) => ownershipTermChoices.find(t => t.value === v)?.label || v;
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Thời hạn / mức đóng sở hữu' }} />
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+    <KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
       {!!write.error && <InlineError message={write.error} />}{!!error && <InlineError message={error} />}{!!write.notice && <Text style={muted}>{write.notice}</Text>}
       {write.query.isPending && <StateView title="Đang tải thời hạn thuê sở hữu" loading />}{write.query.isError && <StateView title="Chưa tải được thời hạn thuê sở hữu" message={(write.query.error as Error).message} retry={() => void write.query.refetch()} />}
       {write.key && <Card style={{ gap: 12 }}><Text selectable style={muted}>Mã lần sửa: {write.key}</Text>{write.proof ? <>
@@ -51,7 +52,7 @@ function OwnershipTermsEditor({ id }: { id: string }) {
           {!p.can_edit && <Text style={text}>Hồ sơ hoặc vai trò hiện tại chỉ cho xem thời hạn và mức đóng.</Text>}
         </Card>
         <ChoiceField label="Thời hạn thuê sở hữu" value={value.term_months} choices={ownershipTermChoices.map(t => ({ ...t }))} disabled={disabled||!canAdjustIssuedRentalWindow(session?.user)} onChange={v => change({ ...value, term_months: v as MobileOwnershipTerm })} />
-        <FormField label="Tổng mức đóng mỗi ngày (VND)" value={value.daily_amount || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={v => change({ ...value, daily_amount: v || null })} hint="Để trống nếu chưa xác định. Nhập tổng mức đóng của tất cả xe trong hợp đồng." />
+        <FormField label="Tổng mức đóng mỗi ngày (VND)" value={value.daily_amount || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={v => change({ ...value, daily_amount: v.replace(/\D/g, '') || null })} hint={value.daily_amount ? `${money(Number(value.daily_amount))} / ngày · Tổng mức đóng của tất cả xe trong hợp đồng.` : 'Để trống nếu chưa xác định. Nhập tổng mức đóng của tất cả xe trong hợp đồng.'} />
         {p.can_edit && <Button label="Kiểm tra thời hạn / mức đóng" disabled={disabled} onPress={check} />}
         <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
         <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -73,7 +74,7 @@ function OwnershipTermsEditor({ id }: { id: string }) {
           </Card>
         )}
       </>}
-    </ScrollView></KeyboardAvoidingView>
+    </KeyboardFormScrollView>
     {review && p && value && <ConfirmEdit title="Lưu thời hạn / mức đóng sở hữu?" message={`${p.code}\nThời hạn: ${term(p.term_months)} → ${term(value.term_months)}\nTổng mức đóng/ngày: ${money(p.daily_amount)} → ${value.daily_amount === null ? 'Chưa xác định' : money(Number(value.daily_amount))}\n\nGiữ nguyên tiền/phiếu và lịch đóng đã lập; lưu người sửa và dữ liệu trước–sau.`} confirmLabel="Xác nhận lưu thời hạn sở hữu" busy={write.busy} onCancel={() => setReview(false)} onConfirm={() => { setReview(false); void write.save(value); }} />}
     {reload && <ConfirmEdit title="Tải lại thời hạn sở hữu?" message="Nội dung chưa gửi sẽ thay bằng hồ sơ mới nhất." confirmLabel="Tải lại thời hạn sở hữu" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void write.query.refetch().then(r => { if (r.data?.profile) setInput(null); }); }} />}
     {exit && <ConfirmEdit title="Rời màn thời hạn sở hữu?" message="Nội dung chưa gửi sẽ mất. Mã lần sửa đã gửi được giữ trong Tài khoản để đối chiếu." confirmLabel="Rời màn thời hạn sở hữu" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) exit(); }} />}

@@ -32,6 +32,7 @@ import { FileExportButton } from "@/components/file-export-button";
 import { ConfirmEdit } from "@/components/editor-sheet";
 import { VehicleChanges } from "@/components/vehicle-changes";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, useTheme } from "@/theme";
 
 type VehicleTab = "details" | "history";
@@ -92,6 +93,14 @@ function VehicleProfile({ id }: { id: string }) {
     staleTime: 30_000,
   });
 
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([
+      query.refetch(),
+      contractsQuery.refetch(),
+      ...(activeTab === "history" ? [historyQuery.refetch()] : []),
+    ]);
+  });
+
   if (!valid) return <StateView title="Không mở được xe" message="Bạn không có quyền truy cập hoặc ID xe không hợp lệ." />;
 
   if (query.isPending) return <StateView title="Đang tải hồ sơ xe" loading />;
@@ -119,14 +128,6 @@ function VehicleProfile({ id }: { id: string }) {
   );
   const primaryRental = openRentals[0];
 
-  const handleRefresh = () => {
-    void query.refetch();
-    void contractsQuery.refetch();
-    if (activeTab === "history") {
-      void historyQuery.refetch();
-    }
-  };
-
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
       <Stack.Screen options={{ title }} />
@@ -144,9 +145,8 @@ function VehicleProfile({ id }: { id: string }) {
           contentContainerStyle={styles.scrollContent}
           refreshControl={
             <RefreshControl
-              refreshing={query.isRefetching || contractsQuery.isRefetching}
+              {...pullRefresh}
               tintColor={theme.primary}
-              onRefresh={handleRefresh}
             />
           }
         >
@@ -382,9 +382,8 @@ function VehicleProfile({ id }: { id: string }) {
           keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
-              refreshing={historyQuery.isRefetching}
+              {...pullRefresh}
               tintColor={theme.primary}
-              onRefresh={handleRefresh}
             />
           }
           ListHeaderComponent={

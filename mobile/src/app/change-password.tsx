@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   View,
@@ -23,6 +20,7 @@ import {
   StateView,
   StatusBadge,
 } from "@/components/ui";
+import { KeyboardFormScrollView } from "@/components/keyboard-form-scroll-view";
 import { ConfirmEdit } from "@/components/editor-sheet";
 import { validateNewPassword } from "../../../shared/mobile-managed-accounts";
 
@@ -232,21 +230,17 @@ function Form() {
       edges={["left", "right", "bottom"]}
       style={{ flex: 1, backgroundColor: theme.background }}
     >
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      <KeyboardFormScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          padding: 16,
+          paddingBottom: 32,
+          gap: 12,
+          maxWidth: 760,
+          width: "100%",
+          alignSelf: "center",
+        }}
       >
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            padding: 16,
-            paddingBottom: 32,
-            gap: 12,
-            maxWidth: 760,
-            width: "100%",
-            alignSelf: "center",
-          }}
-        >
           {key ? (
             <Card style={{ gap: 12 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -380,8 +374,7 @@ function Form() {
               }}
             />
           )}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardFormScrollView>
     </SafeAreaView>
   );
 }

@@ -22,6 +22,7 @@ import { useTheme, money, dateTime } from "@/theme";
 import { Button, Card, InlineError, StateView, StatusBadge } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
 import { RentalDateTime } from "./rental-date-time";
+import { useSafeHeaderHeight } from "./keyboard-form-scroll-view";
 import { ConfirmEdit } from "./editor-sheet";
 import { CollapsibleList } from "./collapsible-list";
 type CollectionRow = {
@@ -57,7 +58,8 @@ export function ContractPreparation({ id }: { id: string }) {
 }
 function PreparationForm({ id }: { id: string }) {
   const theme = useTheme(),
-    { api, session } = useSession();
+    { api, session } = useSession(),
+    headerHeight = useSafeHeaderHeight();
   const [mode, setMode] = useState<"rental" | "reservation" | null>(null),
     [customRows, setCustomRows] = useState<CollectionRow[] | null>(null),
     [ack, setAck] = useState(false),
@@ -353,6 +355,7 @@ function PreparationForm({ id }: { id: string }) {
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? headerHeight : 0}
       >
         <FlatList
           ref={list}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
+import { Keyboard, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
+import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { router, useFocusEffect } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -59,12 +60,14 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
   }, [localError, action.error, action.key, reducedMotion]);
   const locked = !action.checked || action.busy || action.checking || !!action.key || !!action.receipt;
   const amount = customAmount ?? (data ? String(data.period.remaining) : ""), note = customNote ?? (data ? `Thu gia hạn #${data.period.version} · ${data.code}` : "");
+  const availableAccounts = data?.accounts.filter(row => row.method === method) || [];
+  const effectiveAccount = account || (availableAccounts.length === 1 ? `${method}:${availableAccounts[0].id}` : "");
   const billKey = bill.data?.photoRevision ? `${bill.data.version}:${bill.data.photoRevision}:${imageEpoch}` : "";
   function review() {
     Keyboard.dismiss(); setLocalError("");
     if (!data || locked || !billLedger.checked || billLedger.pending || billLedger.error || query.isFetching || query.isError || bill.isFetching || bill.isError) return;
     try {
-      setConfirm(reviewRenewalCollection(data, { amount, method, account, paidAt, note,
+      setConfirm(reviewRenewalCollection(data, { amount, method, account: effectiveAccount, paidAt, note,
         reviewedBill: billKey && readyBill === billKey && reviewedBill === billKey ? { version: bill.data!.version, revision: bill.data!.photoRevision! } : null }, Date.now()));
     } catch (cause) { setLocalError((cause as Error).message); }
   }
@@ -113,8 +116,17 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
   const source = bill.data?.photoRevision && api ? api.renewalBillImageSource(id, data.period.version, bill.data.photoRevision, true) : null;
   const chosenAccount = confirm && data.accounts.find(row => row.method === confirm.method && row.id === confirm.account_id);
   return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}>
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 18, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+    <KeyboardFormScrollView
+      ref={scroll}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ padding: 20, gap: 18, maxWidth: 760, width: "100%", alignSelf: "center" }}
+      footer={
+        <View style={{ padding: 16, borderTopWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}><View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
+          {action.key ? <Button label={action.busy ? "Đang ghi khoản thu theo kỳ" : "Đối chiếu khoản thu theo kỳ"} loading={action.busy || action.checking} onPress={() => setResolving(true)} /> :
+            <Button label="Rà soát khoản thu theo kỳ" disabled={locked || !billLedger.checked || billLedger.pending || !!billLedger.error || !data.available || !data.canWrite || query.isError || query.isFetching || bill.isError || bill.isFetching} onPress={review} />}
+        </View></View>
+      }
+    >
         <View style={{ gap: 4 }}><Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>{data.code}</Text>
           <Text style={{ color: theme.muted, fontSize: 14 }}>Thu tiền cho kỳ gia hạn #{data.period.version}</Text></View>
         {!!(localError || action.error) && <InlineError message={localError || action.error} />}
@@ -135,7 +147,8 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
         <Card style={{ gap: 16 }}>
           <FormField label="Số tiền thu cho kỳ (VND)" value={amount} onChangeText={setAmount} editable={!locked && data.available} keyboardType="number-pad" maxLength={20} />
           <ChoiceField label="Hình thức thu theo kỳ" value={method} choices={methods} disabled={locked} onChange={value => { setMethod(value as MobileCollectionMethod); setAccount(""); }} />
-          <ChoiceField label="Tài khoản nhận khoản thu theo kỳ" value={account} disabled={locked} searchable choices={data.accounts.filter(row => row.method === method).map(row => ({ value: `${row.method}:${row.id}`, label: row.label }))} onChange={setAccount} />
+          <ChoiceField label="Tài khoản nhận khoản thu theo kỳ" value={effectiveAccount} disabled={locked} searchable choices={availableAccounts.map(row => ({ value: `${row.method}:${row.id}`, label: row.label }))} onChange={setAccount} />
+          {availableAccounts.length === 0 && <InlineError message={method === "company_transfer" ? "Chưa có tài khoản công ty đang hoạt động. Đổi hình thức hoặc thêm TK công ty trong Sổ quỹ." : "Chưa có tài khoản nhận đúng cơ sở hợp đồng cho hình thức này."} />}
           <RentalDateTime label="thực thu theo kỳ" value={paidAt} onChange={setPaidAt} disabled={locked} />
           <FormField label="Nội dung thu theo kỳ" value={note} onChangeText={setNote} editable={!locked} multiline maxLength={2000} />
         </Card>
@@ -152,12 +165,7 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
           <Button size="sm" equalWidth secondary label="Ẩn bàn phím" onPress={Keyboard.dismiss} />
           <Button size="sm" equalWidth secondary label="Tải lại số liệu thu theo kỳ" loading={query.isFetching || bill.isFetching} disabled={action.busy || action.checking} onPress={() => { setReviewedBill(""); setImageEpoch(value => value + 1); void query.refetch(); void bill.refetch(); }} />
         </View>
-      </ScrollView>
-      <View style={{ padding: 16, borderTopWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}><View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
-        {action.key ? <Button label={action.busy ? "Đang ghi khoản thu theo kỳ" : "Đối chiếu khoản thu theo kỳ"} loading={action.busy || action.checking} onPress={() => setResolving(true)} /> :
-          <Button label="Rà soát khoản thu theo kỳ" disabled={locked || !billLedger.checked || billLedger.pending || !!billLedger.error || !data.available || !data.canWrite || query.isError || query.isFetching || bill.isError || bill.isFetching} onPress={review} />}
-      </View></View>
-    </KeyboardAvoidingView>
+      </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title="Xác nhận khoản đã thu theo kỳ?" message={`${data.code} · kỳ gia hạn #${confirm.version}. Thực nhận ${money(Number(confirm.amount))} · ${chosenAccount?.label || ""} · ${confirm.paid_at.replace("T", " ")}. Phí kỳ còn thiếu sau lần thu: ${money(data.period.remaining - Number(confirm.amount))}. Tổng hợp đồng và hẹn trả được giữ nguyên.${confirm.acknowledge_overpayment ? ` Khoản thu vượt số tiền hợp đồng còn thiếu ${money(Number(confirm.amount) - data.rentalRemaining!)}; chỉ xác nhận khi tiền đã thực nhận đúng như trên.` : ""}`}
       confirmLabel="Xác nhận đã thu cho kỳ" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void action.submit(input); }} />}
     {overlays}

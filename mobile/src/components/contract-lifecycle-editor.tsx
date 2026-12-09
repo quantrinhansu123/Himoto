@@ -14,7 +14,8 @@ import { useSession } from '@/providers/session';
 import { dateTime, money, useTheme } from '@/theme';
 import { contextualStatusLabel } from '@/lib/catalogue-config';
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from './ui';
-import { ChoiceField, FormField } from './form-fields';
+import { CheckboxField, FormField } from './form-fields';
+import { addRentalMonths } from '../../../shared/rental-calendar';
 import { RentalDateTime } from './rental-date-time';
 import { ConfirmEdit } from './editor-sheet';
 import { DraftVehiclePicker } from './draft-pickers';
@@ -115,10 +116,12 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
       return;
     }
     changed(() => {
+      const currentNow = now();
       setAction(next);
-      setAt(now());
+      setAt(currentNow);
       setConfirmed(false);
       setHoldUntil(next === 'update_hold' ? context.holdUntil || '' : '');
+      if (next === 'resume' && !resumeEnd) setResumeEnd(context.suggestedResumeEnd || addRentalMonths(currentNow, 1) || '');
     });
   }
   const currentPreview = preview.data?.at === at && (!resumeEnd || preview.data?.end === resumeEnd) && preview.data?.revision === context.revision;
@@ -178,7 +181,7 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
         </>}
       </>}
       <FormField label="Lý do / nội dung đối chiếu trạng thái" value={note} multiline maxLength={1000} editable={!disabled} onChangeText={v => changed(() => setNote(v))} hint="Không bắt buộc; ghi nội dung thực tế để giữ trong lịch sử." />
-      <ChoiceField label="Xác nhận đã đối chiếu thực tế" value={confirmed ? 'yes' : 'no'} disabled={disabled} choices={[{ value: 'no', label: 'Chưa xác nhận' }, { value: 'yes', label: action === 'complete_hold' ? 'Đã đối chiếu tổn thất công nợ và đồng ý hoàn thành' : action === 'close_bad_debt' ? 'Đã nhận đủ xe; khoản chưa thanh toán tiếp tục theo dõi và thu hồi' : 'Đã đối chiếu tình trạng xe, tiền và lịch thuê' }]} onChange={v => changed(() => setConfirmed(v === 'yes'))} />
+      <CheckboxField label={action === 'complete_hold' ? 'Đã đối chiếu tổn thất công nợ và đồng ý hoàn thành' : action === 'close_bad_debt' ? 'Đã nhận đủ xe; khoản chưa thanh toán tiếp tục theo dõi và thu hồi' : 'Đã đối chiếu tình trạng xe, tiền và lịch thuê'} checked={confirmed} disabled={disabled} onChange={v => changed(() => setConfirmed(v))} />
       {!!error && <InlineError message={error} />}
       <Button danger={selectedAction.action === 'mark_bad_debt'} label={selectedAction.action === 'mark_bad_debt' ? 'Xác nhận chuyển sang Nợ xấu' : 'Kiểm tra thao tác tình trạng'} disabled={disabled || !selectedAction.enabled} onPress={review} />
     </View>}

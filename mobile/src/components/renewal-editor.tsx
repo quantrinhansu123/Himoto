@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
+import { Keyboard, RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
+import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { router, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
@@ -48,9 +50,25 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const data = query.data;
   const method=customMethod??((["cash","transfer","company_transfer"] as const).find(m=>data?.accounts.some(a=>a.method===m))||"cash");
   const availableAccounts=data?.accounts.filter(a=>a.method===method)||[],effectiveAccount=account||(availableAccounts.length===1?`${method}:${availableAccounts[0].id}`:"");
+  const item = data?.items.rows.find(row => String(row.id) === itemId) ?? (!itemId && data?.items.total === 1 ? data.items.rows[0] : null);
+  const occurredAt = customOccurredAt ?? (!backfill && item?.returnAt ? renewalLocalTime(Date.parse(item.returnAt)) : initialOccurredAt);
+  const maxCount=unit==="day"?365:720,validCount=/^[0-9]+$/.test(count)&&Number(count)>=1&&Number(count)<=maxCount;
+  const returnAt=customReturnAt??(item?.returnAt&&validCount?addRentalDuration(item.returnAt,Number(count),unit):"");
+  const rate=customRate??(unit==="hour"?DEFAULT_RENEWAL_HOURLY_RATE:item?.dailyPrice?String(item.dailyPrice):"");
+  const units=item?.returnAt?renewalDurationUnits(item.returnAt,returnAt,unit):null,countValue=customReturnAt!==null?String(units||""):count;
+  const suggested=renewalRateSuggestion(item?.returnAt||null,returnAt,rate,unit),amount=customAmount??(suggested===null?"":String(suggested));
+  const parsedAmount = /^[0-9]+$/.test(amount) ? Number(amount) : 0;
+  const parsedExtra = /^[0-9]+$/.test(extraAmount) ? Number(extraAmount) : 0;
+  const parsedOutside = /^[0-9]+$/.test(outsideAmount) ? Number(outsideAmount) : 0;
+  const totalFee = parsedAmount + parsedExtra + parsedOutside;
+  const effectivelyCollected = collected && totalFee > 0;
   const bill = useQuery({ queryKey: ["renewal-bill", session?.user.id, session?.user.storeId, session?.user.allStores, id, data?.nextVersion],
-    queryFn: ({ signal }) => api!.renewalBill(id, data!.nextVersion, signal), enabled: !!api && !!data && collected,
+    queryFn: ({ signal }) => api!.renewalBill(id, data!.nextVersion, signal), enabled: !!api && !!data && effectivelyCollected,
     staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false, refetchOnReconnect: false });
+  const pull = usePullToRefresh(async () => {
+    await query.refetch();
+    if (effectivelyCollected) await bill.refetch();
+  });
   useFocusEffect(useCallback(() => {
     // Require a fresh visible bill review after returning from its upload step.
     setReviewedBill("");
@@ -60,22 +78,15 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
     const frame = requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: !reducedMotion }));
     return () => cancelAnimationFrame(frame);
   }, [localError, action.error, action.key, reducedMotion]);
-  const item = data?.items.rows.find(row => String(row.id) === itemId) ?? (!itemId && data?.items.total === 1 ? data.items.rows[0] : null);
-  const occurredAt = customOccurredAt ?? (!backfill && item?.returnAt ? renewalLocalTime(Date.parse(item.returnAt)) : initialOccurredAt);
-  const maxCount=unit==="day"?365:720,validCount=/^[0-9]+$/.test(count)&&Number(count)>=1&&Number(count)<=maxCount;
-  const returnAt=customReturnAt??(item?.returnAt&&validCount?addRentalDuration(item.returnAt,Number(count),unit):"");
-  const rate=customRate??(unit==="hour"?DEFAULT_RENEWAL_HOURLY_RATE:item?.dailyPrice?String(item.dailyPrice):"");
-  const units=item?.returnAt?renewalDurationUnits(item.returnAt,returnAt,unit):null,countValue=customReturnAt!==null?String(units||""):count;
-  const suggested=renewalRateSuggestion(item?.returnAt||null,returnAt,rate,unit),amount=customAmount??(suggested===null?"":String(suggested));
   const locked = !action.checked || action.busy || action.checking || !!action.key || !!action.receipt;
   const billKey = bill.data?.photoRevision ? `${bill.data.version}:${bill.data.photoRevision}` : "";
   const source = billKey && api ? api.renewalBillImageSource(id, bill.data!.version, bill.data!.photoRevision!) : null;
   function review() {
     Keyboard.dismiss(); setLocalError("");
-    if (!data || locked || query.isFetching || query.isError || (collected && (bill.isFetching || bill.isError))) return;
+    if (!data || locked || query.isFetching || query.isError || (effectivelyCollected && (bill.isFetching || bill.isError))) return;
     try {
-      if(Number(amount||0)+Number(extraAmount||0)+Number(outsideAmount||0)>0&&!collectionChosen)throw Error("Chọn đã nhận tiền hoặc chưa nhận tiền gia hạn.");
-      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected, method, account:effectiveAccount, paidAt,occurredAt,sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,
+      if(totalFee>0&&!collectionChosen)throw Error("Chọn đã nhận tiền hoặc chưa nhận tiền gia hạn.");
+      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected: effectivelyCollected, method, account:effectiveAccount, paidAt,occurredAt,sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,
         reviewedBill: billKey && readyBill === billKey && reviewedBill === billKey ? { version: bill.data!.version, revision: bill.data!.photoRevision! } : null }, Date.now()));
     } catch (cause) { setLocalError((cause as Error).message); }
   }
@@ -117,28 +128,51 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
     ? revenueSource.selected.name
     : (revenueSource.options.find(opt => String(opt.id) === sourceChoice)?.name ?? revenueSource.selected.name);
   return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}>
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-      <ScrollView
-        ref={scroll}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 20, gap: 18, maxWidth: 760, width: "100%", alignSelf: "center" }}
-        refreshControl={
-          <RefreshControl
-            refreshing={query.isRefetching}
-            onRefresh={() => {
-              void query.refetch();
-              if (collected) void bill.refetch();
-            }}
-            tintColor={theme.primary}
-          />
-        }
-      >
+    <KeyboardFormScrollView
+      ref={scroll}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ padding: 20, gap: 18, maxWidth: 760, width: "100%", alignSelf: "center" }}
+      refreshControl={
+        <RefreshControl
+          refreshing={pull.refreshing}
+          onRefresh={pull.onRefresh}
+          tintColor={theme.primary}
+        />
+      }
+      footer={
+        <View style={{ padding: 16, borderTopWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
+          <View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
+            {action.key ? <Button label={action.busy ? "Đang lưu gia hạn" : "Đối chiếu yêu cầu gia hạn"} loading={action.busy || action.checking} onPress={() => setResolving(true)} /> :
+              <Button label={effectivelyCollected ? "Lưu gia hạn và thu tiền" : "Lưu gia hạn"} disabled={locked || query.isError || query.isFetching || !data.available} onPress={review} />}
+          </View>
+        </View>
+      }
+    >
         <View style={{ gap: 6 }}>
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>{data.code}</Text>
           {backfill&&<Text style={{color:theme.warning,fontSize:13.5,lineHeight:20}}>Nhập bổ sung gia hạn bị quên. Xe đã trả chỉ bổ sung lịch sử và phí, giữ kho hiện tại. Kiểm tra lịch sử để tránh nhập trùng.</Text>}
           {!backfill&&data.status==="bad_debt"&&<Text style={{color:theme.warning,fontSize:13.5,lineHeight:20}}>Hợp đồng nợ xấu đã thu hồi xe. Bổ sung kỳ gia hạn sẽ cộng phí và lịch sử, giữ trạng thái nợ xấu và kho xe hiện tại.</Text>}
           <Text style={{ color: theme.muted, fontSize: 14 }}>Gia hạn #{data.nextVersion} · Tiền thuê còn thiếu {money(data.rentalRemaining)}</Text>
         </View>
+        {(data.totalAmount !== null || data.rentalPaid !== null || data.rentalRemaining !== null) && (
+          <Card style={{ gap: 4, padding: 14 }}>
+            <KeyValueRow label="Tổng hợp đồng hiện tại" value={money(data.totalAmount)} />
+            <KeyValueRow label="Đã thu tiền thuê" value={money(data.rentalPaid)} />
+            <KeyValueRow
+              label="Tiền thuê còn thiếu hiện tại"
+              value={money(data.rentalRemaining)}
+              emphasize={(data.rentalRemaining ?? 0) > 0}
+            />
+            {data.totalAmount !== null && (
+              <KeyValueRow
+                label="Tổng hợp đồng sau gia hạn"
+                value={money(data.totalAmount + parsedAmount + parsedExtra)}
+                valueColor={theme.primary}
+                emphasize
+              />
+            )}
+          </Card>
+        )}
         <Card style={{ gap: 10 }}>
           <ChoiceField
             label="Nguồn khách ghi nhận doanh số gia hạn"
@@ -199,47 +233,48 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           )}
           {suggested !== null && /^(0|[1-9]\d{0,12})$/.test(amount) && Number(amount) !== suggested && <Text style={{ color: theme.warning, fontSize: 15, lineHeight: 24 }}>Phí đang nhập khác gợi ý {money(suggested)}. Rà soát thời hạn và thỏa thuận trước khi lưu.</Text>}
           <FormField label="Số tiền phí khác (VNĐ)" value={extraAmount} onChangeText={setExtraAmount} editable={!locked} keyboardType="number-pad" maxLength={13} hint="Tùy chọn, ví dụ phí VAT. Khoản này cộng vào tổng hợp đồng." />
-          {!!extraAmount&&extraAmount!=="0"&&<FormField label="Tên khoản phí" value={extraName} onChangeText={setExtraName} editable={!locked} maxLength={100} />}
+          <FormField label="Tên khoản phí" value={extraName} onChangeText={setExtraName} editable={!locked} maxLength={100} />
           <FormField label="Số tiền thu ngoài (VNĐ)" value={outsideAmount} onChangeText={setOutsideAmount} editable={!locked} keyboardType="number-pad" maxLength={20} hint="Tùy chọn. Không cộng vào tiền thuê hoặc tổng hợp đồng." />
-          {!!outsideAmount && outsideAmount !== "0" && <FormField label="Tên khoản thu ngoài" value={outsideName} onChangeText={setOutsideName} editable={!locked} maxLength={100} />}
+          <FormField label="Tên khoản thu ngoài" value={outsideName} onChangeText={setOutsideName} editable={!locked} maxLength={100} />
           
           <FormField label={backfill?"Lý do nhập bổ sung":"Ghi chú"} value={note} onChangeText={setNote} editable={!locked} multiline maxLength={2000} />
         </Card>
         <Card style={{ gap: 16 }}>
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "700" }}>2. Kiểm tra khoản thu</Text>
-          <ChoiceField label="Trạng thái thu tiền gia hạn" value={!collectionChosen?"":collected ? "paid" : "unpaid"} disabled={locked}
-            choices={[{ value: "paid", label: "Đã thực nhận tiền gia hạn — ghi phiếu thu cùng lúc lưu" }, { value: "unpaid", label: "Chưa nhận tiền — ghi công nợ gia hạn" }]} onChange={value => { setCollected(value === "paid");setCollectionChosen(true); setReviewedBill(""); }} />
-          {collected ? <>
-            <Text style={{ color: theme.muted, fontSize: 15, lineHeight: 24 }}>Chỉ xác nhận khoản đã thực nhận. Thu một phần sau gia hạn được thực hiện bằng phiếu liên kết phiên bản.</Text>
-            <ChoiceField label="Hình thức thanh toán" value={method} choices={methods} disabled={locked} onChange={value => { setMethod(value as MobileCollectionMethod); setAccount(""); }} />
-            <ChoiceField label="Tài khoản nhận" value={effectiveAccount} disabled={locked} searchable choices={data.accounts.filter(row => row.method === method).map(row => ({ value: `${row.method}:${row.id}`, label: row.label }))} onChange={setAccount} />
-            {availableAccounts.length === 0 && (
-              <InlineError message={method === "company_transfer" ? "Chưa có tài khoản công ty đang hoạt động. Đổi hình thức hoặc thêm TK công ty trong Sổ quỹ." : "Chưa có tài khoản nhận đúng cơ sở hợp đồng cho hình thức này (Tiền mặt = két; Chuyển khoản = ngân hàng cơ sở)."} />
-            )}
-            {Number(outsideAmount || 0) > 0 && method === "company_transfer" && (
-              <InlineError message="Phí thu thêm (thu ngoài) không ghi vào tài khoản công ty. Chọn tiền mặt hoặc chuyển khoản cá nhân." />
-            )}
-            <RentalDateTime label="thực thu" value={paidAt} onChange={setPaidAt} disabled={locked} />
-            <Text style={{ color: theme.text, fontSize: 16, fontWeight: "700" }}>Bill cho phiên bản #{data.nextVersion}</Text>
-            {bill.isError && <InlineError message={bill.error.message} />}
-            {source ? <BillPhoto key={billKey} source={source} label="Bill gia hạn đã lưu" onReady={ready => setReadyBill(ready ? billKey : "")} /> : <Text style={{ color: theme.muted, fontSize: 15 }}>{bill.isPending ? "Đang kiểm tra bill…" : "Chưa có bill chính cho phiên bản này."}</Text>}
-            <Button secondary label="Chọn hoặc thay bill gia hạn" disabled={locked} onPress={() => { Keyboard.dismiss(); router.push({ pathname: "/renewal-bill/[id]", params: { id, returnTo: "renewal",...(backfill?{backfill:"1"}:{}) } }); }} />
-            <Button secondary label={billKey && reviewedBill === billKey ? "Đã rà soát bill đúng giao dịch" : "Xác nhận bill đúng giao dịch"} disabled={locked || !billKey || readyBill !== billKey || bill.isError || bill.isFetching} onPress={() => setReviewedBill(billKey)} />
-          </> : <Text style={{ color: theme.muted, fontSize: 15, lineHeight: 24 }}>Lưu ngày hẹn trả và phí thỏa thuận. Khoản chưa nhận không được ghi thành phiếu thu.</Text>}
+          {totalFee === 0 ? (
+            <Text style={{ color: theme.muted, fontSize: 15, lineHeight: 22 }}>
+              Gia hạn 0đ — không cần lập phiếu thu. Hệ thống sẽ lưu hẹn trả mới và ghi nhận phiên bản #{data.nextVersion}.
+            </Text>
+          ) : (
+            <>
+              <ChoiceField label="Trạng thái thu tiền gia hạn" value={!collectionChosen?"":collected ? "paid" : "unpaid"} disabled={locked}
+                choices={[{ value: "paid", label: "Đã thực nhận tiền gia hạn — ghi phiếu thu cùng lúc lưu" }, { value: "unpaid", label: "Chưa nhận tiền — ghi công nợ gia hạn" }]} onChange={value => { setCollected(value === "paid");setCollectionChosen(true); setReviewedBill(""); }} />
+              {effectivelyCollected ? <>
+                <Text style={{ color: theme.muted, fontSize: 15, lineHeight: 24 }}>Chỉ xác nhận khoản đã thực nhận. Thu một phần sau gia hạn được thực hiện bằng phiếu liên kết phiên bản.</Text>
+                <ChoiceField label="Hình thức thanh toán" value={method} choices={methods} disabled={locked} onChange={value => { setMethod(value as MobileCollectionMethod); setAccount(""); }} />
+                <ChoiceField label="Tài khoản nhận" value={effectiveAccount} disabled={locked} searchable choices={data.accounts.filter(row => row.method === method).map(row => ({ value: `${row.method}:${row.id}`, label: row.label }))} onChange={setAccount} />
+                {availableAccounts.length === 0 && (
+                  <InlineError message={method === "company_transfer" ? "Chưa có tài khoản công ty đang hoạt động. Đổi hình thức hoặc thêm TK công ty trong Sổ quỹ." : "Chưa có tài khoản nhận đúng cơ sở hợp đồng cho hình thức này (Tiền mặt = két; Chuyển khoản = ngân hàng cơ sở)."} />
+                )}
+                {parsedOutside > 0 && method === "company_transfer" && (
+                  <InlineError message="Phí thu thêm (thu ngoài) không ghi vào tài khoản công ty. Chọn tiền mặt hoặc chuyển khoản cá nhân." />
+                )}
+                <RentalDateTime label="thực thu" value={paidAt} onChange={setPaidAt} disabled={locked} />
+                <Text style={{ color: theme.text, fontSize: 16, fontWeight: "700" }}>Bill cho phiên bản #{data.nextVersion}</Text>
+                {bill.isError && <InlineError message={bill.error.message} />}
+                {source ? <BillPhoto key={billKey} source={source} label="Bill gia hạn đã lưu" onReady={ready => setReadyBill(ready ? billKey : "")} /> : <Text style={{ color: theme.muted, fontSize: 15 }}>{bill.isPending ? "Đang kiểm tra bill…" : "Chưa có bill chính cho phiên bản này."}</Text>}
+                <Button secondary label="Chọn hoặc thay bill gia hạn" disabled={locked} onPress={() => { Keyboard.dismiss(); router.push({ pathname: "/renewal-bill/[id]", params: { id, returnTo: "renewal",...(backfill?{backfill:"1"}:{}) } }); }} />
+                <Button secondary label={billKey && reviewedBill === billKey ? "Đã rà soát bill đúng giao dịch" : "Xác nhận bill đúng giao dịch"} disabled={locked || !billKey || readyBill !== billKey || bill.isError || bill.isFetching} onPress={() => setReviewedBill(billKey)} />
+              </> : <Text style={{ color: theme.muted, fontSize: 15, lineHeight: 24 }}>Lưu ngày hẹn trả và phí thỏa thuận. Khoản chưa nhận không được ghi thành phiếu thu.</Text>}
+            </>
+          )}
         </Card>
         <Button secondary label="Gửi Telegram hợp đồng" disabled={action.busy || action.checking} onPress={() => router.push({ pathname: "/contract-telegram/[id]", params: { id } })} />
         <View style={{ flexDirection: "row", gap: 10 }}>
           <Button size="sm" equalWidth secondary label="Ẩn bàn phím" onPress={Keyboard.dismiss} />
-          <Button size="sm" equalWidth secondary label="Tải lại số liệu gia hạn" loading={query.isFetching || (collected && bill.isFetching)} disabled={action.busy || action.checking} onPress={() => { setReviewedBill(""); void query.refetch(); if (collected) void bill.refetch(); }} />
+          <Button size="sm" equalWidth secondary label="Tải lại số liệu gia hạn" loading={query.isFetching || (effectivelyCollected && bill.isFetching)} disabled={action.busy || action.checking} onPress={() => { setReviewedBill(""); void query.refetch(); if (effectivelyCollected) void bill.refetch(); }} />
         </View>
-      </ScrollView>
-      <View style={{ padding: 16, borderTopWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
-        <View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
-          {action.key ? <Button label={action.busy ? "Đang lưu gia hạn" : "Đối chiếu yêu cầu gia hạn"} loading={action.busy || action.checking} onPress={() => setResolving(true)} /> :
-            <Button label={collected ? "Lưu gia hạn và thu tiền" : "Lưu gia hạn"} disabled={locked || query.isError || query.isFetching || !data.available} onPress={review} />}
-        </View>
-      </View>
-    </KeyboardAvoidingView>
+      </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title="Xác nhận gia hạn?" message={`${`Giao dịch gia hạn thực tế ${confirm.occurred_at?.replace("T"," ")}. `}${data.code} · ${item?.license || ""} · phiên bản #${confirm.expected_version}. Nguồn khách ghi nhận doanh số: ${resolvedSourceName}. Hẹn trả mới ${confirm.return_at.replace("T", " ")}. Phí gia hạn ${money(Number(confirm.amount))}; tổng hợp đồng sau lưu ${money(data.totalAmount===null?null:data.totalAmount + Number(confirm.amount))}.${outside ? ` Phí thu ngoài ${money(outside)} (${confirm.outside_name}), không cộng tổng hợp đồng.` : ""}${confirm.receipt ? ` Đã thực nhận ${money(Number(confirm.amount) + outside)} · ${accountLabel || ""} · ${confirm.receipt.paid_at.replace("T", " ")}. Bill đã rà soát cho đúng phiên bản.` : " Chưa thu tiền; lưu phí thỏa thuận và hẹn trả, không tạo phiếu thu."}${confirm.expected_amount !== undefined && confirm.expected_amount !== confirm.amount ? ` Phí khác gợi ý ${money(Number(confirm.expected_amount))}; xác nhận đúng thỏa thuận.` : ""}`}
       confirmLabel="Xác nhận lưu gia hạn" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void action.submit(input); }} />}
     {resolving && <ConfirmEdit title="Đối chiếu yêu cầu gia hạn?" message="Nếu đã ghi, ứng dụng trả lại đúng phiên bản và phiếu thu đã lưu. Nếu chưa ghi, máy chủ khóa mã cũ trước khi cho rà soát lại. Gia hạn hoặc khoản tiền đã ghi không bị hủy."

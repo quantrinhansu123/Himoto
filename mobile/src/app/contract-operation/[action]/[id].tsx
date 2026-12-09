@@ -10,7 +10,7 @@ import {
 import { PAYMENT_METHODS, vietnamPaymentTime, type PaymentMethod } from '../../../../../shared/payment-methods';
 import { validDraftTime } from '@himoto/mobile-draft-validation';
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from '@/components/ui';
-import { ChoiceField, FormField } from '@/components/form-fields';
+import { CheckboxField, ChoiceField, FormField } from '@/components/form-fields';
 import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 import { RentalDateTime } from '@/components/rental-date-time';
 import { ConfirmEdit } from '@/components/editor-sheet';
@@ -135,9 +135,7 @@ function SwapForm({ data, swap, write }: { data: Context<'battery_swap'>; swap: 
       editable={!write.locked} onChangeText={value => setPercent(value.replace(/\D/g, ''))} />
     <Text style={{ color: theme.text }}>Phí đổi pin {valid ? money(fee) : 'theo mức pin thực tế'}</Text>
     {fee > 0 && <>
-      <ChoiceField label={`Thu phí pin dưới ${BATTERY_SWAP_LOW_PERCENT}%`} value={collect ? 'yes' : 'no'}
-        choices={[{ value: 'no', label: 'Chưa nhận phí' }, { value: 'yes', label: `Đã nhận ${money(fee)}` }]}
-        disabled={write.locked} onChange={value => setCollect(value === 'yes')} />
+      <CheckboxField label={`Đã nhận phí đổi pin ${money(fee)} (pin dưới ${BATTERY_SWAP_LOW_PERCENT}%)`} checked={collect} disabled={write.locked} onChange={setCollect} />
       {collect && <PaymentFields method={method} onMethod={setMethod} account={selected} onAccount={setSelected} accounts={data.accounts}
         at={at} onAt={setAt} disabled={write.locked} />}
     </>}
@@ -154,7 +152,7 @@ function SwapForm({ data, swap, write }: { data: Context<'battery_swap'>; swap: 
 
 function Settlement({ data, write, initialMode }: { data: Context<'payment_settlement'>; write: Write; initialMode?: ContractSettlementMode }) {
   const theme = useTheme(), id = String(data.id), closed = data.status === 'completed';
-  const [mode, setMode] = useState<ContractSettlementMode>(() => (!closed && initialMode && ['partial', 'full', 'close_unpaid'].includes(initialMode) ? initialMode : 'partial'));
+  const [mode, setMode] = useState<ContractSettlementMode>(() => (initialMode === 'partial' || initialMode === 'full' || (!closed && initialMode === 'close_unpaid') ? initialMode : 'partial'));
   const [amount, setAmount] = useState(''), [method, setMethod] = useState<PaymentMethod>('cash');
   const [selected, setSelected] = useState(''), [at, setAt] = useState(vietnamPaymentTime), [note, setNote] = useState('');
   const [vehicles, setVehicles] = useState<Record<number, ContractSettlementVehicle>>({});

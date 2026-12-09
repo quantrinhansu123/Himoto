@@ -38,6 +38,7 @@ import {
 } from '../../../shared/mobile-notifications';
 import { useScreenActive } from '@/hooks/use-screen-active';
 import { useSession } from '@/providers/session';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
 import { Button, Card, Chip, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import {
@@ -278,6 +279,7 @@ export default function Notifications() {
     }
   }
 
+  const pullRefresh = usePullToRefresh(() => refreshAll());
   const activeGroups = (summaryQuery.data?.groups ?? []).filter(g => g.count > 0);
 
   return (
@@ -293,8 +295,7 @@ export default function Notifications() {
         }}
         refreshControl={
           <RefreshControl
-            refreshing={summaryQuery.isRefetching || inboxQuery.isRefetching}
-            onRefresh={() => { void refreshAll(); }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }

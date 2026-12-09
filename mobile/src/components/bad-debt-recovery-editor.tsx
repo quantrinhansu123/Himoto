@@ -30,13 +30,23 @@ function RecoveryForm({id}:{id:string}) {
   const [recoveredAt,setRecoveredAt]=useState(()=>returnLocalTime()),[note,setNote]=useState('');
   const [review,setReview]=useState<MobileRecoveryPreview|null>(null),[input,setInput]=useState<MobileRecoveryInput|null>(null);
   const [previewing,setPreviewing]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[resolve,setResolve]=useState(false),[reload,setReload]=useState(false);
-  const alive=useRef(true),running=useRef(false),abort=useRef<AbortController|null>(null);
+  const alive=useRef(true),running=useRef(false),abort=useRef<AbortController|null>(null),autoPicked=useRef(false);
   const action=useRecoveryWrite(id,!!selection||!!note);
   const query=useQuery({queryKey:['recovery-preparation',session?.user.id,session?.user.storeId,session?.user.allStores,id,page],
     queryFn:({signal})=>api!.recoveryPreparation(id,page,signal),enabled:action.checked&&!action.key&&step===0,placeholderData:keepPreviousData,
     staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
   const locked=previewing||action.busy||!action.checked||!!action.key;
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[]);
+  useEffect(()=>{
+    const d=query.data;
+    if(!d||autoPicked.current||selection)return;
+    const avail=d.items.rows.filter(r=>r.available);
+    if(d.items.total===1&&avail.length===1){
+      autoPicked.current=true;
+      const timer=setTimeout(()=>setSelection(prev=>prev??{order:d,item:avail[0]}),0);
+      return ()=>clearTimeout(timer);
+    }
+  },[query.data,selection]);
   const top=()=>{Keyboard.dismiss();scroll.current?.scrollTo({y:0,animated:!reduced});};
   function clearReview(){setReview(null);setInput(null);setError('');}
   async function preview(){

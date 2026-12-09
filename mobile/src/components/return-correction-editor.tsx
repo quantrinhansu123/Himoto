@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
+import { AccessibilityInfo, Keyboard, Text, View, type ScrollViewInstance } from 'react-native';
+import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, usePreventRemove } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -10,7 +11,7 @@ import { useReturnCorrectionWrite } from '@/hooks/use-return-correction-write';
 import { useSession } from '@/providers/session';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InlineError, StateView } from './ui';
-import { ChoiceField, FormField } from './form-fields';
+import { CheckboxField, ChoiceField, FormField } from './form-fields';
 import { RentalDateTime } from './rental-date-time';
 import { ConfirmEdit } from './editor-sheet';
 
@@ -30,8 +31,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
   if (itemId && !choices.some(c => c.value === itemId)) choices.push({ value: itemId, label: `Lượt đã chọn #${itemId}` });
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title: 'Hồ sơ trả xe' }} />
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 36 }}>
+    <KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 36 }}>
         {!!(write.error || write.query.error) && <InlineError message={write.error || write.query.error?.message || 'Chưa mở được lượt trả.'} />}
         {!!write.notice && <Text accessibilityLiveRegion="polite" style={text}>{write.notice}</Text>}
         {write.query.isPending && <StateView title="Đang kiểm tra lượt trả và lần sửa trước" loading />}
@@ -65,8 +65,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
         </Card>}
         {data && <ReturnCorrectionForm key={`${data.anchorItemId}:${version}`} initial={data} disabled={disabled || !!data.blockedReason} onDirty={() => { setDirty(true); if (!anchor) setAnchor(itemId); }} onReview={setConfirm} />}
         {data && !write.key && <Button secondary label="Tải hồ sơ lượt trả mới nhất" disabled={write.busy || profile.isFetching} onPress={() => setReload(true)} />}
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title="Thay thế quyết toán lượt trả đã ghi?" message={`${data?.code || `Hợp đồng #${id}`}\n${confirm.items.map(i => `Xe / lượt #${i.item_id} · trả ${dateTime(i.returned_at)} · phí trễ ${money(Number(i.fee_override || 0))} · sửa ${money(Number(i.repair_fee || 0))} · giảm sớm ${money(Number(i.early_discount || 0))}`).join('\n')}\nCác khoản thu: ${money(confirm.settlement.receipts.reduce((sum, r) => sum + Number(r.amount), 0))}\nHoàn tiền thuê: ${money(Number(confirm.settlement.rental_refund?.amount || 0))}\n\nHệ thống thay thế các phiếu thu và hoàn tiền thuê thuộc lượt này, đồng thời giữ lịch sử thay đổi.\nLý do: ${confirm.reason || 'Không nhập'}`} confirmLabel="Xác nhận sửa quyết toán lượt trả" busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void write.save(input); }} />}
     {!!switchTo && <ConfirmEdit title="Đổi sang lượt trả khác?" message="Nội dung chưa gửi của lượt đang sửa sẽ mất." confirmLabel="Mở lượt trả đã chọn" onCancel={() => setSwitchTo('')} onConfirm={() => { acceptAnchor(switchTo); setSwitchTo(''); }} />}
     {reload && <ConfirmEdit title="Tải lại hồ sơ trả xe mới nhất?" message="Thay nội dung đang sửa bằng số liệu xe và tiền mới nhất từ máy chủ." confirmLabel="Tải lại hồ sơ trả xe" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void profile.refetch().then(result => { if (result.data) { setDirty(false); setVersion(v => v + 1); } }); }} />}
@@ -75,7 +74,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
 }
 type Kind = 'late_fee' | 'repair_fee' | 'rental_debt' | 'rental_refund';
 type Row = MobileReturnRefund & { key: number; kind: Kind };
-const labels: Record<Kind, string> = { late_fee: 'Thu phí trễ', repair_fee: 'Thu phí sửa chữa', rental_debt: 'Thu công nợ thuê xe', rental_refund: 'Hoàn tiền thuê trả sớm' };
+const labels: Record<Kind, string> = { late_fee: 'Thu phí quá hạn', repair_fee: 'Thu phí sửa chữa', rental_debt: 'Thu công nợ thuê xe', rental_refund: 'Hoàn tiền thuê trả sớm' };
 function ReturnCorrectionForm({ initial, disabled, onDirty, onReview }: { initial: MobileReturnCorrectionProfile; disabled: boolean; onDirty: () => void; onReview: (input: MobileReturnCorrectionInput) => void }) {
   const theme = useTheme(), [items, setItems] = useState<MobileReturnCorrectionInput['items']>(() => initial.lines.map(l => ({ item_id: l.id, item_revision: l.revision, returned_at: local(l.returnedAt), hourly_rate: String(l.hourlyRate), fee_override: String(l.lateFee), repair_fee: String(l.repairFee), early_discount: String(l.earlyDiscount), repair_note: l.repairNote })));
   const [rows, setRows] = useState<Row[]>(() => [...initial.settlement.receipts, ...(initial.settlement.rental_refund ? [{ ...initial.settlement.rental_refund, kind: 'rental_refund' as const }] : [])].map((r, i) => ({ ...r, key: i })));
@@ -134,9 +133,9 @@ function ReturnCorrectionForm({ initial, disabled, onDirty, onReview }: { initia
       {!rows.length && <Text style={muted}>Chưa có khoản thu / hoàn trong lượt này. Chỉ thêm tiền thực tế đã nhận hoặc hoàn.</Text>}
       <Button secondary label="Thêm khoản thực thu / hoàn trong lượt trả" disabled={disabled || rows.length >= 52} onPress={() => change(() => { const key = Math.max(-1, ...rows.map(r => r.key)) + 1, account = initial.accounts.find(a => a.method === 'cash'); setRows(old => [...old, { key, kind: 'rental_debt', amount: '', method: 'cash', account_id: account?.id || 0, paid_at: local(new Date().toISOString()) }]); setRowKey(key); })} />
     </Card>
-    {!initial.settlement.refund && held > 0 && <Card style={{ gap: 16 }}><ChoiceField label="Chờ kế toán hoàn cọc" value={deferred ? 'yes' : 'no'} choices={[{ value: 'no', label: 'Không ghi chờ hoàn cọc' }, { value: 'yes', label: 'Chờ kế toán hoàn cọc' }]} disabled={disabled} onChange={v => change(() => setDeferred(v === 'yes'))} />{deferred && <><FormField label="Ngân hàng khách chờ hoàn cọc" value={recipient.bank} maxLength={150} editable={!disabled} onChangeText={bank => change(() => setRecipient(r => ({ ...r, bank })))} /><FormField label="Tài khoản khách chờ hoàn cọc" value={recipient.account} maxLength={150} editable={!disabled} onChangeText={account => change(() => setRecipient(r => ({ ...r, account })))} /><FormField label="Tên khách chờ hoàn cọc" value={recipient.name} maxLength={150} editable={!disabled} onChangeText={name => change(() => setRecipient(r => ({ ...r, name })))} /></>}</Card>}
+    {!initial.settlement.refund && held > 0 && <Card style={{ gap: 14 }}><CheckboxField label="Chờ kế toán hoàn cọc" checked={deferred} disabled={disabled} onChange={v => change(() => setDeferred(v))} />{deferred && <><FormField label="Ngân hàng khách chờ hoàn cọc" value={recipient.bank} maxLength={150} editable={!disabled} onChangeText={bank => change(() => setRecipient(r => ({ ...r, bank })))} /><FormField label="Tài khoản khách chờ hoàn cọc" value={recipient.account} maxLength={150} editable={!disabled} onChangeText={account => change(() => setRecipient(r => ({ ...r, account })))} /><FormField label="Tên khách chờ hoàn cọc" value={recipient.name} maxLength={150} editable={!disabled} onChangeText={name => change(() => setRecipient(r => ({ ...r, name })))} /></>}</Card>}
     <Card style={{ gap: 10 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>Đối chiếu dự kiến</Text><Text style={text}>Điều chỉnh phí: {money(adjustment)}</Text><Text style={text}>Tổng tiền thuê: {money(estimatedTotal)}</Text><Text style={text}>{balance !== null && balance < 0 ? 'Tiền thuê thu dư' : 'Tiền thuê còn thiếu'}: {money(balance === null ? null : Math.abs(balance))}</Text><Text style={text}>Cọc còn giữ: {money(held)}</Text><Text style={muted}>{initial.billing ? 'Máy chủ đối chiếu lại lịch đóng tiền theo giờ trả mới khi lưu.' : 'Máy chủ kiểm lại số dư, nhóm xe và phiếu trước khi xác nhận kết quả.'}</Text></Card>
-    <FormField label="Ghi chú lượt trả đã sửa" value={note} multiline maxLength={1000} editable={!disabled} onChangeText={v => change(() => setNote(v))} />
+    <FormField label="Ghi chú gửi cùng Telegram" value={note} multiline maxLength={1000} editable={!disabled} onChangeText={v => change(() => setNote(v))} />
     <FormField label="Lý do sửa trả xe (không bắt buộc)" value={reason} multiline maxLength={1000} editable={!disabled} onChangeText={v => change(() => setReason(v))} />
     {!!error && <InlineError message={error} />}
     <Button label="Kiểm tra sửa quyết toán lượt trả" disabled={disabled} onPress={review} />

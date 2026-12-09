@@ -245,7 +245,7 @@ export function SegmentedBar<T extends string>({
         onPress={() => onChange(opt.value)}
         style={({ pressed }) => [
           styles.segmentItem,
-          !scrollable && { flex: 1 },
+          !scrollable && { flex: 1, paddingHorizontal: 6 },
           {
             backgroundColor: active ? theme.surface : "transparent",
             borderColor: active ? theme.border : "transparent",
@@ -255,10 +255,14 @@ export function SegmentedBar<T extends string>({
         ]}
       >
         <Text
-          numberOfLines={1}
+          numberOfLines={scrollable ? 1 : 2}
+          adjustsFontSizeToFit={!scrollable}
+          minimumFontScale={0.82}
           style={{
             color: active ? theme.primary : theme.muted,
-            fontSize: 13,
+            fontSize: scrollable ? 13 : 12.5,
+            lineHeight: 16,
+            flexShrink: 1,
             fontWeight: active ? "700" : "600",
             textAlign: "center",
           }}
@@ -854,8 +858,8 @@ const styles = StyleSheet.create({
   },
   segmentItem: {
     minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
     alignItems: "center",

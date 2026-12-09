@@ -6,16 +6,15 @@ import {SHIFT_PHOTOS,type ShiftReport} from '../../../shared/mobile-shift-report
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
 import {useTheme} from '@/theme';
-import {Button,Card,InlineError,KeyValueRow,SegmentedBar} from './ui';
+import {Button,Card,Chip,InlineError,KeyValueRow,SegmentedBar} from './ui';
 import {PhotoBatch} from './photo-batch';
-import {ChoiceField} from './form-fields';
 import {BillPhoto} from './bill-photo';
 import {ConfirmEdit} from './editor-sheet';
 import {RecordVideoPlayer} from './record-video-player';
 import {ShiftTelegramStatus} from './shift-telegram-status';
 import {CollapsibleList} from './collapsible-list';
-export function ShiftEvidence({report,initialCategory,onChanged}:{report:ShiftReport;initialCategory?:'batteries'|'cash'|'personal'|'company'|'door';onChanged:()=>void}){
-  const{api,session}=useSession(),theme=useTheme(),[stage,setStage]=useState<'pgd'|'audit'>('pgd'),[category,setCategory]=useState<string>(initialCategory??'vehicles'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[deleting,setDeleting]=useState<string|null>(null);
+export function ShiftEvidence({report,initialCategory,initialStage='pgd',onChanged}:{report:ShiftReport;initialCategory?:'vehicles'|'batteries'|'cash'|'personal'|'company'|'door';initialStage?:'pgd'|'audit';onChanged:()=>void}){
+  const{api,session}=useSession(),theme=useTheme(),[stage,setStage]=useState<'pgd'|'audit'>(initialStage),[category,setCategory]=useState<string>(initialCategory??'vehicles'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[deleting,setDeleting]=useState<string|null>(null);
   const latestRevision=useRef<{key:string;revision:number|null}>({key:'',revision:null}),batchKey=`${report.id}:${stage}:${category}`;
   const writable=stage==='pgd'?report.status==='draft'&&(session!.user.allStores||session!.user.storeId===report.payload.store_id)&&session!.user.permissions.some(p=>p==='contracts.draft'||p==='finance.write'):report.status==='submitted'&&report.audit?.status!=='confirmed'&&session!.user.permissions.includes('shift.review');
   const categoryLabel=(value:string,label:string)=>value==='door'?'Ảnh an toàn cuối ca (thiết bị điện, khóa cửa)':label;
@@ -26,7 +25,14 @@ export function ShiftEvidence({report,initialCategory,onChanged}:{report:ShiftRe
     try{const intent=await pendingWrites.reserveExclusive(scope,operation,[operation,`shift.update:${report.id}`,`shift.audit:${report.id}`],()=>uuid.v4().toLowerCase());if(!intent.created)throw Error('Còn thao tác báo cáo ca chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.');await api.deleteShiftMedia(report.id,file.id,file.stage,file.category,report.revision,intent.key);const proof=await api.shiftResult(intent.key);if(proof.receipt.id!==report.id)throw Error('Phiếu không khớp báo cáo.');await pendingWrites.complete(scope,operation,intent.key);onChanged();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   return <View style={{gap:14}}><Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'800'}}>Minh chứng PGD / KTNB</Text>
     <SegmentedBar value={stage} options={[{value:'pgd',label:'PGD kiểm kê'},{value:'audit',label:'KTNB đối soát'}]} disabled={busy} onChange={v=>setStage(v)}/>
-    <ChoiceField label="Mục minh chứng ca" value={category} choices={SHIFT_PHOTOS.map(([value,label])=>({value,label:categoryLabel(value,label)}))} disabled={busy} onChange={setCategory}/>
+    <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+      {SHIFT_PHOTOS.map(([value,label])=>{
+        const count=(report.legacy_photos||[]).filter(slot=>stage==='pgd'&&slot===value).length+(report.media||[]).filter(m=>m.stage===stage&&m.category===value).length;
+        const short=value==='door'?'An toàn cuối ca':label;
+        return <Chip key={value} label={count?`${short} (${count})`:short} selected={category===value} disabled={busy} onPress={()=>setCategory(value)}/>;
+      })}
+    </View>
+    <Text style={{color:theme.text,fontSize:14.5,fontWeight:'700'}}>{categoryLabel(category,SHIFT_PHOTOS.find(([v])=>v===category)?.[1]||category)}</Text>
     <KeyValueRow label="Số lượng ảnh mục này" value={photoCount? `${photoCount} ảnh đã lưu` : 'Chưa có ảnh trong mục này'} emphasize={photoCount>0} />
     {!writable&&<Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>{stage==='pgd'&&report.status==='submitted'
       ?(report.payload.report_type??'end_shift')==='end_shift'?'Báo cáo đã chốt. Mở lại báo cáo để bổ sung ảnh PGD.':'Báo cáo đã chốt. Ảnh PGD đang ở chế độ xem.'

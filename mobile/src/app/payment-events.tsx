@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Volume2, VolumeX } from 'lucide-react-native';
 import { readSePaySound, setSePaySound } from '@/lib/sepay-notification-sound';
 import { useSession } from '@/providers/session';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InlineError, KeyValueRow, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 
@@ -15,12 +16,13 @@ export default function Route() {
     queryKey: ['sepay-events', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores],
     queryFn: ({ signal }) => api!.sepayEvents(0, signal), retry: false, enabled: allowed,
   });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem tiền về qua SePay" />;
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView
         contentContainerStyle={{ padding: 16, gap: 11, paddingBottom: 36, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-        refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13 }}>Biến động giao dịch chuyển khoản tự động đối chiếu hợp đồng</Text>
         {session && <SoundSetting key={session.user.id} userId={session.user.id} />}

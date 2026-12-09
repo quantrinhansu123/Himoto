@@ -7,6 +7,7 @@ import { Send } from 'lucide-react-native';
 import { CONTRACT_EVENT_LABELS, NOTICE_STATUS_LABELS, type ContractEventType } from '../../../shared/contract-telegram';
 import { useSession } from '@/providers/session';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { dateTime, useTheme } from '@/theme';
 import { Button, Card, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import { ChoiceField } from '@/components/form-fields';
@@ -22,12 +23,14 @@ function Pending() {
     retry: false,
   });
 
+  const pullRefresh = usePullToRefresh(() => query.refetch());
+
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
           Giao dịch chờ gửi, thiếu cấu hình, lỗi hoặc đã thu hồi. Mở từng mục để kiểm tra và gửi.

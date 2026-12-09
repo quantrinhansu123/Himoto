@@ -1,40 +1,406 @@
-import {useState} from 'react';
-import {Text,View} from 'react-native';
-import type {MobileDraftVehicle} from '@himoto/mobile-contract';
-import type {useContractPhotos} from '@/hooks/use-contract-photos';
-import {contractDocumentSlots,contractPhotoSlots,contractPhotoLabel} from '../../../shared/contract-photos';
-import {photoBaseSlot} from '../../../shared/photo-slot-groups';
-import {pendingContractPhotoLabel} from '@/lib/contract-photo-label';
-import {useTheme} from '@/theme';
-import {Button,Card,InlineError} from './ui';
-import {BillPhoto} from './bill-photo';
-import {ChoiceField} from './form-fields';
-import {ConfirmEdit} from './editor-sheet';
-export function ContractPhotoFields({photos,vehicles,disabled,plates=false,canOcr}:{photos:ReturnType<typeof useContractPhotos>;vehicles:MobileDraftVehicle[];disabled:boolean;plates?:boolean;canOcr:boolean}) {
-  const theme=useTheme(),[slot,setSlot]=useState('rental-document-1'),[removing,setRemoving]=useState<string|null>(null);
-  const locked=disabled||photos.picking;
-  const rows=photos.photos.filter(p=>plates?/^(?:plate-|scan_plate)/.test(p.slot):!(/^(?:plate-|scan_plate)/.test(p.slot)));
-  const choices=plates?[{value:'scan_plate',label:'Quét ảnh để tìm xe'},...vehicles.filter(v=>v.id).map(v=>({value:`plate-${v.id}`,label:`Biển số ${v.license||v.name}`}))]:
-    [...contractDocumentSlots('rental'),{key:'driver-license',label:'GPLX chụp khi lập hợp đồng'},...contractPhotoSlots('rental'),...contractPhotoSlots('handover')].filter(s=>!s.key.includes('-video-')).map(s=>({value:s.key,label:contractPhotoLabel(s.key)}));
-  const selected=plates?(choices.some(s=>s.value===slot)?slot:'scan_plate'):slot;
-  const canSelect=!plates||selected!=='scan_plate'||vehicles.some(v=>!v.id);
-  return <View style={{gap:14}}>
-    <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>{plates?'Ảnh biển số theo từng xe':'Ảnh lập hợp đồng / giao xe'}</Text>
-    <Text style={{color:theme.muted,fontSize:14,lineHeight:22}}>{plates?'Quét biển số chỉ chọn khi kho có đúng một xe khớp. Ảnh chưa đối chiếu vẫn được giữ.':'Ảnh được giữ trong form; sau khi lưu nháp sẽ rà soát đúng ID hợp đồng rồi tải lần lượt. Ảnh lỗi không tạo thêm bản nháp.'}</Text>
-    <ChoiceField label={plates?'Mục ảnh biển số':'Mục ảnh hợp đồng'} value={selected} choices={choices} onChange={setSlot} disabled={locked} searchable/>
-    {!canSelect&&<Text style={{color:theme.warning}}>Thêm dòng xe trống trước khi quét để chọn xe mới, hoặc chọn xe đã có để đối chiếu ảnh.</Text>}
-    <Button label={plates?'Chọn ảnh biển số':'Chọn ảnh hợp đồng'} secondary disabled={locked||!canSelect} onPress={()=>void photos.pick(selected)}/>
-    <Button label={plates?'Chụp ảnh biển số':'Chụp ảnh hợp đồng'} secondary disabled={locked||!canSelect} onPress={()=>void photos.pick(selected,true)}/>
-    {!!photos.error&&<InlineError message={photos.error}/>}{!!photos.notice&&<Text accessibilityLiveRegion="polite" style={{color:theme.muted,lineHeight:22}}>{photos.notice}</Text>}
-    {photos.reading&&<Button label="Bỏ qua đọc biển số" secondary onPress={photos.skip}/>}
-    {rows.map((row,index)=>{const label=pendingContractPhotoLabel(row.slot,vehicles);return <Card key={row.id} style={{gap:12}}>
-      <Text style={{color:theme.text,fontWeight:'600'}}>{label}</Text>
-      <BillPhoto context="hợp đồng" source={{uri:row.photo.uri}} label={`Ảnh đang chọn · ${label}`}/>
-      <Text style={{color:theme.muted}}>{row.photo.width} × {row.photo.height} · {Math.ceil(row.photo.size/1024)} KB</Text>
-      {plates&&<ChoiceField label={`Gắn xe cho ảnh ${index+1}`} value={photoBaseSlot(row.slot).replace('plate-','')} choices={vehicles.filter(v=>v.id).map(v=>({value:v.id,label:v.license||v.name}))} disabled={locked||photos.reading} onChange={id=>photos.bind(row.id,id)}/>}
-      {plates&&canOcr&&<Button label={`Đọc lại biển số · ${label}`} secondary disabled={locked||photos.reading} onPress={()=>void photos.read(row)}/>}
-      <Button label={`Bỏ ảnh đang chọn · ${label}`} secondary disabled={locked||photos.reading} onPress={()=>setRemoving(row.id)}/>
-    </Card>;})}
-    {removing&&<ConfirmEdit title="Bỏ ảnh khỏi bản nháp?" message="Ảnh chưa tải sẽ được bỏ khỏi form. Ảnh gốc trên điện thoại được giữ." confirmLabel="Bỏ ảnh này" onCancel={()=>setRemoving(null)} onConfirm={()=>{photos.remove(removing);setRemoving(null);}}/>}
-  </View>;
+import { useState } from 'react';
+import { Platform, Text, View } from 'react-native';
+import { Camera, Film, ImagePlus, RotateCcw, Trash2, Video } from 'lucide-react-native';
+import type { MobileDraftVehicle } from '@himoto/mobile-contract';
+import type { useContractPhotos } from '@/hooks/use-contract-photos';
+import {
+  contractEvidenceSlots,
+  contractPhotoSlots,
+  isSignedContractPhoto,
+} from '../../../shared/contract-photos';
+import { photoBaseSlot } from '../../../shared/photo-slot-groups';
+import { pendingContractPhotoLabel } from '@/lib/contract-photo-label';
+import { useTheme } from '@/theme';
+import { Button, Card, InlineError } from './ui';
+import { BillPhoto } from './bill-photo';
+import { ChoiceField } from './form-fields';
+import { ConfirmEdit } from './editor-sheet';
+
+export type ContractPhotoMode = 'customer' | 'license' | 'plates' | 'vehicle' | 'evidence';
+
+const VEHICLE_SLOTS = contractPhotoSlots('rental')
+  .filter((s) => !s.key.includes('-video-'))
+  .slice(0, 6);
+const VEHICLE_VIDEO_SLOTS = [
+  { key: 'rental-video-1', label: 'Video tình trạng xe 1' },
+  { key: 'rental-video-2', label: 'Video tình trạng xe 2' },
+  { key: 'rental-video-3', label: 'Video tình trạng xe 3' },
+];
+const EVIDENCE_SLOTS = contractEvidenceSlots('rental');
+
+export function ContractPhotoFields({
+  photos,
+  vehicles,
+  disabled,
+  mode,
+  plates = false,
+  foreign = false,
+  canOcr,
+  hint,
+}: {
+  photos: ReturnType<typeof useContractPhotos>;
+  vehicles: MobileDraftVehicle[];
+  disabled: boolean;
+  mode?: ContractPhotoMode;
+  plates?: boolean;
+  foreign?: boolean;
+  canOcr: boolean;
+  hint?: string;
+}) {
+  const theme = useTheme();
+  const [removing, setRemoving] = useState<{ kind: 'photo' | 'video'; id: string } | null>(null);
+  const resolvedMode: ContractPhotoMode = mode ?? (plates ? 'plates' : 'evidence');
+  const locked = disabled || photos.picking || photos.pickingVideo;
+
+  const slots: { key: string; label: string }[] = (() => {
+    switch (resolvedMode) {
+      case 'customer':
+        return foreign
+          ? [
+              { key: 'customer-id-front', label: 'Trang hộ chiếu / giấy tờ' },
+              { key: 'customer-id-back', label: 'Trang bổ sung (nếu có)' },
+            ]
+          : [
+              { key: 'customer-id-front', label: 'CCCD mặt trước' },
+              { key: 'customer-id-back', label: 'CCCD mặt sau' },
+            ];
+      case 'license':
+        return [{ key: 'driver-license', label: 'Giấy phép lái xe' }];
+      case 'plates':
+        return [
+          { key: 'scan_plate', label: 'Biển số để tự chọn xe' },
+          ...vehicles
+            .filter((v) => v.id)
+            .map((v) => ({ key: `plate-${v.id}`, label: `Biển số ${v.license || v.name}` })),
+        ];
+      case 'vehicle':
+        return VEHICLE_SLOTS;
+      case 'evidence':
+        return EVIDENCE_SLOTS;
+    }
+  })();
+
+  const matchesSlot = (photoSlot: string, slotKey: string) => {
+    if (slotKey === 'rental-document-1') {
+      return isSignedContractPhoto(photoSlot) || photoBaseSlot(photoSlot) === 'rental-document-1';
+    }
+    return photoBaseSlot(photoSlot) === slotKey;
+  };
+
+  const sectionPhotos = photos.photos.filter((p) =>
+    slots.some((s) => matchesSlot(p.slot, s.key)),
+  );
+  const sectionVideos = resolvedMode === 'vehicle' ? photos.videos : [];
+
+  const title = (() => {
+    switch (resolvedMode) {
+      case 'customer':
+        return foreign ? 'Chụp hộ chiếu · Tự điền bằng AI' : 'Chụp CCCD · Tự điền bằng AI';
+      case 'license':
+        return 'Chụp GPLX · Tự điền bằng AI';
+      case 'plates':
+        return 'Chụp biển số · Tự chọn xe bằng AI';
+      case 'vehicle':
+        return 'Ảnh xe 4 góc, toàn cảnh & video';
+      case 'evidence':
+        return 'Ảnh hợp đồng đã ký & bill chuyển khoản';
+    }
+  })();
+
+  const description =
+    hint ??
+    (() => {
+      switch (resolvedMode) {
+        case 'customer':
+          return 'Tối đa 2 ảnh mỗi mục. Chọn nhiều ảnh từ thư viện hoặc chụp từng mặt. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.';
+        case 'license':
+          return 'Chụp hoặc chọn ảnh giấy phép lái xe để AI tự điền số và ngày cấp.';
+        case 'plates':
+          return 'Quét biển số chỉ tự chọn khi kho có đúng một xe khớp. Ảnh chưa đối chiếu vẫn được giữ trong bản nháp.';
+        case 'vehicle':
+          return 'Không giới hạn số ảnh. Có thể tải thêm nhiều đợt. Tối đa 3 video; mỗi video tối đa 60 giây / 45 MB. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.';
+        case 'evidence':
+          return 'Chụp hợp đồng giấy đã ký và bill CK / tổng tiền mặt. Lưu cùng bản nháp, gửi Telegram khi bấm Gửi toàn bộ.';
+      }
+    })();
+
+  const hasBulkPhotos =
+    resolvedMode === 'customer' || resolvedMode === 'vehicle' || resolvedMode === 'evidence';
+  const showOcrFeedback =
+    resolvedMode === 'customer' || resolvedMode === 'license' || resolvedMode === 'plates';
+
+  return (
+    <Card style={{ gap: 12 }}>
+      <View style={{ gap: 4 }}>
+        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>
+          {title}
+        </Text>
+        <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{description}</Text>
+      </View>
+
+      {hasBulkPhotos && (
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {hasBulkPhotos && (
+              <Button
+                size="sm"
+                equalWidth={resolvedMode === 'vehicle'}
+                secondary
+                icon={<ImagePlus size={15} color={theme.text} />}
+                label="Chọn nhiều ảnh"
+                disabled={locked || photos.reading}
+                loading={photos.picking}
+                onPress={() => {
+                  void photos.pickMany(slots.map((s) => s.key));
+                }}
+              />
+            )}
+            {resolvedMode === 'vehicle' && (
+              <Button
+                size="sm"
+                equalWidth
+                secondary
+                icon={<Video size={15} color={theme.text} />}
+                label="Chọn video"
+                disabled={locked || sectionVideos.length >= 3}
+                loading={photos.pickingVideo}
+                onPress={() => {
+                  void photos.pickVideo(undefined, false);
+                }}
+              />
+            )}
+          </View>
+          <Text style={{ color: theme.muted, fontSize: 12.5 }}>
+            {resolvedMode === 'vehicle'
+              ? `${sectionPhotos.length} ảnh · ${sectionVideos.length} / 3 video`
+              : `${sectionPhotos.length} ảnh đã chọn`}
+          </Text>
+        </View>
+      )}
+
+      {showOcrFeedback && (
+        <>
+          {!!photos.error && <InlineError message={photos.error} />}
+          {!!photos.notice && (
+            <Text accessibilityLiveRegion="polite" style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
+              {photos.notice}
+            </Text>
+          )}
+          {photos.reading && (
+            <Button size="sm" secondary label="Bỏ qua AI" onPress={photos.skip} />
+          )}
+        </>
+      )}
+
+      {!showOcrFeedback && !!photos.error && <InlineError message={photos.error} />}
+
+      {slots.map((slot) => {
+        const slotRows = photos.photos.filter((p) => matchesSlot(p.slot, slot.key));
+        const scanBlocked =
+          resolvedMode === 'plates' &&
+          slot.key === 'scan_plate' &&
+          !vehicles.some((v) => !v.id);
+        return (
+          <View
+            key={slot.key}
+            style={{
+              gap: 8,
+              paddingTop: 10,
+              borderTopWidth: 1,
+              borderTopColor: theme.border,
+            }}
+          >
+            <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>
+              {slot.label}
+              {slotRows.length > 0 ? ` (${slotRows.length})` : ''}
+            </Text>
+            {scanBlocked && (
+              <Text style={{ color: theme.warning, fontSize: 12.5, lineHeight: 18 }}>
+                Bấm “Thêm xe” tạo dòng trống trước khi quét biển số mới, hoặc chọn ô biển số của xe đã chọn bên dưới.
+              </Text>
+            )}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {Platform.OS !== 'web' && (
+                <Button
+                  size="sm"
+                  equalWidth
+                  secondary
+                  icon={<Camera size={15} color={theme.text} />}
+                  label="Chụp ảnh"
+                  disabled={locked || photos.reading || scanBlocked}
+                  onPress={() => {
+                    void photos.pick(slot.key, true);
+                  }}
+                />
+              )}
+              <Button
+                size="sm"
+                equalWidth
+                secondary
+                icon={<ImagePlus size={15} color={theme.text} />}
+                label="Chọn ảnh"
+                disabled={locked || photos.reading || scanBlocked}
+                onPress={() => {
+                  void photos.pick(slot.key, false);
+                }}
+              />
+            </View>
+            {slotRows.map((row, index) => {
+              const rowLabel = pendingContractPhotoLabel(row.slot, vehicles);
+              return (
+                <View
+                  key={row.id}
+                  style={{
+                    gap: 8,
+                    padding: 10,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    backgroundColor: theme.background,
+                  }}
+                >
+                  <BillPhoto
+                    context="hợp đồng"
+                    source={{ uri: row.photo.uri }}
+                    label={`${slot.label} · ảnh ${index + 1}`}
+                  />
+                  <Text style={{ color: theme.muted, fontSize: 12.5 }}>
+                    {rowLabel} · {row.photo.width} × {row.photo.height} ·{' '}
+                    {Math.ceil(row.photo.size / 1024)} KB
+                  </Text>
+                  {resolvedMode === 'plates' && vehicles.some((v) => v.id) && (
+                    <ChoiceField
+                      label={`Gắn xe cho ảnh ${index + 1}`}
+                      value={photoBaseSlot(row.slot).replace('plate-', '')}
+                      choices={vehicles
+                        .filter((v) => v.id)
+                        .map((v) => ({ value: v.id, label: v.license || v.name }))}
+                      disabled={locked || photos.reading}
+                      onChange={(vehicleId) => {
+                        void photos.bind(row.id, vehicleId);
+                      }}
+                    />
+                  )}
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {showOcrFeedback && canOcr && (
+                      <Button
+                        size="sm"
+                        equalWidth
+                        secondary
+                        icon={<RotateCcw size={14} color={theme.text} />}
+                        label="Đọc lại AI"
+                        disabled={locked || photos.reading}
+                        onPress={() => {
+                          void photos.read(row);
+                        }}
+                      />
+                    )}
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      danger
+                      icon={<Trash2 size={14} color={theme.danger} />}
+                      label="Bỏ ảnh"
+                      disabled={locked || photos.reading}
+                      onPress={() => setRemoving({ kind: 'photo', id: row.id })}
+                    />
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        );
+      })}
+
+      {resolvedMode === 'vehicle' && (
+        <View style={{ gap: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.border }}>
+          <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: '800' }}>
+            Video tình trạng xe ({sectionVideos.length}/3)
+          </Text>
+          {VEHICLE_VIDEO_SLOTS.map((slot) => {
+            const vid = sectionVideos.find((v) => v.slot === slot.key);
+            return (
+              <View
+                key={slot.key}
+                style={{
+                  gap: 8,
+                  padding: 10,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  backgroundColor: theme.background,
+                }}
+              >
+                <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>
+                  {slot.label}
+                </Text>
+                {vid ? (
+                  <>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Film size={18} color={theme.primary} />
+                      <Text style={{ color: theme.text, fontSize: 13, flex: 1 }}>
+                        {vid.video.name} · {(vid.video.size / (1024 * 1024)).toFixed(1)} MB
+                        {vid.video.duration ? ` · ${Math.round(vid.video.duration)}s` : ''}
+                      </Text>
+                    </View>
+                    <Button
+                      size="sm"
+                      secondary
+                      danger
+                      icon={<Trash2 size={14} color={theme.danger} />}
+                      label="Bỏ video"
+                      disabled={locked}
+                      onPress={() => setRemoving({ kind: 'video', id: vid.id })}
+                    />
+                  </>
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {Platform.OS !== 'web' && (
+                      <Button
+                        size="sm"
+                        equalWidth
+                        secondary
+                        icon={<Video size={15} color={theme.text} />}
+                        label="Quay video"
+                        disabled={locked}
+                        onPress={() => {
+                          void photos.pickVideo(slot.key, true);
+                        }}
+                      />
+                    )}
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      icon={<Film size={15} color={theme.text} />}
+                      label="Chọn video"
+                      disabled={locked}
+                      onPress={() => {
+                        void photos.pickVideo(slot.key, false);
+                      }}
+                    />
+                  </View>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {removing && (
+        <ConfirmEdit
+          title={removing.kind === 'video' ? 'Bỏ video khỏi bản nháp?' : 'Bỏ ảnh khỏi bản nháp?'}
+          message="Tệp chưa tải sẽ được bỏ khỏi form. Tệp gốc trên thiết bị được giữ nguyên."
+          confirmLabel="Bỏ tệp này"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            if (removing.kind === 'video') photos.removeVideo(removing.id);
+            else void photos.remove(removing.id);
+            setRemoving(null);
+          }}
+        />
+      )}
+    </Card>
+  );
 }

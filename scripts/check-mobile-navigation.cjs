@@ -43,6 +43,7 @@ const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, '
   '../../../../shared/mobile-contract-workspaces': workspaces,
   '@/providers/session': { useSession: () => ({ session: { user }, api, logout: async () => {}, restore: async () => {} }) },
   '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
+  '@/hooks/use-pull-to-refresh': { usePullToRefresh: (onRefresh) => ({ refreshing: false, onRefresh }) },
   '@/hooks/use-workspace': { useWorkspace: () => ({ data: { stores: [{ id: 23, name: 'Branch A' }, { id: 24, name: 'Branch B' }] } }) },
   '@tanstack/react-query': { useQueryClient: () => queryClient,
     useInfiniteQuery: options => { infiniteOptions = options; return { data: { pages: [listPage] }, isSuccess: true, fetchNextPage: async () => { nextCalls++; }, ...infiniteState }; },

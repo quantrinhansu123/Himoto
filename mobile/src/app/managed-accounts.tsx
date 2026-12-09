@@ -7,6 +7,7 @@ import { router } from 'expo-router';
 import { Plus, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useSession } from '@/providers/session';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
 import { Button, Card, PaginationBar, SkeletonList, StateView } from '@/components/ui';
 import { ChoiceField } from '@/components/form-fields';
@@ -24,6 +25,7 @@ function List() {
   if (debounced.trim()) params.set('search', debounced.trim());
   const options = useQuery({ queryKey: ['managed-account-options', session!.user.id], queryFn: ({ signal }) => api!.managedAccountOptions(signal), enabled: allowed, retry: false });
   const query = useQuery({ queryKey: ['managed-accounts', session!.user.id, params.toString()], queryFn: ({ signal }) => api!.managedAccounts(params, signal), enabled: allowed, retry: false });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Chỉ quản trị viên được quản lý tài khoản" />;
 
   return (
@@ -32,7 +34,7 @@ function List() {
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-        refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>

@@ -12,6 +12,7 @@ import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, KeyValueRow, SegmentedBar, SkeletonList, StateView, StatusBadge } from "./ui";
 import { ChoiceField } from "./form-fields";
@@ -41,6 +42,7 @@ export function DirectoryScreen({ kind, initialStore }: { kind: MobileDirectoryK
   const query = useInfiniteQuery({ queryKey: ["directory", kind, session!.user.id, search, status, readStore, position], initialPageParam: 1,
     queryFn: ({ pageParam, signal }) => api!.directory(kind, new URLSearchParams({ page: String(pageParam), size: "20", search, status, ...(kind === "staff" ? { store: readStore, position } : {}) }).toString(), signal),
     getNextPageParam: page => page.page < page.pages ? page.page + 1 : undefined, enabled: allowed && (kind !== "stores" || storeTab === "stores") });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem danh bạ" />;
   const rows = [...new Map(query.data?.pages.flatMap(page => page.rows).map(row => [row.id, row])).values()];
   const stores = (workspace.data?.stores || []).filter(item => canReadAll || item.id === session!.user.storeId);
@@ -77,7 +79,7 @@ export function DirectoryScreen({ kind, initialStore }: { kind: MobileDirectoryK
 
   return <SafeAreaView edges={['bottom','left','right']} style={{flex:1,backgroundColor:theme.background}}>
     <FlatList data={rows} keyExtractor={row => String(row.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 11, maxWidth: 760, width: "100%", alignSelf: "center" }}
-      refreshControl={<RefreshControl refreshing={query.isRefetching && !query.isFetchingNextPage} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
+      refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 11 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>{kind === "staff" ? "Quản lý hồ sơ nhân sự và bộ phận" : "Quản lý danh sách cơ sở và ca làm việc"}</Text>

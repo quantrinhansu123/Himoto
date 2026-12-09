@@ -5,6 +5,7 @@ import { ScrollView, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { isSalesReportKind, type ReportSection, type ReportValue, type SalesReportKind } from "../../../../shared/mobile-reports";
 import { useSession } from "@/providers/session";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { StateView } from "@/components/ui";
 import { FileExportButton } from "@/components/file-export-button";
 import { SalesReportView } from "@/components/sales-report-view";
@@ -16,6 +17,7 @@ function ReportDetail({ kind, filters }: { kind: SalesReportKind; filters: strin
   query.set('section_pages', JSON.stringify(sectionPages));
   const params = query.toString(), allowed = session!.user.permissions.includes("contracts.read");
   const report = useQuery({ queryKey: ["sales-report", session!.user.id, kind, params], queryFn: ({ signal }) => api!.salesReport(kind, params, signal), enabled: allowed, retry: false });
+  const pullRefresh = usePullToRefresh(() => report.refetch());
   if (!allowed) return <StateView title="Không có quyền xem báo cáo" />;
   if (report.isPending) return <StateView title="Đang mở chi tiết báo cáo" loading />;
   if (report.isError) return <StateView title="Chưa mở được chi tiết báo cáo" message={report.error.message} retry={() => { void report.refetch(); }} />;
@@ -38,7 +40,7 @@ function ReportDetail({ kind, filters }: { kind: SalesReportKind; filters: strin
     return allRows;
   }
   const firstSection = report.data.sections[0];
-  return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}><ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16, maxWidth: 760, width: "100%", alignSelf: "center" }} refreshControl={<RefreshControl refreshing={report.isRefetching} tintColor={theme.primary} onRefresh={() => { void report.refetch(); }} />}>
+  return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}><ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16, maxWidth: 760, width: "100%", alignSelf: "center" }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}>
     {report.data.canExport ? (
       <FileExportButton key={params} disabled={report.isFetching||report.isError} load={signal => api!.salesReportExport(kind, params, signal)} />
     ) : firstSection?.rows.length ? (

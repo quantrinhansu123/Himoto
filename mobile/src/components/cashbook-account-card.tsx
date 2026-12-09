@@ -52,7 +52,7 @@ export function CashbookAccountCard({
       >
         <Text
           accessibilityRole="header"
-          numberOfLines={details ? 2 : 1}
+          numberOfLines={2}
           style={{
             color: theme.text,
             fontSize: details ? 19 : 15.5,
