@@ -200,6 +200,9 @@ export interface MobileContractDetail {
   hasBillingPlan: boolean;
   billingNextDueAt: string;
   billingDueAmount: number | null;
+  billingExpectedTotal?: number | null;
+  billingPaidPeriods?: number | null;
+  billingPeriodCount?: number | null;
   billingOverdueAt: string;
   holdUntil: string;
   heldAt: string;

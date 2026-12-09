@@ -1,6 +1,6 @@
 import type { MobileContractFormInput } from "../../../shared/mobile-contract-edit";
-import { useRef, useState, type PropsWithChildren, type ReactNode } from "react";
-import { FlatList, Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from "react";
+import { FlatList, Keyboard, Platform, Pressable, Text, View } from "react-native";
 import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react-native";
 import type {
   MobileContractDraft,
@@ -1579,6 +1579,12 @@ function InstallmentSheet({
     })),
   );
   const next = useRef(items.length);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const update = (key: string, value: Partial<(typeof items)[number]>) =>
     setRows((current) =>
       current.map((row) =>
@@ -1650,14 +1656,14 @@ function InstallmentSheet({
           </View>
         )}
       />
-      <View
-        style={{ padding: 18, borderTopWidth: 1, borderTopColor: theme.border }}
-      >
-        <Button
-          label="Áp dụng lịch đóng tiền"
-          onPress={() => onApply(rows.map((row) => row.value))}
-        />
-      </View>
+      {!keyboardVisible && (
+        <View style={{ padding: 18, borderTopWidth: 1, borderTopColor: theme.border }}>
+          <Button
+            label="Áp dụng lịch đóng tiền"
+            onPress={() => onApply(rows.map((row) => row.value))}
+          />
+        </View>
+      )}
     </EditorSheet>
   );
 }

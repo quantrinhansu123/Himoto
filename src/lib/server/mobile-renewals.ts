@@ -70,6 +70,8 @@ export async function readMobileRenewalPreparation(user: SessionUser, value: str
         WHERE entity_type='contracts' AND entity_id=$1 AND
           (slot=$2 OR slot LIKE $3 OR regexp_replace(slot,'-extra-[1-9][0-9]{0,14}$','')=$2) LIMIT 1`, [id, slot, `renewal-${nextVersion}-document-%`]);
       const availableItems=await mobileRenewalItems(client,id,context,backfill);
+      const draftRate = Number(composer?.draft?.unit_price ?? composer?.pricing?.unit_price);
+      const unitPrice = Number.isSafeInteger(draftRate) && draftRate > 0 && draftRate <= 9999999999999 ? draftRate : null;
       const closed=Boolean(composer?.lifecycle?.bad_debt_closure||composer?.lifecycle?.payment_closure);
       const blockedReason = mobileRenewalBlockedReason(context, !!composer?.installment_plan,backfill,availableItems.length,closed);
       const term = searchText((params.get("search") ?? "").trim());
@@ -78,7 +80,7 @@ export async function readMobileRenewalPreparation(user: SessionUser, value: str
       const result: MobileRenewalPreparation = {
         id: context.id, code: context.code, status: context.status, storeId: context.store_id, revision: context.revision,
         available: blockedReason === null, blockedReason, nextVersion,...(backfill?{backfill:true as const}:{}),
-        totalAmount: context.total_amount, rentalPaid: context.paid_amount, rentalRemaining: context.remaining,
+        totalAmount: context.total_amount, unitPrice, rentalPaid: context.paid_amount, rentalRemaining: context.remaining,
         items: { page, pages, total: items.length, rows: items.slice((page-1)*25, page*25) },
         accounts: (["cash", "transfer", "company_transfer"] as const).flatMap(method => paymentAccounts(context, method).map(account => ({id:account.id,method,label:account.label}))),
         evidence: {requiredForCollection:true,slot,present:!!evidence.rowCount}, revenueSource, observedAt:new Date().toISOString(),

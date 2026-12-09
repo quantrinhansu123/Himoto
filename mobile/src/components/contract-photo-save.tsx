@@ -272,6 +272,7 @@ export function ContractPhotoSave({
       setNotice(`Đang tải ${item.slot.replace('rental-video-', 'Video ')}…`);
       const info = await api.mediaSlotInfo(target(item.slot), item.slot);
       if (!current(at)) return;
+      if (info.photo) throw Error('Ô video đã có tệp. Kiểm tra video hiện có trước khi gửi lại.');
       const reserved = await pendingWrites.reserveExclusive(
         scope,
         vidOp,
@@ -339,9 +340,8 @@ export function ContractPhotoSave({
         if (vidReceipt.actorId !== session.user.id) {
           throw Error('Phiếu video không khớp người lưu. Giữ mã để đối chiếu.');
         }
+        await docs.current.markVideoSaved(item.id, contractId);
         await pendingWrites.complete(scope, vidOp, reserved.key);
-        if (!current(at)) return;
-        docs.current.markVideoSaved(item.id, contractId);
       } catch (cause) {
         await releasePendingOnRejection(scope, vidOp, reserved.key, cause);
         throw cause;
@@ -681,7 +681,7 @@ export function ContractPhotoSave({
                 else {
                   setConfirm(null);
                   void docs.current
-                    .clear()
+                    .clear(contractId)
                     .then(() => finishPhotos())
                     .catch(fail);
                 }

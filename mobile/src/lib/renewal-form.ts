@@ -27,7 +27,7 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
   if (!item) throw Error("Chọn xe đang thuê để gia hạn.");
   if (!validDraftTime(form.returnAt)) throw Error("Chọn ngày giờ hẹn trả mới hợp lệ.");
   if (item.returnAt && Date.parse(`${form.returnAt}:00+07:00`) <= Date.parse(item.returnAt)) throw Error("Hẹn trả mới phải sau hẹn trả hiện tại của xe.");
-  if(form.occurredAt!==undefined&&!validDraftTime(form.occurredAt))throw Error("Nhập ngày giờ bắt đầu gia hạn hợp lệ.");
+  if (form.occurredAt !== undefined && !validBackfillTime(form.occurredAt, now)) throw Error("Nhập ngày giờ bắt đầu gia hạn hợp lệ và không ở tương lai.");
   if(data.backfill){
     const occurred=form.occurredAt||'',at=Date.parse(`${occurred}:00+07:00`);
     if(!validBackfillTime(occurred,now)||item.startedAt&&at<Date.parse(item.startedAt)||item.completedAt&&at>Date.parse(item.completedAt))throw Error('Ngày bắt đầu gia hạn phải từ lúc bắt đầu thuê, không sau lúc trả xe thực tế và không ở tương lai.');
@@ -55,7 +55,7 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
   }
   const savedDailyRate = form.saveDailyRate === true && (form.unit || 'day') === 'day' && typeof form.rate === 'string' && /^[1-9]\d{0,8}$/.test(form.rate) && Number(form.rate) !== item.dailyPrice ? form.rate : undefined;
   const input: MobileRenewalInput = { item_id: item.id, item_revision: item.revision, order_revision: data.revision, expected_version: data.nextVersion,
-    return_at: form.returnAt, amount: String(amount), note, ...(form.occurredAt?{occurred_at:form.occurredAt}:{}),
+    return_at: form.returnAt, amount: String(amount), note, ...(form.occurredAt ? data.backfill ? { occurred_at: form.occurredAt } : { effective_at: form.occurredAt } : {}),
     ...(sourceStaffId !== undefined ? { source_staff_id: sourceStaffId } : {}),
     ...(expected === null ? {} : { expected_amount: String(expected) }),
     ...(savedDailyRate ? { daily_rate: savedDailyRate } : {}),

@@ -20,6 +20,6 @@ export async function resumeDraftWorkMedia(scope:ContractWorkScope,workId:string
   // above still has to authorize the saved contract under the current session.
   const pendingMetadata=await pendingWrites.lookup(head.work.scope,metadata.operation);check();
   if(!metadata.acknowledged||pendingMetadata===metadata.key){check();await work.settleMetadata(metadata.key,metadata.receipt);check();}
-  const photos=await work.restorePhotos();check();
-  return {work,photos,revision:metadata.receipt.revision};
+  const [photos,videos]=await Promise.all([work.restorePhotos(),work.restoreVideos()]);check();
+  return {work,photos,videos,revision:metadata.receipt.revision};
 }

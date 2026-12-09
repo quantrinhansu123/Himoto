@@ -13,6 +13,7 @@ export interface MobileRenewalInput {
   outside_name?: string;
   note: string;
   occurred_at?: string;
+  effective_at?: string;
   source_staff_id?: number;
   receipt?: {method:MobileCollectionMethod;account_id:number;paid_at:string};
   bill_revision?: string;

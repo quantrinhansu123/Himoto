@@ -407,7 +407,7 @@ export function ContractPhotoFields({
           confirmLabel="Bỏ tệp này"
           onCancel={() => setRemoving(null)}
           onConfirm={() => {
-            if (removing.kind === 'video') photos.removeVideo(removing.id);
+            if (removing.kind === 'video') void photos.removeVideo(removing.id);
             else void photos.remove(removing.id);
             setRemoving(null);
           }}

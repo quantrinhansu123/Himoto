@@ -19,7 +19,7 @@ const iso = (value: unknown) => value instanceof Date ? value.toISOString() : va
 export function parseRenewalInput(body: unknown): RenewalInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ContractRenewalError('Thông tin gia hạn không hợp lệ.');
   const input = body as Record<string, unknown>;
-  if (Object.keys(input).some(key => !['item_id', 'item_revision', 'order_revision', 'return_at', 'amount', 'expected_amount', 'daily_rate', 'note', 'request_id', 'receipt','occurred_at','outside_amount','outside_name','source_staff_id'].includes(key)) ||
+  if (Object.keys(input).some(key => !['item_id', 'item_revision', 'order_revision', 'return_at', 'amount', 'expected_amount', 'daily_rate', 'note', 'request_id', 'receipt','occurred_at','effective_at','outside_amount','outside_name','source_staff_id'].includes(key)) ||
       !Number.isSafeInteger(input.item_id) || Number(input.item_id) <= 0 ||
       typeof input.item_revision !== 'string' || !/^\d{1,20}$/.test(input.item_revision) ||
       typeof input.order_revision !== 'string' || !/^\d{1,20}$/.test(input.order_revision) ||
@@ -34,9 +34,12 @@ export function parseRenewalInput(body: unknown): RenewalInput {
   if (outsideAmount > 0 && (typeof input.outside_name !== 'string' || !input.outside_name.trim())) throw new ContractRenewalError('Nhập tên phí thu thêm (thu ngoài).');
   if (Number(input.amount) + outsideAmount > MAX_PAYMENT_AMOUNT) throw new ContractRenewalError('Tổng chi phí gia hạn và phí thu thêm vượt giới hạn.');
   if(input.occurred_at!==undefined&&(typeof input.occurred_at!=='string'||!validRenewalTime(input.occurred_at)))throw new ContractRenewalError('Nhập ngày giờ bắt đầu gia hạn hợp lệ.');
+  if (input.effective_at !== undefined && (input.occurred_at !== undefined || typeof input.effective_at !== 'string' || !validRenewalTime(input.effective_at)))
+    throw new ContractRenewalError('Nhập ngày giờ bắt đầu gia hạn hợp lệ.');
   const returnAt = new Date(`${input.return_at}:00+07:00`);
   if (!Number.isFinite(returnAt.getTime()) || new Date(returnAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 16) !== input.return_at) throw new ContractRenewalError('Ngày trả mới không hợp lệ.');
   const result: RenewalInput = { item_id: Number(input.item_id), item_revision: input.item_revision, order_revision: input.order_revision, return_at: input.return_at, amount: input.amount, note: input.note.trim(),...(input.occurred_at?{occurred_at:input.occurred_at as string}:{}),
+    ...(typeof input.effective_at === 'string' ? { effective_at: input.effective_at } : {}),
     ...(outsideAmount > 0 ? { outside_amount: String(outsideAmount), outside_name: String(input.outside_name).trim() } : {}),
     ...(input.expected_amount === undefined ? {} : { expected_amount: input.expected_amount }),
     ...(input.daily_rate === undefined ? {} : { daily_rate: input.daily_rate }) };
@@ -83,8 +86,9 @@ export async function recordContractRenewal(client: Database, orderId: number, a
   if (!RENEWAL_STATUSES.includes(String(item.order_status))&&!(historical&&['completed','wait_payment','bad_debt'].includes(String(item.order_status)))) throw new ContractRenewalError('Chỉ gia hạn hợp đồng đang thuê hoặc nhập bổ sung đúng lịch sử của xe đã trả.', 409);
   // Recording a late renewal can happen after its new scheduled return date.
   // Renewal dates can differ from the rental bounds and current time.
-  const occurred=input.occurred_at?`${input.occurred_at}:00+07:00`:undefined;
-  if(occurred&&!validRenewalTime(input.occurred_at!))throw new ContractRenewalError('Nhập ngày giờ bắt đầu gia hạn hợp lệ.');
+  const renewalTime = input.occurred_at ?? input.effective_at;
+  if (renewalTime && !validRenewalTime(renewalTime)) throw new ContractRenewalError('Nhập ngày giờ bắt đầu gia hạn hợp lệ.');
+  const occurred = renewalTime ? `${renewalTime}:00+07:00` : undefined;
   if (item.order_revision !== input.order_revision || item.item_revision !== input.item_revision) throw new ContractRenewalError('Hợp đồng vừa được cập nhật. Đóng và mở lại Gia hạn để xem số liệu mới.', 409);
   const beforeReturn = iso(item.return_at);
   const newReturn = `${input.return_at}:00+07:00`;
@@ -107,7 +111,7 @@ export async function recordContractRenewal(client: Database, orderId: number, a
     : undefined);
   // Receipt/event time is separate from the rental period's before_return_at.
   const recordedAt = new Date().toISOString();
-  const effectiveTime = input.occurred_at || input.receipt?.paid_at;
+  const effectiveTime = renewalTime || input.receipt?.paid_at;
   const voucherAt = effectiveTime ? `${effectiveTime}:00+07:00` : recordedAt;
   const sources = await renewalRevenueSources(client,item,input.source_staff_id!==undefined);
   const source = input.source_staff_id===undefined ? sources.selected : sources.options.find(person=>person.id===input.source_staff_id);

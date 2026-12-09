@@ -30,6 +30,7 @@ import {
 } from "lucide-react-native";
 import type { MobileRecord } from "@himoto/mobile-contract";
 import { rentalDayCount } from "../../../shared/rental-time";
+import { paymentMethodLabel, type PaymentMethod } from "../../../shared/payment-methods";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useSession } from "@/providers/session";
@@ -549,7 +550,8 @@ export function ContractDetailView({
   const isOwnership = ["ownership", "ownership_cd"].includes(detail?.rentalType || record.monitoring?.rentalType || "");
   const canEdit = session?.user.role === "admin" || permissions.includes("contracts.draft");
   const canPay = status !== "draft" && status !== "cancelled" && permissions.includes("finance.write");
-  const canEditRentalTerms = status !== "draft" && !isOwnership && !isInstallment && canEdit;
+  const issued = status !== "draft" && status !== "cancelled";
+  const canEditRentalTerms = issued && !isOwnership && !isInstallment && canEdit;
   const totalAmount = detail?.totalAmount ?? record.totalAmount;
   const paidAmount = detail?.paidAmount ?? record.paidAmount;
   const remaining = !detail?.paymentMismatch && totalAmount != null && paidAmount != null ? Math.max(totalAmount - paidAmount, 0) : null;
@@ -1022,7 +1024,7 @@ export function ContractDetailView({
             <Card style={{ gap: 8 }}>
               <Text style={[styles.cardTitle, { color: theme.text }]}>Chỉnh sửa & phát hành</Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {status !== "draft" && canEdit && (
+                {issued && canEdit && (
                   <Button
                     size="sm"
                     equalWidth
@@ -1040,7 +1042,7 @@ export function ContractDetailView({
                   onPress={() => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } })}
                 />
               </View>
-              {status !== "draft" && canEdit && (
+              {issued && canEdit && (
                 <Button
                   size="sm"
                   secondary
@@ -1252,13 +1254,23 @@ export function ContractDetailView({
                 {!!detail?.depositPaymentMethod && <KeyValueRow label="Hình thức đặt cọc" value={detail.depositPaymentMethod} />}
               </View>
 
+              {detail?.hasBillingPlan && (
+                <View style={{ gap: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border }}>
+                  <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>Lịch đóng tiền thuê sở hữu</Text>
+                  <KeyValueRow label="Tiền thuê theo lịch (cọc riêng)" value={money(detail.billingExpectedTotal ?? null)} />
+                  <KeyValueRow label="Đã đóng đủ kỳ" value={`${detail.billingPaidPeriods ?? "—"} / ${detail.billingPeriodCount ?? "—"}`} />
+                  <KeyValueRow label="Ngày hẹn cần đóng tiếp theo" value={detail.billingNextDueAt ? dateTime(detail.billingNextDueAt) : "Không còn khoản đến hẹn"} />
+                  <KeyValueRow label="Tiền đến hạn còn thiếu" value={money(detail.billingDueAmount)} />
+                </View>
+              )}
+
               {detail && detail.extraCharges.length > 0 && (
                 <View style={{ gap: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border }}>
                   {detail.extraCharges.length <= 4 && <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>Phí khác trong hợp đồng</Text>}
                   <CollapsibleList title="Phí khác trong hợp đồng" count={detail.extraCharges.length}
                     summary={`${detail.extraCharges.length} khoản phí`}>
                   {detail.extraCharges.map((ch, idx) => (
-                    <KeyValueRow key={idx} label={ch.name || `Phí #${idx + 1}`} value={money(Number(ch.amount || 0))} />
+                    <KeyValueRow key={idx} label={ch.name || `Phí #${idx + 1}`} value={`${money(Number(ch.amount || 0))}${ch.method ? ` · ${paymentMethodLabel(ch.method as PaymentMethod)}` : ""}`} />
                   ))}
                   </CollapsibleList>
                 </View>
@@ -1330,7 +1342,7 @@ export function ContractDetailView({
                   onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "renewal", id } })}
                 />
               )}
-              {permissions.includes("contracts.renew") && (
+              {issued && permissions.includes("contracts.renew") && (
                 <Button
                   size="sm"
                   secondary
@@ -1402,7 +1414,7 @@ export function ContractDetailView({
                 icon={<Printer size={15} color={theme.primaryText} />}
                 onPress={() => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } })}
               />
-              {status !== "draft" && canEdit && (
+              {issued && canEdit && (
                 <Button
                   size="sm"
                   secondary

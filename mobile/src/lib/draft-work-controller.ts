@@ -6,6 +6,7 @@ import type {MobileCustomerPhotoCopyReceipt,MobileCustomerPhotoCopyReview} from 
 import type {ContractWorkHead} from './contract-work-journal';
 import type {openNativeContractWorkStore} from './contract-work-files';
 import type {RecordMediaPhoto} from './record-media-photo';
+import type {WorkLocalVideo} from './draft-work-videos';
 import {reserveContractWorkIntent,settleContractWorkIntent} from './contract-work-intent';
 
 type Store=Awaited<ReturnType<typeof openNativeContractWorkStore>>;
@@ -55,6 +56,9 @@ export function createDraftWorkController({store,scope,workId,baseDraftId,initia
     pending(kind:ContractWorkAttempt['kind']){return head?.work.attempts.find(a=>a.kind===kind&&(a.state==='planned'||!a.acknowledged))?.key??null;},
     owns(key:string){return !!head?.work.attempts.some(a=>a.key===key);},
     metadataReceipt(){const row=head?.work.attempts.find(a=>a.kind==='metadata'&&a.state==='committed');return row?.kind==='metadata'?row.receipt:null;},
+    restoreVideos(): Promise<WorkLocalVideo[]> { return head ? store.listVideos(workId) : Promise.resolve([]); },
+    importVideo(row: WorkLocalVideo) { return serial(async () => { await flushNow(); return store.importVideo(workId, row); }); },
+    removeVideo(id: string, savedTo?: number) { return serial(async () => { await store.removeVideo(workId, id, savedTo); }); },
     async restorePhotos():Promise<WorkLocalPhoto[]>{
       if(!head)return[];const result:WorkLocalPhoto[]=[];
       for(const photo of head.work.photos.filter(p=>!p.discarded)){

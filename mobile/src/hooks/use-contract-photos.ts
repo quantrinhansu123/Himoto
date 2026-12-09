@@ -3,9 +3,10 @@ import { uuid } from 'expo';
 import type { MobileContractDraft, MobileDraftInventory } from '@himoto/mobile-contract';
 import { useSession } from '@/providers/session';
 import { selectRecordMediaPhotos, type RecordMediaPhoto } from '@/lib/record-media-photo';
-import { selectRecordVideo, type RecordVideo } from '@/lib/record-video';
+import { selectRecordVideo } from '@/lib/record-video';
 import { nextPhotoInGroup, photoBaseSlot } from '../../../shared/photo-slot-groups';
 import { nextSignedContractPhotoSlot } from '../../../shared/contract-photos';
+import type { WorkLocalVideo } from '@/lib/draft-work-videos';
 import type { DraftWorkController, WorkLocalPhoto } from '@/lib/draft-work-controller';
 import { prepareDraftWorkTransition } from '@/lib/draft-work-transition';
 import { plateKey } from '../../../shared/mobile-plate-ocr';
@@ -19,12 +20,7 @@ export interface ContractPendingPhoto {
   durable?: boolean;
 }
 
-export interface ContractPendingVideo {
-  id: string;
-  slot: string;
-  video: RecordVideo;
-  savedTo?: number;
-}
+export type ContractPendingVideo = WorkLocalVideo;
 
 export function useContractPhotos({
   getVehicleIds,
@@ -33,10 +29,12 @@ export function useContractPhotos({
   onCustomerOcr,
   work = null,
   initialPhotos = [],
+  initialVideos = [],
   draftId,
 }: {
   work?: DraftWorkController | null;
   initialPhotos?: WorkLocalPhoto[];
+  initialVideos?: WorkLocalVideo[];
   draftId?: number;
   getVehicleIds: () => string[];
   onVehicle: (vehicle: MobileDraftInventory['rows'][number], before: string[], scan: boolean) => void;
@@ -49,7 +47,7 @@ export function useContractPhotos({
 }) {
   const { api, session } = useSession();
   const [photos, setPhotos] = useState<ContractPendingPhoto[]>(initialPhotos);
-  const [videos, setVideos] = useState<ContractPendingVideo[]>([]);
+  const [videos, setVideos] = useState<ContractPendingVideo[]>(initialVideos);
   const [picking, setPicking] = useState(false);
   const [pickingVideo, setPickingVideo] = useState(false);
   const [reading, setReading] = useState(false);
@@ -58,7 +56,7 @@ export function useContractPhotos({
 
   const persisting = useRef<Promise<void> | null>(null);
   const current = useRef<ContractPendingPhoto[]>(initialPhotos);
-  const currentVideos = useRef<ContractPendingVideo[]>([]);
+  const currentVideos = useRef<ContractPendingVideo[]>(initialVideos);
   const get = useRef(getVehicleIds);
   const apply = useRef(onVehicle);
   const getCust = useRef(getCustomer);
@@ -413,11 +411,12 @@ export function useContractPhotos({
         video?.dispose();
         return;
       }
-      const row: ContractPendingVideo = {
-        id: uuid.v4().toLowerCase(),
-        slot: targetSlot,
-        video,
-      };
+      let row: ContractPendingVideo = { id: uuid.v4().toLowerCase(), slot: targetSlot, video };
+      if (work) {
+        try { row = await work.importVideo(row); }
+        finally { video.dispose(); }
+      }
+      if (!alive.current || at !== token.current) { row.video.dispose(); return; }
       replaceVideos([...currentVideos.current, row]);
       setNotice('Đã giữ video trong bản nháp. Video sẽ được tải lên khi lưu hợp đồng.');
     } catch (cause) {
@@ -430,16 +429,25 @@ export function useContractPhotos({
     }
   }
 
-  function removeVideo(id: string) {
-    const old = currentVideos.current.find((v) => v.id === id);
-    replaceVideos(currentVideos.current.filter((v) => v.id !== id));
-    old?.video.dispose();
+  async function removeVideo(id: string) {
+    if (videoBusy.current) return;
+    videoBusy.current = true;
+    setPickingVideo(true);
+    try {
+      if (work) await work.removeVideo(id);
+      const old = currentVideos.current.find(row => row.id === id);
+      if (alive.current) replaceVideos(currentVideos.current.filter(row => row.id !== id));
+      old?.video.dispose();
+    } catch (cause) { if (alive.current) setError((cause as Error).message); }
+    finally { videoBusy.current = false; if (alive.current) setPickingVideo(false); }
   }
 
-  function markVideoSaved(id: string, contractId: number) {
-    replaceVideos(
-      currentVideos.current.map((v) => (v.id === id ? { ...v, savedTo: contractId } : v)),
-    );
+  async function markVideoSaved(id: string, contractId: number) {
+    if (work) await work.removeVideo(id, contractId);
+    const old = currentVideos.current.find(row => row.id === id);
+    // The saved file is available through the receipt, so drop its local association.
+    if (alive.current) replaceVideos(currentVideos.current.filter(row => row.id !== id));
+    old?.video.dispose();
   }
 
   async function ensurePersistent() {
@@ -526,9 +534,12 @@ export function useContractPhotos({
     }
   }
 
-  async function clear() {
+  async function clear(contractId?: number) {
     skip();
-    if (work) await work.discardUnsentPhotos();
+    if (work) {
+      await work.discardUnsentPhotos();
+      for (const video of currentVideos.current) await work.removeVideo(video.id, contractId);
+    }
     const old = current.current;
     replace([]);
     old.forEach((p) => p.photo.dispose());

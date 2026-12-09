@@ -6,6 +6,7 @@ import {uuid} from 'expo';
 import {useSession} from '@/providers/session';
 import {openNativeContractWorkStore} from '@/lib/contract-work-files';
 import {createDraftWorkController,type DraftWorkController,type WorkLocalPhoto} from '@/lib/draft-work-controller';
+import type {WorkLocalVideo} from '@/lib/draft-work-videos';
 import type {ContractWorkHead} from '@/lib/contract-work-journal';
 import {pendingWrites} from '@/lib/pending-writes';
 import {DRAFT_WORK_RECOVERY_ENABLED} from '@/lib/draft-work-feature';
@@ -15,16 +16,16 @@ import {Button,Card,InlineError,StateView} from './ui';
 import {ConfirmEdit} from './editor-sheet';
 
 type Store=Awaited<ReturnType<typeof openNativeContractWorkStore>>;
-export function DraftWorkGate({id,workId,backfill=false,children}:{id:string|null;workId?:string;backfill?:boolean;children:(work:DraftWorkController|null,photos:WorkLocalPhoto[])=>ReactNode}){
+export function DraftWorkGate({id,workId,backfill=false,children}:{id:string|null;workId?:string;backfill?:boolean;children:(work:DraftWorkController|null,photos:WorkLocalPhoto[],videos:WorkLocalVideo[])=>ReactNode}){
   const {api,session}=useSession(),theme=useTheme();
   const origin=api?.origin,userId=session?.user.id,storeId=session?.user.storeId,allStores=session?.user.allStores;
   const scope=useMemo(()=>origin&&userId?{origin,userId,storeId:allStores?null:(storeId??null),allStores:allStores===true}:null,[origin,userId,storeId,allStores]);
   const enabled=DRAFT_WORK_RECOVERY_ENABLED&&Platform.OS!=='web';
   const [store,setStore]=useState<Store|null>(null),[works,setWorks]=useState<ContractWorkHead[]>([]),[loading,setLoading]=useState(enabled),[error,setError]=useState('');
-  const [choice,setChoice]=useState<{controller:DraftWorkController;photos:WorkLocalPhoto[]}|null>(null),[discard,setDiscard]=useState<ContractWorkHead|null>(null);
+  const [choice,setChoice]=useState<{controller:DraftWorkController;photos:WorkLocalPhoto[];videos:WorkLocalVideo[]}|null>(null),[discard,setDiscard]=useState<ContractWorkHead|null>(null);
   const open=useCallback(async(j:Store,head:ContractWorkHead|null)=>{
     if(!scope)return;const controller=createDraftWorkController({store:j,scope,workId:head?.work.id??uuid.v4().toLowerCase(),baseDraftId:head?head.work.baseDraftId:(id===null?null:Number(id)),initialHead:head,ledger:pendingWrites,makeUuid:()=>uuid.v4().toLowerCase()});
-    const photos=await controller.restorePhotos();setChoice({controller,photos});
+    const [photos,videos]=await Promise.all([controller.restorePhotos(),controller.restoreVideos()]);setChoice({controller,photos,videos});
   },[scope,id]);
   const load=useCallback(async()=>{
     if(!enabled||!scope)return;setLoading(true);setError('');
@@ -35,9 +36,9 @@ export function DraftWorkGate({id,workId,backfill=false,children}:{id:string|nul
     }catch(cause){setError((cause as Error).message);}finally{setLoading(false);}
   },[enabled,scope,workId,id,backfill,open]);
   useEffect(()=>{let active=true;void Promise.resolve().then(()=>{if(active)void load();});return()=>{active=false;};},[load]);
-  if(!enabled)return children(null,[]);
+  if(!enabled)return children(null,[],[]);
   if(loading)return <StateView title="Đang kiểm tra bản đang soạn" loading/>;
-  if(choice)return children(choice.controller,choice.photos);
+  if(choice)return children(choice.controller,choice.photos,choice.videos);
   if(error)return <View style={{flex:1}}><StateView title="Chưa mở được bản đang soạn" message={error} retry={()=>void load()}/><Button secondary label="Về Tài khoản để đối chiếu" onPress={()=>router.dismissTo('/(tabs)/account')}/></View>;
   return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><ScrollView contentContainerStyle={{padding:16,paddingBottom:36,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
     <Text accessibilityRole="header" style={{color:theme.text,fontSize:20,fontWeight:'800'}}>Có bản đang soạn trên thiết bị</Text>

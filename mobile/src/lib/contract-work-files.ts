@@ -3,6 +3,7 @@ import {uuid} from 'expo';
 import {isContractWorkScope,isContractWorkPhoto,sameWorkScope,ContractWorkRuleError,isWorkDigest,isWorkUuid,type ContractWorkScope,type ContractWorkPhoto} from '../../../shared/mobile-contract-work';
 import {createContractWorkJournal,contractWorkPhotoPath,ContractWorkStorageError,type ContractWorkFiles} from './contract-work-journal';
 import type {RecordMediaPhoto} from './record-media-photo';
+import { draftWorkVideoFiles, type WorkLocalVideo } from './draft-work-videos';
 
 const ownedRoot=()=>new Directory(Paths.document,'himoto-contract-work-v1');
 const validPath=(path:string)=>path===''||new RegExp('^[0-9a-f-]{36}(?:/(?:photos|generations)(?:/(?:[0-9a-f-]{36}|[0-9a-f-]{36}\\.jpg)(?:/(?:state|seal)\\.json)?)?)?$').test(path)&&path.split('/').filter(p=>/^[0-9a-f-]{36}(?:\.jpg)?$/.test(p)).every(p=>isWorkUuid(p.replace(/\.jpg$/,'')));
@@ -33,8 +34,28 @@ export async function openNativeContractWorkStore(scope:ContractWorkScope){
     async photoSize(path){const item=file(path);if(!item.exists)failure();return item.size;},
   };
   const journal=createContractWorkJournal(files,actor,()=>uuid.v4().toLowerCase());
+  const videoFiles = (id: string) => {
+    if (!isWorkUuid(id)) return failure();
+    return draftWorkVideoFiles(new Directory(directory, id, 'videos'));
+  };
   return {
     ...journal,
+    async listVideos(id: string) {
+      const {work} = await journal.load(id);
+      return work.status === 'open' ? videoFiles(id).list() : [];
+    },
+    async importVideo(id: string, video: WorkLocalVideo) {
+      const {work} = await journal.load(id);
+      if (work.status !== 'open' || !sameWorkScope(work.scope, actor) || work.contractId !== null || work.attempts.some(a => a.state === 'planned' || !a.acknowledged)) {
+        throw new ContractWorkRuleError('Đối chiếu thao tác đang chờ trước khi chọn video.');
+      }
+      return videoFiles(id).add(video);
+    },
+    async removeVideo(id: string, videoId: string, savedTo?: number) {
+      const {work} = await journal.load(id);
+      if (work.status !== 'open' || (savedTo === undefined ? !sameWorkScope(work.scope, actor) : work.contractId !== savedTo)) return failure();
+      await videoFiles(id).remove(videoId);
+    },
     /** Copy the app-created prepared JPEG; dispose of cache only after the caller commits the photo association. */
     async importPreparedPhoto(workId:string,photoId:string,slot:string,source:RecordMediaPhoto):Promise<ContractWorkPhoto>{
       if(!isWorkUuid(workId)||!isWorkUuid(photoId)||source.mimeType!=='image/jpeg'||!Number.isSafeInteger(source.size)||source.size<=0||source.size>2*1024*1024)failure();

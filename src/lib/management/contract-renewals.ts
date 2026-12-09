@@ -16,6 +16,7 @@ export function renewalItemVisible(item:{completed_at:string|null;order_status:s
 
 export interface RenewalInput {
   occurred_at?:string;
+  effective_at?:string;
   item_id: number; item_revision: string; order_revision: string;
   return_at: string; amount: string; note: string;
   /** Cash collected beside the contract. Not added to the contract total. */

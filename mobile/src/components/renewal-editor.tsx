@@ -36,7 +36,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const [extraAmount,setExtraAmount]=useState(""),[extraName,setExtraName]=useState("Phí VAT");
   const [outsideAmount, setOutsideAmount] = useState(""), [outsideName, setOutsideName] = useState("Phí thu thêm"), [note, setNote] = useState("");
   const [collected, setCollected] = useState(true),[collectionChosen,setCollectionChosen]=useState(true), [customMethod, setMethod] = useState<MobileCollectionMethod|null>(null), [account, setAccount] = useState("");
-  const [initialOccurredAt] = useState("");
+  const [initialOccurredAt] = useState(() => backfill ? "" : renewalLocalTime(Date.now()));
   const [referenceNow] = useState(() => Date.now());
   const [initialPaidAt] = useState(() => renewalLocalTime(Date.now()));
   const [paidAt, setPaidAt] = useState(initialPaidAt);
@@ -56,7 +56,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const occurredAt = customOccurredAt ?? (backfill && item?.returnAt ? renewalLocalTime(Date.parse(item.returnAt)) : initialOccurredAt);
   const maxCount=unit==="day"?365:720,validCount=/^[0-9]+$/.test(count)&&Number(count)>=1&&Number(count)<=maxCount;
   const returnAt=customReturnAt??(item?.returnAt&&validCount?addRentalDuration(item.returnAt,Number(count),unit):"");
-  const rate=customRate??(unit==="hour"?DEFAULT_RENEWAL_HOURLY_RATE:item?.dailyPrice?String(item.dailyPrice):"");
+  const rate=customRate??(unit==="hour"?DEFAULT_RENEWAL_HOURLY_RATE:String(item?.dailyPrice || data?.unitPrice || ""));
   const parsedDailyRate = unit === "day" && /^[1-9]\d{0,8}$/.test(rate) ? Number(rate) : 0;
   const dailyRateChanged = Boolean(item && unit === "day" && parsedDailyRate > 0 && parsedDailyRate !== item.dailyPrice);
   const units=item?.returnAt?renewalDurationUnits(item.returnAt,returnAt,unit):null,countValue=customReturnAt!==null?String(units||""):count;
@@ -93,7 +93,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
     try {
       if (units !== null && units > maxCount) throw Error(`Thời gian gia hạn tối đa ${maxCount} ${unit === "day" ? "ngày" : "giờ"}.`);
       if(totalFee>0&&!collectionChosen)throw Error("Chọn đã nhận tiền hoặc chưa nhận tiền gia hạn.");
-      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected: effectivelyCollected, method, account:effectiveAccount, paidAt, ...(backfill ? { occurredAt } : {}), sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,saveDailyRate:saveDailyRate&&dailyRateChanged,
+      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected: effectivelyCollected, method, account:effectiveAccount, paidAt, occurredAt, sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,saveDailyRate:saveDailyRate&&dailyRateChanged,
         reviewedBill: effectiveReviewedBill && bill.data?.photoRevision ? { version: bill.data.version, revision: bill.data.photoRevision } : null }, Date.now()));
     } catch (cause) { setLocalError((cause as Error).message); }
   }
@@ -262,7 +262,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
               </View>
             );
           })()}
-          {backfill && <RentalDateTime label="bắt đầu gia hạn" value={occurredAt} onChange={setOccurredAt} disabled={locked} />}
+          <RentalDateTime label="bắt đầu gia hạn" value={occurredAt} onChange={setOccurredAt} disabled={locked} />
           <Text style={{color:theme.muted,lineHeight:24}}>Hẹn trả mới tính từ hẹn trả hiện tại của xe. Nếu đã nhận tiền, ngày giờ thực thu ghi riêng ở mục 2.</Text>
           <ChoiceField label="Gia hạn theo" value={unit} choices={[{value:"day",label:"Ngày"},{value:"hour",label:"Giờ"}]} disabled={locked||!item} onChange={value=>{setUnit(value as "day"|"hour");setCount("1");setReturnAt(null);setRate(null);setAmount(null);}} />
           <FormField label={unit==="day"?"Số ngày gia hạn":"Số giờ gia hạn"} value={countValue} editable={!locked&&!!item} keyboardType="number-pad" maxLength={3} onChangeText={value=>{setCount(value.replace(/\D/g, ""));setReturnAt(null);}} hint={`Từ 1 đến ${maxCount} ${unit==="day"?"ngày":"giờ"}.`} />
@@ -374,7 +374,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           onBusyChange={setUploadingEvidence}
         />}
       </KeyboardFormScrollView>
-    {confirm && <ConfirmEdit title="Xác nhận gia hạn?" message={`${confirm.occurred_at ? `Giao dịch gia hạn thực tế ${confirm.occurred_at.replace("T"," ")}. ` : ""}${data.code} · ${item?.license || ""} · phiên bản #${confirm.expected_version}. Nguồn khách ghi nhận doanh số: ${resolvedSourceName}. Hẹn trả mới ${confirm.return_at.replace("T", " ")}. Phí gia hạn ${money(Number(confirm.amount))}${parsedExtra > 0 ? ` (gồm ${extraName.trim() || "phí khác"} ${money(parsedExtra)})` : ""}; tổng hợp đồng sau lưu ${money(data.totalAmount===null?null:data.totalAmount + Number(confirm.amount))}.${outside ? ` Phí thu ngoài ${money(outside)} (${confirm.outside_name}), không cộng tổng hợp đồng.` : ""}${confirm.receipt ? ` Đã thực nhận ${money(Number(confirm.amount) + outside)} · ${accountLabel || ""} · ${confirm.receipt.paid_at.replace("T", " ")}. Bill đã rà soát cho đúng phiên bản.` : " Chưa thu tiền; lưu phí thỏa thuận và hẹn trả, không tạo phiếu thu."}${confirm.expected_amount !== undefined && confirm.expected_amount !== confirm.amount ? ` Phí khác gợi ý ${money(Number(confirm.expected_amount))}; xác nhận đúng thỏa thuận.` : ""}`}
+    {confirm && <ConfirmEdit title="Xác nhận gia hạn?" message={`${(confirm.occurred_at ?? confirm.effective_at) ? `Giao dịch gia hạn thực tế ${(confirm.occurred_at ?? confirm.effective_at)?.replace("T"," ")}. ` : ""}${data.code} · ${item?.license || ""} · phiên bản #${confirm.expected_version}. Nguồn khách ghi nhận doanh số: ${resolvedSourceName}. Hẹn trả mới ${confirm.return_at.replace("T", " ")}. Phí gia hạn ${money(Number(confirm.amount))}${parsedExtra > 0 ? ` (gồm ${extraName.trim() || "phí khác"} ${money(parsedExtra)})` : ""}; tổng hợp đồng sau lưu ${money(data.totalAmount===null?null:data.totalAmount + Number(confirm.amount))}.${outside ? ` Phí thu ngoài ${money(outside)} (${confirm.outside_name}), không cộng tổng hợp đồng.` : ""}${confirm.receipt ? ` Đã thực nhận ${money(Number(confirm.amount) + outside)} · ${accountLabel || ""} · ${confirm.receipt.paid_at.replace("T", " ")}. Bill đã rà soát cho đúng phiên bản.` : " Chưa thu tiền; lưu phí thỏa thuận và hẹn trả, không tạo phiếu thu."}${confirm.expected_amount !== undefined && confirm.expected_amount !== confirm.amount ? ` Phí khác gợi ý ${money(Number(confirm.expected_amount))}; xác nhận đúng thỏa thuận.` : ""}`}
       confirmLabel="Xác nhận lưu gia hạn" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); if (!uploadingBill && !uploadingEvidence) void action.submit(input); }} />}
     {resolving && <ConfirmEdit title="Đối chiếu yêu cầu gia hạn?" message="Nếu đã ghi, ứng dụng trả lại đúng phiên bản và phiếu thu đã lưu. Nếu chưa ghi, máy chủ khóa mã cũ trước khi cho rà soát lại. Gia hạn hoặc khoản tiền đã ghi không bị hủy."
       confirmLabel="Đối chiếu gia hạn với máy chủ" onCancel={() => setResolving(false)} onConfirm={() => { setResolving(false); void action.resolve(); }} />}

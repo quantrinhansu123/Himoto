@@ -62,6 +62,7 @@ import { CustomerCreateSheet } from "./customer-editor";
 import { useDraftWorkLifecycle } from "@/hooks/use-draft-work-lifecycle";
 import { DraftWorkGate } from "./draft-work-gate";
 import type { DraftWorkController, WorkLocalPhoto } from "@/lib/draft-work-controller";
+import type { WorkLocalVideo } from '@/lib/draft-work-videos';
 import { useContractPhotos } from "@/hooks/use-contract-photos";
 import { ContractPhotoFields } from "./contract-photo-fields";
 import { ContractPhotoSave } from "./contract-photo-save";
@@ -164,7 +165,7 @@ export function DraftEditor({
       workId={workId}
       backfill={backfill}
     >
-      {(work, initialPhotos) => (
+      {(work, initialPhotos, initialVideos) => (
         <DraftForm
           key={`${api?.origin}:${session?.token}:${session?.user.permissions.join(",")}:${scope.join(":")}:${id || "new"}:${work?.id || "memory"}:${reservation ? "res" : ""}`}
           id={
@@ -176,6 +177,7 @@ export function DraftEditor({
           }
           work={work}
           initialPhotos={initialPhotos}
+          initialVideos={initialVideos}
           options={options.data!}
           backfill={backfill}
           reservation={reservation}
@@ -193,6 +195,7 @@ function DraftForm({
   profile,
   work,
   initialPhotos,
+  initialVideos,
   backfill = false,
   reservation = false,
   defaultStore,
@@ -202,6 +205,7 @@ function DraftForm({
   profile?: MobileDraftProfile;
   work: DraftWorkController | null;
   initialPhotos: WorkLocalPhoto[];
+  initialVideos: WorkLocalVideo[];
   backfill?: boolean;
   reservation?: boolean;
   defaultStore?: string;
@@ -297,6 +301,7 @@ function DraftForm({
   const photos = useContractPhotos({
     work,
     initialPhotos,
+    initialVideos,
     draftId: id ? Number(id) : undefined,
     getVehicleIds: () => inputRef.current.draft.vehicles.map((v) => v.id),
     onVehicle: (meta, before, scan) => {
