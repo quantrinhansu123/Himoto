@@ -52,15 +52,16 @@ async function receipt(db:PoolClient,user:SessionUser,key:string):Promise<Mobile
     WHERE order_id=$1 AND id=ANY($2::bigint[])`,[result.id,result.returnedItems.map(item=>item.id)])).rows;
   result.itemsCurrent=result.returnedItems.every(item=>items.some(row=>Number(row.id)===item.id&&Number(row.vehicle_id)===item.vehicleId&&
     row.deleted_at==null&&row.completed_at!=null&&iso(row.completed_at)===item.returnedAt&&row.revision===item.revision));
-  const payments=(await db.query(`SELECT t.id,t.xmin::text AS revision,t.name,t.type,t.status,t.value,t.created_at,t.user_id,t.bank_id,t.cash_id,t.bank_owner_type,
+  const payments=(await db.query(`SELECT t.id,t.xmin::text AS revision,t.name,t.type,t.status,t.value,t.created_at,t.user_id,t.bank_id,t.cash_id,t.bank_owner_type,t.payment_method,
     p.request_id,p.xmin::text AS payment_revision FROM himoto.transactions t
     LEFT JOIN himoto.management_contract_payments p ON p.transaction_id=t.id AND p.order_id=t.order_id AND p.actor_id=$3
     WHERE t.order_id=$1 AND t.id=ANY($2::bigint[])`,[result.id,result.transactions.map(p=>p.id),user.id])).rows;
   result.paymentsCurrent=result.transactions.every(payment=>payments.some(row=>Number(row.id)===payment.id&&row.revision===payment.revision&&row.payment_revision===payment.paymentRevision&&
     row.request_id===payment.requestId&&Number(row.user_id)===user.id&&row.status==='approved'&&row.name===transactionNames[payment.kind]&&
     row.type===(payment.kind.endsWith('refund')?'out':'in')&&Number(row.value)===payment.amount&&iso(row.created_at)===payment.paidAt&&
-    (payment.method==='cash'?Number(row.cash_id)===payment.accountId&&row.bank_id==null:Number(row.bank_id)===payment.accountId&&row.cash_id==null&&
-      (payment.method==='company_transfer'?row.bank_owner_type==='company':row.bank_owner_type!=='company'))));
+    (payment.method==='deposit_offset'?Number(row.payment_method)===4&&row.cash_id==null&&row.bank_id==null&&payment.accountId===0:
+      payment.method==='cash'?Number(row.cash_id)===payment.accountId&&row.bank_id==null:Number(row.bank_id)===payment.accountId&&row.cash_id==null&&
+        (payment.method==='company_transfer'?row.bank_owner_type==='company':row.bank_owner_type!=='company'))));
   result.contractCurrent=order.revision===result.revision;
   try{
     const context=await readPaymentContext(db,result.id,{page:1,size:0}),expected=result.review.after;
@@ -115,7 +116,7 @@ export async function recordMobileReturn(user:SessionUser,value:string,request:N
         throw invalidReceipt();
       const lines=(await db.query(`SELECT id,vehicle_id,completed_at,xmin::text AS revision FROM himoto.order_vehicle_details
         WHERE order_id=$1 AND deleted_at IS NULL AND id=ANY($2::bigint[]) ORDER BY id`,[id,input.items.map(item=>item.item_id)])).rows;
-      const transactions=(await db.query(`SELECT t.id,t.name,t.type,t.status,t.value,t.created_at,t.cash_id,t.bank_id,t.bank_owner_type,t.xmin::text AS revision,
+      const transactions=(await db.query(`SELECT t.id,t.name,t.type,t.status,t.value,t.created_at,t.cash_id,t.bank_id,t.bank_owner_type,t.payment_method,t.xmin::text AS revision,
         p.request_id,p.xmin::text AS payment_revision FROM himoto.management_contract_payments p
         JOIN himoto.transactions t ON t.id=p.transaction_id AND t.order_id=p.order_id
         WHERE p.order_id=$1 AND p.actor_id=$2 AND p.request_id=ANY($3::uuid[])`,[id,user.id,childKeys])).rows;
@@ -124,8 +125,9 @@ export async function recordMobileReturn(user:SessionUser,value:string,request:N
         transactions:childKeys.map((childKey,i)=>{
           const row=transactions.find(t=>t.request_id===childKey),intent=reviewed.payments[i];
           if(!row||row.name!==transactionNames[intent.kind]||row.type!==(intent.kind.endsWith('refund')?'out':'in')||row.status!=='approved'||Number(row.value)!==Number(intent.amount)||
-            iso(row.created_at)!==iso(`${intent.paid_at}:00+07:00`)||(intent.method==='cash'?Number(row.cash_id)!==intent.account_id||row.bank_id!=null:
-              Number(row.bank_id)!==intent.account_id||row.cash_id!=null||(intent.method==='company_transfer'?row.bank_owner_type!=='company':row.bank_owner_type==='company')))throw invalidReceipt();
+            iso(row.created_at)!==iso(`${intent.paid_at}:00+07:00`)||(intent.method==='deposit_offset'?Number(row.payment_method)!==4||row.cash_id!=null||row.bank_id!=null||intent.account_id!==0:
+              intent.method==='cash'?Number(row.cash_id)!==intent.account_id||row.bank_id!=null:
+                Number(row.bank_id)!==intent.account_id||row.cash_id!=null||(intent.method==='company_transfer'?row.bank_owner_type!=='company':row.bank_owner_type==='company')))throw invalidReceipt();
           return{id:Number(row.id),requestId:childKey,revision:row.revision,paymentRevision:row.payment_revision,kind:intent.kind,amount:Number(row.value),
             method:intent.method,accountId:intent.account_id,paidAt:iso(row.created_at)};
         }),itemsCurrent:true,paymentsCurrent:true,contractCurrent:true,current:true};

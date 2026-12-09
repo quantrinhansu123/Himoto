@@ -287,7 +287,7 @@ function contractHydrateSql() {
     CASE WHEN o.order_status='draft'
       AND o.draft_payload #>> '{management_composer,draft,total_amount}' ~ '^[0-9]{1,13}$'
       THEN o.draft_payload #>> '{management_composer,draft,total_amount}' ELSE o.total END AS total_amount,
-    ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded,
+    ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset,
     CASE WHEN o.first_deposit_amount IS NULL AND o.additional_deposit_amount IS NULL THEN NULL
       ELSE COALESCE(o.first_deposit_amount,0)+COALESCE(o.additional_deposit_amount,0) END AS deposit_amount,
     COALESCE(staff.full_name, saved_staff.full_name, fallback_staff.full_name) AS staff_name,

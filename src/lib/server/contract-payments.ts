@@ -10,7 +10,7 @@ import { installmentBalance, parseInstallmentPlan } from '@/lib/management/contr
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { RenewalVersion } from '@/lib/management/contract-renewals';
-import { dailyPriceSql, DEPOSIT_REFUND_NAME, depositLateral, rentalPaidSql } from './contract-deposits';
+import { dailyPriceSql, DEPOSIT_OFFSET_NAME, DEPOSIT_OFFSET_PAYMENT_METHOD, DEPOSIT_REFUND_NAME, depositLateral, rentalPaidSql } from './contract-deposits';
 import { MAX_PAYMENT_AMOUNT, PAYABLE_STATUSES, canAddExtraReceipt, RENEWABLE_STATUSES, PAYMENT_METHODS, PaymentContext, PaymentInput, findPaymentAccount, paymentAccountMatchesMethod } from '@/lib/management/contract-payments';
 import { closeResolvedBadDebt } from './contract-resolution';
 import { sameRenewalPeriod } from './contract-notification-content';
@@ -70,7 +70,7 @@ export async function readPaymentContext(client: Database, id: number, options?:
   if(options&&(!Number.isSafeInteger(options.page)||options.page<1||options.page>100000||!Number.isSafeInteger(options.size)||options.size<0||options.size>50||(options.asOf!==undefined&&(!Number.isSafeInteger(options.asOf)||options.asOf<0))))throw new ContractPaymentError('Trang lịch sử thu/chi không hợp lệ.');
   const result = await client.query(`SELECT o.id, COALESCE(NULLIF(o.contract_number,''), o.draft_reference, '#' || o.id::text) AS code,
       CASE WHEN o.order_status='renting' AND COALESCE(o.return_at,(SELECT max(d.return_at) FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL)) < now() THEN 'overdue' ELSE o.order_status END AS status,
-      o.store_id, o.total, o.draft_payload, COALESCE(o.first_deposit_amount,0)+COALESCE(o.additional_deposit_amount,0) AS deposit_amount, ${rentalPaidSql()} AS rental_paid, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, o.xmin::text AS revision,
+      o.store_id, o.total, o.draft_payload, COALESCE(o.first_deposit_amount,0)+COALESCE(o.additional_deposit_amount,0) AS deposit_amount, ${rentalPaidSql()} AS rental_paid, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset, o.xmin::text AS revision,
       EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL)
         AND NOT EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NULL) AS all_returned,
       COALESCE(o.return_at,(SELECT max(d.return_at) FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL)) AS end_date
@@ -87,7 +87,7 @@ export async function readPaymentContext(client: Database, id: number, options?:
   const total = closure ? money(closure.total) : billing ? billing.accrued_total : baseTotal;
   if(billing&&closure){billing.accrued_total=total;billing.remaining=total===null||paid===null?null:Math.max(total-paid,0);billing.due_amount=billing.remaining;billing.next_due_at=null;billing.overdue_at=null;}
   const settlementTotal=money(plan&&!plan.stopped_at&&order.status!=='bad_debt'&&baseTotal!==null&&billing?baseTotal+billing.expected_total-plan.amount:total);
-  const depositPaid = money(order.deposit_paid) ?? 0, depositRefunded = money(order.deposit_refunded) ?? 0;
+  const depositPaid = money(order.deposit_paid) ?? 0, depositRefunded = money(order.deposit_refunded) ?? 0, depositOffset = money(order.deposit_offset) ?? 0;
   // Store banks/cash must match cơ sở nguồn; company banks are usable from every store (Cashbook may attach them to a display branch).
   const accounts = await client.query(`SELECT id, 'bank'::text AS kind, store_id, owner_type,bank_name,account_number,owner_name,
       CASE WHEN owner_type='company' THEN 'CK công ty · ' ELSE 'CK cá nhân · ' END || bank_name || ' · ' || owner_name || ' · ' || account_number AS label
@@ -107,11 +107,13 @@ export async function readPaymentContext(client: Database, id: number, options?:
   const historyPage = options ? Math.min(options.page,historyPages) : 1;
   const history = options?.size===0 ? { rows: [] } : await client.query(`SELECT t.id,t.status as tx_status,t.type,t.name,t.value AS amount,t.created_at AS paid_at,t.note,u.name AS actor,
       t.xmin::text AS revision,t.bank_id,t.cash_id,t.payment_method,
-      CASE WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK tài khoản công ty'
+      CASE WHEN t.payment_method=${DEPOSIT_OFFSET_PAYMENT_METHOD} THEN 'Trừ vào cọc'
+        WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK tài khoản công ty'
         WHEN t.bank_id IS NOT NULL THEN 'CK tài khoản cá nhân'
         WHEN t.cash_id IS NOT NULL OR t.payment_method=1 THEN 'Tiền mặt'
         WHEN t.payment_method=2 THEN 'Chuyển khoản' ELSE 'Chưa xác định' END AS method,
-      CASE WHEN t.cash_id IS NOT NULL THEN COALESCE(NULLIF(cb.name,''),'Két tiền mặt #' || t.cash_id::text)
+      CASE WHEN t.payment_method=${DEPOSIT_OFFSET_PAYMENT_METHOD} THEN 'Khấu trừ tiền cọc'
+        WHEN t.cash_id IS NOT NULL THEN COALESCE(NULLIF(cb.name,''),'Két tiền mặt #' || t.cash_id::text)
         ELSE b.bank_name || ' · ' || b.owner_name || ' · ' || b.account_number END AS account,
       t.bank_owner_type,r.renewal_payload
     FROM himoto.transactions t LEFT JOIN himoto.users u ON u.id=t.user_id LEFT JOIN himoto.banks b ON b.id=t.bank_id LEFT JOIN himoto.cash cb ON cb.id=t.cash_id
@@ -133,7 +135,7 @@ export async function readPaymentContext(client: Database, id: number, options?:
     hold_active:Boolean(order.draft_payload?.management_composer?.lifecycle?.active_hold),completed_from_hold:Boolean(order.draft_payload?.management_composer?.lifecycle?.hold_completion),
     total_amount: total, paid_amount: paid, remaining: total === null || paid === null ? null : Math.max(total - paid, 0), ...(billing ? {billing, billing_base_total: baseTotal} : {}),
     settlement_total:settlementTotal,settlement_remaining:settlementTotal===null||paid===null?null:Math.max(settlementTotal-paid,0),all_returned:order.all_returned===true,payment_closed_at:order.draft_payload?.management_composer?.lifecycle?.payment_closure?.at,
-    deposit_paid: depositPaid, deposit_refunded: depositRefunded, deposit_held: Math.max(depositPaid - depositRefunded, 0),
+    deposit_paid: depositPaid, deposit_refunded: depositRefunded, ...(depositOffset > 0 ? { deposit_offset: depositOffset } : {}), deposit_held: Math.max(depositPaid - depositRefunded - depositOffset, 0),
     deposit_remaining:Math.max((money(order.deposit_amount)??0)-depositPaid,0),
     rental_refundable:rentalRefundable,
     company_paid_amount: historyTotals?Number(historyTotals.company_paid):company.reduce((sum, row) => sum + Number(row.amount), 0), company_payment_count: historyTotals?Number(historyTotals.company_count):company.length,
@@ -148,7 +150,7 @@ export async function readPaymentContext(client: Database, id: number, options?:
       fee_editable:canEditRenewalFee && items.rows.some(item => Number(item.id) === Number(v.item_id)),
     })),
     history: history.rows.map(row => ({ id: Number(row.id), type: row.type === 'out' ? 'out' as const : 'in' as const,
-      deposit: row.name === 'order:deposit' || row.name === 'order:additional_deposit' || String(row.name || '').startsWith('order:deposit:') || row.name === DEPOSIT_REFUND_NAME || String(row.name || '').startsWith('order:complete:'), amount: Number(row.amount), paid_at: row.paid_at instanceof Date ? row.paid_at.toISOString() : String(row.paid_at),
+      deposit: row.name === 'order:deposit' || row.name === 'order:additional_deposit' || String(row.name || '').startsWith('order:deposit:') || row.name === DEPOSIT_REFUND_NAME || row.name === DEPOSIT_OFFSET_NAME || String(row.name || '').startsWith('order:complete:'), amount: Number(row.amount), paid_at: row.paid_at instanceof Date ? row.paid_at.toISOString() : String(row.paid_at),
       note: String(row.note || ''), actor: String(row.actor || ''), method: String(row.method), account: String(row.account || ''),
       revision: row.revision == null ? undefined : String(row.revision), account_id: Number(row.cash_id ?? row.bank_id) || undefined,
       payment_method: row.bank_id != null || Number(row.payment_method)===2 ? row.bank_owner_type === 'company' ? 'company_transfer' as const : 'transfer' as const : row.cash_id != null || Number(row.payment_method)===1 ? 'cash' as const : undefined,
@@ -313,4 +315,118 @@ export async function recordContractPayment(client: Database, id: number, actorI
   }
   if(composer?.lifecycle?.settlement&&(!actor?.cross_store_operation||actor.store_id===context.store_id))await closeResolvedBadDebt(client,id,actorId);
   return { context: await readPaymentContext(client, id, options), transaction_id: transactionId, replayed: false, company_transfer: company };
+}
+
+/** Atomic deposit offset for vehicle returns on personal/cash contracts (never company-bank contracts).
+ * Records a paired revenue row (order:return_late / order:return_repair / order:payment) and a
+ * deposit-deduction row (order:deposit_offset) with payment_method=4 and NULL bank_id/cash_id so
+ * revenue is recognized on the return date while cashbook/bank statements stay 100% real-money. */
+export async function recordDepositOffsetPayment(
+  client: Database,
+  id: number,
+  actorId: number,
+  input: {
+    request_id: string;
+    revision: string;
+    amount: string;
+    paid_at: string;
+    kind: 'late_fee' | 'repair_fee' | 'rental_debt';
+    note?: string;
+  },
+  options?: PaymentReadOptions,
+) {
+  if (
+    !Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(actorId) || actorId <= 0 ||
+    typeof input.request_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.request_id) ||
+    typeof input.revision !== 'string' || !/^\d{1,20}$/.test(input.revision) ||
+    typeof input.amount !== 'string' || !/^[1-9]\d{0,12}$/.test(input.amount) || money(input.amount) === null ||
+    !['late_fee', 'repair_fee', 'rental_debt'].includes(input.kind) ||
+    typeof input.paid_at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.paid_at)
+  ) {
+    throw new ContractPaymentError('Thông tin khấu trừ cọc chưa hợp lệ.');
+  }
+  const date = new Date(`${input.paid_at}+07:00`);
+  if (!Number.isFinite(date.getTime()) || new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 16) !== input.paid_at || date.getTime() > Date.now() + 5 * 60000) {
+    throw new ContractPaymentError('Ngày giờ khấu trừ cọc không hợp lệ hoặc nằm trong tương lai.');
+  }
+  const requestId = input.request_id.toLowerCase();
+  const noteText = String(input.note || '').trim().slice(0, 2000);
+  const fingerprint = createHash('sha256').update(JSON.stringify({
+    id, actorId, purpose: 'deposit_offset', kind: input.kind, amount: input.amount, paid_at: input.paid_at, note: noteText,
+  })).digest('hex');
+  await client.query("SET LOCAL lock_timeout = '5s'");
+  await client.query("SET LOCAL statement_timeout = '15s'");
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`contract-payment:${requestId}`]);
+  const existing = await client.query('SELECT request_hash, transaction_id FROM himoto.management_contract_payments WHERE request_id=$1', [requestId]);
+  if (existing.rowCount) {
+    if (existing.rows[0].request_hash !== fingerprint) throw new ContractPaymentError('Mã lần khấu trừ cọc đã dùng cho thông tin khác.', 409);
+    const txId = Number(existing.rows[0].transaction_id);
+    const offsetRow = await client.query(`SELECT id FROM himoto.transactions WHERE order_id=$1 AND name=$2 AND object_type='deposit_offset' AND object_id=$3 ORDER BY id DESC LIMIT 1`, [id, DEPOSIT_OFFSET_NAME, txId]);
+    return {
+      context: await readPaymentContext(client, id, options),
+      transaction_id: txId,
+      offset_transaction_id: offsetRow.rowCount ? Number(offsetRow.rows[0].id) : null,
+      replayed: true,
+    };
+  }
+  await client.query('LOCK TABLE himoto.orders IN ROW EXCLUSIVE MODE');
+  const locked = await client.query('SELECT xmin::text AS revision,draft_payload FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [id]);
+  if (!locked.rowCount) throw new ContractPaymentError('Không tìm thấy hợp đồng.', 404);
+  if (locked.rows[0].revision !== input.revision) throw new ContractPaymentError('Hợp đồng hoặc tổng đã thu đã thay đổi. Tải lại thông tin trước khi thanh toán.', 409);
+  if (locked.rows[0].draft_payload?.management_composer?.lifecycle?.hold_completion) {
+    throw new ContractPaymentError('Hợp đồng đã hoàn thành sau bảo lưu; không khấu trừ thêm khoản đã miễn.', 409);
+  }
+  let context = await readPaymentContext(client, id, options);
+  if (!PAYABLE_STATUSES.includes(context.status)) {
+    throw new ContractPaymentError('Chỉ khấu trừ cọc cho hợp đồng đang thuê, quá hạn, chờ tất toán hoặc nợ xấu.', 409);
+  }
+  if (context.company_paid_amount > 0) {
+    throw new ContractPaymentError('Hợp đồng đã thu qua tài khoản công ty cần hoàn nguyên cọc và thu riêng phí trả xe, không khấu trừ vào cọc.', 409);
+  }
+  const amount = Number(input.amount);
+  if (amount > context.deposit_held) {
+    throw new ContractPaymentError(`Số tiền trừ vào cọc (${amount.toLocaleString('vi-VN')} đ) vượt cọc đang giữ (${context.deposit_held.toLocaleString('vi-VN')} đ).`, 409);
+  }
+  if (context.remaining === null || context.paid_amount === null || context.total_amount === null) {
+    throw new ContractPaymentError('Thiếu hoặc sai số liệu tiền hợp đồng/tổng đã thu. Cần đối chiếu trước khi khấu trừ cọc.', 409);
+  }
+  if (context.paid_amount + amount > MAX_PAYMENT_AMOUNT) {
+    throw new ContractPaymentError('Tổng đã thu vượt giới hạn lưu trữ.', 409);
+  }
+  if (context.remaining > 0 && amount > context.remaining) {
+    const excess = amount - context.remaining;
+    if (!Number.isSafeInteger(excess) || context.total_amount + excess > MAX_PAYMENT_AMOUNT) {
+      throw new ContractPaymentError('Số tiền khấu trừ vượt giới hạn lưu trữ của hợp đồng.', 409);
+    }
+    await client.query(`UPDATE himoto.orders SET total=(COALESCE(NULLIF(BTRIM(total::text),''),'0')::numeric+$2)::text, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, [id, excess]);
+    context = await readPaymentContext(client, id, options);
+  }
+  const txName = input.kind === 'late_fee' ? 'order:return_late' : input.kind === 'repair_fee' ? 'order:return_repair' : 'order:payment';
+  const kindLabel = { late_fee: 'Thu phí quá hạn', repair_fee: 'Thu phí sửa chữa', rental_debt: 'Thu công nợ thuê xe' }[input.kind];
+  const paidAtTs = `${input.paid_at}:00+07:00`;
+  const revenueTx = await client.query(`INSERT INTO himoto.transactions
+    (order_id,created_at,updated_at,name,type,value,note,status,user_id,store_id,bank_id,cash_id,payment_method,bank_owner_type,object_type,object_id,order_item_id)
+    VALUES ($1,$2,now(),$3,'in',$4,$5,'approved',$6,$7,NULL,NULL,$8,NULL,'order',$1,NULL) RETURNING id`,
+    [id, paidAtTs, txName, amount, noteText || `${kindLabel} (trừ vào cọc)_${context.code}`, actorId, context.store_id, DEPOSIT_OFFSET_PAYMENT_METHOD]);
+  const transactionId = Number(revenueTx.rows[0].id);
+  const offsetTx = await client.query(`INSERT INTO himoto.transactions
+    (order_id,created_at,updated_at,name,type,value,note,status,user_id,store_id,bank_id,cash_id,payment_method,bank_owner_type,object_type,object_id,order_item_id)
+    VALUES ($1,$2,now(),$3,'out',$4,$5,'approved',$6,$7,NULL,NULL,$8,NULL,'deposit_offset',$9,NULL) RETURNING id`,
+    [id, paidAtTs, DEPOSIT_OFFSET_NAME, amount, `Khấu trừ cọc (${kindLabel.toLowerCase()})_${context.code}`, actorId, context.store_id, DEPOSIT_OFFSET_PAYMENT_METHOD, transactionId]);
+  const offsetTransactionId = Number(offsetTx.rows[0].id);
+  await client.query('UPDATE himoto.orders SET pid=pid+$2,updated_at=now() WHERE id=$1', [id, amount]);
+  await client.query(`INSERT INTO himoto.management_contract_payments(request_id,order_id,transaction_id,actor_id,request_hash,renewal_payload)
+    VALUES ($1,$2,$3,$4,$5,NULL)`, [requestId, id, transactionId, actorId, fingerprint]);
+  const fresh = await readPaymentContext(client, id, options);
+  if (fresh.status === 'wait_payment' && fresh.remaining === 0) {
+    await client.query(`UPDATE himoto.orders o SET order_status='completed',updated_at=now() WHERE o.id=$1 AND o.order_status='wait_payment'
+      AND EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NOT NULL)
+      AND NOT EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NULL)`, [id]);
+  }
+  const actor = dataAccess.getStore();
+  const composer = locked.rows[0].draft_payload?.management_composer;
+  if (composer?.lifecycle?.settlement && (!actor?.cross_store_operation || actor.store_id === context.store_id)) {
+    await closeResolvedBadDebt(client, id, actorId);
+  }
+  return { context: await readPaymentContext(client, id, options), transaction_id: transactionId, offset_transaction_id: offsetTransactionId, replayed: false };
 }

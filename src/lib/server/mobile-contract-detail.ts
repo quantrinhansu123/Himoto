@@ -87,7 +87,7 @@ export async function readMobileContractDetail(
       const depositRefunded = receipts?.deposit_refunded ?? num(row.deposit_refunded);
       const depositHeld =
         receipts?.deposit_held ??
-        (depositPaid == null || depositRefunded == null ? null : Math.max(depositPaid - depositRefunded, 0));
+        (depositPaid == null || depositRefunded == null ? null : Math.max(depositPaid - depositRefunded - (num(row.deposit_offset) ?? 0), 0));
 
       await client.query("COMMIT");
 

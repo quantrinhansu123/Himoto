@@ -7,7 +7,7 @@ export interface MobileReturnPreviewInput {
 
 /** Fee review only. Actual receipts/refunds require a separate settlement review. */
 export interface MobileReturnPreview {
-  phase:'fees';id:number;code:string;revision:string;snapshot:string;ownership:boolean;
+  phase:'fees';id:number;code:string;revision:string;snapshot:string;ownership:boolean;depositOffsetAllowed?:boolean;
   items:{id:number;vehicleId:number;revision:string;name:string;license:string;returnAt:string;returnedAt:string;
     lateMinutes:number;chargeableHours:number;lateDays:number;lateHours:number;hourlyRate:number;dailyPrice:number|null;
     suggestedLateFee:number|null;lateFee:number;repairFee:number;repairNote:string;earlyDiscount:number;fee:number;overridden:boolean}[];
@@ -18,7 +18,7 @@ export interface MobileReturnPreview {
 
 export interface MobileReturnPreparation {
   id:number;code:string;status:string;storeId:number;revision:string;
-  available:boolean;blockedReason:string|null;ownership:boolean;holdActive:boolean;completedFromHold:boolean;
+  available:boolean;blockedReason:string|null;ownership:boolean;holdActive:boolean;completedFromHold:boolean;depositOffsetAllowed?:boolean;
   totalAmount:number|null;rentalPaid:number|null;rentalRemaining:number|null;depositHeld:number;rentalRefundable:number;
   items:{page:number;pages:number;total:number;rows:{
     id:number;vehicleId:number;name:string;license:string;revision:string;
@@ -36,7 +36,7 @@ const time=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{
 const gate=(value:Record<string,unknown>)=>typeof value.available==='boolean'&&(value.blockedReason===null||text(value.blockedReason)&&value.blockedReason.length>0)&&value.available===(value.blockedReason===null);
 export function isMobileReturnPreparation(value:unknown):value is MobileReturnPreparation {
   if(!object(value)||!positive(value.id)||!positive(value.storeId)||!text(value.code)||!text(value.status)||!revision(value.revision)||!gate(value)||
-    ![value.ownership,value.holdActive,value.completedFromHold].every(row=>typeof row==='boolean')||!time(value.observedAt)||
+    ![value.ownership,value.holdActive,value.completedFromHold].every(row=>typeof row==='boolean')||(value.depositOffsetAllowed!==undefined&&typeof value.depositOffsetAllowed!=='boolean')||!time(value.observedAt)||
     ![value.totalAmount,value.rentalPaid,value.rentalRemaining].every(row=>row===null||money(row))||!money(value.depositHeld)||!money(value.rentalRefundable))return false;
   if(value.available&&(!['renting','overdue','wait_payment'].includes(value.status)||value.totalAmount===null||value.rentalPaid===null||value.rentalRemaining===null))return false;
   if(value.totalAmount!==null&&value.rentalPaid!==null&&value.rentalRemaining!==Math.max((value.totalAmount as number)-(value.rentalPaid as number),0))return false;
@@ -71,7 +71,7 @@ function previewBalance(value:unknown):value is MobileReturnPreview['before']&Re
 }
 export function isMobileReturnPreview(value:unknown):value is MobileReturnPreview {
   if(!object(value)||value.phase!=='fees'||!positive(value.id)||!text(value.code)||!revision(value.revision)||
-    typeof value.snapshot!=='string'||!/^[a-f0-9]{64}$/.test(value.snapshot)||typeof value.ownership!=='boolean'||!time(value.observedAt)||
+    typeof value.snapshot!=='string'||!/^[a-f0-9]{64}$/.test(value.snapshot)||typeof value.ownership!=='boolean'||(value.depositOffsetAllowed!==undefined&&typeof value.depositOffsetAllowed!=='boolean')||!time(value.observedAt)||
     !Array.isArray(value.items)||!value.items.length||value.items.length>50||!value.items.every(previewLine)||new Set(value.items.map(row=>row.id)).size!==value.items.length)return false;
   const {before,after,totals}=value;
   if(!previewBalance(before)||!object(after)||!previewBalance(after)||!object(totals)||

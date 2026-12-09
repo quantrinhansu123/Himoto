@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import type { ReturnInput,ReturnReceipt,ReturnResult,ReturnSettlement } from '@/lib/management/contract-returns';
 import { normalizeRefundAccount,validRefundAccount,pendingReturnRefund } from '@/lib/management/return-refunds';
 import { ContractReturnError,recordVehicleReturn } from './contract-returns';
-import { parseContractPayment,readPaymentContext,recordContractPayment } from './contract-payments';
+import { parseContractPayment,readPaymentContext,recordContractPayment,recordDepositOffsetPayment } from './contract-payments';
 type Database=Pick<PoolClient,'query'>;
 export function parseReturnSettlements(value:unknown):ReturnSettlement[] {
   if(value===undefined)return [];
@@ -21,7 +21,7 @@ export function parseReturnSettlements(value:unknown):ReturnSettlement[] {
       if(raw.account?.trim()&&!validRefundAccount(raw.account))throw new ContractReturnError('Số tài khoản khách chờ nhận hoàn cọc chưa hợp lệ.');
       pendingRecipient={...(raw.bank?.trim()?{bank:raw.bank.trim()}:{}),...(account?{account}:{}),...(raw.name?.trim()?{name:raw.name.trim()}: {})};
     }
-    const parse=(input:unknown,refund=false)=>{
+    const parseMoney=(input:unknown,refund=false)=>{
       if(!input||typeof input!=='object'||Array.isArray(input))throw new ContractReturnError('Khoản thu / hoàn chưa hợp lệ.');
       const receipt=input as Record<string,unknown>;
       const extra=refund?['recipient_bank','recipient_account','recipient_name']:['kind'];
@@ -29,14 +29,34 @@ export function parseReturnSettlements(value:unknown):ReturnSettlement[] {
       const parsed=parseContractPayment({request_id:receipt.request_id,revision:row.revision,amount:receipt.amount,method:receipt.method,account_id:receipt.account_id,paid_at:receipt.paid_at,note:''});
       return {request_id:parsed.request_id,amount:parsed.amount,method:parsed.method,account_id:parsed.account_id,paid_at:parsed.paid_at};
     };
+    const parseReceiptMoney=(input:unknown)=>{
+      if(!input||typeof input!=='object'||Array.isArray(input))throw new ContractReturnError('Khoản thu / hoàn chưa hợp lệ.');
+      const receipt=input as Record<string,unknown>;
+      if(Object.keys(receipt).some(key=>!['request_id','amount','method','account_id','paid_at','kind'].includes(key)))throw new ContractReturnError('Khoản thu / hoàn có trường không hỗ trợ.');
+      if(receipt.method==='deposit_offset'){
+        const accountId=receipt.account_id===undefined?0:receipt.account_id;
+        if(accountId!==0)throw new ContractReturnError('Khấu trừ vào cọc không chọn tài khoản nhận tiền.');
+        if(typeof receipt.request_id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(receipt.request_id)||
+          typeof receipt.amount!=='string'||!/^[1-9]\d{0,12}$/.test(receipt.amount)||Number(receipt.amount)>9_999_999_999_999||
+          typeof receipt.paid_at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(receipt.paid_at)){
+          throw new ContractReturnError('Thông tin khoản khấu trừ vào cọc chưa hợp lệ.');
+        }
+        const paidAtDate=new Date(`${receipt.paid_at}:00+07:00`);
+        if(!Number.isFinite(paidAtDate.getTime())||new Date(paidAtDate.getTime()+7*3_600_000).toISOString().slice(0,16)!==receipt.paid_at||paidAtDate.getTime()>Date.now()+5*60_000){
+          throw new ContractReturnError('Ngày giờ khấu trừ cọc không hợp lệ hoặc nằm trong tương lai.');
+        }
+        return {request_id:receipt.request_id.toLowerCase(),amount:receipt.amount,method:'deposit_offset' as const,account_id:0,paid_at:receipt.paid_at};
+      }
+      return parseMoney(input,false);
+    };
     const receipts=row.receipts.map(receipt=>{
-      const parsed=parse(receipt);const kind=(receipt as {kind:ReturnReceipt['kind']}).kind;
+      const parsed=parseReceiptMoney(receipt);const kind=(receipt as {kind:ReturnReceipt['kind']}).kind;
       if(!['late_fee','repair_fee','rental_debt'].includes(kind))throw new ContractReturnError('Chọn loại thu quá hạn, sửa chữa hoặc công nợ.');
       return {...parsed,kind};
     });
     const parseRefund=(value:unknown):ReturnSettlement['refund']=>{
       if(value===undefined)return undefined;
-      const parsed=parse(value,true),raw=value as Record<string,unknown>;
+      const parsed=parseMoney(value,true),raw=value as Record<string,unknown>;
       const text=(key:string)=>{const value=raw[key];if(value!==undefined&&(typeof value!=='string'||value.length>150))throw new ContractReturnError('Thông tin nhận hoàn tiền chưa hợp lệ.');return String(value||'').trim();};
       const rawAccount=text('recipient_account'),recipient_bank=text('recipient_bank'),recipient_account=normalizeRefundAccount(rawAccount),recipient_name=text('recipient_name');
       if(parsed.method!=='cash'&&rawAccount&&!validRefundAccount(rawAccount))throw new ContractReturnError('Số tài khoản khách nhận hoàn tiền chưa hợp lệ.');
@@ -82,11 +102,26 @@ export async function settleReturnedItems(db:Database,actor:number,settlement:Re
     // Phí quá hạn / sửa chữa trên hợp đồng chỉ là gợi ý — số thu thực tế có thể khác; không khóa khớp.
     let context=await readPaymentContext(db,settlement.order_id);
     const transactionIds:number[]=[];
+    const offsetTransactionIds:number[]=[];
     for(const receipt of settlement.receipts){
       const label={late_fee:'Thu phí quá hạn',repair_fee:'Thu phí sửa chữa',rental_debt:'Thu công nợ thuê xe'}[receipt.kind];
-      const {kind,...payment}=receipt;
+      if(receipt.method==='deposit_offset'){
+        const paid=await recordDepositOffsetPayment(db,settlement.order_id,actor,{
+          request_id:receipt.request_id,
+          revision:context.revision,
+          amount:receipt.amount,
+          paid_at:receipt.paid_at,
+          kind:receipt.kind,
+          note:`${label} (trừ vào cọc)_${context.code}`,
+        });
+        context=paid.context;
+        transactionIds.push(paid.transaction_id);
+        if(paid.offset_transaction_id!==null)offsetTransactionIds.push(paid.offset_transaction_id);
+        continue;
+      }
+      const {kind,method,...payment}=receipt;
       // Thu vượt / HĐ đã thu dư: recordContractPayment cho ghi nhận và đóng, không chặn tại đây.
-      const paid=await recordContractPayment(db,settlement.order_id,actor,{...payment,revision:context.revision,note:`${label}_${context.code}`},undefined,{vehicleReturn:true});
+      const paid=await recordContractPayment(db,settlement.order_id,actor,{...payment,method,revision:context.revision,note:`${label}_${context.code}`},undefined,{vehicleReturn:true});
       context=paid.context;transactionIds.push(paid.transaction_id);
       await db.query('UPDATE himoto.transactions SET name=$2 WHERE id=$1',[paid.transaction_id,kind==='late_fee'?'order:return_late':kind==='repair_fee'?'order:return_repair':'order:payment']);
     }
@@ -111,7 +146,7 @@ export async function settleReturnedItems(db:Database,actor:number,settlement:Re
       }
     }
     const recipient = settlement.refund_transfer || settlement.refund;
-    const snapshot={item_ids:selected,transaction_ids:transactionIds,refund_transaction_id:refundIds[0]??null,...(refundIds.length>1?{refund_transaction_ids:refundIds}:{}),...(rentalRefundId!==null?{rental_refund_transaction_id:rentalRefundId,rental_refund_recipient:{bank:settlement.rental_refund?.recipient_bank,account:settlement.rental_refund?.recipient_account,name:settlement.rental_refund?.recipient_name}}:{}),...(settlement.refund_deferred&&!retainedDeposit?{refund_deferred:true,refund_pending_amount:pendingReturnRefund(context.deposit_held,context.rental_refundable||0,context.remaining),...(settlement.refund_recipient?{recipient:settlement.refund_recipient}:{})}:{}),...(recipient?{recipient:{bank:recipient.recipient_bank,account:recipient.recipient_account,name:recipient.recipient_name}}:retainedDeposit?.recipient?{recipient:retainedDeposit.recipient}:{}),at:new Date().toISOString(),actor_id:actor};
+    const snapshot={item_ids:selected,transaction_ids:transactionIds,...(offsetTransactionIds.length?{offset_transaction_ids:offsetTransactionIds}:{}),refund_transaction_id:refundIds[0]??null,...(refundIds.length>1?{refund_transaction_ids:refundIds}:{}),...(rentalRefundId!==null?{rental_refund_transaction_id:rentalRefundId,rental_refund_recipient:{bank:settlement.rental_refund?.recipient_bank,account:settlement.rental_refund?.recipient_account,name:settlement.rental_refund?.recipient_name}}:{}),...(settlement.refund_deferred&&!retainedDeposit?{refund_deferred:true,refund_pending_amount:pendingReturnRefund(context.deposit_held,context.rental_refundable||0,context.remaining),...(settlement.refund_recipient?{recipient:settlement.refund_recipient}:{})}:{}),...(recipient?{recipient:{bank:recipient.recipient_bank,account:recipient.recipient_account,name:recipient.recipient_name}}:retainedDeposit?.recipient?{recipient:retainedDeposit.recipient}:{}),at:new Date().toISOString(),actor_id:actor};
     await db.query(`UPDATE himoto.orders SET draft_payload=jsonb_set(COALESCE(draft_payload::jsonb,'{}'::jsonb),'{management_composer}',
       COALESCE(draft_payload::jsonb->'management_composer','{}'::jsonb)||jsonb_build_object('return_settlements',COALESCE(draft_payload::jsonb #> '{management_composer,return_settlements}','[]'::jsonb)||$2::jsonb),true)::json,
       order_status=CASE WHEN $3 THEN order_status WHEN $4 THEN 'completed' ELSE 'wait_payment' END,updated_at=now() WHERE id=$1`,[settlement.order_id,JSON.stringify([snapshot]),context.items.length>0,context.remaining===0]);

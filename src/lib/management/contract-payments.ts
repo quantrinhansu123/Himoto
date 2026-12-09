@@ -1,6 +1,8 @@
 import type { PaymentMethod } from '../../../shared/payment-methods';
 import type { ContractSettlementInput } from '../../../shared/mobile-contract-operations';
 export { PAYMENT_METHODS, paymentMethodLabel, vietnamPaymentTime, type PaymentMethod } from '../../../shared/payment-methods';
+export type ReturnReceiptMethod = PaymentMethod | 'deposit_offset';
+export const DEPOSIT_OFFSET_LABEL = 'Trừ vào cọc';
 export type { ContractSettlementInput, ContractSettlementMode } from '../../../shared/mobile-contract-operations';
 export const PAYABLE_STATUSES = ['renting', 'overdue', 'wait_payment', 'bad_debt', 'deposit_contract','completed','reserved'];
 export const RENEWABLE_STATUSES = ['renting', 'overdue', 'bad_debt'];
@@ -44,7 +46,7 @@ export interface PaymentContext {
   id: number; code: string; status: string; store_id: number; revision: string;
   hold_active?:boolean;completed_from_hold?:boolean;
   total_amount: number | null; paid_amount: number | null; remaining: number | null;
-  deposit_paid: number; deposit_refunded: number; deposit_held: number;
+  deposit_paid: number; deposit_refunded: number; deposit_offset?: number; deposit_held: number;
   deposit_remaining?:number;
   rental_refundable?:number;
   company_paid_amount: number; company_payment_count: number;

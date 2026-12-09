@@ -117,7 +117,7 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
   const receipts = history?.receipts;
   const depositPaid = receipts?.deposit_received ?? row.deposit_paid;
   const depositRefunded = receipts?.deposit_refunded ?? row.deposit_refunded;
-  const depositHeld = receipts?.deposit_held ?? (row.deposit_paid == null || row.deposit_refunded == null ? null : Math.max(Number(row.deposit_paid) - Number(row.deposit_refunded), 0));
+  const depositHeld = receipts?.deposit_held ?? (row.deposit_paid == null || row.deposit_refunded == null ? null : Math.max(Number(row.deposit_paid) - Number(row.deposit_refunded) - Number(row.deposit_offset || 0), 0));
   const receiptsPaid = receipts ? Math.max(receipts.rental_received + receipts.renewal_received - receipts.rental_refunded, 0) : null;
   const paymentMismatch = receiptsPaid !== null && row.paid_amount != null && receiptsPaid !== Number(row.paid_amount);
   const remaining = row.total_amount == null || row.paid_amount == null ? null : Math.max(Number(row.total_amount) - Number(row.paid_amount), 0);

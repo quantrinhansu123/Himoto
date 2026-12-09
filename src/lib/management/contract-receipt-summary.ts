@@ -11,12 +11,14 @@ export interface ContractReceiptSummary {
 export function summarizeContractReceipts(items: ContractCashflow[]): ContractReceiptSummary {
   const totals: ContractReceiptSummary = { received: 0, spent: 0, net: 0, receipt_count: 0,
     rental_received: 0, renewal_received: 0, other_received: 0, rental_refunded: 0, deposit_received: 0, deposit_refunded: 0, deposit_held: 0 };
+  let depositOffset = 0;
   for (const item of items) {
     if (item.status_code !== 'approved') continue;
     if (!Number.isSafeInteger(item.amount) || item.amount < 0) throw new Error('Số tiền phiếu chưa hợp lệ để tổng hợp đầy đủ.');
     if (item.type === 'expense') {
       totals.spent += item.amount;
       if (item.category === 'deposit_refund') totals.deposit_refunded += item.amount;
+      if (item.category === 'deposit_offset') depositOffset += item.amount;
       if (item.category === 'rental_refund') totals.rental_refunded += item.amount;
     } else {
       totals.received += item.amount; totals.receipt_count++;
@@ -27,7 +29,7 @@ export function summarizeContractReceipts(items: ContractCashflow[]): ContractRe
     }
   }
   totals.net = totals.received - totals.spent;
-  totals.deposit_held = Math.max(totals.deposit_received - totals.deposit_refunded, 0);
+  totals.deposit_held = Math.max(totals.deposit_received - totals.deposit_refunded - depositOffset, 0);
   if (!Object.values(totals).every(Number.isSafeInteger)) throw new Error('Tổng tiền phiếu vượt giới hạn đối chiếu.');
   return totals;
 }

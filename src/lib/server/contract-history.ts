@@ -47,17 +47,24 @@ function renewalCorrectionDetail(item: Record<string, unknown>) {
 const CASHFLOW_SELECT = `SELECT t.id,t.order_id,t.created_at,t.type,t.name,t.value,COALESCE(t."desc",t.note) AS note,t.status,u.name AS actor,
     COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||t.order_id::text) AS contract_code,
     CASE WHEN ${renewalReceiptSql()} THEN 'Thu tiền gia hạn' WHEN t.name='order:payment' THEN 'Thanh toán hợp đồng'
+      WHEN t.name='order:return_late' THEN 'Thu phí trả muộn'
+      WHEN t.name='order:return_repair' THEN 'Thu phí sửa chữa'
+      WHEN t.name='order:rental_refund' THEN 'Hoàn tiền thuê trả sớm'
       WHEN t.name='order:extra' THEN 'Phiếu thu thêm hợp đồng'
       WHEN t.name='order:outside' THEN 'Phí thu thêm (thu ngoài)'
+      WHEN t.name='order:deposit_offset' THEN 'Khấu trừ cọc (thanh toán phí trả xe)'
       WHEN t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' THEN 'Trả cọc cho khách'
       WHEN t.name LIKE 'order:deposit%' THEN 'Thu tiền cọc'
       WHEN t.name LIKE 'order:rental_fees%' THEN 'Thu tiền thuê xe' ELSE t.name END AS reason,
-    CASE WHEN t.payment_method=3 THEN 'Tiền mặt + Chuyển khoản'
+    CASE WHEN t.payment_method=4 THEN 'Trừ vào cọc'
+      WHEN t.payment_method=3 THEN 'Tiền mặt + Chuyển khoản'
       WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK tài khoản công ty'
       WHEN t.bank_id IS NOT NULL OR t.payment_method=2 THEN 'Chuyển khoản'
       WHEN t.cash_id IS NOT NULL OR t.payment_method=1 THEN 'Tiền mặt' END AS method,
-    CASE WHEN t.cash_id IS NOT NULL THEN COALESCE(NULLIF(cb.name,''),'Két tiền mặt #' || t.cash_id::text) ELSE b.bank_name || ' · ' || b.owner_name || ' · ' || b.account_number END AS account,
-    CASE WHEN ${depositReceiptSql()} THEN 'deposit'
+    CASE WHEN t.payment_method=4 THEN 'Khấu trừ tiền cọc'
+      WHEN t.cash_id IS NOT NULL THEN COALESCE(NULLIF(cb.name,''),'Két tiền mặt #' || t.cash_id::text) ELSE b.bank_name || ' · ' || b.owner_name || ' · ' || b.account_number END AS account,
+    CASE WHEN t.name='order:deposit_offset' THEN 'deposit_offset'
+      WHEN ${depositReceiptSql()} THEN 'deposit'
       WHEN t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' THEN 'deposit_refund'
       WHEN t.name='order:rental_refund' THEN 'rental_refund'
       WHEN ${renewalReceiptSql()} THEN 'renewal'

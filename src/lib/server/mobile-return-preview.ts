@@ -106,7 +106,7 @@ export async function readReturnFeePreview(client:Pick<PoolClient,'query'>,user:
   const snapshot=createHash('sha256').update(JSON.stringify({id,revision:input.revision,base:order.total,plan:planValue??null,
     cashbook:cashbook.stamp,items:projected,notes:input.items.map(row=>[row.item_id,row.repair_note??'']).sort((a,b)=>Number(a[0])-Number(b[0])),
     remaining:[...remaining.values()].map(row=>[row.id,row.revision,row.return_at]),before,after,totals})).digest('hex');
-  const result:MobileReturnPreview={phase:'fees',id,code:context.code,revision:context.revision,snapshot,ownership:!!planValue,items:projected,before,after,totals,observedAt:new Date(clock).toISOString()};
+  const result:MobileReturnPreview={phase:'fees',id,code:context.code,revision:context.revision,snapshot,ownership:!!planValue,depositOffsetAllowed:context.company_paid_amount===0,items:projected,before,after,totals,observedAt:new Date(clock).toISOString()};
   if(!isMobileReturnPreview(result))throw conflict('Kết quả phí trả xe cần đối chiếu trước khi tiếp tục.');
   return result;
 }

@@ -6,7 +6,7 @@ import type {SessionUser} from './management-session';
 import {findPaymentAccount} from '@/lib/management/contract-payments';
 import {normalizeRefundAccount,validRefundAccount} from '@/lib/management/return-refunds';
 import {paymentImpact} from '../../../shared/mobile-finance';
-import {isMobileReturnSettlementPreview,type MobileReturnMoney,type MobileReturnRefund,type MobileReturnSettlement,type MobileReturnSettlementInput,type MobileReturnSettlementPreview} from '../../../shared/mobile-return-settlement';
+import {isMobileReturnSettlementPreview,type MobileReturnMoney,type MobileReturnReceiptMoney,type MobileReturnRefund,type MobileReturnSettlement,type MobileReturnSettlementInput,type MobileReturnSettlementPreview} from '../../../shared/mobile-return-settlement';
 import {ContractPaymentError,parseContractPayment,readPaymentContext} from './contract-payments';
 import {ContractReturnError,parseReturnBatch} from './contract-returns';
 import {readReturnFeePreview} from './mobile-return-preview';
@@ -52,8 +52,21 @@ export function parseMobileReturnMoney(raw:unknown,revision:string):MobileReturn
     }
     return result;
   };
+  const parseReceiptMoney=(value:unknown):MobileReturnReceiptMoney=>{
+    if(!object(value)||Object.keys(value).some(k=>!['amount','method','account_id','paid_at','kind'].includes(k)))throw invalid();
+    if(value.method==='deposit_offset'){
+      const accountId=value.account_id===undefined?0:value.account_id;
+      if(accountId!==0||typeof value.amount!=='string'||!/^[1-9]\d{0,12}$/.test(value.amount)||!bounded(Number(value.amount))||
+        typeof value.paid_at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value.paid_at))throw invalid();
+      const paidAt=new Date(`${value.paid_at}:00+07:00`);
+      if(!Number.isFinite(paidAt.getTime())||new Date(paidAt.getTime()+7*3600000).toISOString().slice(0,16)!==value.paid_at||paidAt.getTime()>Date.now()+5*60000)throw invalid();
+      return {amount:value.amount,method:'deposit_offset',account_id:0,paid_at:value.paid_at};
+    }
+    const parsed=parseMoney(value,false);
+    return {amount:parsed.amount,method:parsed.method,account_id:parsed.account_id,paid_at:parsed.paid_at};
+  };
   const settlement:MobileReturnSettlement={receipts:input.receipts.map(value=>{
-    const parsed=parseMoney(value);const kind=(value as Record<string,unknown>).kind;
+    const parsed=parseReceiptMoney(value);const kind=(value as Record<string,unknown>).kind;
     if(kind!=='late_fee'&&kind!=='repair_fee'&&kind!=='rental_debt')throw invalid();
     return{...parsed,kind};
   })};
@@ -110,7 +123,17 @@ export async function readReturnSettlementPreview(client:Pick<PoolClient,'query'
   };
   for(const row of input.settlement.receipts){
     if(context.completed_from_hold)throw conflict('Hợp đồng đã hoàn thành sau bảo lưu; không thu thêm khoản đã miễn.');
-    const label=account(row),amount=Number(row.amount),impact=paymentImpact({totalAmount:total,rentalRemaining:Math.max(total-paid,0)},'debt',amount);
+    if(row.method==='deposit_offset'){
+      if(context.company_paid_amount>0)throw conflict('Hợp đồng đã thu qua tài khoản công ty cần hoàn nguyên cọc và thu riêng phí trả xe, không khấu trừ vào cọc.');
+      const amount=Number(row.amount);
+      if(amount>deposit)throw conflict(`Số tiền trừ vào cọc (${amount.toLocaleString('vi-VN')} đ) vượt cọc đang giữ (${deposit.toLocaleString('vi-VN')} đ).`);
+      const impact=paymentImpact({totalAmount:total,rentalRemaining:Math.max(total-paid,0)},'debt',amount);
+      total=impact.totalAfter!;paid+=amount;deposit-=amount;overpayment ||=impact.overpayment;totals.income+=amount;totals.totalIncrease+=impact.totalIncrease;
+      if(![total,paid,deposit,totals.income,totals.totalIncrease].every(bounded))throw conflict('Tổng thu hoặc phí quyết toán vượt giới hạn.');
+      payments.push({...row,label:'Trừ vào cọc',totalIncrease:impact.totalIncrease});
+      continue;
+    }
+    const label=account(row as MobileReturnMoney),amount=Number(row.amount),impact=paymentImpact({totalAmount:total,rentalRemaining:Math.max(total-paid,0)},'debt',amount);
     total=impact.totalAfter!;paid+=amount;overpayment ||=impact.overpayment;totals.income+=amount;totals.totalIncrease+=impact.totalIncrease;
     if(![total,paid,totals.income,totals.totalIncrease].every(bounded))throw conflict('Tổng thu hoặc phí quyết toán vượt giới hạn.');
     payments.push({...row,label,totalIncrease:impact.totalIncrease});

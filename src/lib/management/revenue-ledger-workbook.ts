@@ -4,11 +4,11 @@ const day = (value: string) => value.split('-').reverse().join('/');
 const time = (value: string) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value));
 const signed = (row: RevenueLedgerRow) => row.type === 'out' ? -row.amount : row.amount;
 const methodAmount = (row: RevenueLedgerRow, method: RevenueLedgerMethod | 'other') =>
-  (method === 'other' ? ['mixed', 'unknown'].includes(row.method) : row.method === method) ? signed(row) : 0;
+  (method === 'other' ? ['mixed', 'unknown', 'deposit_offset'].includes(row.method) : row.method === method) ? signed(row) : 0;
 const methodTotal = (report: RevenueLedgerReport, method: RevenueLedgerMethod | 'other') => method === 'other'
-  ? report.totals.methods.mixed.income - report.totals.methods.mixed.expense + report.totals.methods.unknown.income - report.totals.methods.unknown.expense
+  ? report.totals.methods.mixed.income - report.totals.methods.mixed.expense + report.totals.methods.unknown.income - report.totals.methods.unknown.expense + report.totals.methods.deposit_offset.income - report.totals.methods.deposit_offset.expense
   : report.totals.methods[method].income - report.totals.methods[method].expense;
-const methodColumns = [['cash', 'Tiền mặt'], ['personal', 'TK cá nhân'], ['company', 'TK công ty'], ['other', 'Chưa tách / chưa rõ']] as const;
+const methodColumns = [['cash', 'Tiền mặt'], ['personal', 'TK cá nhân'], ['company', 'TK công ty'], ['other', 'Trừ cọc / khác']] as const;
 
 export { day as ledgerDay, time as ledgerTime, signed as ledgerSigned, methodAmount as ledgerMethodAmount, methodTotal as ledgerMethodTotal, methodColumns as ledgerMethodColumns };
 
@@ -34,7 +34,7 @@ export async function buildRevenueLedgerWorkbook(from: string, to: string, incom
       ? 'Cột hình thức thanh toán là số thu (+). Cọc không tính doanh thu.'
       : 'Cột hình thức thanh toán là số chi (−). Hoàn cọc không tính doanh thu; hoàn tiền thuê làm giảm doanh thu.';
     sheet.getRow(3).height = 25;
-    sheet.getRow(4).values = ['Mã phiếu', 'Ngày', 'Giờ', 'Hợp đồng', 'Khách hàng', 'Biển số', 'Cơ sở', 'Nghiệp vụ', 'Tiền mặt', 'TK cá nhân', 'TK công ty', 'Chưa tách / chưa rõ', 'Tính doanh thu', 'NVKD', 'Người ghi nhận', 'Ghi chú'];
+    sheet.getRow(4).values = ['Mã phiếu', 'Ngày', 'Giờ', 'Hợp đồng', 'Khách hàng', 'Biển số', 'Cơ sở', 'Nghiệp vụ', 'Tiền mặt', 'TK cá nhân', 'TK công ty', 'Trừ cọc / khác', 'Tính doanh thu', 'NVKD', 'Người ghi nhận', 'Ghi chú'];
     sheet.getRow(4).height = 28;
     sheet.getRow(4).eachCell(cell => {
       cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFF' } };

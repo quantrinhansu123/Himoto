@@ -1,15 +1,21 @@
 import type { PoolClient } from 'pg';
 
 // orders.pid is every approved receipt of the contract, deposit included. Deposit receipts are
-// 'order:deposit' (legacy 'order:deposit:<id>'); refunds are 'order:deposit_refund' (legacy 'order:complete:<id>').
+// 'order:deposit' (legacy 'order:deposit:<id>'); refunds are 'order:deposit_refund' (legacy 'order:complete:<id>');
+// deposit offsets to pay return fees (personal/cash contracts only) are 'order:deposit_offset'.
 export const DEPOSIT_REFUND_NAME = 'order:deposit_refund';
+export const DEPOSIT_OFFSET_NAME = 'order:deposit_offset';
+export const DEPOSIT_OFFSET_PAYMENT_METHOD = 4;
 export const depositReceiptSql = (receipt = 't') => `(${receipt}.name='order:deposit' OR ${receipt}.name LIKE 'order:deposit:%' OR ${receipt}.name='order:additional_deposit')`;
 
 export const depositLateral = (order = 'o') => `LEFT JOIN LATERAL (
     SELECT COALESCE(SUM(t.value) FILTER (WHERE t.type IN ('in','addon') AND ${depositReceiptSql()}),0) AS paid,
-      COALESCE(SUM(t.value) FILTER (WHERE t.type='out' AND (t.name='${DEPOSIT_REFUND_NAME}' OR t.name LIKE 'order:complete:%')),0) AS refunded
+      COALESCE(SUM(t.value) FILTER (WHERE t.type='out' AND (t.name='${DEPOSIT_REFUND_NAME}' OR t.name LIKE 'order:complete:%')),0) AS refunded,
+      COALESCE(SUM(t.value) FILTER (WHERE t.type='out' AND t.name='${DEPOSIT_OFFSET_NAME}'),0) AS offset_amount
     FROM himoto.transactions t WHERE t.order_id=${order}.id AND t.status='approved'
   ) dep ON true`;
+
+export const depositHeldSql = (alias = 'dep') => `GREATEST(${alias}.paid - ${alias}.refunded - ${alias}.offset_amount, 0)`;
 
 export const rentalPaidSql = (order = 'o') => `CASE WHEN NULLIF(${order}.pid::text,'') IS NULL THEN NULL ELSE GREATEST(${order}.pid::numeric - dep.paid, 0) END`;
 

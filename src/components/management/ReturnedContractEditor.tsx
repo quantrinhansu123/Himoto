@@ -9,11 +9,11 @@ import { ContractTelegramPanel } from './ContractTelegramPanel';
 import { DateTime24Controls } from '@/components/contracts/DateTime24Field';
 import { formatMoney } from '@/lib/formatters';
 import { loadReturnCorrection,saveReturnCorrection,type ReturnCorrectionContext } from '@/lib/management/return-corrections';
-import { paymentAccounts,PAYMENT_METHODS,vietnamPaymentTime,type PaymentMethod } from '@/lib/management/contract-payments';
+import { DEPOSIT_OFFSET_LABEL,paymentAccounts,PAYMENT_METHODS,vietnamPaymentTime,type PaymentMethod,type ReturnReceiptMethod } from '@/lib/management/contract-payments';
 import type { ReturnInput,ReturnReceipt,ReturnRefund,ReturnSettlement } from '@/lib/management/contract-returns';
 
 type Kind=ReturnReceipt['kind']|'rental_refund';
-type Receipt=ReturnRefund&{kind:Kind;key:string};
+type Receipt=Omit<ReturnRefund,'method'>&{method:ReturnReceiptMethod;kind:Kind;key:string};
 const labels:Record<Kind,string>={late_fee:'Thu phí quá hạn',repair_fee:'Thu phí sửa chữa',rental_debt:'Thu công nợ thuê xe',rental_refund:'Hoàn tiền thuê trả sớm'};
 const local=(value:string)=>new Date(Date.parse(value)+7*3600000).toISOString().slice(0,16);
 const moneyInput=(value:string)=>value.replace(/\D/g,'').slice(0,13);
@@ -44,11 +44,17 @@ export function ReturnedContractEditor({itemId,initialStep='edit',onClose,onSave
   async function save(){
     if(!context||busyRef.current||photosPending)return;
     if(!form.current?.reportValidity())return;
-    const payment=(r:Receipt)=>({request_id:r.request_id,amount:r.amount,method:r.method,account_id:r.account_id,paid_at:r.paid_at,
-      ...(r.kind==='rental_refund'&&r.method!=='cash'?{recipient_bank:r.recipient_bank,recipient_account:r.recipient_account,recipient_name:r.recipient_name}:{})});
-    const settlement:ReturnSettlement={order_id:context.order_id,revision:context.settlement.revision,receipts:receipts.filter(r=>r.kind!=='rental_refund').map(r=>({...payment(r),kind:r.kind as ReturnReceipt['kind']})),
-      ...(receipts.find(r=>r.kind==='rental_refund')?{rental_refund:payment(receipts.find(r=>r.kind==='rental_refund')!)}:{}),
-      ...(deferred&&!context.settlement.refund&&context.payment.deposit_held>0?{refund_deferred:true,refund_recipient:recipient}:{})};
+    if(depositOffsetTotal>availableDepositForOffset){
+      setError(`Tổng khấu trừ vào cọc (${formatMoney(depositOffsetTotal)}) vượt cọc có thể khấu trừ (${formatMoney(availableDepositForOffset)}).`);
+      return;
+    }
+    const receiptPayload=(r:Receipt):ReturnReceipt=>({request_id:r.request_id,amount:r.amount,method:r.method,account_id:r.method==='deposit_offset'?0:r.account_id,paid_at:r.paid_at,kind:r.kind as ReturnReceipt['kind']});
+    const refundPayload=(r:Receipt):ReturnRefund=>({request_id:r.request_id,amount:r.amount,method:r.method as PaymentMethod,account_id:r.account_id,paid_at:r.paid_at,
+      ...(r.method!=='cash'?{recipient_bank:r.recipient_bank,recipient_account:r.recipient_account,recipient_name:r.recipient_name}:{})});
+    const rentalRefundRow=receipts.find(r=>r.kind==='rental_refund');
+    const settlement:ReturnSettlement={order_id:context.order_id,revision:context.settlement.revision,receipts:receipts.filter(r=>r.kind!=='rental_refund').map(receiptPayload),
+      ...(rentalRefundRow?{rental_refund:refundPayload(rentalRefundRow)}:{}),
+      ...(deferred&&!context.settlement.refund&&remainingDepositHeld>0?{refund_deferred:true,refund_recipient:recipient}:{})};
     const body={item_id:itemId,revision:context.revision,reason:reason.trim(),note,items,settlement},key=JSON.stringify(body);
     if(request.current?.body!==key)request.current={body:key,id:crypto.randomUUID()};
     busyRef.current=true;setSaving(true);setError('');
@@ -57,9 +63,22 @@ export function ReturnedContractEditor({itemId,initialStep='edit',onClose,onSave
     finally{busyRef.current=false;setSaving(false);}
   }
   const adjustment=items.reduce((sum,i)=>sum+Number(i.fee_override||0)+Number(i.repair_fee||0)-Number(i.early_discount||0),0);
+  const totalLateFee=items.reduce((sum,i)=>sum+Number(i.fee_override||0),0);
+  const totalRepairFee=items.reduce((sum,i)=>sum+Number(i.repair_fee||0),0);
   const estimatedTotal=context?.payment.total_amount==null?null:context.payment.total_amount-context.previous_adjustment+adjustment;
   const income=receipts.filter(r=>r.kind!=='rental_refund').reduce((sum,r)=>sum+Number(r.amount||0),0),rentalRefund=Number(receipts.find(r=>r.kind==='rental_refund')?.amount||0);
   const remaining=estimatedTotal===null||context?.payment.paid_amount==null?null:estimatedTotal-context.payment.paid_amount-income+rentalRefund;
+  const retainedRefund=context?(context.deposit_refunded_in_return??Number(context.settlement.refund?.amount||0)):0;
+  const availableDepositForOffset=Math.max((context?.payment.deposit_held||0)-retainedRefund,0);
+  const depositOffsetAllowed=Boolean(context&&context.payment.company_paid_amount===0&&availableDepositForOffset>0);
+  const depositOffsetTotal=receipts.filter(r=>r.kind!=='rental_refund'&&r.method==='deposit_offset').reduce((sum,r)=>sum+Number(r.amount||0),0);
+  const remainingDepositHeld=Math.max(availableDepositForOffset-depositOffsetTotal,0);
+  function addQuickDepositOffset(){
+    const suggestAmount=Math.min(Math.max(remaining||0,0),remainingDepositHeld);
+    if(suggestAmount<=0)return;
+    const kind:ReturnReceipt['kind']=totalLateFee>0?'late_fee':totalRepairFee>0?'repair_fee':'rental_debt';
+    setReceipts(rows=>[...rows,{key:crypto.randomUUID(),request_id:crypto.randomUUID(),kind,amount:String(suggestAmount),method:'deposit_offset',account_id:0,paid_at:items[0]?.returned_at||vietnamPaymentTime()}]);
+  }
   return <Dialog title={step==='edit'?'Sửa hồ sơ trả xe':'Kiểm tra & gửi Telegram · Trả xe'} subtitle={context?`${context.code} · ${context.customer}`:'Đang tải lượt trả xe…'} className="mg-return-correction-dialog" onClose={close} dismissOnBackdrop={false}>
     <form ref={form} onSubmit={e=>e.preventDefault()}>
       <div className="mg-dialog-body">
@@ -80,18 +99,21 @@ export function ReturnedContractEditor({itemId,initialStep='edit',onClose,onSave
                 <label className="mg-field">Đơn giá trễ / giờ (VNĐ)<input inputMode="numeric" required value={item.hourly_rate} onChange={e=>updateItem(item.item_id,{hourly_rate:moneyInput(e.target.value).slice(0,7)})}/></label>
                 <label className="mg-field mg-field-wide">Nội dung sửa chữa<input maxLength={1000} value={item.repair_note||''} onChange={e=>updateItem(item.item_id,{repair_note:e.target.value})}/></label>
               </div></section>;})}
-              <div className="mg-heading-actions"><h3>Các khoản đã thu / hoàn trong lượt trả</h3><button type="button" className="mg-button" onClick={()=>setReceipts(rows=>[...rows,{key:crypto.randomUUID(),request_id:crypto.randomUUID(),kind:'rental_debt',amount:'',method:'cash',account_id:0,paid_at:vietnamPaymentTime()}])}><Plus size={16}/>Thêm khoản thu / hoàn</button></div>
+              <div className="mg-heading-actions"><h3>Các khoản đã thu / hoàn trong lượt trả</h3><div className="mg-heading-actions">{depositOffsetAllowed&&remaining!==null&&remaining>0&&remainingDepositHeld>0&&<button type="button" className="mg-button" onClick={addQuickDepositOffset}>Trừ phí vào cọc ({formatMoney(Math.min(remaining,remainingDepositHeld))})</button>}<button type="button" className="mg-button" onClick={()=>setReceipts(rows=>[...rows,{key:crypto.randomUUID(),request_id:crypto.randomUUID(),kind:'rental_debt',amount:'',method:'cash',account_id:0,paid_at:vietnamPaymentTime()}])}><Plus size={16}/>Thêm khoản thu / hoàn</button></div></div>
+              {context.payment.company_paid_amount>0&&availableDepositForOffset>0&&<p className="mg-composer-hint">Hợp đồng có giao dịch qua TK công ty: cần hoàn nguyên cọc và thu riêng phí trả xe (không khấu trừ vào cọc).</p>}
               {!receipts.length&&<p>Chưa ghi nhận khoản thu/hoàn trong lượt này. Chỉ thêm khoản thực tế đã thu hoặc hoàn.</p>}
-              {receipts.map((receipt,index)=>{const accounts=paymentAccounts(context.payment,receipt.method);return <section className="mg-return-correction-card" key={receipt.key} aria-label={`Khoản thu hoàn ${index+1}`}><div className="mg-heading-actions"><h4>Khoản {index+1}</h4><button type="button" className="mg-button" onClick={()=>setReceipts(rows=>rows.filter(r=>r.key!==receipt.key))}><Trash2 size={15}/>Bỏ khoản này</button></div><div className="mg-form-grid mg-contract-grid-two">
-                <label className="mg-field">Loại thu / hoàn<select aria-label="Loại thu / hoàn" value={receipt.kind} onChange={e=>updateReceipt(receipt.key,{kind:e.target.value as Kind})}>{Object.entries(labels).filter(([kind])=>kind!=='rental_refund'||kind===receipt.kind||!receipts.some(r=>r.kind===kind)).map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}</select></label>
+              {receipts.map((receipt,index)=>{const isOffset=receipt.method==='deposit_offset';const accounts=receipt.method==='deposit_offset'?[]:paymentAccounts(context.payment,receipt.method);return <section className="mg-return-correction-card" key={receipt.key} aria-label={`Khoản thu hoàn ${index+1}`}><div className="mg-heading-actions"><h4>Khoản {index+1}</h4><button type="button" className="mg-button" onClick={()=>setReceipts(rows=>rows.filter(r=>r.key!==receipt.key))}><Trash2 size={15}/>Bỏ khoản này</button></div><div className="mg-form-grid mg-contract-grid-two">
+                <label className="mg-field">Loại thu / hoàn<select aria-label="Loại thu / hoàn" value={receipt.kind} onChange={e=>{const nextKind=e.target.value as Kind;updateReceipt(receipt.key,{kind:nextKind,...(nextKind==='rental_refund'&&receipt.method==='deposit_offset'?{method:'transfer',account_id:0}:{})});}}>{Object.entries(labels).filter(([kind])=>kind!=='rental_refund'||kind===receipt.kind||!receipts.some(r=>r.kind===kind)).map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}</select></label>
                 <label className="mg-field">Số tiền thực tế (VNĐ)<input inputMode="numeric" required value={receipt.amount} onChange={e=>updateReceipt(receipt.key,{amount:moneyInput(e.target.value)})}/></label>
-                <label className="mg-field">Hình thức thanh toán<select aria-label="Hình thức thanh toán" value={receipt.method} onChange={e=>updateReceipt(receipt.key,{method:e.target.value as PaymentMethod,account_id:0})}>{PAYMENT_METHODS.map(method=><option value={method.value} key={method.value}>{method.value==='transfer'?'CK tài khoản cá nhân':method.label}</option>)}</select></label>
-                <label className="mg-field">{receipt.method==='cash'?'Két thu / chi':'Tài khoản thu / chi'}<select aria-label={receipt.method==='cash'?'Két thu / chi':'Tài khoản thu / chi'} required value={receipt.account_id||''} onChange={e=>updateReceipt(receipt.key,{account_id:Number(e.target.value)})}><option value="">Chọn {receipt.method==='cash'?'két tiền mặt':'tài khoản ngân hàng'}</option>{accounts.map(account=><option value={account.id} key={account.id}>{account.label}</option>)}</select></label>
+                <label className="mg-field">Hình thức thanh toán<select aria-label="Hình thức thanh toán" value={receipt.method} onChange={e=>updateReceipt(receipt.key,{method:e.target.value as ReturnReceiptMethod,account_id:0})}>{PAYMENT_METHODS.map(method=><option value={method.value} key={method.value}>{method.value==='transfer'?'CK tài khoản cá nhân':method.label}</option>)}{receipt.kind!=='rental_refund'&&(depositOffsetAllowed||isOffset)&&<option value="deposit_offset">{DEPOSIT_OFFSET_LABEL}</option>}</select></label>
+                {isOffset
+                  ? <div className="mg-field"><span>Tài khoản thu / chi</span><p className="mg-composer-hint">Khấu trừ trực tiếp từ cọc (ghi nhận doanh thu, không sinh giao dịch ngân hàng/két).</p></div>
+                  : <label className="mg-field">{receipt.method==='cash'?'Két thu / chi':'Tài khoản thu / chi'}<select aria-label={receipt.method==='cash'?'Két thu / chi':'Tài khoản thu / chi'} required value={receipt.account_id||''} onChange={e=>updateReceipt(receipt.key,{account_id:Number(e.target.value)})}><option value="">Chọn {receipt.method==='cash'?'két tiền mặt':'tài khoản ngân hàng'}</option>{accounts.map(account=><option value={account.id} key={account.id}>{account.label}</option>)}</select></label>}
                 <div className="mg-field mg-field-wide"><label htmlFor={`correct-payment-${index}`}>Ngày giờ thu / hoàn (24h)</label><DateTime24Controls id={`correct-payment-${index}`} label={`Ngày giờ khoản ${index+1}`} value={receipt.paid_at} onChange={value=>updateReceipt(receipt.key,{paid_at:value})}/></div>
                 {receipt.kind==='rental_refund'&&receipt.method!=='cash'&&<><label className="mg-field">Ngân hàng nhận hoàn<input maxLength={150} value={receipt.recipient_bank||''} onChange={e=>updateReceipt(receipt.key,{recipient_bank:e.target.value})}/></label><label className="mg-field">Số tài khoản nhận hoàn<input maxLength={150} value={receipt.recipient_account||''} onChange={e=>updateReceipt(receipt.key,{recipient_account:e.target.value})}/></label><label className="mg-field mg-field-wide">Tên người nhận hoàn<input maxLength={150} value={receipt.recipient_name||''} onChange={e=>updateReceipt(receipt.key,{recipient_name:e.target.value})}/></label></>}
               </div></section>;})}
-              {!context.settlement.refund&&context.payment.deposit_held>0&&<><label className="mg-checkbox"><input type="checkbox" checked={deferred} onChange={e=>setDeferred(e.target.checked)}/>Chờ kế toán hoàn cọc</label>{deferred&&<div className="mg-form-grid mg-contract-grid-two"><label className="mg-field">Ngân hàng nhận hoàn<input maxLength={150} value={recipient.bank} onChange={e=>setRecipient(r=>({...r,bank:e.target.value}))}/></label><label className="mg-field">Số tài khoản nhận hoàn<input maxLength={150} value={recipient.account} onChange={e=>setRecipient(r=>({...r,account:e.target.value}))}/></label><label className="mg-field mg-field-wide">Tên người nhận hoàn<input maxLength={150} value={recipient.name} onChange={e=>setRecipient(r=>({...r,name:e.target.value}))}/></label></div>}</>}
-              <div className="mg-return-estimate"><strong>Đối chiếu sau chỉnh sửa</strong><span>Điều chỉnh phí: {formatMoney(adjustment)}</span><span>Tiền thuê dự kiến: {estimatedTotal===null?'Cần đối chiếu':formatMoney(estimatedTotal)}</span><span>{remaining!==null&&remaining<0?'Tiền thuê thu dư':'Tiền thuê còn thiếu'}: {remaining===null?'Cần đối chiếu':formatMoney(Math.abs(remaining))}</span><span>Cọc còn giữ: {formatMoney(context.payment.deposit_held-(context.deposit_refunded_in_return??Number(context.settlement.refund?.amount||0)))}</span>{context.payment.billing&&<small>Thuê sở hữu: máy chủ đối chiếu lại lịch đóng tiền theo giờ trả mới khi lưu.</small>}</div>
+              {!context.settlement.refund&&remainingDepositHeld>0&&<><label className="mg-checkbox"><input type="checkbox" checked={deferred} onChange={e=>setDeferred(e.target.checked)}/>Chờ kế toán hoàn cọc</label>{deferred&&<div className="mg-form-grid mg-contract-grid-two"><label className="mg-field">Ngân hàng nhận hoàn<input maxLength={150} value={recipient.bank} onChange={e=>setRecipient(r=>({...r,bank:e.target.value}))}/></label><label className="mg-field">Số tài khoản nhận hoàn<input maxLength={150} value={recipient.account} onChange={e=>setRecipient(r=>({...r,account:e.target.value}))}/></label><label className="mg-field mg-field-wide">Tên người nhận hoàn<input maxLength={150} value={recipient.name} onChange={e=>setRecipient(r=>({...r,name:e.target.value}))}/></label></div>}</>}
+              <div className="mg-return-estimate"><strong>Đối chiếu sau chỉnh sửa</strong><span>Điều chỉnh phí: {formatMoney(adjustment)}</span><span>Tiền thuê dự kiến: {estimatedTotal===null?'Cần đối chiếu':formatMoney(estimatedTotal)}</span><span>{remaining!==null&&remaining<0?'Tiền thuê thu dư':'Tiền thuê còn thiếu'}: {remaining===null?'Cần đối chiếu':formatMoney(Math.abs(remaining))}</span>{depositOffsetTotal>0&&<span>Đã khấu trừ vào cọc: {formatMoney(depositOffsetTotal)}</span>}<span>Cọc còn giữ: {formatMoney(remainingDepositHeld)}</span>{context.payment.billing&&<small>Thuê sở hữu: máy chủ đối chiếu lại lịch đóng tiền theo giờ trả mới khi lưu.</small>}</div>
               <label className="mg-field">Ghi chú gửi cùng Telegram<textarea maxLength={1000} value={note} onChange={e=>setNote(e.target.value)}/></label>
               <label className="mg-field">Lý do chỉnh sửa (không bắt buộc)<textarea name="correction-reason" maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)} placeholder="Ví dụ: nhập nhầm hình thức hoàn cọc, sửa theo bill thực tế"/></label>
             </fieldset>

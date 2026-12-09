@@ -22,7 +22,7 @@ export interface ContractCashflow {
   amount: number; method: string; account: string; actor: string; status: string;
   order_id?: number; contract_code?: string;
   status_code?: string;
-  category?: 'deposit' | 'deposit_refund' | 'rental_refund' | 'rental' | 'renewal' | 'other';
+  category?: 'deposit' | 'deposit_refund' | 'deposit_offset' | 'rental_refund' | 'rental' | 'renewal' | 'other';
 }
 export interface ContractHistory { changes: ContractChange[]; cashflow: ContractCashflow[]; receipts?: ContractReceiptSummary }
 

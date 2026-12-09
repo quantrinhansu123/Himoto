@@ -1,11 +1,11 @@
 import type {MobileReturnPreparation,MobileReturnPreview,MobileReturnPreviewInput} from '../../../shared/mobile-returns';
-import type {MobileReturnMoney,MobileReturnRefund,MobileReturnSettlementInput} from '../../../shared/mobile-return-settlement';
+import type {MobileReturnMoney,MobileReturnReceiptMethod,MobileReturnReceiptMoney,MobileReturnRefund,MobileReturnSettlementInput} from '../../../shared/mobile-return-settlement';
 
 export const DEFAULT_LATE_HOURLY_RATE=20_000;
 export type ReturnVehicle=MobileReturnPreparation['items']['rows'][number];
 export interface ReturnLineDraft {vehicle:ReturnVehicle;returnedAt:string;hourlyRate:string;lateOverride:string;repairFee:string;repairNote:string;earlyDiscount:string;earlyTouched?:boolean}
 export interface ReturnMoneyDraft {amount:string;method:MobileReturnMoney['method'];account:string;paidAt:string;bank:string;recipientAccount:string;recipientName:string}
-export interface ReturnReceiptDraft extends ReturnMoneyDraft {kind:'late_fee'|'repair_fee'|'rental_debt'}
+export interface ReturnReceiptDraft extends Omit<ReturnMoneyDraft,'method'> {method:MobileReturnReceiptMethod;kind:'late_fee'|'repair_fee'|'rental_debt'}
 export interface ReturnLineEstimate {late:boolean;early:boolean;minutes:number;hours:number;lateDays:number;unusedDays:number;suggested:number;missingDayPrice:boolean}
 
 /** Exact Web formula from src/lib/management/return-fees.ts: each 24h = 1 day, remainder > 8h = +1 day. */
@@ -122,18 +122,34 @@ export function returnSettlementInput(preparation:MobileReturnPreparation,fees:M
     }
     return result;
   }
+  function parseReceipt(row:ReturnReceiptDraft,label:string):MobileReturnReceiptMoney&{kind:ReturnReceiptDraft['kind']} {
+    if(row.method==='deposit_offset'){
+      if(preparation.depositOffsetAllowed===false||fees.depositOffsetAllowed===false)
+        throw Error('Hợp đồng đã thu qua tài khoản công ty cần hoàn nguyên cọc và thu riêng phí trả xe, không khấu trừ vào cọc.');
+      const value=amount(row.amount,label,true);date(row.paidAt,label+' · thời gian',now);
+      return {amount:value,method:'deposit_offset',account_id:0,paid_at:row.paidAt,kind:row.kind};
+    }
+    return {...parse(row as ReturnMoneyDraft,label,false),kind:row.kind};
+  }
+  const parsedReceipts=receipts.map((row,i)=>parseReceipt(row,'Khoản thu '+(i+1)));
+  const totalDepositOffset=parsedReceipts.filter(r=>r.method==='deposit_offset').reduce((sum,r)=>sum+Number(r.amount),0);
+  if(totalDepositOffset>fees.after.depositHeld)throw Error('Tổng số tiền trừ vào cọc vượt cọc đang giữ.');
+  const effectiveDepositHeld=Math.max(fees.after.depositHeld-totalDepositOffset,0);
   let parsedRefund:MobileReturnRefund|undefined,parsedRefundTransfer:MobileReturnRefund|undefined;
   if(depositRefund){
+    if(effectiveDepositHeld<=0)throw Error('Tiền cọc đã được khấu trừ hết, không còn số dư hoàn cọc.');
     parsedRefund=parse(depositRefund,depositRefundTransfer?'Hoàn cọc tiền mặt':'Hoàn cọc',true);
     if(depositRefundTransfer){
       if(parsedRefund.method!=='cash'||depositRefundTransfer.method==='cash')throw Error('Hoàn cọc hai hình thức cần một khoản tiền mặt và một khoản chuyển khoản.');
       parsedRefundTransfer=parse(depositRefundTransfer,'Hoàn cọc chuyển khoản',true);
-      if(Number(parsedRefund.amount)+Number(parsedRefundTransfer.amount)>fees.after.depositHeld)throw Error('Tổng tiền hoàn cọc vượt số cọc còn giữ.');
+      if(Number(parsedRefund.amount)+Number(parsedRefundTransfer.amount)>effectiveDepositHeld)throw Error('Tổng tiền hoàn cọc vượt số cọc còn giữ.');
+    } else if(Number(parsedRefund.amount)>effectiveDepositHeld){
+      throw Error('Tổng tiền hoàn cọc vượt số cọc còn giữ.');
     }
   }
-  const deferredRec=!depositRefund&&fees.after.depositHeld>0&&deferredRecipient?parseRecipient(deferredRecipient,'Người nhận hoàn cọc'):undefined;
-  return{...lines,fee_snapshot:fees.snapshot,settlement:{receipts:receipts.map((row,i)=>({...parse(row,'Khoản thu '+(i+1)),kind:row.kind})),
+  const deferredRec=!depositRefund&&effectiveDepositHeld>0&&deferredRecipient?parseRecipient(deferredRecipient,'Người nhận hoàn cọc'):undefined;
+  return{...lines,fee_snapshot:fees.snapshot,settlement:{receipts:parsedReceipts,
     ...(rentalRefund?{rental_refund:parse(rentalRefund,'Hoàn tiền thuê',true)}:{}),
-    ...(parsedRefund?{refund:parsedRefund,...(parsedRefundTransfer?{refund_transfer:parsedRefundTransfer}:{})}:fees.after.depositHeld>0?{refund_deferred:true,...(deferredRec?{refund_recipient:deferredRec}:{})}:{})},
+    ...(parsedRefund?{refund:parsedRefund,...(parsedRefundTransfer?{refund_transfer:parsedRefundTransfer}:{})}:effectiveDepositHeld>0?{refund_deferred:true,...(deferredRec?{refund_recipient:deferredRec}:{})}:{})},
     ...(acknowledged?{acknowledge_overpayment:true}:{})};
 }

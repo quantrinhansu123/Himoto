@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { NextRequest } from 'next/server';
 import { paymentAccounts } from '@/lib/management/contract-payments';
-import type { ReturnRefund } from '@/lib/management/contract-returns';
+import type { ReturnReceipt, ReturnRefund } from '@/lib/management/contract-returns';
 import { readReturnCorrection, correctReturn } from './return-corrections';
 import { ContractReturnError, parseReturnInput } from './contract-returns';
 import { ContractPaymentError } from './contract-payments';
@@ -53,6 +53,7 @@ export async function readMobileReturnCorrectionOptions(user: SessionUser, value
 }
 const money = (v: ReturnRefund) => ({ amount: v.amount, method: v.method, account_id: v.account_id, paid_at: v.paid_at,
   ...(v.recipient_bank === undefined ? {} : { recipient_bank: v.recipient_bank }), ...(v.recipient_account === undefined ? {} : { recipient_account: v.recipient_account }), ...(v.recipient_name === undefined ? {} : { recipient_name: v.recipient_name }) });
+const receiptMoney = (v: ReturnReceipt) => ({ amount: v.amount, method: v.method, account_id: v.account_id, paid_at: v.paid_at, kind: v.kind });
 export async function readMobileReturnCorrection(user: SessionUser, value: string, item: string): Promise<MobileReturnCorrectionProfile> {
   const id = mobileContractId(value), itemId = mobileContractId(item);
   return transaction(user, false, async client => {
@@ -63,13 +64,14 @@ export async function readMobileReturnCorrection(user: SessionUser, value: strin
       note: context.note, blockedReason: context.blocked_reason || null, previousAdjustment: context.previous_adjustment,
       totalAmount: context.payment.total_amount, rentalPaid: context.payment.paid_amount, depositHeld: context.payment.deposit_held,
       ...(context.deposit_refunded_in_return !== undefined ? { depositRefundedInReturn: context.deposit_refunded_in_return } : {}),
+      depositOffsetAllowed: context.payment.company_paid_amount === 0,
       billing: !!context.payment.billing,
       allReturned: context.payment.all_returned,
       lines: context.lines.map(l => ({ id: l.item_id, vehicleId: l.vehicle_id, revision: l.item_revision, license: l.license, name: l.vehicle_name,
         startsAt: l.scheduled_start_at, scheduledReturnAt: l.scheduled_return_at, returnedAt: l.completed_at, reconciled: l.return_reconciled === true,
         lateFee: l.late_fee, repairFee: l.repair_fee, repairNote: l.repair_note, earlyDiscount: l.early_discount, hourlyRate: l.hourly_rate })),
       accounts: (['cash', 'transfer', 'company_transfer'] as const).flatMap(method => paymentAccounts(context.payment, method).map(a => ({ id: a.id, method, label: a.label }))),
-      settlement: { revision: s.revision, receipts: s.receipts.map(r => ({ ...money(r), kind: r.kind })), ...(s.refund ? { refund: money(s.refund) } : {}), ...(s.rental_refund ? { rental_refund: money(s.rental_refund) } : {}), ...(s.refund_deferred ? { refund_deferred: true as const } : {}), ...(s.refund_recipient ? { refund_recipient: { ...s.refund_recipient } } : {}) },
+      settlement: { revision: s.revision, receipts: s.receipts.map(receiptMoney), ...(s.refund ? { refund: money(s.refund) } : {}), ...(s.rental_refund ? { rental_refund: money(s.rental_refund) } : {}), ...(s.refund_deferred ? { refund_deferred: true as const } : {}), ...(s.refund_recipient ? { refund_recipient: { ...s.refund_recipient } } : {}) },
     };
     if (!isMobileReturnCorrectionProfile(result)) throw new MobileError('Lượt trả cần kiểm tra dữ liệu trên web trước khi sửa.', 409, 'DATA_REVIEW_REQUIRED'); return result;
   });
