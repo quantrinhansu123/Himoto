@@ -291,9 +291,9 @@ function DraftForm({
 
   const [photoStage, setPhotoStage] = useState(false);
   const [copyStage, setCopyStage] = useState(false);
-  function updateVehiclePricing(packageName: string, meta?: {dailyPrice?: number | null; monthlyPrice?: number | null}) {
+  function updateVehiclePricing(packageName: string, meta?: { dailyPrice?: number | null; monthlyPrice?: number | null }) {
     const daily = meta?.dailyPrice ?? null, monthly = meta?.monthlyPrice ?? null;
-    setPickedVehiclePricing({dailyPrice: daily, monthlyPrice: monthly});
+    setPickedVehiclePricing({ dailyPrice: daily, monthlyPrice: monthly });
     if (packageName === "Tùy chọn") return null;
     return packageName === "Theo tháng" ? monthly : daily && (packageName === "Theo tuần" ? daily * 7 : daily);
   }

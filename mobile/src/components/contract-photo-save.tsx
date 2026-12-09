@@ -58,11 +58,11 @@ export function ContractPhotoSave({
     () =>
       api && session
         ? {
-            origin: api.origin,
-            userId: session.user.id,
-            storeId: session.user.allStores ? null : session.user.storeId,
-            allStores: session.user.allStores,
-          }
+          origin: api.origin,
+          userId: session.user.id,
+          storeId: session.user.allStores ? null : session.user.storeId,
+          allStores: session.user.allStores,
+        }
         : null,
     [api, session],
   );
@@ -379,11 +379,11 @@ export function ContractPhotoSave({
         const reserved = docs.current.work
           ? await docs.current.work.reservePhoto(row.id, info)
           : await pendingWrites.reserveExclusive(
-              scope,
-              operation,
-              mediaMutationOperations('contracts', contractId),
-              () => uuid.v4().toLowerCase(),
-            );
+            scope,
+            operation,
+            mediaMutationOperations('contracts', contractId),
+            () => uuid.v4().toLowerCase(),
+          );
         if (!current(at)) return;
         if (reserved.operation !== operation) {
           throw Error(

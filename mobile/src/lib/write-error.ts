@@ -25,6 +25,6 @@ export async function releasePendingOnRejection(
   cause: unknown,
 ): Promise<boolean> {
   if (!scope || !key || !isDefiniteClientRejection(cause)) return false;
-  await pendingWrites.complete(scope, operation, key).catch(() => {});
+  await pendingWrites.complete(scope, operation, key).catch(() => { });
   return true;
 }

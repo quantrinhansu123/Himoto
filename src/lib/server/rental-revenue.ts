@@ -37,8 +37,7 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
     CASE WHEN t.type='out' THEN CASE WHEN t.name='order:rental_refund' THEN 'early'
       WHEN t.name='order:deposit_refund' OR t.name='order:deposit_offset' OR t.name LIKE 'order:complete:%' THEN 'excluded' ELSE 'unclassified' END
     WHEN ${depositReceiptSql()} THEN 'excluded'
-    WHEN t.name='order:outside' THEN 'outside'
-    WHEN t.name IN('order:return_repair','order:extra','order:vat','order:tax') THEN 'company_fee'
+    WHEN t.name IN('order:return_repair','order:extra','order:outside','order:vat','order:tax') THEN 'company_fee'
     WHEN t.name='order:return_late' THEN 'late'
     WHEN ${renewalReceiptSql()} THEN 'renewal'
     WHEN t.name LIKE 'order:rental_fees%' OR t.name='order:payment' THEN 'rental'

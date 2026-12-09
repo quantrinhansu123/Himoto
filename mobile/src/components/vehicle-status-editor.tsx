@@ -133,7 +133,7 @@ function EmptyStatusForm({
                   icon={<Check size={15} color={theme.primaryText} />}
                   label="Đổi trạng thái"
                   disabled
-                  onPress={() => {}}
+                  onPress={() => { }}
                 />
               </View>
             </View>
@@ -160,7 +160,7 @@ function EmptyStatusForm({
             value=""
             choices={VEHICLE_INVENTORY_STATUSES.map((r) => ({ value: r.value, label: r.label }))}
             disabled
-            onChange={() => {}}
+            onChange={() => { }}
           />
           <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
             Đổi trạng thái độc lập trong Danh sách xe, kể cả Nợ xấu → Lưu kho. Không cần nhập khách hàng, không tạo hợp đồng nháp, không trả xe hoặc xóa công nợ. Cơ sở và hợp đồng hiện có được giữ nguyên.

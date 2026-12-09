@@ -1,7 +1,7 @@
 import { parseShiftInput,type ShiftReport,type ShiftInput,type ShiftReportType } from "./shift-reports";
 import { parseAuditInput,type ShiftMedia,type ShiftSnapshot,type AuditInput } from "./shift-audits";
 import { isShiftGpsAlertSummary, isShiftStockCapture } from './shift-stock-check';
-export { SHIFT_PHOTOS,SHIFT_SUMMARY_FIELDS,SHIFT_REPORT_TYPE_LABELS,shiftReportTypeLabel,emptyShiftSummary,parseShiftInput,shiftVehicleTotal } from "./shift-reports";
+export { SHIFT_PHOTOS,SHIFT_SUMMARY_FIELDS,SHIFT_SUMMARY_GROUPS,SHIFT_REPORT_TYPE_LABELS,shiftReportTypeLabel,emptyShiftSummary,parseShiftInput,shiftVehicleTotal } from "./shift-reports";
 export { AUDIT_FIELDS,emptyAuditInput,parseAuditInput,auditComparisons,validateAuditConfirmation } from "./shift-audits";
 export { OWNERSHIP_REPORT_GROUPS,blankOwnershipReport,ownershipKeys,validateOwnershipSubmission,reconciliation,ownershipReportText } from "./ownership-report";
 export { SHIFT_AUTOFILL_SECTIONS } from "./shift-autofill";

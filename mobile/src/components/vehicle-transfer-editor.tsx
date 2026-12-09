@@ -175,7 +175,7 @@ function EmptyTransferForm({
             Có thể chọn xe ở mọi cơ sở để điều chuyển.
           </Text>
           <FormField label="Cơ sở hiện tại" value="" editable={false} />
-          <ChoiceField label="Chuyển đến cơ sở *" value="" choices={[]} disabled onChange={() => {}} />
+          <ChoiceField label="Chuyển đến cơ sở *" value="" choices={[]} disabled onChange={() => { }} />
           <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
             Xe đang Lưu kho: sau khi lưu sẽ sang Chờ luân chuyển tại cơ sở đích và đổi luôn chủ sở hữu; khi xe đến nơi bấm Nhận xe. Xe không ở Lưu kho (đang thuê, bảo dưỡng…): đổi kho và chủ sở hữu ngay, giữ nguyên trạng thái.
           </Text>

@@ -88,6 +88,7 @@ export async function readShiftAutofill(db: Database, input: ReturnType<typeof p
         SELECT 1 FROM himoto.management_contract_payments p WHERE p.transaction_id=t.id AND p.renewal_payload IS NOT NULL))),0) AS income_renewal,
       COALESCE(sum(t.value) FILTER (WHERE t.type IN ('in','addon') AND t.name IN ('order:rental_fees','order:payment','battery:rental')
         AND NOT ${renewalReceiptSql()} AND NOT EXISTS(SELECT 1 FROM himoto.management_contract_payments p WHERE p.transaction_id=t.id AND p.renewal_payload IS NOT NULL)),0) AS income_rental,
+      COALESCE(sum(t.value) FILTER (WHERE t.type IN ('in','addon') AND t.name='order:outside'),0) AS income_outside,
       COALESCE(sum(t.value) FILTER (WHERE t.type='out' AND (t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' OR t.name='battery:deposit_refund')),0) AS deposit_refund,
       COALESCE(sum(t.value) FILTER (WHERE t.type='out' AND t.name='order:rental_refund'),0) AS early_refund,
       COALESCE(sum(t.value) FILTER (WHERE t.type IN ('in','addon') AND t.name='order:return_late'),0) AS late_penalty
@@ -100,7 +101,7 @@ export async function readShiftAutofill(db: Database, input: ReturnType<typeof p
     }
     values.summary=summary;
     sources.push('Hợp đồng xe bắt đầu thuê trong ngày (trạng thái hiện tại); phiếu thu/chi đã duyệt trong ngày, theo giờ Việt Nam.');
-    notices.push('Cọc phải trả và phạt muộn lấy theo phiếu hoàn cọc/thu phạt đã duyệt, chưa gồm khoản chưa thực chi/thu. Tổng thu/chi có thể gồm các khoản ngoài tiền thuê.');
+    notices.push('Cọc phải trả và phạt muộn lấy theo phiếu hoàn cọc/thu phạt đã duyệt, chưa gồm khoản chưa thực chi/thu. Thu ngoài của khách tự điền từ phiếu thu ngoài (nếu có) và có thể nhập thêm khoản sửa chữa / thu ngoài chưa ghi trên app.');
   }
   if(section==='accounts') {
     const rows=(await db.query(`WITH accounts AS (

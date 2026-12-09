@@ -24,7 +24,7 @@ export function blankEndShiftFields(input:ShiftInput):ShiftInput {
 }
 export function restoreShiftDraft(input:ShiftInput):ShiftInput {
   const {draft_missing,draft_charged,draft_external,...saved}=input;
-  const draft={...saved,summary:saved.summary?{...saved.summary}:undefined};
+  const draft={...saved,summary:saved.summary?{...saved.summary,income_outside:saved.summary.income_outside??0}:undefined};
   for(const field of draft_missing||[]){
     if(field==='staff')draft.staff='';
     else if(field.startsWith('summary.')){if(draft.summary)draft.summary[summaryKey(field)]=NaN;}
@@ -35,7 +35,7 @@ export function restoreShiftDraft(input:ShiftInput):ShiftInput {
   return draft;
 }
 export function serializeShiftDraft(input:ShiftInput,stockPhotos:boolean,actorName:string):ShiftInput {
-  const draft={...input,summary:input.summary?{...input.summary}:undefined};
+  const draft={...input,summary:input.summary?{...input.summary,income_outside:input.summary.income_outside??0}:undefined};
   const missing:ShiftDraftField[]=[];
   if(!draft.staff.trim()){
     missing.push('staff');draft.staff=actorName.trim()||'Nhân sự chưa điền';
@@ -73,7 +73,7 @@ export function shiftFormIssues(input:ShiftInput,stockPhotos:boolean):ShiftFormI
   if(input.charged>input.batteries)issues.push({message:'Số pin đầy phải bằng hoặc nhỏ hơn tổng số pin.',section:'inventory',inventory:'batteries',id:'shift-charged'});
   if(input.summary){
     for(const [key,label,currency] of SHIFT_SUMMARY_FIELDS){
-      const n=input.summary[key];
+      const n=key==='income_outside'&&input.summary[key]===undefined?0:input.summary[key];
       if(!Number.isSafeInteger(n)||n<0||n>(currency?1e12:100000))issues.push({message:`Nhập ${label.toLowerCase()}.`,section:'summary',id:`shift-summary-${key}`});
     }
   }

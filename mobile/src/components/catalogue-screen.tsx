@@ -35,7 +35,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react-native";
-import type { CatalogueKind, MobileRecord } from "@himoto/mobile-contract";
+import type { CatalogueKind, MobileContractSummary, MobileRecord } from "@himoto/mobile-contract";
 import { contractWorkspace, MOBILE_OVERDUE_BUCKETS, type MobileContractScope } from "../../../shared/mobile-contract-workspaces";
 import { VehicleThumbnail } from './vehicle-thumbnail';
 import {
@@ -70,6 +70,116 @@ const GPS_CARD_LABELS: Record<string, string> = {
   unavailable: "Không còn trong tài khoản GPS",
   none: "Chưa gắn GPS",
 };
+
+function ContractSummaryCard({ summary }: { summary: MobileContractSummary }) {
+  const theme = useTheme();
+  const [expanded, setExpanded] = useState(true);
+  const tileStyle = {
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.background,
+    gap: 2,
+  } as const;
+  const labelStyle = { color: theme.muted, fontSize: 11.5, fontWeight: "500" as const };
+  const valueStyle = {
+    fontSize: 14.5,
+    fontWeight: "800" as const,
+    fontVariant: ["tabular-nums" as const],
+  };
+
+  return (
+    <Card style={{ padding: 10, gap: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((current) => !current)}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          paddingHorizontal: 2,
+        }}
+      >
+        <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: "700", flex: 1 }}>
+          Tổng hợp theo bộ lọc
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "600" }}>
+            {expanded ? "Thu gọn" : "Mở rộng"}
+          </Text>
+          <ChevronDown
+            size={14}
+            color={theme.muted}
+            style={expanded ? { transform: [{ rotate: "180deg" }] } : undefined}
+          />
+        </View>
+      </Pressable>
+      {expanded && (
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Tổng hợp đồng</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+                style={[valueStyle, { color: theme.text }]}
+              >
+                {summary.contractCount.toLocaleString("vi-VN")}
+              </Text>
+            </View>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Tổng giá trị</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+                style={[valueStyle, { color: theme.text }]}
+              >
+                {money(summary.totalAmount)}
+              </Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Còn phải thu</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+                style={[
+                  valueStyle,
+                  { color: (summary.receivableAmount ?? 0) > 0 ? theme.warning : theme.text },
+                ]}
+              >
+                {money(summary.receivableAmount)}
+              </Text>
+            </View>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Công nợ xấu</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+                style={[
+                  valueStyle,
+                  { color: (summary.badDebtAmount ?? 0) > 0 ? theme.danger : theme.text },
+                ]}
+              >
+                {money(summary.badDebtAmount)}
+              </Text>
+            </View>
+          </View>
+        </View>
+      )}
+    </Card>
+  );
+}
 
 const RecordCard = memo(function RecordCard({
   record,
@@ -1021,38 +1131,7 @@ export function CatalogueScreen({
 
           {kind === "contracts" && (() => {
             const contractSummary = statistics.data?.summary ?? query.data?.pages[0]?.summary;
-            if (!contractSummary) return null;
-            return (
-              <Card style={{ padding: 12, gap: 6 }}>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                  <View style={{ minWidth: 96, flex: 1 }}>
-                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Tổng hợp đồng</Text>
-                    <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
-                      {contractSummary.contractCount.toLocaleString("vi-VN")}
-                      {contractSummary.blacklistCount > 0 ? ` · ${contractSummary.blacklistCount} BL` : ""}
-                    </Text>
-                  </View>
-                  <View style={{ minWidth: 110, flex: 1 }}>
-                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Tổng giá trị</Text>
-                    <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
-                      {money(contractSummary.totalAmount)}
-                    </Text>
-                  </View>
-                  <View style={{ minWidth: 110, flex: 1 }}>
-                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Còn phải thu</Text>
-                    <Text style={{ color: (contractSummary.receivableAmount ?? 0) > 0 ? theme.warning : theme.text, fontSize: 14.5, fontWeight: "800" }}>
-                      {money(contractSummary.receivableAmount)}
-                    </Text>
-                  </View>
-                  <View style={{ minWidth: 110, flex: 1 }}>
-                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Công nợ xấu</Text>
-                    <Text style={{ color: (contractSummary.badDebtAmount ?? 0) > 0 ? theme.danger : theme.text, fontSize: 14.5, fontWeight: "800" }}>
-                      {money(contractSummary.badDebtAmount)}
-                    </Text>
-                  </View>
-                </View>
-              </Card>
-            );
+            return contractSummary ? <ContractSummaryCard summary={contractSummary} /> : null;
           })()}
 
           {kind === "contracts" && !scope && (statistics.data?.dueCount || 0) > 0 && (

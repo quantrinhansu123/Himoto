@@ -15,10 +15,16 @@ export const SHIFT_SUMMARY_FIELDS = [
   ['income_deposit', 'Tổng thu cọc', true],
   ['income_renewal', 'Tổng thu gia hạn', true],
   ['income_rental', 'Tổng thu phí thuê', true],
+  ['income_outside', 'Thu ngoài của khách', true],
   ['expense_total', 'Tổng chi thực tế', true],
   ['deposit_refund', 'Tổng tiền cọc phải trả', true],
   ['early_refund', 'Tổng tiền hoàn lại do trả sớm', true],
   ['late_penalty', 'Tổng tiền phạt muộn', true],
+] as const;
+export const SHIFT_SUMMARY_GROUPS = [
+  { title: 'Hợp đồng', fields: SHIFT_SUMMARY_FIELDS.slice(0, 4) },
+  { title: 'Thu thực tế', fields: SHIFT_SUMMARY_FIELDS.slice(4, 9) },
+  { title: 'Chi và các khoản liên quan', fields: SHIFT_SUMMARY_FIELDS.slice(9) },
 ] as const;
 export type ShiftSummary = Record<typeof SHIFT_SUMMARY_FIELDS[number][0], number>;
 export const SHIFT_REPORT_TYPE_LABELS = { mid_shift: 'Giữa ca', end_shift: 'Cuối ca' } as const;
@@ -94,10 +100,13 @@ export function parseShiftInput(raw: unknown): ShiftInput {
   if (b.summary !== undefined) {
     if (!b.summary || typeof b.summary !== 'object' || Array.isArray(b.summary)) throw new Error('Thống kê hợp đồng và thu chi không hợp lệ.');
     const values = b.summary as Record<string, unknown>;
+    const normalized: Record<string, number> = {};
     for (const [key, label, currency] of SHIFT_SUMMARY_FIELDS) {
-      if (!Number.isSafeInteger(values[key]) || Number(values[key]) < 0 || Number(values[key]) > (currency ? 1e12 : 100000)) throw new Error(`${label} phải là số nguyên không âm hợp lệ.`);
+      const value = key === 'income_outside' && values[key] === undefined ? 0 : values[key];
+      if (!Number.isSafeInteger(value) || Number(value) < 0 || Number(value) > (currency ? 1e12 : 100000)) throw new Error(`${label} phải là số nguyên không âm hợp lệ.`);
+      normalized[key] = Number(value);
     }
-    summary = Object.fromEntries(SHIFT_SUMMARY_FIELDS.map(([key]) => [key, values[key]])) as ShiftSummary;
+    summary = normalized as ShiftSummary;
   }
   return { store_id: Number(b.store_id), date: b.date, staff: b.staff.trim(), notes: b.notes.trim(), electricity_off: b.electricity_off,
     ...(missing.length?{draft_missing:[...new Set(missing)] as ShiftDraftField[]}:{}),

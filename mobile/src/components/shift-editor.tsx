@@ -6,7 +6,7 @@ import { uuid } from "expo";
 import { Pressable, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
 import { AlertCircle, CheckCircle2, RefreshCw, Save } from "lucide-react-native";
 import {
-  SHIFT_SUMMARY_FIELDS,
+  SHIFT_SUMMARY_GROUPS,
   shiftReportTypeLabel,
   emptyShiftSummary,
   parseShiftInput,
@@ -1397,16 +1397,12 @@ export function ShiftEditor({
                 Tự điền theo PGD và ngày báo cáo từ phiếu đã duyệt, sau đó kiểm tra và bổ sung số liệu thực tế.
               </Text>
             </Card>
-            {[
-              { title: "Hợp đồng", rows: SHIFT_SUMMARY_FIELDS.slice(0, 4) },
-              { title: "Thu thực tế", rows: SHIFT_SUMMARY_FIELDS.slice(4, 8) },
-              { title: "Chi và các khoản liên quan", rows: SHIFT_SUMMARY_FIELDS.slice(8) },
-            ].map((section) => (
+            {SHIFT_SUMMARY_GROUPS.map((section) => (
               <Card key={section.title} style={{ gap: 14 }}>
                 <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "700" }}>
                   {section.title}
                 </Text>
-                {section.rows.map(([key, label, currency]) => (
+                {section.fields.map(([key, label, currency]) => (
                   <View key={key} style={{ gap: 5 }}>
                     <ShiftNumberField
                       label={`${label}${currency ? " (đồng)" : ""}`}
@@ -1417,8 +1413,8 @@ export function ShiftEditor({
                         update("summary", { ...(input.summary || emptyShiftSummary()), [key]: value ?? NaN })
                       }
                     />
-                    {currency && Number.isFinite(input.summary?.[key]) && (
-                      <Text style={{ color: theme.muted, fontSize: 13 }}>{money(input.summary![key])}</Text>
+                    {currency && Number.isFinite(input.summary?.[key] ?? 0) && (
+                      <Text style={{ color: theme.muted, fontSize: 13 }}>{money(input.summary?.[key] ?? 0)}</Text>
                     )}
                   </View>
                 ))}

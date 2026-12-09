@@ -31,6 +31,7 @@ export function shiftTelegramText(input: ShiftInput, transfers: ShiftTransfer[] 
     `Tiền mặt: ${input.cash.toLocaleString('vi-VN')} đ`,
     `TK cá nhân: ${input.personal.toLocaleString('vi-VN')} đ`,
     `TK công ty: ${input.company.toLocaleString('vi-VN')} đ`,
+    ...(input.summary?.income_outside ? [`Thu ngoài của khách: ${input.summary.income_outside.toLocaleString('vi-VN')} đ`] : []),
   ].join('\n');
   const endShift = input.report_type !== 'mid_shift';
   const routes = endShift ? transfers.filter(row => !['cancelled', 'rejected'].includes(row.status)).map(row =>

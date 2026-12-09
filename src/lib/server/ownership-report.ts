@@ -45,11 +45,12 @@ export async function readOwnershipReport(db:Database,store:number,date:string):
   const tx=(await db.query(`SELECT
     COALESCE(sum(t.value) FILTER(WHERE t.type IN('in','addon') AND (t.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date=$2::date),0) AS income_day,
     COALESCE(sum(t.value) FILTER(WHERE t.type IN('in','addon') AND ${depositReceiptSql()} AND (t.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date=$2::date),0) AS deposit_day,
-    COALESCE(sum(t.value) FILTER(WHERE t.type='out' AND (t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%') AND (t.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date=$2::date),0) AS refund_day
+    COALESCE(sum(t.value) FILTER(WHERE t.type='out' AND (t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%') AND (t.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date=$2::date),0) AS refund_day,
+    COALESCE(sum(t.value) FILTER(WHERE t.type IN('in','addon') AND t.name='order:outside' AND (t.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date=$2::date),0) AS outside_day
     FROM himoto.transactions t JOIN himoto.orders o ON o.id=t.order_id JOIN himoto.stores s ON s.id=o.store_id
     WHERE t.store_id=$1 AND ${OWNERSHIP_ORDER_SQL} AND t.status='approved' AND t.created_at>=($3::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
       AND t.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')`,[store,date,month])).rows[0];
-  for(const key of ['income_day','deposit_day','refund_day'] as const)v[key]=number(tx?.[key]);
+  for(const key of ['income_day','deposit_day','refund_day','outside_day'] as const)v[key]=number(tx?.[key]);
   const battery=(await db.query(`SELECT t.name,t.type,(t.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS day,sum(t.value) AS amount
     FROM himoto.transactions t LEFT JOIN himoto.orders o ON o.id=t.order_id
     WHERE t.store_id=$1 AND t.status='approved' AND (t.object_type='battery_contract' OR t.name LIKE 'battery:%' OR o.draft_payload #>> '{legacy_migration,sourceStoreId}'='30')
