@@ -23,7 +23,7 @@ async function main(){
   const checks=[];
   try{
     await sql.exec(`CREATE SCHEMA himoto;
-      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text);
+      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,code text);
       CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text);
       CREATE TABLE himoto.customers(id bigint PRIMARY KEY,name text,phone text,id_card text);
       CREATE TABLE himoto.staff_profiles(id bigint PRIMARY KEY,full_name text,position text,user_id bigint,store_id bigint,status text DEFAULT 'active');
@@ -36,7 +36,7 @@ async function main(){
       CREATE TABLE himoto.cash(id bigint PRIMARY KEY,name text);
       CREATE TABLE himoto.battery_contracts(id bigint PRIMARY KEY,code text);
       CREATE TABLE himoto.management_contract_payments(transaction_id bigint,order_id bigint,actor_id bigint,renewal_payload jsonb);
-      INSERT INTO himoto.stores VALUES(23,'Cơ sở QA'),(24,'Kho QA khác');INSERT INTO himoto.users VALUES(7,'QA Quản lý');
+      INSERT INTO himoto.stores(id,store_name) VALUES(23,'Cơ sở QA'),(24,'Kho QA khác');INSERT INTO himoto.users VALUES(7,'QA Quản lý');
       INSERT INTO himoto.staff_profiles(id,full_name,position) VALUES(501,'NVKD QA','NVKD'),(502,'TLS QA','TLS');
       INSERT INTO himoto.customers VALUES(201,'Khách báo cáo QA','0000000001','QA-REPORT-1'),(202,'Khách cơ sở24 QA','0000000002','QA-REPORT-2'),(203,'Khách chưa ghi nguồn QA','0000000003','QA-REPORT-3');
       INSERT INTO himoto.cash VALUES(1,'Két báo cáo QA');INSERT INTO himoto.banks VALUES(1,'Bank QA','Company QA','QA001'),(2,'Bank QA','Personal QA','QA002');`);
@@ -112,6 +112,40 @@ async function main(){
     }
     assert.equal(await snapshot(),before);
     checks.push('Regression: prior-month contracts contribute current receipts; two branches reconcile to the all-store total; renewals/late fees count once, pending and next Vietnam midnight receipts stay excluded, employee attribution is unchanged');
+    try {
+      await query("INSERT INTO himoto.stores VALUES(25,'Kho demo QA','DEMO')");
+      await query(`INSERT INTO himoto.transactions(id,order_id,created_at,type,status,value,name,store_id) VALUES
+        (2005,101,'2026-11-03T16:59:58Z','in','approved',80,'order:outside',23),
+        (2006,101,'2026-11-03T16:59:59Z','in','approved',80,'order:outside',23),
+        (2007,101,'2026-11-03T03:00:00Z','in','approved',90,'order:outside',24),
+        (2008,101,'2026-11-03T03:00:00Z','in','pending',999,'order:outside',23),
+        (2009,101,'2026-11-03T17:00:00Z','in','approved',999,'order:outside',23),
+        (2010,101,'2026-11-03T03:00:00Z','in','approved',555,'order:outside',25)`);
+      const outside = await get('actual');
+      assert.equal(outside.metrics.find(row=>row.label==='Thu ngoài của khách').value,160);
+      assert.equal(outside.metrics.find(row=>row.label==='Doanh thu').value,1560);
+      assert.equal(outside.metrics.find(row=>row.label==='Doanh thu thuê xe (KPI)').value,1400);
+      assert.equal(outside.metrics.find(row=>row.label==='Phí khác · Công ty').value,420);
+      assert.deepEqual(outside.sections,actual.sections);
+      const acrossBranches={...actor,scope_all:true};
+      const all=await withMobileData(acrossBranches,'',()=>webRental.rentalRevenue({query},base.from,base.to));
+      assert.equal(all.outside_income,250);
+      assert.equal(all.revenue_with_outside,1650);
+      const ledgerApi=load(path.join(root,'lib/server/revenue-ledger'));
+      const allLedger=await withMobileData(acrossBranches,'',()=>ledgerApi.revenueLedger({query},new URLSearchParams({from:base.from,to:base.to})));
+      assert.equal(allLedger.totals.revenue,all.revenue_with_outside);
+      const outsideLedger=await get('ledger',{category:'outside',side:'in'});
+      assert.equal(outsideLedger.metrics.find(row=>row.label==='Tính doanh thu').value,160);
+      assert.deepEqual(outsideLedger.sections[0].rows.map(row=>row.key),['2006','2005']);
+      const filtered=await get('ledger',{category:'revenue',side:'in',size:'50'});
+      assert.equal(filtered.metrics.find(row=>row.label==='Tính doanh thu').value,1560);
+      assert(filtered.sections[0].rows.some(row=>row.key==='2005'));
+      checks.push('Outside receipts count once per approved voucher, reconcile web and mobile ledger totals, respect Vietnam dates and receipt branches, and stay separate from staff KPI and company fees');
+    } finally {
+      await query('DELETE FROM himoto.transactions WHERE id BETWEEN 2005 AND 2010');
+      await query('DELETE FROM himoto.stores WHERE id=25');
+    }
+    assert.equal(await snapshot(),before);
     const outAt=process.argv.indexOf('--fixture-output');if(outAt>=0){
       const destination=path.resolve(process.argv[outAt+1]);assert(destination.startsWith(path.resolve('.backups')+path.sep));assert(!fs.existsSync(destination));
       const catalogue={fixtureOnly:true,options,entries:{},exports:{},source:'Actual web domain + mobile report projection on isolated PGlite; synthetic portfolio only'};

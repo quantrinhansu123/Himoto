@@ -21,7 +21,8 @@ base = dict(id=990, code='PIN-QA-990', store_id=23, store_name='CS QA', status='
             revision='1', created_at='2026-10-01T02:00:00Z')
 amounts = dict(rental=1000000, renewal=500000, late=100000, early=200000, revenue=1400000)
 empty = dict(rental=0, renewal=0, late=0, early=0, revenue=0)
-report = dict(total=amounts, unassigned=empty, company_fees=0, unclassified_amount=0, unclassified_count=0,
+report = dict(total=amounts, unassigned=empty, company_fees=0, outside_income=50000, revenue_with_outside=1450000,
+              unclassified_amount=0, unclassified_count=0,
               days=[dict(**amounts, key='2026-11-11', name='2026-11-11', events=4)],
               staff=[dict(**amounts, key='company', name='Công ty', events=4)])
 checks, errors, writes = [], [], []
@@ -97,7 +98,9 @@ with sync_playwright() as pw:
         state.update(contract=copy.deepcopy(base), history=[], notices={}, created=False)
         page.goto(args.url + '/staff-sales', wait_until='domcontentloaded', timeout=120000)
         revenue = page.get_by_role('article', name='Doanh thu thuê xe thực thu', exact=True)
-        expect(revenue.locator('[data-revenue-total]')).to_have_text('1.400.000 đ', timeout=60000)
+        expect(revenue.locator('[data-revenue-total]')).to_have_text('1.450.000 đ', timeout=60000)
+        expect(revenue.locator('[data-revenue="outside"]')).to_have_text('50.000 đ')
+        expect(revenue.get_by_text('Doanh thu thuê xe (KPI)', exact=True).locator('..')).to_contain_text('1.400.000 đ')
         expect(revenue.locator('[data-revenue="late"]')).to_have_text('100.000 đ')
         expect(revenue.locator('[data-revenue="renewal"]')).to_have_text('500.000 đ')
         expect(revenue).to_contain_text('HĐ bắt đầu trước kỳ')
