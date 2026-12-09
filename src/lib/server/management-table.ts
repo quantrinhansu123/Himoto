@@ -114,7 +114,16 @@ function contractPageStatusClause(status:string) {
 function overdueDetailsSql(sql:string) {
   return `SELECT listing.*, (SELECT COALESCE(json_agg(json_build_object(
     'return_at',d.return_at,'daily_price',${dailyPriceSql()},'vehicle_type',v.type,'price_type',d.type,
-    'reviewed_late_daily_price',o.draft_payload::jsonb #>> ARRAY['overdue_daily_rate_review',d.id::text,'amount'],
+    'has_explicit_daily_price',(
+      (o.draft_payload::jsonb #> '{management_composer,ownership_terms}' ? 'daily_amount')
+      OR (o.draft_payload::jsonb #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
+    ),
+    'reviewed_late_daily_price',CASE
+      WHEN (o.draft_payload::jsonb #> '{management_composer,ownership_terms}' ? 'daily_amount')
+        OR (o.draft_payload::jsonb #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
+        THEN NULL
+      ELSE o.draft_payload::jsonb #>> ARRAY['overdue_daily_rate_review',d.id::text,'amount']
+    END,
     'substitute_unit_price',d.substitute_unit_price,'handler_price',d.handler_price ) ORDER BY d.id),'[]'::json)
     FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id
     LEFT JOIN ${contractVehicleLabelSource()} v ON v.id=d.vehicle_id
@@ -290,6 +299,10 @@ function contractHydrateSql() {
     ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset,
     CASE WHEN o.first_deposit_amount IS NULL AND o.additional_deposit_amount IS NULL THEN NULL
       ELSE COALESCE(o.first_deposit_amount,0)+COALESCE(o.additional_deposit_amount,0) END AS deposit_amount,
+    CASE WHEN NULLIF(o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount','') ~ '^[1-9]\\d{0,12}$'
+      THEN (o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount')::numeric
+      WHEN NULLIF(o.draft_payload->'management_composer'->'draft'->>'unit_price','') ~ '^-?\\d+(\\.\\d+)?$'
+      THEN (o.draft_payload->'management_composer'->'draft'->>'unit_price')::numeric ELSE NULL END AS unit_price,
     COALESCE(staff.full_name, saved_staff.full_name, fallback_staff.full_name) AS staff_name,
     ${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type,
     o.draft_payload #>> '{management_composer,draft,contract_type_id}' AS contract_type_id,

@@ -16,7 +16,7 @@ import { useSession } from "@/providers/session";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { money, useTheme } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from "./ui";
-import { FormField, ChoiceField } from "./form-fields";
+import { CheckboxField, FormField, ChoiceField } from "./form-fields";
 import { RentalDateTime } from "./rental-date-time";
 import { ConfirmEdit } from "./editor-sheet";
 import { BillPhoto } from "./bill-photo";
@@ -39,7 +39,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const [referenceNow] = useState(() => Date.now());
   const [initialPaidAt] = useState(() => renewalLocalTime(Date.now()));
   const [paidAt, setPaidAt] = useState(initialPaidAt);
-  const [unit,setUnit]=useState<"day"|"hour">("day"),[count,setCount]=useState("1"),[customRate,setRate]=useState<string|null>(null);
+  const [unit,setUnit]=useState<"day"|"hour">("day"),[count,setCount]=useState("1"),[customRate,setRate]=useState<string|null>(null),[saveDailyRate,setSaveDailyRate]=useState(true);
   const [readyBill, setReadyBill] = useState(""), [reviewedBill, setReviewedBill] = useState(""), [localError, setLocalError] = useState("");
   const [customOccurredAt,setOccurredAt]=useState<string|null>(null);
   const [sourceChoice, setSourceChoice] = useState("");
@@ -56,6 +56,8 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const maxCount=unit==="day"?365:720,validCount=/^[0-9]+$/.test(count)&&Number(count)>=1&&Number(count)<=maxCount;
   const returnAt=customReturnAt??(item?.returnAt&&validCount?addRentalDuration(item.returnAt,Number(count),unit):"");
   const rate=customRate??(unit==="hour"?DEFAULT_RENEWAL_HOURLY_RATE:item?.dailyPrice?String(item.dailyPrice):"");
+  const parsedDailyRate = unit === "day" && /^[1-9]\d{0,8}$/.test(rate) ? Number(rate) : 0;
+  const dailyRateChanged = Boolean(item && unit === "day" && parsedDailyRate > 0 && parsedDailyRate !== item.dailyPrice);
   const units=item?.returnAt?renewalDurationUnits(item.returnAt,returnAt,unit):null,countValue=customReturnAt!==null?String(units||""):count;
   const suggested=renewalRateSuggestion(item?.returnAt||null,returnAt,rate,unit),amount=customAmount??(suggested===null?"":String(suggested));
   const parsedAmount = /^[0-9]+$/.test(amount) ? Number(amount) : 0;
@@ -88,7 +90,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
     try {
       if (units !== null && units > maxCount) throw Error(`Thời gian gia hạn tối đa ${maxCount} ${unit === "day" ? "ngày" : "giờ"}.`);
       if(totalFee>0&&!collectionChosen)throw Error("Chọn đã nhận tiền hoặc chưa nhận tiền gia hạn.");
-      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected: effectivelyCollected, method, account:effectiveAccount, paidAt, ...(backfill ? { occurredAt } : {}), sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,
+      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected: effectivelyCollected, method, account:effectiveAccount, paidAt, ...(backfill ? { occurredAt } : {}), sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,saveDailyRate:saveDailyRate&&dailyRateChanged,
         reviewedBill: billKey && readyBill === billKey && reviewedBill === billKey ? { version: bill.data!.version, revision: bill.data!.photoRevision! } : null }, Date.now()));
     } catch (cause) { setLocalError((cause as Error).message); }
   }
@@ -261,6 +263,14 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           <ChoiceField label="Gia hạn theo" value={unit} choices={[{value:"day",label:"Ngày"},{value:"hour",label:"Giờ"}]} disabled={locked||!item} onChange={value=>{setUnit(value as "day"|"hour");setCount("1");setReturnAt(null);setRate(null);setAmount(null);}} />
           <FormField label={unit==="day"?"Số ngày gia hạn":"Số giờ gia hạn"} value={countValue} editable={!locked&&!!item} keyboardType="number-pad" maxLength={3} onChangeText={value=>{setCount(value.replace(/\D/g, ""));setReturnAt(null);}} hint={`Từ 1 đến ${maxCount} ${unit==="day"?"ngày":"giờ"}.`} />
           <FormField label={unit==="day"?"Đơn giá / ngày (VNĐ)":"Đơn giá / giờ (VNĐ)"} value={rate} onChangeText={value => { setRate(value.replace(/\D/g, "")); setAmount(null); }} keyboardType="number-pad" maxLength={9} editable={!locked&&!!item} />
+          {dailyRateChanged && (
+            <CheckboxField
+              label={`Lưu ${money(parsedDailyRate)}/ngày làm đơn giá mặc định cho các lần gia hạn sau`}
+              checked={saveDailyRate}
+              disabled={locked}
+              onChange={setSaveDailyRate}
+            />
+          )}
           <RentalDateTime label="trả mới" value={returnAt} onChange={setReturnAt} disabled={locked || !item} />
           {!item?.completedAt && !!returnAt && Number.isFinite(Date.parse(`${returnAt}:00+07:00`)) && Date.parse(`${returnAt}:00+07:00`) < referenceNow && (
             <View style={{ padding: 10, borderRadius: 8, backgroundColor: theme.warningBackground, borderWidth: 1, borderColor: theme.warning }}>

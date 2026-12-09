@@ -58,7 +58,9 @@ function contractListSql(compact = false) { return `SELECT o.id, o.contract_numb
   o.store_id, s.store_name, s.kind AS store_kind, COALESCE(o.rent_at, ov.start_date) AS start_date, COALESCE(o.return_at, ov.end_date) AS end_date,
   o.total AS total_amount, ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset,
   '[]'::json AS collections,
-  CASE WHEN NULLIF(o.draft_payload->'management_composer'->'draft'->>'unit_price','') ~ '^-?\\d+(\\.\\d+)?$'
+  CASE WHEN NULLIF(o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount','') ~ '^[1-9]\\d{0,12}$'
+    THEN (o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount')::numeric
+    WHEN NULLIF(o.draft_payload->'management_composer'->'draft'->>'unit_price','') ~ '^-?\\d+(\\.\\d+)?$'
     THEN (o.draft_payload->'management_composer'->'draft'->>'unit_price')::numeric ELSE NULL END AS unit_price,
   o.draft_payload->'management_composer'->'draft'->>'package_name' AS package_name,
   o.draft_payload->'management_composer'->'draft'->>'payment_method' AS payment_method,

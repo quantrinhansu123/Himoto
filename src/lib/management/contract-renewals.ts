@@ -23,6 +23,8 @@ export interface RenewalInput {
   outside_name?: string;
   /** Suggested fee from contract unit price × duration; mismatch still saves with a warning. */
   expected_amount?: string;
+  /** Optional default daily rate (VNĐ/day) persisted on the contract line for future renewals. */
+  daily_rate?: string;
   request_id?: string;
   source_staff_id?: number;
   receipt?: { method: PaymentMethod; account_id: number; paid_at: string };
@@ -36,6 +38,7 @@ export interface RenewalVersion {
   amount: number; before_total: number | null; total: number | null; paid: number | null; note: string;
   outside_amount?: number; outside_name?: string; outside_transaction_id?:number;
   expected_amount?: number; amount_mismatch?: boolean; warning?: string;
+  daily_rate?: number;
   request_id?: string; request_hash?: string;
   revenue_source?: RenewalRevenueSource;
 }

@@ -29,6 +29,10 @@ export function legacyOwnershipFeeReader(db:Pick<PoolClient,'query'>,includeRefe
       let referenceUsed=false;
       const items=itemsOf(row).map(item=>{
         if(legacy){
+          if(item.has_explicit_daily_price===true){
+            const explicit=Number(item.daily_price);
+            return {...item,legacy_fee_policy:true,legacy_daily_price:explicit>0?explicit:null,legacy_hourly_rate:legacyOwnershipHourlyRate(item.vehicle_type),legacy_fixed_total:Number(item.handler_price)>0};
+          }
           const override=Number(item.substitute_unit_price),original=override>0?override:values.get(`${item.vehicle_type}:${item.price_type}`);
           const fallback=includeReferencePrices&&original===undefined?values.get(`${item.vehicle_type}:day`):undefined;
           if(fallback!==undefined)referenceUsed=true;

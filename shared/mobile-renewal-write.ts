@@ -8,6 +8,7 @@ export interface MobileRenewalInput {
   return_at: string;
   amount: string;
   expected_amount?: string;
+  daily_rate?: string;
   outside_amount?: string;
   outside_name?: string;
   note: string;

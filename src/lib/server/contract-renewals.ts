@@ -4,7 +4,8 @@ import type { PoolClient } from 'pg';
 import { MAX_PAYMENT_AMOUNT } from '@/lib/management/contract-payments';
 import { validRenewalTime, renewalFeeWarning, type RenewalInput, type RenewalResult, type RenewalVersion } from '@/lib/management/contract-renewals';
 import { nextContractRenewalVersion } from './contract-renewal-version';
-import { rentalPaid } from './contract-deposits';
+import { dailyPriceSql, rentalPaid } from './contract-deposits';
+import { recordOverdueRateReview } from './overdue-rate-reviews';
 import { parseContractPayment, ContractPaymentError } from './contract-payments';
 import { extendContractVehicleLine } from './contract-renewal-line';
 import { renewalRevenueSources } from './renewal-revenue-source';
@@ -18,7 +19,7 @@ const iso = (value: unknown) => value instanceof Date ? value.toISOString() : va
 export function parseRenewalInput(body: unknown): RenewalInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ContractRenewalError('Thông tin gia hạn không hợp lệ.');
   const input = body as Record<string, unknown>;
-  if (Object.keys(input).some(key => !['item_id', 'item_revision', 'order_revision', 'return_at', 'amount', 'expected_amount', 'note', 'request_id', 'receipt','occurred_at','outside_amount','outside_name','source_staff_id'].includes(key)) ||
+  if (Object.keys(input).some(key => !['item_id', 'item_revision', 'order_revision', 'return_at', 'amount', 'expected_amount', 'daily_rate', 'note', 'request_id', 'receipt','occurred_at','outside_amount','outside_name','source_staff_id'].includes(key)) ||
       !Number.isSafeInteger(input.item_id) || Number(input.item_id) <= 0 ||
       typeof input.item_revision !== 'string' || !/^\d{1,20}$/.test(input.item_revision) ||
       typeof input.order_revision !== 'string' || !/^\d{1,20}$/.test(input.order_revision) ||
@@ -27,6 +28,7 @@ export function parseRenewalInput(body: unknown): RenewalInput {
       (input.outside_amount !== undefined && (typeof input.outside_amount !== 'string' || !/^(0|[1-9]\d{0,12})$/.test(input.outside_amount) || Number(input.outside_amount) > MAX_PAYMENT_AMOUNT)) ||
       (input.outside_name !== undefined && (typeof input.outside_name !== 'string' || input.outside_name.trim().length > 100)) ||
       (input.expected_amount !== undefined && (typeof input.expected_amount !== 'string' || !/^(0|[1-9]\d{0,12})$/.test(input.expected_amount) || Number(input.expected_amount) > MAX_PAYMENT_AMOUNT)) ||
+      (input.daily_rate !== undefined && (typeof input.daily_rate !== 'string' || !/^[1-9]\d{0,8}$/.test(input.daily_rate))) ||
       typeof input.note !== 'string' || input.note.trim().length > 2000) throw new ContractRenewalError('Kiểm tra xe, ngày trả mới và chi phí gia hạn.');
   const outsideAmount = input.outside_amount === undefined ? 0 : Number(input.outside_amount);
   if (outsideAmount > 0 && (typeof input.outside_name !== 'string' || !input.outside_name.trim())) throw new ContractRenewalError('Nhập tên phí thu thêm (thu ngoài).');
@@ -36,7 +38,8 @@ export function parseRenewalInput(body: unknown): RenewalInput {
   if (!Number.isFinite(returnAt.getTime()) || new Date(returnAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 16) !== input.return_at) throw new ContractRenewalError('Ngày trả mới không hợp lệ.');
   const result: RenewalInput = { item_id: Number(input.item_id), item_revision: input.item_revision, order_revision: input.order_revision, return_at: input.return_at, amount: input.amount, note: input.note.trim(),...(input.occurred_at?{occurred_at:input.occurred_at as string}:{}),
     ...(outsideAmount > 0 ? { outside_amount: String(outsideAmount), outside_name: String(input.outside_name).trim() } : {}),
-    ...(input.expected_amount === undefined ? {} : { expected_amount: input.expected_amount }) };
+    ...(input.expected_amount === undefined ? {} : { expected_amount: input.expected_amount }),
+    ...(input.daily_rate === undefined ? {} : { daily_rate: input.daily_rate }) };
   if (input.source_staff_id !== undefined) {
     if (!Number.isSafeInteger(input.source_staff_id) || Number(input.source_staff_id)<0) throw new ContractRenewalError('Chọn nguồn khách hợp lệ.');
     result.source_staff_id = Number(input.source_staff_id);
@@ -109,6 +112,12 @@ export async function recordContractRenewal(client: Database, orderId: number, a
   const sources = await renewalRevenueSources(client,item,input.source_staff_id!==undefined);
   const source = input.source_staff_id===undefined ? sources.selected : sources.options.find(person=>person.id===input.source_staff_id);
   if (!source) throw new ContractRenewalError('Nguồn khách đã chọn không còn khả dụng. Mở lại màn gia hạn để chọn.',409);
+  const savedDailyRate = input.daily_rate === undefined ? null : Number(input.daily_rate);
+  if (savedDailyRate !== null) {
+    const rateRow = (await client.query(`SELECT ${dailyPriceSql()} AS rate FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id WHERE d.id=$1 AND o.id=$2`, [input.item_id, orderId])).rows[0];
+    const beforeDailyRate = rateRow?.rate == null ? null : Number(rateRow.rate);
+    if (beforeDailyRate !== savedDailyRate) await recordOverdueRateReview(client, orderId, actorId, beforeDailyRate, savedDailyRate);
+  }
   const version: RenewalVersion = { version: await nextContractRenewalVersion(client,orderId,versions), kind: 'renewal', created_at: voucherAt, actor_id: actorId,
     recorded_at: recordedAt, revenue_source:{id:source.id,name:source.name},
     ...(occurred?{occurred_at:occurred}:{}),
@@ -116,8 +125,18 @@ export async function recordContractRenewal(client: Database, orderId: number, a
     rent_at: iso(item.rent_at), before_return_at: beforeReturn, return_at: newReturn, overdue_minutes: overdueMinutes,
     amount, before_total: beforeTotal, total, paid, note: input.note,
     ...(input.outside_amount ? { outside_amount: Number(input.outside_amount), outside_name: input.outside_name } : {}),
-    ...(expected === null ? {} : { expected_amount: expected, amount_mismatch: mismatch, ...(warning ? { warning } : {}) }) };
-  payload.management_composer = { ...composer, versions: [...versions, version] };
+    ...(expected === null ? {} : { expected_amount: expected, amount_mismatch: mismatch, ...(warning ? { warning } : {}) }),
+    ...(savedDailyRate === null ? {} : { daily_rate: savedDailyRate }) };
+  const priorDailyRates = composer.renewal_daily_rates && typeof composer.renewal_daily_rates === 'object' && !Array.isArray(composer.renewal_daily_rates)
+    ? composer.renewal_daily_rates as Record<string, number> : {};
+  if (savedDailyRate !== null && payload.overdue_daily_rate_review && typeof payload.overdue_daily_rate_review === 'object' && !Array.isArray(payload.overdue_daily_rate_review)) {
+    delete (payload.overdue_daily_rate_review as Record<string, unknown>)[String(input.item_id)];
+  }
+  payload.management_composer = {
+    ...composer,
+    versions: [...versions, version],
+    ...(savedDailyRate === null ? {} : { renewal_daily_rates: { ...priorDailyRates, [String(input.item_id)]: savedDailyRate } }),
+  };
 
   await extendContractVehicleLine(client, orderId, input.item_id, input.item_revision, newReturn, amount,historical&&!returnedBadDebt?occurred:undefined);
   await client.query(`UPDATE himoto.orders SET

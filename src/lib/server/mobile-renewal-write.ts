@@ -88,7 +88,7 @@ export async function recordMobileRenewal(user:SessionUser,value:string,request:
   requireMobileRenewal(user);
   const id=mobileFinanceId(value),key=mobileRequestKey(request.headers.get("idempotency-key")),body=await mobileBody(request,16384);
   const version=body.expected_version,billRevision=body.bill_revision;
-  if(Object.keys(body).some(name=>!["item_id","item_revision","order_revision","return_at","amount","expected_amount","outside_amount","outside_name","note","occurred_at","source_staff_id","receipt","expected_version","bill_revision"].includes(name))||
+  if(Object.keys(body).some(name=>!["item_id","item_revision","order_revision","return_at","amount","expected_amount","daily_rate","outside_amount","outside_name","note","occurred_at","source_staff_id","receipt","expected_version","bill_revision"].includes(name))||
     typeof version!=="number"||!Number.isSafeInteger(version)||version<2||version>999999999999999||
     (body.receipt!==undefined?!validPaymentRevision(billRevision):billRevision!==undefined))
     throw new MobileError("Thông tin gia hạn hoặc bill đã rà soát chưa hợp lệ.",400,"INVALID_RENEWAL");

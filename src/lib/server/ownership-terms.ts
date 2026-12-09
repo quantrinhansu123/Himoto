@@ -3,6 +3,7 @@ import { recordOverdueRateReview } from './overdue-rate-reviews';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { validOwnershipTerm } from '@/lib/management/contract-billing';
+import { rentalLineRate } from '@/lib/management/contract-pricing';
 import { canEditOwnershipTerms,type OwnershipTermsInput,type OwnershipTermsState } from '@/lib/management/ownership-terms';
 import { canAdjustIssuedRentalWindow,hasPermission,isAdminAccount,type PermissionAccount } from '@/lib/management/permissions';
 import { OWNERSHIP_CONTRACT_TYPES } from '@/lib/management/config';
@@ -30,16 +31,27 @@ async function readRow(db:Database,id:number,user:PermissionAccount,lock=false) 
   return row;
 }
 async function state(db:Database,row:Record<string,any>,user:PermissionAccount):Promise<OwnershipTermsState> {
-  const composer=object(object(row.draft_payload).management_composer),profile=object(composer.profile),draft=object(composer.draft),terms=object(composer.ownership_terms);
+  const composer=object(object(row.draft_payload).management_composer),profile=object(composer.profile),draft=object(composer.draft),terms=object(composer.ownership_terms),renewalRates=object(composer.renewal_daily_rates);
   const savedTerm=profile.ownership_term_months??draft.ownership_term_months;
-  let daily:number|null;
-  if(Object.hasOwn(terms,'daily_amount'))daily=money(terms.daily_amount);
-  else {
-    const lines=(await db.query('SELECT substitute_unit_price,type FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL ORDER BY id',[row.id])).rows;
-    const values=lines.map(line=>line.type==='day'?money(line.substitute_unit_price):null);
-    if(lines.length&&lines.every(line=>line.type==='day')&&draft.package_name==='Theo ngày'&&money(draft.unit_price)!==null)daily=money(draft.unit_price)!*lines.length;
-    else daily=values.length&&values.every(value=>value!==null)?values.reduce<number>((sum,value)=>sum+value!,0):null;
-    if(daily!==null&&(!Number.isSafeInteger(daily)||daily>9_999_999_999_999))daily=null;
+  let daily:number|null=null;
+  let resolvedFromRenewal=false;
+  if(Object.keys(renewalRates).length){
+    const activeLines=(await db.query('SELECT id FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL AND completed_at IS NULL ORDER BY id',[row.id])).rows;
+    const rateValues=activeLines.map(line=>money(renewalRates[String(line.id)]));
+    if(activeLines.length&&rateValues.every(v=>v!==null)){
+      const sum=rateValues.reduce<number>((acc,v)=>acc+v!,0);
+      if(Number.isSafeInteger(sum)&&sum<=9_999_999_999_999){daily=sum;resolvedFromRenewal=true;}
+    }
+  }
+  if(!resolvedFromRenewal){
+    if(Object.hasOwn(terms,'daily_amount'))daily=money(terms.daily_amount);
+    else {
+      const lines=(await db.query('SELECT substitute_unit_price,type FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL ORDER BY id',[row.id])).rows;
+      const values=lines.map(line=>line.type==='day'?money(line.substitute_unit_price):null);
+      if(lines.length&&lines.every(line=>line.type==='day')&&draft.package_name==='Theo ngày'&&money(draft.unit_price)!==null)daily=money(draft.unit_price)!*lines.length;
+      else daily=values.length&&values.every(value=>value!==null)?values.reduce<number>((sum,value)=>sum+value!,0):null;
+      if(daily!==null&&(!Number.isSafeInteger(daily)||daily>9_999_999_999_999))daily=null;
+    }
   }
   const edits=Array.isArray(composer.ownership_terms_history)?composer.ownership_terms_history:[];
   return {id:Number(row.id),code:String(row.contract_number||row.draft_reference||`#${row.id}`),revision:String(row.revision),status:String(row.order_status),
@@ -66,16 +78,27 @@ export async function updateOwnershipTerms(db:Database,id:number,user:Permission
   if(before.term_months===after.term_months&&before.daily_amount===after.daily_amount)return current;
   await recordOverdueRateReview(db,id,Number(user.id),before.daily_amount,after.daily_amount);
   const at=new Date().toISOString(),actor_name=String((user as PermissionAccount&{name?:string}).name||`#${user.id}`);
+  const activeLines=(await db.query('SELECT id FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL AND completed_at IS NULL ORDER BY id',[id])).rows;
+  const lineDailyAmounts=after.daily_amount!==null&&activeLines.length>0
+    ? Object.fromEntries(activeLines.map((line,index)=>[String(line.id),rentalLineRate(after.daily_amount!,activeLines.length,index)]))
+    : undefined;
+  const nextPayload={...payload};
+  if(before.daily_amount!==after.daily_amount&&nextPayload.overdue_daily_rate_review)delete nextPayload.overdue_daily_rate_review;
+  const nextComposer={...composer};
+  delete nextComposer.renewal_daily_rates;
   const draft={...object(composer.draft),ownership_term_months:after.term_months,
     ...(after.daily_amount!==null?{unit_price:String(after.daily_amount)}:{})};
-  const updated={...payload,management_composer:{...composer,draft,profile:{...object(composer.profile),ownership_term_months:after.term_months},
-    ownership_terms:{version:1,daily_amount:after.daily_amount,updated_at:at,updated_by:user.id},
+  const updated={...nextPayload,management_composer:{...nextComposer,draft,profile:{...object(composer.profile),ownership_term_months:after.term_months},
+    ownership_terms:{version:1,daily_amount:after.daily_amount,...(lineDailyAmounts?{line_daily_amounts:lineDailyAmounts}:{}),updated_at:at,updated_by:user.id},
     ownership_terms_history:[...history,{at,actor_id:user.id,actor_name,request_id:input.request_id,hash,before,after}]}};
   const result=await db.query('UPDATE himoto.orders SET draft_payload=$2::json,updated_at=now() WHERE id=$1 RETURNING xmin::text AS revision',[id,JSON.stringify(updated)]);
-  // Một xe: đồng bộ mức đóng/ngày lên dòng xe. Nhiều xe giữ mức tổng trên ownership_terms / unit_price.
-  if(after.daily_amount!==null){
-    const lines=await db.query('SELECT id FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL AND completed_at IS NULL ORDER BY id',[id]);
-    if(lines.rowCount===1)await db.query(`UPDATE himoto.order_vehicle_details SET substitute_unit_price=$2,type='day',updated_at=now() WHERE id=$1`,[lines.rows[0].id,after.daily_amount]);
+  // Đồng bộ mức đóng/ngày lên các dòng xe đang thuê (cả substitute_unit_price và hiring_fee với HĐ lập mới).
+  if(after.daily_amount!==null&&activeLines.length>0){
+    const legacy=Boolean(payload.legacy_migration);
+    for(const [index,line] of activeLines.entries()){
+      const lineRate=rentalLineRate(after.daily_amount,activeLines.length,index);
+      await db.query(`UPDATE himoto.order_vehicle_details SET substitute_unit_price=$2,hiring_fee=CASE WHEN $3::boolean THEN hiring_fee ELSE $2 END,type='day',updated_at=now() WHERE id=$1`,[line.id,lineRate,legacy]);
+    }
   }
   return state(db,{...row,draft_payload:updated,revision:result.rows[0].revision},user);
 }

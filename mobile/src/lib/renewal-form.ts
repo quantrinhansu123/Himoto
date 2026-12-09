@@ -21,7 +21,7 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
   reviewedBill: { version: number; revision: string } | null;
   occurredAt?: string;
   sourceStaffId?: string;
-  extraAmount?:string; extraName?:string; unit?:'day'|'hour'; rate?:string;
+  extraAmount?:string; extraName?:string; unit?:'day'|'hour'; rate?:string; saveDailyRate?:boolean;
 }, now: number): MobileRenewalInput {
   if (!data.available) throw Error(data.blockedReason || "Hợp đồng chưa thể gia hạn.");
   if (!item) throw Error("Chọn xe đang thuê để gia hạn.");
@@ -53,10 +53,12 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
       throw Error("Nguồn khách đã chọn không còn khả dụng. Tải lại màn gia hạn để chọn.");
     }
   }
+  const savedDailyRate = form.saveDailyRate === true && (form.unit || 'day') === 'day' && typeof form.rate === 'string' && /^[1-9]\d{0,8}$/.test(form.rate) && Number(form.rate) !== item.dailyPrice ? form.rate : undefined;
   const input: MobileRenewalInput = { item_id: item.id, item_revision: item.revision, order_revision: data.revision, expected_version: data.nextVersion,
     return_at: form.returnAt, amount: String(amount), note, ...(form.occurredAt?{occurred_at:form.occurredAt}:{}),
     ...(sourceStaffId !== undefined ? { source_staff_id: sourceStaffId } : {}),
     ...(expected === null ? {} : { expected_amount: String(expected) }),
+    ...(savedDailyRate ? { daily_rate: savedDailyRate } : {}),
     ...(outside > 0 ? { outside_amount: String(outside), outside_name: form.outsideName.trim() } : {}) };
   if (form.collected) {
     if (amount + outside === 0) throw Error("Chưa có khoản tiền để xác nhận đã thu.");
