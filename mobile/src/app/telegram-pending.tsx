@@ -15,7 +15,7 @@ import { ChoiceField } from '@/components/form-fields';
 
 function Pending() {
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
-  const canReadAll = Boolean(session!.user.allStores || session!.user.allStoresRead);
+  const canReadAll = Boolean(session!.user.allStores);
   const defaultStore = canReadAll ? 'all' : String(session!.user.storeId || 'all');
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
   const store = canReadAll ? (globalStore || 'all') : defaultStore;

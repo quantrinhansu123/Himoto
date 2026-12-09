@@ -287,11 +287,20 @@ function DraftForm({
 
   const [photoStage, setPhotoStage] = useState(false);
   const [copyStage, setCopyStage] = useState(false);
+  function updateVehiclePricing(packageName: string, meta?: {dailyPrice?: number | null; monthlyPrice?: number | null}) {
+    const daily = meta?.dailyPrice ?? null, monthly = meta?.monthlyPrice ?? null;
+    setPickedVehiclePricing({dailyPrice: daily, monthlyPrice: monthly});
+    if (packageName === "Tùy chọn") return null;
+    return packageName === "Theo tháng" ? monthly : daily && (packageName === "Theo tuần" ? daily * 7 : daily);
+  }
+
   const photos = useContractPhotos({
     work,
     initialPhotos,
+    draftId: id ? Number(id) : undefined,
     getVehicleIds: () => inputRef.current.draft.vehicles.map((v) => v.id),
-    onVehicle: (vehicle, before, scan) => {
+    onVehicle: (meta, before, scan) => {
+      const vehicle = meta.vehicle;
       const value = inputRef.current;
       const index = plateSelectionIndex(
         before,
@@ -304,10 +313,13 @@ function DraftForm({
         { ...value, draft: { ...value.draft, vehicles: [value.draft.vehicles[index]] } },
         vehicle,
       ).draft.vehicles[0];
+      const rate = index === 0 ? updateVehiclePricing(value.draft.package_name, meta) : null;
       change({
         ...value,
         draft: {
           ...value.draft,
+          ...(index === 0 && meta.storeId ? { vehicle_store_id: String(meta.storeId) } : {}),
+          ...(rate ? { unit_price: String(rate) } : {}),
           vehicles: value.draft.vehicles.map((v, i) => (i === index ? line : v)),
         },
       });
@@ -1839,6 +1851,7 @@ function DraftForm({
         <DraftVehiclePicker
           stores={effectiveVehicleStores}
           initialStore={d.vehicle_store_id || d.store_id}
+          rentalWindow={{ startsAt: d.start_date, endsAt: d.end_date, ...(id ? { draftId: Number(id) } : {}) }}
           ownershipStoreIds={
             isOwnership && ownershipVehicleStores.length > 0
               ? ownershipVehicleStores.map((s) => s.id)
@@ -1868,26 +1881,8 @@ function DraftForm({
                   vehicles: d.vehicles.map((v, i) => (i === targetIdx ? mergedLine : v)),
                 },
               };
-              if (targetIdx === 0) {
-                setPickedVehiclePricing({
-                  dailyPrice: meta?.dailyPrice ?? null,
-                  monthlyPrice: meta?.monthlyPrice ?? null,
-                });
-              }
-              if (targetIdx === 0 && d.package_name !== "Tùy chọn") {
-                const pickedRate =
-                  d.package_name === "Theo tháng"
-                    ? meta?.monthlyPrice
-                    : d.package_name === "Theo tuần" && meta?.dailyPrice != null
-                      ? meta.dailyPrice * 7
-                      : meta?.dailyPrice;
-                if (pickedRate != null && pickedRate > 0) {
-                  next = {
-                    ...next,
-                    draft: { ...next.draft, unit_price: String(pickedRate) },
-                  };
-                }
-              }
+              const pickedRate = targetIdx === 0 ? updateVehiclePricing(d.package_name, meta) : null;
+              if (pickedRate) next = { ...next, draft: { ...next.draft, unit_price: String(pickedRate) } };
               change(next);
               setVehiclePickerIndex(null);
             } catch (failure) {

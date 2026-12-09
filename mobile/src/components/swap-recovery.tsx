@@ -10,30 +10,31 @@ import {dateTime,useTheme} from '@/theme';
 import {Button,Card,InlineError,StateView} from './ui';
 import {ConfirmEdit} from './editor-sheet';
 
-export function SwapRecovery({id}:{id:string}) {
+export function SwapRecovery({id,receiptKey}:{id:string;receiptKey?:string}) {
   const {api,session}=useSession();
   if(!/^[1-9]\d{0,14}$/.test(id)||!api||!session||!session.user.permissions.includes('contracts.read')||!session.user.permissions.includes('contracts.return'))
     return <StateView title="Không thể mở phiếu đổi xe" message="Kiểm tra hợp đồng và quyền trả/đổi xe của tài khoản."/>;
-  return <Recovery key={[api.origin,session.token,session.user.id,session.user.storeId,session.user.allStores,session.user.permissions.join(',')].join('|')} id={id}/>;
+  return <Recovery key={[api.origin,session.token,session.user.id,session.user.storeId,session.user.allStores,session.user.permissions.join(',')].join('|')} id={id} receiptKey={receiptKey}/>;
 }
-function Recovery({id}:{id:string}) {
+function Recovery({id,receiptKey}:{id:string;receiptKey?:string}) {
   const {api,session}=useSession(),theme=useTheme(),cache=useQueryClient();
   const scope=useMemo(()=>({origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores}),[api,session]);
   const operation='return.swap:'+id;
   const [key,setKey]=useState<string|null>(null),[receipt,setReceipt]=useState<MobileSwapReceipt|null>(null);
   const [busy,setBusy]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[confirm,setConfirm]=useState(false);
-  const alive=useRef(false),running=useRef(false),epoch=useRef(0);
+  const alive=useRef(false),running=useRef(false),epoch=useRef(0),loadedKey=useRef<string|null>(receiptKey && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receiptKey) ? receiptKey : null);
   const load=useCallback(async()=>{
     if(!api||running.current)return;
     running.current=true;const current=++epoch.current;setBusy(true);setError('');
     try{
-      const pending=await pendingWrites.lookup(scope,operation);
+      const pending=loadedKey.current || await pendingWrites.lookup(scope,operation);
       if(!alive.current||epoch.current!==current)return;
       setKey(pending);setReceipt(null);
       if(pending){
         const result=await api.swapReceipt(pending);
         if(!alive.current||epoch.current!==current)return;
         if(result.receipt&&String(result.receipt.id)!==id)throw Error('Phiếu đổi xe không khớp hợp đồng. Giữ mã để đối chiếu.');
+        if(result.receipt){loadedKey.current=pending;await pendingWrites.complete(scope,operation,pending).catch(()=>{});}
         setReceipt(result.receipt);
       }
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}

@@ -54,8 +54,19 @@ async function main() {
   const batteryModule = {exports:{}};
   new Function('require','module','exports',compiled+'\nmodule.exports.initialForTest=blank;')(name=>name==='../../../shared/mobile-battery'?load(path.resolve('shared/mobile-battery')):{},batteryModule,batteryModule.exports);
   const initial = batteryModule.exports.initialForTest(23,'Logged in actor',{staff_name:'Employee from source contract'});
-  assert.equal(initial.staff_name,'Logged in actor'); assert.equal(initial.store_id,23);
-  checks.push('A new battery contract uses the logged-in signer even when copied from a vehicle contract signed by another employee');
+  assert.equal(initial.staff_name,'Employee from source contract');
+  assert.equal(batteryModule.exports.initialForTest(23,'Logged in actor').staff_name,'Logged in actor'); assert.equal(initial.store_id,23);
+  checks.push('Battery prefill retains the source staff name and uses the logged-in signer when no source signer exists');
+  const { transferQr } = load(path.resolve('shared/transfer-qr'));
+  const account = { bank_name: 'VCB', account_number: '123456789', owner_name: 'Himoto' };
+  for (const note of ['Thu cọc hợp đồng_HĐ-01234', 'Gia hạn hợp đồng_HĐ-01234', 'Thu thêm · HĐ-01234']) {
+    const qr = transferQr(account, { amount: '375000', note }, 'HĐ-01234');
+    const params = new URL(qr.url).searchParams;
+    assert.equal(params.get('amount'), '375000');
+    assert.equal(params.get('addInfo'), qr.content);
+    assert(!/thanh\s*toan\s*cho\s*hop\s*dong/i.test(qr.content));
+  }
+  checks.push('Non-debt transfer QR preserves the reviewed VND amount and uses a memo distinct from SePay debt collection');
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   const reads = new Map(), cleanups = [];
   try {

@@ -116,7 +116,7 @@ export default function Guide() {
   const cleanInline=(raw:string)=>raw.replace(/\*\*([^*]+)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1');
   return <SafeAreaView edges={['bottom','left','right']} style={{flex:1,backgroundColor:theme.background}}>
     <View style={{paddingHorizontal:16,paddingTop:12,paddingBottom:6,gap:8,maxWidth:760,width:'100%',alignSelf:'center'}}>
-      <SegmentedBar value={tab} onChange={setTab} options={[{value:'guide',label:'Quy trình'},{value:'manual',label:'Sổ tay (17)'},{value:'faq',label:'Hỏi đáp'}]} />
+      <SegmentedBar value={tab} onChange={setTab} options={[{value:'guide',label:'Quy trình'},{value:'manual',label:`Sổ tay (${chapters.length || 18})`},{value:'faq',label:'Hỏi đáp'}]} />
     </View>
     {tab==='faq'?<FaqList onZoom={(uri,headers)=>setZoomImage({uri,headers})}/>:tab==='manual'?<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
       {manualQuery.isPending?<SkeletonList count={3} lines={4}/>:manualQuery.isError?<StateView title="Chưa tải được sổ tay" message={manualQuery.error.message} retry={()=>void manualQuery.refetch()}/>:<>

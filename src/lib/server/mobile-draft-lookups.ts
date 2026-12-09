@@ -176,12 +176,12 @@ export async function readMobileDraftInventory(
   const needle = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
   return withMobileDraft(user, "fleet_read", async (client) => {
     const result = await client.query(
-      `SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price
+      `SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price,v.monthly_price
       FROM himoto.vehicle_inventory() stock JOIN himoto.vehicles v ON v.id=stock.id
       WHERE stock.store_id>0 AND v.deleted_at IS NULL AND ($1::bigint IS NULL OR stock.store_id=$1)
         AND ($2='' OR ${folded("stock.name")} LIKE ${folded("$3")} OR stock.license ILIKE $3
           OR ($2 ~ '[0-9]' AND regexp_replace(upper(COALESCE(stock.license,'')),'[^A-Z0-9]','','g') LIKE '%'||regexp_replace(upper($2),'[^A-Z0-9]','','g')||'%'))
-      ORDER BY stock.store_name,stock.license,stock.id LIMIT 21 OFFSET $4`,
+      ORDER BY (stock.status = 'ready') DESC,stock.store_name,stock.license,stock.id LIMIT 21 OFFSET $4`,
       [store || null, search, needle, (Number(page) - 1) * 20],
     );
     return {
@@ -297,6 +297,7 @@ export function mapDraftInventoryRow(row:Record<string,unknown>):MobileDraftInve
         status: text(row.status),
         storeId: Number(row.store_id),
         storeName: text(row.store_name),
+        monthlyPrice: row.monthly_price == null || row.monthly_price === '' || !Number.isFinite(Number(row.monthly_price)) ? null : Number(row.monthly_price),
         dailyPrice: row.daily_price == null || row.daily_price === '' || !Number.isFinite(Number(row.daily_price)) ? null : Number(row.daily_price),
         vehicle: {
           ...emptyVehicle(),
@@ -320,7 +321,7 @@ export async function lookupMobileDraftPlate(user:SessionUser,params:URLSearchPa
   if([...params.keys()].some(k=>k!=='license'||params.getAll(k).length!==1)||license.length>25||!/^\d{2}[A-Z]{1,2}\d?\d{4,6}$/.test(plateKey(license)))
     throw new MobileError('Biển số cần đối chiếu chưa hợp lệ.',400,'INVALID_PLATE');
   return withMobileDraft(user,'fleet_read',async client=>{
-    const rows=(await client.query(`SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price
+    const rows=(await client.query(`SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price,v.monthly_price
       FROM himoto.vehicle_inventory() stock JOIN himoto.vehicles v ON v.id=stock.id
       WHERE stock.store_id>0 AND v.deleted_at IS NULL AND regexp_replace(upper(COALESCE(stock.license,'')),'[^A-Z0-9]','','g')=$1 ORDER BY stock.id LIMIT 2`,[plateKey(license)])).rows;
     const result={license,match:rows.length===1?'unique':rows.length?'ambiguous':'none',vehicle:rows.length===1?mapDraftInventoryRow(rows[0]):null,observedAt:new Date().toISOString()};

@@ -46,9 +46,10 @@ function Profile({ id }: { id: string }) {
     const found = context.accounts.find(a => a.id === e.receipt!.account_id && (e.receipt!.method === 'cash' ? a.kind === 'cash' : a.kind === 'bank'));
     return [methodLabel(e.receipt.method), found?.label].filter(Boolean).join(' · ');
   };
-  const canRenew = session!.user.permissions.includes('contracts.renew');
-  const canReturn = session!.user.permissions.includes('contracts.return');
-  const canDraft = session!.user.permissions.includes('contracts.draft');
+  const canWriteStore = session!.user.allStores || session!.user.storeId === r.store_id || Boolean(session!.user.allowedStores?.some(store => store.id === r.store_id));
+  const canRenew = canWriteStore && session!.user.permissions.includes('contracts.renew');
+  const canReturn = canWriteStore && session!.user.permissions.includes('contracts.return');
+  const canDraft = canWriteStore && session!.user.permissions.includes('contracts.draft');
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}>
     <BatterySummary record={r} />
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

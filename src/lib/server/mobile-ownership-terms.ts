@@ -55,7 +55,7 @@ export async function readMobileOwnershipTermsResult(user: SessionUser, key: str
   mobileRequestKey(key); return transaction(user, false, async client => ({ result: await result(client, user, key) }));
 }
 export async function writeMobileOwnershipTerms(user: SessionUser, value: string, request: NextRequest): Promise<MobileOwnershipTermsResult> {
-  requireMobileOwnershipTerms(user);
+  requireMobileOwnershipTerms(user, true);
   const id = mobileContractId(value), key = mobileRequestKey(request.headers.get('idempotency-key')), body = await mobileBody(request, 16384);
   if ('request_id' in body) throw new MobileError('Mã lần sửa được cấp riêng trong ứng dụng.', 400, 'INVALID_RENTAL_TERMS');
   let input;

@@ -33,8 +33,8 @@ export function useReturnWrite(id:string,dirty:boolean) {
   function invalidate(){
     for(const queryKey of [['return-preparation'],['record'],['finance'],['catalogue'],['cashbook'],['cashbook-accounts'],['contract-history']])void cache.invalidateQueries({queryKey});
   }
-  function openReceipt(){
-    invalidate();disablePrevention();router.replace({pathname:'/return/[id]',params:{id}});
+  function openReceipt(receiptKey?: string){
+    invalidate();disablePrevention();router.replace({pathname:'/return/[id]',params:{id,...(receiptKey ? { receiptKey } : {})}});
   }
   async function submit(input:MobileReturnRecordInput){
     if(!api||!scope||!checked||key||running.current)return;
@@ -47,7 +47,8 @@ export function useReturnWrite(id:string,dirty:boolean) {
       setKey(pending.key);if(!pending.created)return;
       reservedKey=pending.key;
       await api.recordReturn(id,input,pending.key);
-      if(alive.current)openReceipt();
+      await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
+      if(alive.current)openReceipt(pending.key);
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
       if(alive.current)setError((cause as Error).message);

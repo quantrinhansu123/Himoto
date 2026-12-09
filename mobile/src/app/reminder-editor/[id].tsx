@@ -7,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { reminderOperation } from "../../../../shared/mobile-debt-reminders";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { money, useTheme } from "@/theme";
 import { FormField } from "@/components/form-fields";
 import { KeyboardFormScrollView } from "@/components/keyboard-form-scroll-view";
@@ -29,17 +30,14 @@ function Editor({ id }: { id: string }) {
       const intent = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase()); if (!alive.current) return;
       setAttempted(true); if (!intent.created) throw Error("Còn lần gửi chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc trước khi tạo lần mới.");
       activeKey = intent.key;
-      await api.sendReminder({ order_id: context.id, revision: context.revision, amount: context.amount, phone: context.phone, message: content }, intent.key); if (!alive.current) return;
+      await api.sendReminder({ order_id: context.id, revision: context.revision, amount: context.amount, phone: context.phone, message: content }, intent.key);
+      await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
+      if (!alive.current) return;
       activeKey = "";
       router.replace({ pathname: "/reminder-result/[key]", params: { key: intent.key } });
     } catch (cause) {
-      const status = typeof (cause as { status?: unknown })?.status === "number" ? (cause as { status: number }).status : 0;
-      if (activeKey && status >= 400 && status < 500) {
-        const resolved = await api.resolveWrite(activeKey, operation).catch(() => null);
-        if (resolved && resolved.status === "cancelled") {
-          await pendingWrites.complete(scope, operation, activeKey).catch(() => { });
-          if (alive.current) setAttempted(false);
-        }
+      if (activeKey && await releasePendingOnRejection(scope, operation, activeKey, cause)) {
+        if (alive.current) setAttempted(false);
       }
       if (alive.current) setError((cause as Error).message);
     } finally { running.current = false; if (alive.current) setBusy(false); }

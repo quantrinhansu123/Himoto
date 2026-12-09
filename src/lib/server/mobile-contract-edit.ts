@@ -40,7 +40,7 @@ async function transaction<T>(user: SessionUser, write: boolean, task: (client: 
   });
 }
 async function visible(client: PoolClient, id: number) {
-  const row = (await client.query(`SELECT o.id,o.order_status FROM himoto.orders o WHERE o.id=$1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`, [id])).rows[0];
+  const row = (await client.query(`SELECT o.id,o.order_status,COALESCE(o.draft_payload #>> '{management_composer,lifecycle,bad_debt_closure,at}',o.draft_payload #>> '{management_composer,lifecycle,payment_closure,at}') AS bad_debt_closed_at FROM himoto.orders o WHERE o.id=$1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`, [id])).rows[0];
   if (!row) throw new MobileError('Không tìm thấy hợp đồng trong phạm vi tài khoản.', 404, 'NOT_FOUND');
   return row;
 }
@@ -72,7 +72,7 @@ export async function readMobileContractEdit(user: SessionUser, value: string): 
     if (!raw) throw new MobileError('Không tìm thấy hợp đồng.', 404, 'NOT_FOUND');
     const row = mapApiRow('contracts', { ...raw, status: current.order_status });
     const document = createContractDraft({ stores: [], staff: [], customers: [], contracts: [], vehicles: [] }, 'all', row);
-    const profile = { id, code: row.code, revision: String(raw.draft_revision), input: {
+    const profile = { id, code: row.code, badDebtClosedAt: current.bad_debt_closed_at ?? null, revision: String(raw.draft_revision), input: {
       draft: mobileDraftDocument(document), rental_type: String(row.rental_type || 'daily'), status: String(current.order_status), notes: String(row.notes || ''), revision: String(raw.draft_revision),
     }, rentalPaid: raw.paid_amount == null ? null : Number(raw.paid_amount), depositPaid: raw.deposit_paid == null ? null : Number(raw.deposit_paid) };
     // Structural only: never apply draftErrors or issuance prerequisites to an issued editor.

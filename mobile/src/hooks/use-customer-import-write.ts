@@ -27,6 +27,7 @@ export function useCustomerImportWrite(batchId: string | null) {
       if (intent.created) reservedKey = intent.key;
       const result = intent.created ? await api.importCustomers(batchId, input, intent.key) : (await api.importResult(intent.key)).receipt;
       if (result && (result.operation !== operation || result.actorId !== scope.userId || result.key !== intent.key)) throw Error('Kết quả nhập không khớp lần gửi gốc.');
+      if (result) await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
       if (epoch.current === version) { setReceipt(result); if (result) invalidate(); }
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {

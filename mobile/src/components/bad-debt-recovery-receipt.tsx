@@ -10,28 +10,29 @@ import {dateTime,money,statuses,useTheme} from '@/theme';
 import {Button,Card,InlineError,KeyValueRow,StateView,StatusBadge} from './ui';
 import {ConfirmEdit} from './editor-sheet';
 
-export function BadDebtRecoveryReceipt({id}:{id:string}) {
+export function BadDebtRecoveryReceipt({id,receiptKey}:{id:string;receiptKey?:string}) {
   const {api,session}=useSession();
   if(!/^[1-9]\d{0,14}$/.test(id)||!api||!session||!session.user.permissions.includes('contracts.read')||!session.user.permissions.includes('contracts.return'))
     return <StateView title="Không thể mở phiếu thu hồi" message="Kiểm tra hợp đồng và quyền trả/thu hồi xe của tài khoản."/>;
-  return <Receipt key={[api.origin,session.token,session.user.storeId,session.user.allStores,id].join('|')} id={id}/>;
+  return <Receipt key={[api.origin,session.token,session.user.storeId,session.user.allStores,id].join('|')} id={id} receiptKey={receiptKey}/>;
 }
-function Receipt({id}:{id:string}) {
+function Receipt({id,receiptKey}:{id:string;receiptKey?:string}) {
   const {api,session}=useSession(),theme=useTheme(),cache=useQueryClient();
   const scope=useMemo(()=>({origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores}),[api,session]);
   const operation='return.recover:'+id;
   const [key,setKey]=useState<string|null>(null),[receipt,setReceipt]=useState<MobileRecoveryReceipt|null>(null);
   const [busy,setBusy]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[confirm,setConfirm]=useState(false);
-  const alive=useRef(false),running=useRef(false),epoch=useRef(0);
+  const alive=useRef(false),running=useRef(false),epoch=useRef(0),loadedKey=useRef<string|null>(receiptKey && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receiptKey) ? receiptKey : null);
   const load=useCallback(async()=>{
     if(!api||running.current)return;
     running.current=true;const current=++epoch.current;setBusy(true);setError('');
     try{
-      const pending=await pendingWrites.lookup(scope,operation);if(!alive.current||epoch.current!==current)return;
+      const pending=loadedKey.current || await pendingWrites.lookup(scope,operation);if(!alive.current||epoch.current!==current)return;
       setKey(pending);setReceipt(null);
       if(pending){
         const saved=await api.recoveryReceipt(pending);if(!alive.current||epoch.current!==current)return;
         if(saved.receipt&&String(saved.receipt.id)!==id)throw Error('Phiếu thu hồi không khớp hợp đồng. Giữ mã để đối chiếu.');
+        if(saved.receipt){loadedKey.current=pending;await pendingWrites.complete(scope,operation,pending).catch(()=>{});}
         setReceipt(saved.receipt);
       }
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}

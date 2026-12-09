@@ -11,7 +11,7 @@ export const MAX_OFFLINE_WRITES = 8;
 export type OfflineScope = { origin: string; user: MobileUser };
 export function offlineScopeKey(scope: OfflineScope) {
   const { user } = scope;
-  return JSON.stringify([scope.origin, user.id, user.storeId, user.allStores, user.role, [...user.permissions].sort()]);
+  return JSON.stringify([scope.origin, user.id, user.storeId, user.allStores, Boolean(user.allStoresRead), Boolean(user.allContractsRead), Boolean(user.scopeAllRevenue), user.role, [...user.permissions].sort()]);
 }
 export function cacheableRead(path: string, method = 'GET') {
   if (method !== 'GET') return false;

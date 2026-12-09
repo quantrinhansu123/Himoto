@@ -38,7 +38,7 @@ export function useCustomerDocuments(getForm:()=>MobileCustomerInput,onOcr:(fiel
     if(!api||!session||!rows.length||!alive.current)return;
     reader.current?.abort();const controller=new AbortController();reader.current=controller;
     const at=++epoch.current,atToken=session.token,before={...get.current()};
-    const selected=many?rows.slice(0,3).reduce<CustomerDocumentPhoto[]>((list,row)=>list.reduce((n,item)=>n+item.photo.size,0)+row.photo.size<=3*1024*1024?[...list,row]:list,[]):rows.slice(0,1);
+    const selected=many?rows.slice(0,3).reduce<CustomerDocumentPhoto[]>((list,row)=>list.reduce((n,item)=>n+item.photo.size,0)+row.photo.size<=3*1024*1024?[...list,row]:list,[]):rows.slice(0,3);
     if(!selected.length)return;
     const slot=selected[0].slot;
     const section:SectionKey=!many&&slot.startsWith('driver_license')?'license':'id';
@@ -46,18 +46,28 @@ export function useCustomerDocuments(getForm:()=>MobileCustomerInput,onOcr:(fiel
     setSection(section,{reading:true,error:'',notice:'Đang đọc giấy tờ. Anh/chị vẫn có thể sửa thông tin đang nhập.'});
     try{
       const expected=kind==='cccd_back'&&/^[A-Z0-9-]{3,100}$/i.test(before.id_card)?before.id_card:'';
-      const body=many&&kind==='customer_documents'?await customerDocumentBody(selected.map(row=>row.photo)):await selected[0].photo.bytes();
-      const result=await api.customerOcr(kind,body,uuid.v4().toLowerCase(),expected,controller.signal);
-      if(!alive.current||controller.signal.aborted||epoch.current!==at||token.current!==atToken)return;
-      const hasFields=Object.values(result.fields).some(v=>typeof v==='string'&&v.trim().length>0);
-      const applied=apply.current(result.fields,before,previousAi.current);previousAi.current={...previousAi.current,...applied};
+      const fields: CustomerOcrFields = {};
+      const warnings = new Set<string>();
+      const batches = many ? [selected] : selected.map(row => [row]);
+      for (const batch of batches) {
+        const body = many ? await customerDocumentBody(batch.map(row => row.photo)) : await batch[0].photo.bytes();
+        const result = await api.customerOcr(kind, body, uuid.v4().toLowerCase(), expected, controller.signal);
+        if (!alive.current || controller.signal.aborted || epoch.current !== at || token.current !== atToken) return;
+        for (const key of Object.keys(result.fields) as (keyof CustomerOcrFields)[]) {
+          const value = result.fields[key];
+          if (!fields[key] && value) fields[key] = value;
+        }
+        result.warnings.forEach(warning => warnings.add(warning));
+      }
+      const hasFields=Object.values(fields).some(v=>typeof v==='string'&&v.trim().length>0);
+      const applied=apply.current(fields,before,previousAi.current);previousAi.current={...previousAi.current,...applied};
       if(!hasFields){
         setSection(section,{
-          error:result.warnings[0]||'Không đọc được thông tin từ ảnh này. Vui lòng chụp rõ hơn hoặc nhập bằng tay.',
+          error:[...warnings][0]||'Không đọc được thông tin từ ảnh này. Vui lòng chụp rõ hơn hoặc nhập bằng tay.',
           notice:'Ảnh được giữ. Thử đọc lại hoặc tiếp tục nhập bằng tay.',
         });
       }else{
-        setSection(section,{error:'',notice:['Đã đọc giấy tờ. Kiểm tra lại thông tin trước khi lưu.',...result.warnings].join('\n')});
+        setSection(section,{error:'',notice:['Đã đọc giấy tờ. Kiểm tra lại thông tin trước khi lưu.',...warnings].join('\n')});
       }
     }catch(failure){if(alive.current&&!controller.signal.aborted&&epoch.current===at&&token.current===atToken){setSection(section,{error:(failure as Error).message,notice:'Ảnh được giữ. Thử đọc lại hoặc tiếp tục nhập bằng tay.'});}}
     finally{if(alive.current&&epoch.current===at)setSection(section,{reading:false});}

@@ -23,7 +23,7 @@ import { loadAttendancePending, storeAttendancePending, clearAttendancePending, 
 import type { RecordMediaPhoto } from '@/lib/record-media-photo';
 import { supportFormData } from '@/lib/support-form-data';
 import { dutyToday } from '../../../shared/mobile-duty-roster';
-import { canReviewAttendance } from '../../../shared/access-permissions';
+import { canConfigureMobileAttendance, canReviewAttendance } from '../../../shared/access-permissions';
 import { isAttendanceReceipt, type AttendanceLocation, type AttendanceEntry } from '../../../shared/mobile-support';
 import { AttendanceEdit } from './attendance-edit';
 import { FilteredListExport } from './filtered-list-export';
@@ -34,6 +34,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
   const actor = session!.user.id, origin = api!.origin;
   const canReview = session!.user.permissions.includes('hr.read');
   const canReviewOther = canReviewAttendance(session!.user);
+  const canConfigLocations = canConfigureMobileAttendance(session?.user);
   const defaultHistoryStore = session!.user.allStores || session!.user.allStoresRead ? 'all' : String(session!.user.storeId || 'all');
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultHistoryStore);
   const today = dutyToday(), [from, setFrom] = useState(today.slice(0, 7) + '-01'), [to, setTo] = useState(today), [page, setPage] = useState(1);
@@ -67,7 +68,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
-  const query = useQuery({ queryKey: ['attendance', session!.user.id, session!.user.storeId, session!.user.permissions.join(','), canReviewOther, historyOnly, from, to, historyStore, page], queryFn: async ({ signal }) => historyOnly ? api!.attendance(new URLSearchParams({ from, to, store: historyStore, page: String(page) }).toString(), signal) : { ...await api!.attendanceOverview(signal), rows: [] as AttendanceEntry[], total: 0, page: 1 }, enabled: !!api && (!historyOnly || from <= to) });
+  const query = useQuery({ queryKey: ['attendance', session!.user.id, session!.user.storeId, session!.user.permissions.join(','), canReviewOther, historyOnly, from, to, historyStore, page], queryFn: async ({ signal }) => historyOnly ? api!.attendance(new URLSearchParams({ from, to, store: historyStore, page: String(page) }).toString(), signal) : { ...await api!.attendanceOverview(signal), rows: [] as AttendanceEntry[], total: 0, page: 1 }, enabled: !!api && (!historyOnly || (Boolean(from) && Boolean(to) && from <= to)) });
   const { server_now: serverNow } = query.data ?? {};
   const { dataUpdatedAt, refetch } = query;
   const [clockTick, setClockTick] = useState(() => Date.now());
@@ -352,7 +353,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
             <Chip label="Lịch sử chấm công" icon={<History size={14} color={theme.text} />} disabled={busy} onPress={() => router.push('/attendance-history')} />
             <Chip label="Đăng ký ca trong tuần" icon={<CalendarDays size={14} color={theme.text} />} disabled={busy} onPress={() => router.push('/self-shift-registration')} />
             {canReview && <Chip label="Bảng đăng ký ca" icon={<Clock3 size={14} color={theme.text} />} disabled={busy} onPress={() => router.push('/shift-registrations')} />}
-            <Chip label="Cài đặt" icon={<MapPin size={14} color={theme.text} />} disabled={busy} onPress={() => router.push('/attendance-locations')} />
+            {canConfigLocations && <Chip label="Cài đặt" icon={<MapPin size={14} color={theme.text} />} disabled={busy} onPress={() => router.push('/attendance-locations')} />}
           </ScrollView>
           {!!notice && <InfoBanner tone="success" message={notice} />}
           {!!error && !action && <InlineError message={error} />}
@@ -363,7 +364,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
             <Button size="sm" label="Chấm công" disabled={busy} onPress={() => router.push('/attendance')} />
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            <Chip label={filtersOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'} selected={filtersOpen || store !== 'all'} icon={<SlidersHorizontal size={14} color={filtersOpen || store !== 'all' ? theme.primary : theme.text} />} onPress={() => setFiltersOpen(v => !v)} />
+            <Chip label={filtersOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'} selected={filtersOpen || store !== defaultHistoryStore} icon={<SlidersHorizontal size={14} color={filtersOpen || store !== defaultHistoryStore ? theme.primary : theme.text} />} onPress={() => setFiltersOpen(v => !v)} />
             <Chip label="Tháng này" disabled={query.isFetching} onPress={() => { const current = dutyToday(); setFrom(current.slice(0, 7) + '-01'); setTo(current); setPage(1); }} />
             <Chip label="Hôm nay" disabled={query.isFetching} onPress={() => { const current = dutyToday(); setFrom(current); setTo(current); setPage(1); }} />
           </ScrollView>
@@ -372,11 +373,11 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
           )}
           {filtersOpen && <Card style={{ gap: 10 }}>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={value => { setFrom(value); setPage(1); }} /></View>
-              <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={value => { setTo(value); setPage(1); }} /></View>
+              <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={value => { setFrom(value || to.slice(0, 7) + '-01'); setPage(1); }} /></View>
+              <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={value => { setTo(value || today); setPage(1); }} /></View>
             </View>
             {canReviewOther && <ChoiceField label="Cơ sở xem lịch sử" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở được phép' }, ...(workspace.data?.stores || []).map(item => ({ value: String(item.id), label: item.name }))]} onChange={value => { setStore(value); setPage(1); }} />}
-            {from > to && <InlineError message="Ngày kết thúc phải bằng hoặc sau ngày bắt đầu." />}
+            {Boolean(from) && Boolean(to) && from > to && <InlineError message="Ngày kết thúc phải bằng hoặc sau ngày bắt đầu." />}
           </Card>}
           {!!notice && <InfoBanner tone="success" message={notice} />}
           {!!error && !action && <InlineError message={error} />}
@@ -412,7 +413,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
           ) : (
             <KeyValueRow label="Trễ / sớm" value="Chưa đăng ký ca" />
           )}
-          <KeyValueRow label="Công thực tế" strong value={`${row.earned_credit != null ? row.earned_credit.toLocaleString('vi-VN', { maximumFractionDigits: 4 }) : row.credit_on_other_row ? 'Tổng hợp cùng ca' : row.standard_credit == null ? 'Chưa đăng ký ca' : 'Chưa chốt'}${typeof row.standard_credit === 'number' ? ` / ${row.standard_credit.toLocaleString('vi-VN')}` : ''}`} />
+          <KeyValueRow label="Công thực tế" strong value={`${row.earned_credit != null ? `${row.earned_credit.toLocaleString('vi-VN', { maximumFractionDigits: 4 })}${row.credit_aggregated ? ' (Tổng hợp cùng ca)' : ''}` : row.credit_on_other_row ? 'Tổng hợp cùng ca' : row.standard_credit == null ? 'Chưa đăng ký ca' : 'Chưa chốt'}${typeof row.standard_credit === 'number' ? ` / ${row.standard_credit.toLocaleString('vi-VN')}` : ''}`} />
         </View>
         <View style={{ gap: 8, paddingTop: 2 }}>
           <View style={{ flexDirection: 'row', gap: 8 }}>

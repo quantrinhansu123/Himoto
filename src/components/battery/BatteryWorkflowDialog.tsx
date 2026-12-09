@@ -48,7 +48,7 @@ export function BatteryWorkflowDialog({ id, code, initialMode, onClose, onSaved 
   const numberCount = Number(count), validCount = /^\d+$/.test(count) && numberCount >= 1 && numberCount <= (unit === 'month' ? 120 : 365);
   useEffect(() => {
     if (!base || !validCount || mode !== 'renew') return;
-    const next = unit === 'month' ? addRentalMonths(base, numberCount) : new Date(Date.parse(base + '+07:00') + numberCount * 86400000 + 7 * 3600000).toISOString().slice(0, 16);
+    const next = unit === 'month' ? addRentalMonths(base, numberCount) : new Date(Date.parse(base + ':00+07:00') + numberCount * 86400000 + 7 * 3600000).toISOString().slice(0, 16);
     setEndsAt(next);
     if (!amountTouched) setAmount(contract?.rent_price != null && (unit === 'month' && contract.price_unit === 'tháng' || unit === 'day' && contract.price_unit === 'ngày') ? String(contract.rent_price * numberCount) : '');
   }, [base, validCount, mode, unit, numberCount, amountTouched, contract?.rent_price, contract?.price_unit]);

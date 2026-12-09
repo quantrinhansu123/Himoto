@@ -27,7 +27,7 @@ export function useRecordVideoWrite(id:number, dirty:boolean) {
     pendingWrites.lookup(scope,operation).then(k=>{if(!cancelled&&alive.current){setKey(k);setChecked(true);}}).catch(cause=>{if(!cancelled&&alive.current)setError((cause as Error).message);}).finally(()=>{if(!cancelled){running.current=false;if(alive.current)setBusy(false);}});
     return()=>{cancelled=true;};
   },[scope,operation]);
-  const openReceipt=()=>{setLeaving(true);disable();router.replace({pathname:'/video-receipt/[id]',params:{id:String(id)}});};
+  const openReceipt=(receiptKey?: string)=>{setLeaving(true);disable();router.replace({pathname:'/video-receipt/[id]',params:{id:String(id),...(receiptKey ? { receiptKey } : {})}});};
   async function submit(info:MobileMediaSlotInfo,video:RecordVideo){
     if(!api||!session||!scope||!checked||key||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');const controller=new AbortController();abort.current=controller;
@@ -56,9 +56,11 @@ export function useRecordVideoWrite(id:number, dirty:boolean) {
         cloud=await uploadSignedRecordVideo(video,signed,session.user.id,reserved.key,controller.signal);
       }
       if(!alive.current)return;
-      setStage('Đang lưu vào hồ sơ…');const receipt=await api.saveRecordVideo(info,cloud,reserved.key);if(!alive.current)return;
+      setStage('Đang lưu vào hồ sơ…');const receipt=await api.saveRecordVideo(info,cloud,reserved.key);
       if(receipt.actorId!==session.user.id)throw Error('Phiếu không khớp người lưu. Giữ mã để đối chiếu.');
-      void cache.invalidateQueries({queryKey:['record-media']});openReceipt();
+      await pendingWrites.complete(scope,operation,reserved.key).catch(()=>{});
+      if(!alive.current)return;
+      void cache.invalidateQueries({queryKey:['record-media']});openReceipt(reserved.key);
     }catch(cause){
       if(!controller.signal.aborted&&reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
       if(alive.current)setError(controller.signal.aborted?'Tải video chưa được xác nhận. Giữ mã để đối chiếu với máy chủ.':(cause as Error).message);

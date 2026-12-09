@@ -291,11 +291,12 @@ export default function CallQueueScreen() {
   const effectiveCanManage = data?.can_manage ?? canManage;
   const mode = effectiveCanManage ? requestedMode : 'sale';
 
+  const managerStore = session?.user.allStores ? selectedStore : String(session?.user.storeId ?? 'all');
   const managerQuery = useQuery({
-    queryKey: ['call-queue-manager', api?.origin, session?.user.id, accessScope, selectedStore, logStaffFilter],
+    queryKey: ['call-queue-manager', api?.origin, session?.user.id, accessScope, managerStore, logStaffFilter],
     queryFn: ({ signal }) =>
       api!.callManagerDashboard(
-        { store: selectedStore, staff_id: logStaffFilter ? Number(logStaffFilter) : undefined },
+        { store: managerStore, staff_id: logStaffFilter ? Number(logStaffFilter) : undefined },
         signal,
       ),
     enabled: allowed && mode === 'manage',
@@ -793,6 +794,7 @@ export default function CallQueueScreen() {
   }
 
   const actionPending = dialBusy || saveBusy || recording || voiceBusy || voiceStarting;
+  const callDetailsLocked = actionPending || Boolean(draft?.savedLogId);
   const selectedDue=managerQuery.data?.due_assignments?.find(row=>String(row.id)===dueOrder);
   return (
     <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -815,7 +817,7 @@ export default function CallQueueScreen() {
               <Text style={styles.heroSubtitle}>
                 {(data?.restricted_role || isRestrictedCallRole(session?.user))
                   ? 'Telesale bảo mật · Chỉ hiện khách được giao'
-                  : workspace.data?.stores.find((s) => String(s.id) === selectedStore)?.name || 'Toàn hệ thống'}
+                  : workspace.data?.stores.find((s) => String(s.id) === (mode === 'manage' ? managerStore : selectedStore))?.name || 'Toàn hệ thống'}
               </Text>
             </View>
           </View>
@@ -1080,6 +1082,7 @@ export default function CallQueueScreen() {
                           return (
                             <Pressable
                               key={key}
+                              disabled={callDetailsLocked}
                               onPress={() => {
                                 haptics.selection();
                                 patchForm({
@@ -1120,6 +1123,7 @@ export default function CallQueueScreen() {
                             return (
                               <Pressable
                                 key={key}
+                                disabled={callDetailsLocked}
                                 onPress={() => patchForm({ handlingStatus: key as DueHandlingStatus })}
                                 style={[
                                   styles.outcomeChip,
@@ -1146,7 +1150,7 @@ export default function CallQueueScreen() {
                           label="Ngày khách hẹn đóng tiền"
                           value={draft.promisedDate}
                           onChange={(value) => patchForm({ promisedDate: value })}
-                          disabled={saveBusy || voiceBusy}
+                          disabled={callDetailsLocked}
                         />
                         <FormField
                           label="Tình trạng khách"
@@ -1154,7 +1158,7 @@ export default function CallQueueScreen() {
                           onChangeText={(value) => patchForm({ customerCondition: value })}
                           placeholder="VD: Khách hẹn thứ 6 nhận lương chuyển khoản gia hạn"
                           maxLength={300}
-                          editable={!saveBusy && !voiceBusy}
+                          editable={!callDetailsLocked}
                         />
                       </View>
                     )}
@@ -1420,7 +1424,8 @@ export default function CallQueueScreen() {
                     disabled={createBusy || previewBusy}
                     choices={[
                       { value: '', label: 'Tất cả cơ sở trong phạm vi' },
-                      ...(workspace.data?.stores || []).map((s) => ({ value: String(s.id), label: s.name })),
+                      ...(workspace.data?.stores || []).filter(s => session?.user.allStores || s.id === session?.user.storeId)
+                        .map((s) => ({ value: String(s.id), label: s.name })),
                     ]}
                     onChange={(v) => {
                       setCampStoreId(v);

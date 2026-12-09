@@ -29,7 +29,7 @@ async function loadActiveStaffDirectory(
 ) {
   const all: MobileDirectoryRecord[] = [];
   for (let page = 1; page <= 40; page++) {
-    const qs = new URLSearchParams({ status: "active", page: String(page), ...(storeId && storeId !== "all" ? { store_id: storeId } : {}) }).toString();
+    const qs = new URLSearchParams({ status: "active", page: String(page), ...(storeId && storeId !== "all" ? { store: storeId } : {}) }).toString();
     const res = await fetchPage(qs, signal);
     all.push(...res.rows);
     if (page >= res.pages) break;
@@ -71,9 +71,9 @@ function DutyEditor({ row, date, store, onClose }: { row: MobileDutySchedule | n
       <ChoiceField label="Nhân sự trực *" value={String(form.staff_id)} choices={staffChoices} onChange={value => change("staff_id", Number(value))} disabled={writer.busy || people.isPending} searchable />
       {people.isError && <><InlineError message={people.error.message} /><Button secondary label="Tải lại nhân sự" onPress={() => { void people.refetch(); }} /></>}
       <ChoiceField label="Ca chấm công" value={attendanceShift(form.shift_name)?.code||''} choices={[{value:'',label:'Ca tùy chỉnh'},...ATTENDANCE_SHIFTS.filter(item=>item.start).map(item=>({value:item.code,label:`${item.code} · ${item.name} · ${item.start}–${item.end} · ${shiftCreditLabel(item.credit)} công`}))]} disabled={writer.busy} onChange={value=>{const shift=attendanceShift(value);if(shift?.start&&shift.end)setForm(current=>({...current,shift_name:shift.code,starts_at:current.starts_at.slice(0,10)+'T'+shift.start,ends_at:current.starts_at.slice(0,10)+'T'+shift.end}));}}/>
-      <DateField label="Ngày bắt đầu *" value={form.starts_at.slice(0, 10)} onChange={value => change("starts_at", value + form.starts_at.slice(10))} disabled={writer.busy} />
+      <DateField label="Ngày bắt đầu *" value={form.starts_at.slice(0, 10)} onChange={value => { if (value) change("starts_at", value + form.starts_at.slice(10)); }} disabled={writer.busy} />
       <TimeField label="Giờ bắt đầu *" value={form.starts_at.slice(11, 16)} onChange={value => change("starts_at", form.starts_at.slice(0, 11) + value)} disabled={writer.busy} />
-      <DateField label="Ngày kết thúc *" value={form.ends_at.slice(0, 10)} onChange={value => change("ends_at", value + form.ends_at.slice(10))} disabled={writer.busy} />
+      <DateField label="Ngày kết thúc *" value={form.ends_at.slice(0, 10)} onChange={value => { if (value) change("ends_at", value + form.ends_at.slice(10)); }} disabled={writer.busy} />
       <TimeField label="Giờ kết thúc *" value={form.ends_at.slice(11, 16)} onChange={value => change("ends_at", form.ends_at.slice(0, 11) + value)} disabled={writer.busy} />
       <Text style={{ color: theme.muted, lineHeight: 22 }}>Giờ Việt Nam. Một ca tối đa 24 giờ; máy chủ kiểm tra trùng giờ ở mọi cơ sở.</Text>
       {(!Number.isFinite(duration) || duration <= 0 || duration > 24 * 3600000) && <InlineError message="Giờ kết thúc phải sau giờ bắt đầu; một ca tối đa 24 giờ." />}
@@ -128,7 +128,7 @@ export function DutyRosterScreen({initialStore}:{initialStore?:string}={}) {
   });
   const stores = (workspace.data?.stores || []).filter(item => canReadAll || item.id === session!.user.storeId);
   const filterCount = Number(store !== (initialStore || defaultStore)) + Number(staffFilter !== "all");
-  function moveWeek(value: string) { setWeek(dutyWeekStart(value)); setDay("all"); }
+  function moveWeek(value: string) { setWeek(dutyWeekStart(value || dutyToday())); setDay("all"); }
   const shortDay = (d: string, i: number) => `${["T2", "T3", "T4", "T5", "T6", "T7", "CN"][i]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
   return <>
     <FlatList data={visible} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: "100%", alignSelf: "center" }}

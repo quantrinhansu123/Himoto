@@ -46,6 +46,7 @@ import { cardShadow, money, useTheme, roles } from "@/theme";
 import { ManagementDrawer } from "@/components/management-drawer";
 import { backfillActions } from "../../../../shared/mobile-backfill";
 import { vietnamDate } from "../../../../shared/vietnam-date";
+import { hasMobileRevenueAccess, isRestrictedCallRole } from "../../../../shared/access-permissions";
 
 export default function Overview() {
   const theme = useTheme();
@@ -88,7 +89,14 @@ export default function Overview() {
     gcTime: 300_000,
   });
 
-  const canViewRevenue = Boolean(session?.user.permissions.includes("revenue.read"));
+  const restrictedCall = isRestrictedCallRole(session?.user);
+  useEffect(() => {
+    if (restrictedCall) {
+      router.replace("/call-queue");
+    }
+  }, [restrictedCall]);
+
+  const canViewRevenue = hasMobileRevenueAccess(session?.user);
   const todayDate = vietnamDate();
   const monthStartDate = `${todayDate.slice(0, 7)}-01`;
   const revenueStoreParam = (session?.user.allStores || session?.user.scopeAllRevenue)
@@ -179,8 +187,8 @@ export default function Overview() {
 
   const grants = session?.user.permissions || [];
   const canReadAllStores = Boolean(session?.user.allStores || session?.user.allStoresRead);
-  const branchStores = session?.user.allowedStores ?? workspace.data?.stores;
-  const canSwitchStore = canReadAllStores || (branchStores && branchStores.length > 1);
+  const branchStores = session?.user.allowedStores ?? (canReadAllStores ? workspace.data?.stores : undefined);
+  const canSwitchStore = canReadAllStores || Boolean(session?.user.allowedStores && session.user.allowedStores.length > 1);
 
   const pullRefresh = usePullToRefresh(async () => {
     await Promise.allSettled([

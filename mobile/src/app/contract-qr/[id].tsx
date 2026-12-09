@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { Copy } from 'lucide-react-native';
+import { formatMoneyDigits } from '@/lib/write-error';
 import { copyText } from '@/lib/clipboard';
 import { useSession } from '@/providers/session';
 import { dateTime, money, useTheme } from '@/theme';
@@ -35,7 +36,7 @@ function ContractQr({ id }: { id: string }) {
   const query = useQuery({ queryKey: ['contract-qr', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, bankId], gcTime: 0, retry: false, staleTime: 0, refetchInterval: active ? 4000 : false, refetchIntervalInBackground: false, enabled: !!api && active,
     queryFn: ({ signal }) => api!.contractQr(id, new URLSearchParams(bankId ? { account_id: bankId } : {}), signal) });
   const p = query.data, text = { color: theme.text, fontSize: 15, lineHeight: 22 }, muted = { color: theme.muted, fontSize: 13, lineHeight: 20 };
-  const remainingDebt = p && p.total !== null && p.paid !== null ? Math.max(0, p.total - p.paid) : (p?.amount ?? null);
+  const remainingDebt = p?.amount ?? null;
   const parsedCustom = amountText !== '' && /^(0|[1-9]\d{0,12})$/.test(amountText) ? Number(amountText) : null;
   const effectiveAmount = parsedCustom !== null
     ? (remainingDebt !== null && remainingDebt > 0 ? Math.min(parsedCustom, remainingDebt) : parsedCustom)
@@ -45,7 +46,7 @@ function ContractQr({ id }: { id: string }) {
     if (await copyText(val)) setCopied(`Đã sao chép ${label}`);
   }
   function handleAmountChange(raw: string) {
-    const digits = raw.replace(/\D/g, '');
+    const digits = raw.replace(/\D/g, '').slice(0, 13);
     setAmountText(digits);
     if (digits !== '' && remainingDebt !== null && remainingDebt > 0 && Number(digits) > remainingDebt) {
       setError(`Số tiền tạo QR (${money(Number(digits))}) vượt công nợ hiện tại (${money(remainingDebt)}). Mã QR tự giới hạn theo công nợ.`);
@@ -74,7 +75,7 @@ function ContractQr({ id }: { id: string }) {
         {p.mode === 'test' && <InfoBanner tone="warning" message={`SePay đang ở chế độ thử. Đã nhận mô phỏng: ${money(p.receivedDemo)}.`} />}
       </Card>
       <ChoiceField label="Tài khoản nhận của cơ sở hợp đồng" value={bankId || String(p.bankId || '')} choices={[{ value: '', label: 'Chọn tài khoản / dùng mặc định của cơ sở' }, ...p.accounts.map(a => ({ value: String(a.id), label: `${a.bankCode} · ${a.accountNumber} · ${a.accountName}${a.ownerType === 'company' ? ' (công ty)' : ''}` }))]} searchable onChange={v => { setBankId(v); setError(''); }} />
-      <FormField label="Số tiền cần tạo QR (VND)" value={amountText} keyboardType="number-pad" maxLength={13} onChangeText={handleAmountChange} hint="Để trống lấy công nợ hiện tại. Nhập 0 để không cố định số tiền trên mã." />
+      <FormField label="Số tiền cần tạo QR (VND)" value={formatMoneyDigits(amountText)} keyboardType="number-pad" maxLength={17} onChangeText={handleAmountChange} hint="Để trống lấy công nợ hiện tại. Nhập 0 để không cố định số tiền trên mã." />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <Button size="sm" equalWidth secondary label="Lấy mặc định" disabled={query.isPending} onPress={() => { Keyboard.dismiss(); setBankId(''); setAmountText(''); setError(''); void query.refetch(); }} />
         <Button size="sm" equalWidth secondary label="Kiểm tra thanh toán" loading={query.isFetching} onPress={() => { Keyboard.dismiss(); void query.refetch(); }} />

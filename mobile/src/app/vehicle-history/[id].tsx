@@ -28,27 +28,9 @@ function VehicleHistory({ id }: { id: string }) {
       {query.data && <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>{query.data.total} sự kiện · {query.data.sourceLimit}</Text>}
       {query.data && !!query.data.rows.length && (
         <FileExportButton
-          label={`Tải Excel lịch sử xe (${query.data.rows.length})`}
+          label={`Tải Excel lịch sử xe (${query.data.total})`}
           disabled={query.isFetching}
-          load={(signal) =>
-            api!.exportWorkbook(
-              {
-                filename: `himoto-lich-su-xe-${id}`,
-                headers: ["Thời điểm", "Sự kiện", "Biển số", "Cơ sở đi", "Cơ sở đến", "Vị trí", "Người thực hiện", "Ghi chú"],
-                rows: (query.data?.rows || []).map((r) => [
-                  r.at || "",
-                  r.label,
-                  r.license || "",
-                  r.responsible_store || "",
-                  r.beneficiary_store || "",
-                  r.location || "",
-                  r.actor || "",
-                  r.note || "",
-                ]),
-              },
-              signal,
-            )
-          }
+          load={signal => api!.exportVehicleHistory(id, new URLSearchParams({ export: "1", action: action, search: search }), signal)}
         />
       )}
       {query.isError && <InlineError message={query.error.message} />}

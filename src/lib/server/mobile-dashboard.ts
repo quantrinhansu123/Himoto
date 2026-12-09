@@ -1,6 +1,6 @@
 import 'server-only';
 import type {SessionUser} from './management-session';
-import {hasPermission} from '@/lib/management/permissions';
+import {hasWebRevenueAccess} from '@/lib/management/permissions';
 import {withMobileRevenueData} from './mobile-context';
 import {himotoPool} from './himoto-database';
 import {MobileError} from './mobile-session';
@@ -10,7 +10,7 @@ import {isMobileDashboard,dashboardCsv,DASHBOARD_METRICS} from '../../../shared/
 import type {MobileFileExport} from '../../../shared/mobile-export';
 import {mobileFilteredWorkbook} from './mobile-filtered-workbook';
 export async function readMobileDashboard(user:SessionUser,params:URLSearchParams){
-  if(!hasPermission(user,'revenue.read'))throw new MobileError('Không có quyền xem Tổng quan giao dịch.',403,'FORBIDDEN');
+  if(!hasWebRevenueAccess(user))throw new MobileError('Không có quyền xem Tổng quan giao dịch.',403,'FORBIDDEN');
   if([...params.keys()].some(k=>!['from','to','store_id'].includes(k)||params.getAll(k).length!==1))throw new MobileError('Bộ lọc Tổng quan chưa hợp lệ.');
   const query=new URLSearchParams(params);if(query.get('store_id')==='all')query.delete('store_id');
   if(!user.scope_all&&!user.scope_all_revenue&&query.has('store_id')&&query.get('store_id')!==String(user.store_id))throw new MobileError('Cơ sở nằm ngoài phạm vi xem doanh thu.',403,'FORBIDDEN');

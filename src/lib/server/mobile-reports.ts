@@ -1,7 +1,7 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import type { SessionUser } from "./management-session";
-import { hasPermission, canViewOwnedFleetRevenue } from "@/lib/management/permissions";
+import { hasWebRevenueAccess, canViewOwnedFleetRevenue } from "@/lib/management/permissions";
 import { withMobileRevenueData } from "./mobile-context";
 import { himotoPool, ownerDatabase } from "./himoto-database";
 import { MobileError } from "./mobile-session";
@@ -40,7 +40,7 @@ const keys: Record<SalesReportKind, string[]> = {
   "new-customers": ["search", "source", "sourcePresence", "detail"], assigned: ["department"],
 };
 function permission(user: SessionUser, kind?: SalesReportKind) {
-  if (!hasPermission(user, "revenue.read")) throw new MobileError("Tài khoản không có quyền xem báo cáo thuê xe.", 403, "FORBIDDEN");
+  if (!hasWebRevenueAccess(user)) throw new MobileError("Tài khoản không có quyền xem báo cáo thuê xe.", 403, "FORBIDDEN");
   if (kind === "fleet" && !canViewOwnedFleetRevenue(user)) throw new MobileError("Tài khoản không có quyền xem doanh thu đội xe chủ quản.", 403, "FORBIDDEN");
 }
 export function reportQuery(kind: SalesReportKind, raw: URLSearchParams, user?: SessionUser) {
@@ -188,7 +188,7 @@ export async function readMobileSalesReport(user: SessionUser, rawKind: string, 
       doc.sections.push(section("customers", "Khách hàng mới", fields, filtered.rows.map(row => ({ key: String(row.customer_id), values: values({ ...row, customer_source: row.customer_source || "Chưa ghi nguồn", store_name: row.store_name || "Chưa có cơ sở", contract_status: CONTRACT_STATUSES.find(option => option.value === row.contract_status)?.label || row.contract_status || "—" }, fields), action: action("Mở hợp đồng đầu tiên", "contract", new URLSearchParams({ id: String(row.order_id) })) })))); doc.canExport = true;
     }
     const sectionPages = reportSectionPages(raw.get('section_pages'));
-    const response = sectionPages ? paginateReportSections(doc, sectionPages) : doc;
+    const response = sectionPages && kind !== "actual" ? paginateReportSections(doc, sectionPages) : doc;
     checked(isMobileSalesReport(response)); return response;
   });
 }

@@ -33,7 +33,9 @@ export function useVehicleImportWrite(mode: MobileVehicleImportMode, batch: stri
       if (epoch.current !== version) return; setPending({ key: intent.key, operation: intent.operation });
       if (intent.created) reservedEntry = { key: intent.key, operation: intent.operation };
       const result = intent.created ? 'rows' in input ? await api.saveVehicleImport(batch, input, intent.key) : await api.resetVehicles(batch, input, intent.key) : (await api.vehicleImportResult(intent.key)).receipt;
-      const found = checked(result, intent.key, intent.operation); if (epoch.current === version) { setReceipt(found); if (found) invalidate(); }
+      const found = checked(result, intent.key, intent.operation);
+      if (found) await pendingWrites.complete(scope, intent.operation, intent.key).catch(() => {});
+      if (epoch.current === version) { setReceipt(found); if (found) invalidate(); }
     } catch (cause) {
       if (reservedEntry && await releasePendingOnRejection(scope, reservedEntry.operation, reservedEntry.key, cause)) {
         if (epoch.current === version) setPending(null);

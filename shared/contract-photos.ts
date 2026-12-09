@@ -36,6 +36,17 @@ export function contractPhotoSlots(phase:ContractPhotoPhase):PhotoSlot[] {
   const labels=['Toàn cảnh xe','Đầu xe','Đuôi xe','Bên trái','Bên phải','Đồng hồ / phụ kiện'];
   return [...Array.from({length:15},(_,index)=>({key:`${phase}-${index+1}`,label:labels[index]||`Ảnh hồ sơ ${index+1}`})),...Array.from({length:3},(_,index)=>({key:`${phase}-video-${index+1}`,label:`Video tình trạng xe ${index+1}`}))];
 }
+export function isContractCustomerPhoto(slot: string) {
+  const base = photoBaseSlot(slot);
+  return base === 'driver-license' || CONTRACT_CUSTOMER_PHOTO_SLOTS.some(({ key }) => key === base);
+}
+export function isContractVehiclePhoto(slot: string) {
+  return /^(rental|handover)-(?:[1-9]\d{0,14}|video-[1-3])$/.test(photoBaseSlot(slot));
+}
+export function isContractDocumentPhoto(slot: string) {
+  const base = photoBaseSlot(slot);
+  return isSignedContractPhoto(base) || /^(rental|handover)-document-[1-9]\d{0,14}$/.test(base);
+}
 export function isContractTransactionPhoto(slot:string) {
   if(isSupplementalPhotoSlot(slot))return isContractTransactionPhoto(photoBaseSlot(slot));
   return isSignedContractPhoto(slot)||slot==='driver-license'||CONTRACT_CUSTOMER_PHOTO_SLOTS.some(item=>item.key===slot)||/^(rental|handover)-(?:[1-9]\d{0,14}|video-[1-3]|document-[1-9]\d{0,14})$/.test(slot)||/^(return|renewal|renewal-receipt)-[1-9]\d{0,14}-(?:[1-9]\d{0,14}|video-[1-3]|document-[1-9]\d{0,14})$/.test(slot)||/^battery-swap-[1-9]\d{0,14}-(?:[12]|video-1|document-[1-9]\d{0,14})$/.test(slot)||/^vehicle-swap-[1-9]\d{0,14}-(?:[1-9]\d{0,14}|video-[1-3])$/.test(slot);

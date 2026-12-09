@@ -22,7 +22,7 @@ const actionBadgeStatus = (action: string) =>
 function TransferHistory() {
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
   const [from, setFrom] = useState(dutyToday), [to, setTo] = useState(dutyToday), [page, setPage] = useState(1);
-  const [store, setStore] = useState("all"), [fromStore, setFromStore] = useState(""), [toStore, setToStore] = useState(""), [action, setAction] = useState("");
+  const [store, setStore] = useState(() => session?.user.storeId ? String(session.user.storeId) : "all"), [fromStore, setFromStore] = useState(""), [toStore, setToStore] = useState(""), [action, setAction] = useState("");
   const [input, setInput] = useState(""), [filters, setFilters] = useState(false), search = useDebouncedValue(input);
   const listRef = useRef<FlatList<NonNullable<typeof query.data>["rows"][number]>>(null);
   const validDates = !!from && !!to && from <= to, allowed = session!.user.permissions.includes("vehicles.read");

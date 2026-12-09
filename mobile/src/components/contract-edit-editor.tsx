@@ -1,3 +1,4 @@
+import { isContractCustomerPhoto, isContractDocumentPhoto, isContractVehiclePhoto } from '../../../shared/contract-photos';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -148,7 +149,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
     stores.push({ id: Number(d.store_id), name: `Cơ sở đã lưu #${d.store_id}` });
   }
   const branchName = stores.find(s => String(s.id) === d?.store_id)?.name || '';
-  const statusLocked = profile?.input.status === 'bad_debt' || Boolean((profile as { badDebtClosedAt?: string | null } | undefined)?.badDebtClosedAt);
+  const statusLocked = profile?.input.status === 'bad_debt' || Boolean(profile?.badDebtClosedAt);
   function validateContractNumber(raw: string): string {
     const trimmed = raw.trim();
     if (!trimmed) return 'Nhập số hợp đồng giấy.';
@@ -161,7 +162,8 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
     Keyboard.dismiss();
     if (!value) return;
     const numErr = validateContractNumber(value.draft.contract_number);
-    if (numErr) {
+    const keepEmptyReservationCode = profile?.input.status === 'deposit_contract' && !value.draft.contract_number.trim();
+    if (numErr && !keepEmptyReservationCode) {
       setLocalError(numErr);
       setStep(0);
       scroll.current?.scrollTo({ y: 0, animated: false });
@@ -308,7 +310,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                     <ChoiceField
                       label="Phân loại thuê sở hữu"
                       value={d.ownership_term_months || 'custom'}
-                      disabled={disabled || (editMode === 'full' && !editTime)}
+                      disabled={disabled || !editTime}
                       choices={[
                         { value: 'custom', label: 'Chưa phân loại' },
                         ...['6', '9', '12', '18', '24'].map(term => ({ value: term, label: `${term} tháng` })),
@@ -395,14 +397,14 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   <DraftRepresentative input={value} change={change} disabled={disabled} staff={staff.data?.rows || []} />
                 </DraftSection>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {session?.user.permissions.includes('customers.read') && <Button size="sm" equalWidth secondary label="Chọn hồ sơ khách" disabled={disabled} onPress={() => setCustomerPicker(true)} />}
-                  {session?.user.permissions.includes('customers.read') && session.user.permissions.includes('customers.write') && <Button size="sm" equalWidth secondary label="Thêm khách mới" disabled={disabled} onPress={() => setCustomerCreate(true)} />}
+                  {session?.user.permissions.includes('customers.read') && <Button size="sm" equalWidth secondary label="Chọn hồ sơ khách" disabled={disabled || editMode === 'profile'} onPress={() => setCustomerPicker(true)} />}
+                  {session?.user.permissions.includes('customers.read') && session.user.permissions.includes('customers.write') && <Button size="sm" equalWidth secondary label="Thêm khách mới" disabled={disabled || editMode === 'profile'} onPress={() => setCustomerCreate(true)} />}
                 </View>
                 <DraftParty {...props} editingIssued />
                 <InlineRecordMedia
                   target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
                   title="Ảnh giấy tờ khách hàng (CCCD / GPLX)"
-                  slotFilter={s => /cccd|id-card|passport|license|driver/i.test(s.slot)}
+                  slotFilter={s => isContractCustomerPhoto(s.slot)}
                   allowVideo={false}
                   disabled={disabled}
                 />
@@ -447,7 +449,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                 <InlineRecordMedia
                   target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
                   title="Ảnh & video xe khi lập/giao hợp đồng"
-                  slotFilter={s => /vehicle|video|angle|front|back|left|right|odo/i.test(s.slot)}
+                  slotFilter={s => isContractVehiclePhoto(s.slot)}
                   disabled={disabled}
                 />
               </>
@@ -479,7 +481,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                 <InlineRecordMedia
                   target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
                   title="Ảnh bộ hợp đồng đã ký & bill chuyển khoản"
-                  slotFilter={s => /contract|bill|payment|receipt|document/i.test(s.slot)}
+                  slotFilter={s => isContractDocumentPhoto(s.slot)}
                   allowVideo={false}
                   disabled={disabled}
                 />
@@ -569,18 +571,18 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
         <DraftVehiclePicker
           stores={options.vehicleStores}
           initialStore={d.vehicle_store_id || d.store_id}
+          historical={['completed', 'cancelled'].includes(profile?.input.status || '')}
+          monthly={d.package_name === 'Theo tháng'}
+          rentalWindow={{ startsAt: d.start_date, endsAt: d.end_date }}
           selectedIds={d.vehicles.filter((_, i) => i !== vehiclePickerIndex).map(v => v.id)}
           onClose={() => setVehiclePickerIndex(null)}
           onPick={row => {
             try {
               const targetIdx = vehiclePickerIndex;
-              if (d.vehicles[targetIdx]?.id) {
-                const prevRow = d.vehicles[targetIdx];
-                const mergedLine = addDraftVehicle({ ...value, draft: { ...d, vehicles: [{ ...prevRow, id: '' }] } }, row).draft.vehicles[0];
-                change({ ...value, draft: { ...d, vehicles: d.vehicles.map((v, i) => (i === targetIdx ? mergedLine : v)) } });
-              } else {
-                change(addDraftVehicle(value, row));
-              }
+              const prevRow = d.vehicles[targetIdx];
+              if (!prevRow) return;
+              const mergedLine = addDraftVehicle({ ...value, draft: { ...d, vehicles: [{ ...prevRow, id: '' }] } }, row).draft.vehicles[0];
+              change({ ...value, draft: { ...d, vehicles: d.vehicles.map((v, i) => (i === targetIdx ? mergedLine : v)) } });
             } catch (cause) { setLocalError((cause as Error).message); }
             setVehiclePickerIndex(null);
           }}

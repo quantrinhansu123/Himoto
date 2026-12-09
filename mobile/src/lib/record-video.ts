@@ -7,6 +7,37 @@ import { prepareAndroidVideo } from './prepare-android-video';
 import { MOBILE_MAX_VIDEO_BYTES, MOBILE_CONTRACT_VIDEO_SECONDS, isMobileVideoSignature, isMobileVideoCloudReceipt, type MobileVideoUploadSignature, type MobileVideoCloudReceipt } from '../../../shared/mobile-video';
 
 export interface RecordVideo { uri:string; name:string; mimeType?:string; size:number; duration:number|null; blob:Blob; sha256:()=>Promise<string>; dispose:()=>void }
+async function readVideoDuration(uri: string, signal: AbortSignal): Promise<number> {
+  const { createVideoPlayer } = await import('expo-video');
+  if (signal.aborted) throw Error('Đã hủy chuẩn bị video.');
+  const player = createVideoPlayer({ uri, useCaching: false });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort = () => {};
+  let sourceListener: {remove(): void} | undefined;
+  let statusListener: {remove(): void} | undefined;
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const accept = (duration: number) => { if (Number.isFinite(duration) && duration > 0) resolve(duration); };
+      onAbort = () => reject(Error('Đã hủy chuẩn bị video.'));
+      sourceListener = player.addListener('sourceLoad', ({ duration }) => accept(duration));
+      statusListener = player.addListener('statusChange', ({ status }) => {
+        if (status === 'error') reject(Error('Không đọc được thời lượng video.'));
+        if (status === 'readyToPlay') accept(player.duration);
+      });
+      timer = setTimeout(() => reject(Error('Không đọc được thời lượng video. Chọn tệp khác rồi thử lại.')), 8000);
+      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) onAbort();
+      if (player.status === 'error') reject(Error('Không đọc được thời lượng video.'));
+      accept(player.duration);
+    });
+  } finally {
+    clearTimeout(timer);
+    sourceListener?.remove();
+    statusListener?.remove();
+    signal.removeEventListener('abort', onAbort);
+    player.release();
+  }
+}
 export async function selectRecordVideo(camera:boolean, signal:AbortSignal,maxDuration:number=MOBILE_CONTRACT_VIDEO_SECONDS,onProgress?:(percent:number)=>void):Promise<RecordVideo|null> {
   if(![60,180].includes(maxDuration))throw Error('Giới hạn thời lượng chưa hợp lệ.');
   if(signal.aborted)return null;
@@ -43,7 +74,9 @@ export async function selectRecordVideo(camera:boolean, signal:AbortSignal,maxDu
   try {
     await source.copy(owned);
     if(signal.aborted||!owned.exists||owned.size!==source.size)throw Error('Chưa chuẩn bị được video đầy đủ. Chọn lại tệp.');
-    return{uri:owned.uri,name:owned.name,mimeType:asset.mimeType,size:owned.size,duration,blob:owned,sha256:()=>owned.digest('SHA-256'),dispose:()=>{try{if(owned.exists)owned.delete();}catch{}}};
+    const checkedDuration = duration ?? await readVideoDuration(owned.uri, signal);
+    if (checkedDuration > maxDuration) throw Error(`Video tối đa ${maxDuration} giây. Chọn video ngắn hơn.`);
+    return{uri:owned.uri,name:owned.name,mimeType:asset.mimeType,size:owned.size,duration:checkedDuration,blob:owned,sha256:()=>owned.digest('SHA-256'),dispose:()=>{try{if(owned.exists)owned.delete();}catch{}}};
   } catch(error) { try{if(owned.exists)owned.delete();}catch{} throw error; }
 }
 /** Only the short-lived signed upload capability goes to Cloudinary. Himoto's

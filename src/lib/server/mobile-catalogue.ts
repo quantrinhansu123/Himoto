@@ -1,5 +1,6 @@
 import "server-only";
 import { contractWorkspace } from "../../../shared/mobile-contract-workspaces";
+import { OVERDUE_BUCKETS } from "@/lib/management/contract-overdue";
 import { isRemindableContract } from "@/lib/management/debt-reminders";
 import {
   hasPermission,
@@ -50,7 +51,7 @@ function scope<T>(
   read: () => Promise<T>,
 ) {
   // Same fleet and cross-store read-only visibility policy as withAccessRequest.
-  return withMobileReadData(user, kind === "vehicles" && !user.branch_scoped ? "fleet_read" : "", read);
+  return withMobileReadData(user, kind === "vehicles" && !user.branch_scoped ? "fleet_read" : "", read, kind || undefined);
 }
 const text = (value: unknown) => (value == null ? "" : String(value));
 const number = (value: unknown): number | null =>
@@ -166,7 +167,7 @@ export function mobileTableParams(params: URLSearchParams, kind: CatalogueKind =
   }
   if (result.has("overdue_bucket")) {
     const bucket = result.get("overdue_bucket")!;
-    if (bucket && !/^(d1_3|d4_7|d8_15|d16_30|gt30)$/.test(bucket)) throw new MobileError("Nhóm quá hạn không hợp lệ.");
+    if (bucket && !OVERDUE_BUCKETS.some((item) => item.key === bucket)) throw new MobileError("Nhóm quá hạn không hợp lệ.");
     if (!bucket) result.delete("overdue_bucket");
   }
   if (result.has("overdue_days")) {
@@ -248,7 +249,7 @@ export async function readMobilePage(
 ): Promise<MobilePage> {
   assertPermission(user, kind);
   const query = mobileTableParams(params, kind);
-  if (!canMobileCrossStoreRead(user) && user.store_id && !query.has('store') && kind !== 'vehicles') {
+  if (!canMobileCrossStoreRead(user, kind) && user.store_id && !query.has('store') && kind !== 'vehicles') {
     query.set('store', String(user.store_id));
   }
   return scope(user, kind, async () => {
@@ -278,7 +279,15 @@ export async function readMobilePage(
           scope: contractWorkspace(query.get("scope") || "")!.key,
           ...(data.summary ? { summary: data.summary } : {}),
           ...(typeof data.dueCount === "number" ? { dueCount: data.dueCount } : {}),
-          ...(Array.isArray(data.overdueCounts) ? { overdueCounts: data.overdueCounts } : {}),
+          ...(data.overdueCounts && typeof data.overdueCounts === "object"
+            ? {
+                overdueCounts: Array.isArray(data.overdueCounts)
+                  ? data.overdueCounts
+                  : Object.entries(data.overdueCounts)
+                      .filter(([, count]) => typeof count === "number" && Number.isFinite(count))
+                      .map(([bucket, count]) => [bucket, Number(count)] as [string, number]),
+              }
+            : {}),
         } : {}),
         ...(kind === "vehicles" && typeof data.missingOpenContractCount === "number" ? { missingOpenContractCount: data.missingOpenContractCount } : {}),
       };

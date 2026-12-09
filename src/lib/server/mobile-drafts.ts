@@ -11,6 +11,7 @@ import {
 } from "./contract-drafts";
 import { contractVehicleDetailsSql } from "./contract-vehicle-reads";
 import { listContractTypes } from "./contract-types";
+import { usesScopedDatabase } from './access-context';
 import { withMobileData } from "./mobile-context";
 import { himotoPool } from "./himoto-database";
 import type { SessionUser } from "./management-session";
@@ -81,8 +82,9 @@ export async function readMobileDraftOptions(
   user: SessionUser,
 ): Promise<MobileDraftOptions> {
   return withMobileDraft(user, "", async (client) => {
+    const headquarters = usesScopedDatabase() && user.store_kind === 'lease_to_own' ? ' OR himoto.ownership_may_use_headquarters_customer_source(id)' : '';
     const stores = await client.query(
-      "SELECT id,store_name FROM himoto.stores WHERE status='opening' ORDER BY store_name,id",
+      `SELECT id,store_name FROM himoto.stores WHERE status='opening'${headquarters} ORDER BY store_name,id`,
     );
     const directory = await client.query(
       "SELECT id,store_name FROM himoto.store_directory() ORDER BY store_name,id",
@@ -189,12 +191,11 @@ export async function writeMobileDraft(
       400,
       "STORE_REQUIRED",
     );
-  if (!user.scope_all && Number(input.draft.store_id) !== user.store_id)
-    throw new MobileError(
-      "Chỉ được lưu hợp đồng tại cơ sở được phân công.",
-      403,
-      "FORBIDDEN",
-    );
+  const outsideStore = user.scope_all !== true && Number(input.draft.store_id) !== user.store_id;
+  const ownershipSource = user.store_kind === 'lease_to_own' && ['ownership', 'ownership_cd'].includes(input.rental_type);
+  if (outsideStore && !ownershipSource) {
+    throw new MobileError('Chỉ được lưu hợp đồng tại cơ sở được phân công.', 403, 'FORBIDDEN');
+  }
   if (
     id !== null &&
     (!input.revision || !/^[1-9]\d{0,19}$/.test(input.revision))
@@ -208,6 +209,11 @@ export async function writeMobileDraft(
     user,
     "",
     async (client) => {
+      if (outsideStore) {
+        const allowed = usesScopedDatabase() &&
+          (await client.query("SELECT himoto.ownership_may_use_headquarters_customer_source($1) AS allowed", [Number(input.draft.store_id)])).rows[0]?.allowed === true;
+        if (!allowed) throw new MobileError("Chỉ được lưu hợp đồng tại cơ sở được phân công.", 403, "FORBIDDEN");
+      }
       const receipt = await idempotentMobileWrite(
         client,
         user.id,

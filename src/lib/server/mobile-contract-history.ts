@@ -39,5 +39,5 @@ export async function readMobileContractHistory(user: SessionUser, value: string
       await client.query('ROLLBACK').catch(() => {});
       if (error instanceof ContractHistoryError) throw new MobileError(error.message, error.status, 'INVALID_CONTRACT_HISTORY'); throw error;
     } finally { client.release(); }
-  });
+  }, 'contracts');
 }

@@ -10,6 +10,7 @@ import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from '
 import { ConfirmEdit } from '@/components/editor-sheet';
 import { contextualStatusLabel } from '@/lib/catalogue-config';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 import type { MobileContractApprovalResult } from '../../../../shared/mobile-contract-approval';
 
 export default function ContractApprovalScreen() {
@@ -44,13 +45,21 @@ function ApprovalForm({ id }: { id: string }) {
   async function save() {
     if (!api || !scope || !state?.can_approve || query.isError || key || running.current) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setConfirm(false); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase());
-      if (!active(version)) return; setPending(reserved.key);
+      if (!active(version)) return; reservedKey = reserved.key; setPending(reserved.key);
       if (!reserved.created) { const found = await api.contractApprovalResult(reserved.key); if (active(version)) setReceipt(found.result); return; }
       const found = await api.approveContract(id, state.revision, reserved.key);
-      if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+      await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
+      if (active(version)) { setPending(null); setReceipt(found); invalidate(); }
+    } catch (cause) {
+      const released = await releasePendingOnRejection(scope, operation, reservedKey, cause);
+      if (active(version)) {
+        if (released) setPending(null);
+        setError((cause as Error).message);
+      }
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {
@@ -70,10 +79,10 @@ function ApprovalForm({ id }: { id: string }) {
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function acknowledge(telegram = false) {
-    if (!scope || !key || !proof || running.current) return;
+    if (!scope || !proof || running.current) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     try {
-      await pendingWrites.complete(scope, operation, key);
+      if (key) await pendingWrites.complete(scope, operation, key);
       if (active(version)) {
         invalidate();
         if (telegram) router.replace({ pathname: '/contract-telegram/[id]', params: { id } });
@@ -92,9 +101,9 @@ function ApprovalForm({ id }: { id: string }) {
       {!!notice && <Text accessibilityLiveRegion="polite" style={text}>{notice}</Text>}
       {query.isPending && <StateView title="Đang kiểm tra hợp đồng và lần duyệt trước" loading />}
       {query.isError && <Button secondary label="Tải lại thông tin duyệt" disabled={busy} onPress={() => void query.refetch()} />}
-      {key && <Card style={{ gap: 12 }}>
+      {(key || proof) && <Card style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={{ ...text, fontSize: 18, fontWeight: '700' }}>{proof ? 'Yêu cầu duyệt đã được ghi nhận' : 'Cần đối chiếu lần duyệt trước'}</Text>
-        <Text selectable style={muted}>Mã lần duyệt: {key}</Text>
+        {!!key && <Text selectable style={muted}>Mã lần duyệt: {key}</Text>}
         {proof ? <>
           <Text style={muted}>Trạng thái bên dưới là thông tin hợp đồng hiện tại. Nếu hợp đồng được sửa sau lần duyệt, cần kiểm tra lại trước khi tiếp tục.</Text>
           <Button label="Đã kiểm tra kết quả duyệt" loading={busy} onPress={() => void acknowledge()} />

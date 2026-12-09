@@ -12,6 +12,7 @@ export interface MobileUser {
   allowedStores?: {id:number;name:string}[];
   allStoresRead?: boolean;
   allContractsRead?: boolean;
+  allStoreOperations?: boolean;
   scopeAllRevenue?: boolean;
   has_hr_position?: boolean;
 }
@@ -256,6 +257,7 @@ export interface MobileContractDetail {
     rentAt: string;
     returnAt: string;
     completedAt: string;
+    swappedAt?: string;
   }[];
 }
 export interface MobileContractPreparation {
@@ -285,6 +287,7 @@ export interface MobileContractPreparation {
   expectedRentalMethod?: string;
   expectedDepositMethod?: string;
   extraChargesTotal?: number;
+  expectedCharges?: NonNullable<MobileContractDraft['extra_charges']>;
 }
 
 export interface MobileDraftRelative {

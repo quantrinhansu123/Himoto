@@ -92,7 +92,7 @@ export function money(value: number | null) {
 export function dateTime(value: string) {
   if (!value) return "Chưa có dữ liệu";
   const date = new Date(
-    /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : `${value}+07:00`,
+    /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : `${value}${value.length === 16 ? ':00' : ''}+07:00`,
   );
   return Number.isFinite(date.getTime())
     ? new Intl.DateTimeFormat("vi-VN", {

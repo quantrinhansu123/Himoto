@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { uuid } from 'expo';
-import type { MobileContractDraft, MobileDraftVehicle } from '@himoto/mobile-contract';
+import type { MobileContractDraft, MobileDraftInventory } from '@himoto/mobile-contract';
 import { useSession } from '@/providers/session';
 import { selectRecordMediaPhotos, type RecordMediaPhoto } from '@/lib/record-media-photo';
 import { selectRecordVideo, type RecordVideo } from '@/lib/record-video';
@@ -33,11 +33,13 @@ export function useContractPhotos({
   onCustomerOcr,
   work = null,
   initialPhotos = [],
+  draftId,
 }: {
   work?: DraftWorkController | null;
   initialPhotos?: WorkLocalPhoto[];
+  draftId?: number;
   getVehicleIds: () => string[];
-  onVehicle: (vehicle: MobileDraftVehicle, before: string[], scan: boolean) => void;
+  onVehicle: (vehicle: MobileDraftInventory['rows'][number], before: string[], scan: boolean) => void;
   getCustomer?: () => MobileContractDraft['customer'];
   onCustomerOcr?: (
     fields: CustomerOcrFields,
@@ -230,7 +232,7 @@ export function useContractPhotos({
       if (base !== 'scan_plate' && base !== `plate-${vehicle.id}`) {
         throw Error(`Ảnh có biển số ${license}, không khớp xe đang chọn. Kiểm tra lại ảnh.`);
       }
-      apply.current(vehicle, before, base === 'scan_plate');
+      apply.current(match.vehicle, before, base === 'scan_plate');
       if (base === 'scan_plate') {
         const next = current.current.filter((p) => p.id !== row.id);
         next.push({
@@ -265,6 +267,17 @@ export function useContractPhotos({
     }
   }
 
+  async function savedSlots(signal: AbortSignal) {
+    if (!api || !draftId) return [];
+    const target = { entity: 'contracts' as const, id: draftId, kind: 'rental' as const, referenceId: draftId };
+    const slots: string[] = [];
+    for (let page = 1; ; page++) {
+      const result = await api.recordMedia(target, page, signal);
+      slots.push(...result.rows.map(row => row.slot));
+      if (!result.hasMore) return slots;
+    }
+  }
+
   async function pick(base: string, camera = false) {
     if (busy.current) return;
     busy.current = true;
@@ -279,13 +292,14 @@ export function useContractPhotos({
     try {
       await prepareTransition();
       if (controller.signal.aborted || !alive.current || at !== token.current) return;
+      const occupied = await savedSlots(controller.signal);
       const added: ContractPendingPhoto[] = [];
       await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
         if (!alive.current || at !== token.current) {
           photo.dispose();
           return;
         }
-        const keys = current.current.map((p) => p.slot);
+        const keys = [...occupied, ...current.current.map((p) => p.slot)];
         const slot =
           base === 'rental-document-1'
             ? nextSignedContractPhotoSlot(keys)
@@ -338,13 +352,14 @@ export function useContractPhotos({
     try {
       await prepareTransition();
       if (controller.signal.aborted || !alive.current || at !== token.current) return;
+      const occupied = await savedSlots(controller.signal);
       const added: ContractPendingPhoto[] = [];
       await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
         if (!alive.current || at !== token.current) {
           photo.dispose();
           return;
         }
-        const keys = current.current.map((p) => p.slot);
+        const keys = [...occupied, ...current.current.map((p) => p.slot)];
         const emptySlot = slotKeys.find((k) => !keys.includes(k));
         const base = emptySlot ?? slotKeys[slotKeys.length - 1];
         const slot =
@@ -381,15 +396,6 @@ export function useContractPhotos({
   async function pickVideo(preferredSlot?: string, camera = false) {
     if (videoBusy.current) return;
     const allSlots = ['rental-video-1', 'rental-video-2', 'rental-video-3'];
-    const usedSlots = currentVideos.current.map((v) => v.slot);
-    const targetSlot =
-      preferredSlot && !usedSlots.includes(preferredSlot)
-        ? preferredSlot
-        : allSlots.find((s) => !usedSlots.includes(s));
-    if (!targetSlot) {
-      setError('Đã đạt tối đa 3 video cho hợp đồng này.');
-      return;
-    }
     videoBusy.current = true;
     setPickingVideo(true);
     setError('');
@@ -397,6 +403,11 @@ export function useContractPhotos({
     videoPicker.current = controller;
     const at = token.current;
     try {
+      const usedSlots = [...await savedSlots(controller.signal), ...currentVideos.current.map((v) => v.slot)];
+      const targetSlot = preferredSlot && !usedSlots.includes(preferredSlot)
+        ? preferredSlot
+        : allSlots.find(slot => !usedSlots.includes(slot));
+      if (!targetSlot) throw Error('Đã đạt tối đa 3 video cho hợp đồng này.');
       const video = await selectRecordVideo(camera, controller.signal, 60);
       if (!video || !alive.current || at !== token.current) {
         video?.dispose();

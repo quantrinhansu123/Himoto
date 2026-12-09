@@ -3,7 +3,7 @@ export class BatteryContractError extends Error { constructor(message: string, p
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
-const validTime = (value: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}+07:00`)) && new Date(Date.parse(`${value}+07:00`) + 7 * 3600000).toISOString().slice(0, 16) === value;
+const validTime = (value: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}:00+07:00`)) && new Date(Date.parse(`${value}:00+07:00`) + 7 * 3600000).toISOString().slice(0, 16) === value;
 const TEXT_LIMITS = {
   staff_name: 120, signed_place: 255, customer_name: 255, customer_phone: 32, customer_address: 500, customer_id_card: 32, id_card_issued_by: 255,
   battery_name: 255, vehicle_license: 32, vehicle_brand: 120, vehicle_type: 120, vehicle_color: 60, vehicle_year: 10, price_unit: 30, package_name: 120, deposit_note: 500, notes: 2000,
@@ -36,7 +36,7 @@ export function parseBatteryInput(body: unknown, editing = false, legacyCollecte
   if (typeof value.id_card_issued_on !== 'string' || (value.id_card_issued_on && !validDate(value.id_card_issued_on))) throw new BatteryContractError('Ngày cấp CCCD không hợp lệ.');
   if (typeof value.starts_at !== 'string' || !validTime(value.starts_at)) throw new BatteryContractError('Nhập thời điểm bắt đầu thuê hợp lệ.');
   if (typeof value.ends_at !== 'string' || (value.ends_at && !validTime(value.ends_at))) throw new BatteryContractError('Thời điểm kết thúc thuê không hợp lệ.');
-  if (value.ends_at && Date.parse(`${value.ends_at}+07:00`) <= Date.parse(`${value.starts_at}+07:00`)) throw new BatteryContractError('Thời điểm kết thúc phải sau thời điểm bắt đầu.');
+  if (value.ends_at && Date.parse(`${value.ends_at}:00+07:00`) <= Date.parse(`${value.starts_at}:00+07:00`)) throw new BatteryContractError('Thời điểm kết thúc phải sau thời điểm bắt đầu.');
   if (!text.customer_name) throw new BatteryContractError('Nhập tên khách hàng (Bên B).');
   if (!text.battery_name) throw new BatteryContractError('Nhập loại pin cho thuê.');
   const accounts: Partial<BatteryContractInput> = {};
@@ -53,7 +53,7 @@ export function parseBatteryInput(body: unknown, editing = false, legacyCollecte
   }
   const collected = value.collected_at ?? value.starts_at;
   if (typeof collected !== 'string' || !validTime(collected)) throw new BatteryContractError('Thời điểm nhận tiền chưa hợp lệ.');
-  if ((Number(money.paid_amount) > 0 || Number(money.deposit_amount) > 0) && Date.parse(`${collected}+07:00`) > Date.now()+60000) throw new BatteryContractError('Thời điểm đã nhận tiền không được ở tương lai.');
+  if ((Number(money.paid_amount) > 0 || Number(money.deposit_amount) > 0) && Date.parse(`${collected}:00+07:00`) > Date.now()+60000) throw new BatteryContractError('Thời điểm đã nhận tiền không được ở tương lai.');
   if (editing ? typeof value.revision !== 'string' || !/^\d{1,20}$/.test(value.revision) : typeof value.request_id !== 'string' || !uuid.test(value.request_id)) throw new BatteryContractError('Phiên bản hợp đồng không hợp lệ. Tải lại trang rồi thử lại.');
   return {
     ...text, ...money, ...accounts, collected_at:collected, store_id: Number(value.store_id), customer_id: value.customer_id === null ? null : Number(value.customer_id),

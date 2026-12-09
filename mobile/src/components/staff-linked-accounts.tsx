@@ -4,8 +4,9 @@ import { router, useFocusEffect } from 'expo-router';
 import { uuid } from 'expo';
 import { Text, View } from 'react-native';
 import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
-import { canManageAccounts, canRecoverAccountPasswords, validateNewPassword } from '../../../shared/mobile-managed-accounts';
+import { canRecoverAccountPasswords, validateNewPassword } from '../../../shared/mobile-managed-accounts';
 import type { MobileStaffAccount } from '../../../shared/mobile-staff-accounts';
+import { isDefiniteClientRejection } from '@/lib/write-error';
 import { copyText } from '@/lib/clipboard';
 import { useSession } from '@/providers/session';
 import { useTheme } from '@/theme';
@@ -16,7 +17,7 @@ import { FormField } from './form-fields';
 export function StaffLinkedAccounts({ id }: { id: number }) {
   const { api, session } = useSession();
   const theme = useTheme();
-  const allowed = canManageAccounts(session?.user);
+  const allowed = session?.user.permissions.includes('accounts.manage') === true;
   const canSetPassword = canRecoverAccountPasswords(session?.user);
   const query = useQuery({
     queryKey: ['staff-accounts', session?.user.id, id],
@@ -30,6 +31,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
   const [confirmation, setConfirmation] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uncertainAccount, setUncertainAccount] = useState<number | null>(null);
   const [saveError, setSaveError] = useState('');
   const [notice, setNotice] = useState('');
   const [revealed, setRevealed] = useState<Record<number, string>>({});
@@ -88,7 +90,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
   }
 
   async function submitEdit() {
-    if (!api || !editing || saving) return;
+    if (!api || !editing || saving || uncertainAccount === editing.id) return;
     setSaveError('');
     const normalized = loginName.trim().toLowerCase();
     if (!/^[a-z0-9._-]{3,80}$/.test(normalized)) {
@@ -99,7 +101,8 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
       try {
         validateNewPassword(password);
       } catch (cause) {
-        setSaveError((cause as Error).message);
+        if (!isDefiniteClientRejection(cause)) setUncertainAccount(editing.id);
+      setSaveError((cause as Error).message);
         return;
       }
       if (password !== confirmation) {
@@ -126,6 +129,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
       );
       await query.refetch();
     } catch (cause) {
+      if (!isDefiniteClientRejection(cause)) setUncertainAccount(editing.id);
       setSaveError((cause as Error).message);
     } finally {
       setSaving(false);
@@ -251,10 +255,15 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
               </>
             )}
             {!!saveError && <InlineError message={saveError} />}
+            {uncertainAccount === editing.id && <Button secondary label="Tải lại tài khoản để đối chiếu" loading={query.isFetching}
+              onPress={async () => {
+                const refreshed = await query.refetch();
+                if (refreshed.isSuccess) { setUncertainAccount(null); setEditing(null); }
+              }} />}
             <Button
               label="Lưu thay đổi tài khoản"
               loading={saving}
-              disabled={loginName.trim().toLowerCase() === editing.login_name.trim().toLowerCase() && !password && !confirmation}
+              disabled={uncertainAccount === editing.id || (loginName.trim().toLowerCase() === editing.login_name.trim().toLowerCase() && !password && !confirmation)}
               onPress={() => void submitEdit()}
             />
           </KeyboardFormScrollView>

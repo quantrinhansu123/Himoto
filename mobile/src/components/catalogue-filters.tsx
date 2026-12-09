@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -17,7 +18,7 @@ import type { CatalogueKind, MobileStore } from "@himoto/mobile-contract";
 import { Button, InlineError } from "@/components/ui";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { catalogueStatuses, catalogueAllLabel, contextualStatusLabel } from "@/lib/catalogue-config";
-import type { MobileContractScope } from '../../../shared/mobile-contract-workspaces';
+import { MOBILE_OVERDUE_BUCKETS, type MobileContractScope } from '../../../shared/mobile-contract-workspaces';
 import { VEHICLE_YEAR_OPTIONS } from '../../../shared/vehicle-profile-fields';
 import { statuses, useTheme } from "@/theme";
 import { DateField } from "./date-field";
@@ -30,6 +31,7 @@ export interface CatalogueSelection {
   to?: string;
   storeBasis?: string;
   rentalType?: string;
+  contractTypeId?: string;
   ownershipTerm?: string;
   overdueBucket?: string;
   overdueDays?: string;
@@ -49,6 +51,7 @@ export function CatalogueFilters({
   defaultStore,
   stores,
   allowAll,
+  contractTypes,
   loading,
   error,
   retry,
@@ -61,6 +64,7 @@ export function CatalogueFilters({
   defaultStore: string;
   stores: MobileStore[];
   allowAll: boolean;
+  contractTypes?: { id: string; label: string }[];
   loading: boolean;
   error: boolean;
   retry: () => void;
@@ -71,6 +75,17 @@ export function CatalogueFilters({
   const reducedMotion = useReducedMotion();
   const [selection, setSelection] = useState(selected);
   const [search, setSearch] = useState("");
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
   const normalize = (value: string) =>
     value
       .normalize("NFD")
@@ -157,17 +172,38 @@ export function CatalogueFilters({
                       { value: "custom", label: "Chưa phân loại" },
                     ]} onChange={ownershipTerm => setSelection(current => ({ ...current, ownershipTerm }))} />
                   )}
+                  {contractTypes && contractTypes.length > 0 && (
+                    <ChoiceField
+                      label="Loại hợp đồng (danh mục)"
+                      value={selection.contractTypeId || ""}
+                      searchable
+                      choices={[
+                        { value: "", label: "Tất cả danh mục loại HĐ" },
+                        ...contractTypes.map((ct) => ({ value: ct.id, label: ct.label })),
+                      ]}
+                      onChange={contractTypeId => setSelection(current => ({ ...current, contractTypeId }))}
+                    />
+                  )}
                   <ChoiceField label="Lọc cơ sở theo" value={selection.storeBasis || "source"} choices={[{ value: "source", label: "Cơ sở ghi nhận hợp đồng" }, { value: "warehouse", label: "Kho xe" }]} onChange={storeBasis => setSelection(current => ({ ...current, storeBasis }))} />
-                  {(scope === "overdue" || selection.status === "overdue" || !!selection.overdueBucket) && (
+                  {(scope === "overdue" || selection.status === "overdue" || selection.status === "bad_debt" || !!selection.overdueBucket) && (
                     <ChoiceField label="Nhóm tuổi nợ quá hạn" value={selection.overdueBucket || ""} choices={[
                       { value: "", label: "Tất cả mức quá hạn" },
-                      { value: "d1_3", label: "Quá hạn 1 – 3 ngày" },
-                      { value: "d4_7", label: "Quá hạn 4 – 7 ngày" },
-                      { value: "d8_15", label: "Quá hạn 8 – 15 ngày" },
-                      { value: "d16_30", label: "Quá hạn 16 – 30 ngày" },
-                      { value: "gt30", label: "Quá hạn trên 30 ngày" },
+                      ...MOBILE_OVERDUE_BUCKETS.map((b) => ({ value: b.key, label: b.label })),
                     ]} onChange={overdueBucket => setSelection(current => ({ ...current, overdueBucket }))} />
                   )}
+                  <ChoiceField label="Lọc ngày quá hạn hợp đồng" value={selection.overdueCompare || "eq"} choices={[
+                    { value: "eq", label: "Bằng (=) số ngày quá hạn" },
+                    { value: "gt", label: "Lớn hơn (>) số ngày quá hạn" },
+                    { value: "lt", label: "Nhỏ hơn (<) số ngày quá hạn" },
+                  ]} onChange={overdueCompare => setSelection(current => ({ ...current, overdueCompare }))} />
+                  <FormField
+                    label="Số ngày quá hạn (để trống nếu không lọc)"
+                    value={selection.overdueDays || ""}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                    placeholder="Ví dụ: 3"
+                    onChangeText={value => setSelection(current => ({ ...current, overdueDays: value.replace(/\D/g, "") }))}
+                  />
                   <ChoiceField label="Sắp xếp hợp đồng theo" value={selection.sort || ""} choices={[
                     { value: "", label: "Mặc định (Mã HĐ / Quá hạn)" },
                     { value: "code", label: "Mã hợp đồng" },
@@ -225,6 +261,32 @@ export function CatalogueFilters({
                       ...stores.map(s => ({ value: String(s.id), label: `Nguồn khách: ${s.name}` })),
                     ]} onChange={beneficiaryStore => setSelection(current => ({ ...current, beneficiaryStore }))} searchable />
                   </>}
+                  <ChoiceField label="Sắp xếp xe theo" value={selection.sort || ""} choices={[
+                    { value: "", label: "Mặc định" },
+                    { value: "license", label: "Biển số" },
+                    { value: "name", label: "Tên xe" },
+                    { value: "year", label: "Năm sản xuất" },
+                    { value: "status", label: "Trạng thái" },
+                    { value: "overdue_days", label: "Số ngày quá hạn" },
+                  ]} onChange={sort => setSelection(current => ({ ...current, sort }))} />
+                  <ChoiceField label="Thứ tự sắp xếp" value={selection.direction || ""} choices={[
+                    { value: "", label: "Giảm dần" },
+                    { value: "desc", label: "Giảm dần" },
+                    { value: "asc", label: "Tăng dần" },
+                  ]} onChange={direction => setSelection(current => ({ ...current, direction }))} />
+                </>}
+                {kind === "customers" && <>
+                  <ChoiceField label="Sắp xếp khách hàng theo" value={selection.sort || ""} choices={[
+                    { value: "", label: "Mặc định" },
+                    { value: "name", label: "Tên khách hàng" },
+                    { value: "phone", label: "Số điện thoại" },
+                    { value: "status", label: "Trạng thái" },
+                  ]} onChange={sort => setSelection(current => ({ ...current, sort }))} />
+                  <ChoiceField label="Thứ tự sắp xếp" value={selection.direction || ""} choices={[
+                    { value: "", label: "Giảm dần" },
+                    { value: "desc", label: "Giảm dần" },
+                    { value: "asc", label: "Tăng dần" },
+                  ]} onChange={direction => setSelection(current => ({ ...current, direction }))} />
                 </>}
                 <Text style={[styles.label, { color: theme.text }]}>
                   Trạng thái
@@ -372,17 +434,19 @@ export function CatalogueFilters({
               Chưa thể áp dụng: Ngày kết thúc phải từ ngày bắt đầu trở đi.
             </Text>
           ) : null}
-          <View style={[styles.actions, { borderColor: theme.border }]}>
-            <Button
-              equalWidth
-              label="Đặt lại"
-              secondary
-              onPress={() =>
-                setSelection({ status: "", store: defaultStore })
-              }
-            />
-            <Button equalWidth label="Áp dụng" disabled={!!(selection.from && selection.to && selection.from > selection.to)} onPress={() => onApply(selection)} />
-          </View>
+          {!keyboardVisible && (
+            <View style={[styles.actions, { borderColor: theme.border }]}>
+              <Button
+                equalWidth
+                label="Đặt lại"
+                secondary
+                onPress={() =>
+                  setSelection({ status: "", store: defaultStore })
+                }
+              />
+              <Button equalWidth label="Áp dụng" disabled={!!(selection.from && selection.to && selection.from > selection.to)} onPress={() => onApply(selection)} />
+            </View>
+          )}
         </SafeAreaView>
       </KeyboardAvoidingView>
     </Modal>

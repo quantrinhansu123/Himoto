@@ -51,10 +51,18 @@ async function deleteStores(client: Client, ids: number[]) {
   }
 }
 
-async function deleteVehicles(client: Client, ids: number[]) {
+export async function deleteVehicles(client: Client, ids: number[]) {
   await client.query("SET LOCAL statement_timeout = '30s'");
   await client.query('LOCK TABLE himoto.vehicles IN SHARE ROW EXCLUSIVE MODE');
   const rows = await lockRows(client, 'vehicles', ids, 'xe');
+  if (rows.some(row => row.status === 'in_transit')) throw new BulkDeleteError('Xe đang Chờ luân chuyển, không thể xóa.', 409);
+  if ((await client.query(`SELECT 1 FROM himoto.orders o
+    CROSS JOIN LATERAL jsonb_array_elements(CASE
+      WHEN jsonb_typeof(o.draft_payload::jsonb #> '{management_composer,draft,vehicles}')='array'
+      THEN o.draft_payload::jsonb #> '{management_composer,draft,vehicles}' ELSE '[]'::jsonb END) AS line
+    WHERE line->>'id' = ANY($1::text[]) LIMIT 1`,[ids.map(String)])).rowCount) {
+    throw new BulkDeleteError('Không xóa được xe đã được chọn trong hợp đồng.', 409);
+  }
   const columns = await referenceColumns(client);
   const used = new Set<number>();
   const textIds = ids.map(String);

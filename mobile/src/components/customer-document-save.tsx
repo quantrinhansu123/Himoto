@@ -7,13 +7,14 @@ import type {MobileMediaReceipt,MobileMediaSlotInfo} from '../../../shared/mobil
 import type {useCustomerDocuments} from '@/hooks/use-customer-documents';
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {useReducedMotion} from '@/hooks/use-reduced-motion';
 import {useTheme} from '@/theme';
 import {Button,Card,InlineError} from './ui';
 import {BillPhoto} from './bill-photo';
 import {ConfirmEdit} from './editor-sheet';
 
-export function CustomerDocumentSave({customer,documents,onClose,onComplete}:{customer:MobileDraftCustomer;documents:ReturnType<typeof useCustomerDocuments>;onClose:()=>void;onComplete:()=>Promise<void>}){
+export function CustomerDocumentSave({customer,documents,inline=false,onClose,onComplete}:{customer:MobileDraftCustomer;documents:ReturnType<typeof useCustomerDocuments>;inline?:boolean;onClose:()=>void;onComplete:()=>Promise<void>}){
   const {api,session}=useSession(),theme=useTheme(),reduced=useReducedMotion();
   const scroll=useRef<ScrollViewInstance>(null),alive=useRef(true),running=useRef(false);
   const token=useRef(session?.token);
@@ -85,25 +86,32 @@ export function CustomerDocumentSave({customer,documents,onClose,onComplete}:{cu
   async function save(){
     if(!api||!scope||!loaded||key||running.current)return;
     const at=token.current;running.current=true;setBusy(true);setError('');setConfirm(null);
+    let activeKey='';
     try{
       for(const row of docs.current.photos.filter(row=>row.savedTo!==customer.id)){
         const info=infos[row.id];if(!info||!info.target.canWrite||!ready[row.id]||info.photo&&(!info.photo.readable||!ready['old:'+row.id]))throw Error('Tải lại và xem đầy đủ ảnh trước khi lưu.');
         const reserved=await pendingWrites.reserveExclusive(scope,operation,[operation],()=>uuid.v4().toLowerCase());if(!current(at))return;
-        setKey(reserved.key);
+        activeKey=reserved.key;setKey(reserved.key);
         if(!reserved.created)throw Error('Có yêu cầu ảnh khác trên hồ sơ. Đối chiếu mã cũ trước khi gửi.');
         attempt.current={key:reserved.key,photoId:row.id};
         const bytes=await row.photo.bytes();if(!current(at))return;
         if(bytes.byteLength!==row.photo.size||bytes.byteLength>2*1024*1024)throw Error('Tệp ảnh đã thay đổi. Giữ mã để đối chiếu.');
         const proof=await api.uploadRecordMedia(info.target,info.slot,info.photo?.revision??null,bytes,reserved.key);if(!current(at))return;
-        await acknowledge(proof,reserved.key);if(!current(at))return;
+        await acknowledge(proof,reserved.key);activeKey='';if(!current(at))return;
       }
       await onComplete();
-    }catch(cause){if(current(at))fail(cause);}
+    }catch(cause){
+      const released=await releasePendingOnRejection(scope,operation,activeKey,cause);
+      if(current(at)){
+        if(released){attempt.current=null;setKey(null);}
+        fail(cause);
+      }
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   function close(){if(busy||key||running.current){setNotice('Đối chiếu yêu cầu ảnh đang gửi trước khi quay lại. Ảnh và thông tin đang nhập được giữ.');scroll.current?.scrollTo({y:0,animated:!reduced});}else onClose();}
   const canSave=loaded&&remaining.every(row=>infos[row.id]?.target.canWrite&&ready[row.id]&&(!infos[row.id].photo||infos[row.id].photo!.readable&&ready['old:'+row.id]));
-  return <Modal animationType={reduced?'none':'slide'} onRequestClose={close} accessibilityViewIsModal>
+  const content = (
     <SafeAreaView style={{flex:1,backgroundColor:theme.background}}>
       <ScrollView ref={scroll} contentContainerStyle={{padding:18,gap:16,maxWidth:760,width:'100%',alignSelf:'center'}}>
         <Text accessibilityRole="header" style={{color:theme.text,fontSize:23,fontWeight:'800'}}>Hoàn tất ảnh khách hàng</Text>
@@ -133,7 +141,7 @@ export function CustomerDocumentSave({customer,documents,onClose,onComplete}:{cu
         {!key&&<Button label={remaining.length?'Lưu ảnh vào đúng hồ sơ':'Tiếp tục với hồ sơ đã lưu'} loading={busy} disabled={busy||!canSave} onPress={()=>{if(remaining.length)setConfirm('save');else void save();}}/>}
         <Button secondary label="Quay lại biểu mẫu khách" disabled={busy||!!key} onPress={close}/>
       </View>
-      {confirm&&<ConfirmEdit title={confirm==='save'?'Lưu ảnh vào hồ sơ này?':'Tiếp tục và bỏ ảnh chưa lưu?'}
+      {confirm&&<ConfirmEdit inline={inline} title={confirm==='save'?'Lưu ảnh vào hồ sơ này?':'Tiếp tục và bỏ ảnh chưa lưu?'}
         message={confirm==='save'?`Các ảnh đang chọn sẽ gắn vào ${customer.details.name} #${customer.id}. Ảnh mới thay đúng mục đã rà soát; thông tin hợp đồng đang nhập được giữ.`:'Ảnh đã lưu vẫn ở hồ sơ. Phần ảnh chưa lưu sẽ không được tải lên; ảnh gốc trên thiết bị được giữ.'}
         confirmLabel={confirm==='save'?'Xác nhận lưu ảnh':'Bỏ ảnh chưa lưu và tiếp tục'} onCancel={()=>setConfirm(null)}
         onConfirm={()=>{
@@ -142,5 +150,7 @@ export function CustomerDocumentSave({customer,documents,onClose,onComplete}:{cu
         }}/>
       }
     </SafeAreaView>
-  </Modal>;
+  );
+  if (inline) return content;
+  return <Modal animationType={reduced?'none':'slide'} onRequestClose={close} accessibilityViewIsModal>{content}</Modal>;
 }

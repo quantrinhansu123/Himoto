@@ -1,11 +1,11 @@
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { CollapsibleList } from './collapsible-list';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Pressable, RefreshControl, Text, View, type ScrollViewInstance } from 'react-native';
-import { router } from 'expo-router';
+import { Keyboard, Linking, Pressable, RefreshControl, Text, View, type ScrollViewInstance } from 'react-native';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RefundQrReader } from './refund-qr-reader';
+import { gpsMapLink } from '../../../shared/gps';
 import { mergeMobileRefundRecipient } from '../../../shared/mobile-refund-qr';
 import type { MobileReturnPreview, MobileReturnPreviewInput } from '../../../shared/mobile-returns';
 import type { MobileReturnReceiptMethod, MobileReturnSettlementInput, MobileReturnSettlementPreview } from '../../../shared/mobile-return-settlement';
@@ -112,6 +112,27 @@ function SettlementOption({
   );
 }
 
+function ReturnVehicleGps({vehicleId}: {vehicleId: number}) {
+  const {api, session} = useSession();
+  const allowed = Boolean(api && session?.user.permissions.includes('vehicles.read'));
+  const query = useQuery({
+    queryKey: ['return-vehicle-gps', api?.origin, session?.user.id, session?.user.storeId, vehicleId],
+    queryFn: ({signal}) => api!.vehicleProfile(String(vehicleId), signal),
+    enabled: allowed,
+    retry: false,
+  });
+  const [error, setError] = useState('');
+  if (!allowed) return null;
+  const gps = query.data?.gps;
+  const link = gps && gpsMapLink(gps.lastLatitude, gps.lastLongitude);
+  return <Card style={{gap: 6}}>
+    <KeyValueRow label="Vị trí GPS gần nhất" value={gps?.positionRecordedAt ? dateTime(gps.positionRecordedAt) : 'Chưa có vị trí'} />
+    {link && <Button size="sm" secondary label="Mở vị trí xe trên bản đồ"
+      onPress={() => void Linking.openURL(link).catch(() => setError('Thiết bị chưa mở được bản đồ.'))} />}
+    {error && <InlineError message={error} />}
+  </Card>;
+}
+
 export function ReturnEditor({ id }: { id: string }) {
   const { session, api } = useSession();
   if (!api || !session || !/^[1-9]\d{0,14}$/.test(id) || !session.user.permissions.includes('contracts.read') || !session.user.permissions.includes('contracts.return'))
@@ -140,7 +161,8 @@ function ReturnForm({ id }: { id: string }) {
     queryFn: ({ signal }) => api!.returnPreparation(id, page, signal), enabled: !!api && action.checked && !action.key, placeholderData: keepPreviousData,
     staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false, refetchOnReconnect: false
   });
-  const data = query.data, locked = previewing || action.busy || !action.checked || !!action.key;
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const data = query.data, locked = mediaBusy || previewing || action.busy || !action.checked || !!action.key;
   const pull = usePullToRefresh(query.refetch);
   const [qrPending, setQrPending] = useState<Record<string, boolean>>({});
   useEffect(() => { alive.current = true; return () => { alive.current = false; abort.current?.abort(); }; }, []);
@@ -531,7 +553,7 @@ function ReturnForm({ id }: { id: string }) {
       confirmLabel="Rời bước trả xe" onCancel={action.dismissExit} onConfirm={action.leave} />}
     {confirm && review && reviewInput && <ConfirmEdit title={`Xác nhận trả ${review.fees.items.length} xe?`}
       message={'Nhận ' + review.fees.items.length + ' xe · thực thu ' + money(review.totals.income) + ' · hoàn thuê ' + money(review.totals.rentalRefund) + ' · hoàn cọc ' + money(review.totals.depositRefund) + '. Kiểm tra tiền thực tế trước khi xác nhận.'}
-      confirmLabel={`Xác nhận trả ${review.fees.items.length} xe`} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); if (Object.values(qrPending).some(Boolean)) { setError('Còn ảnh QR chưa lưu. Lưu hoặc bỏ ảnh trước khi xác nhận.'); return; } void action.submit({ ...reviewInput, settlement_snapshot: review.snapshot }); }} />}
+      confirmLabel={`Xác nhận trả ${review.fees.items.length} xe`} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); if (Object.values(qrPending).some(Boolean)) { setError('Còn ảnh QR chưa lưu. Lưu hoặc bỏ ảnh trước khi xác nhận.'); return; } if (!mediaBusy) void action.submit({ ...reviewInput, settlement_snapshot: review.snapshot }); }} />}
   </>;
   if (!action.checked) return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardFormScrollView contentContainerStyle={{ padding: 16 }}><Card style={{ gap: 14 }}>
@@ -611,6 +633,7 @@ function ReturnForm({ id }: { id: string }) {
           <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 21 }}>
             Hạn trả {dateTime(selected.vehicle.returnAt ?? '')} · giá ngày {selected.vehicle.dailyPrice === null ? 'cần đối chiếu' : money(selected.vehicle.dailyPrice)}
           </Text>
+          <ReturnVehicleGps vehicleId={selected.vehicle.vehicleId} />
           <RentalDateTime label="khách trả thực tế" value={selected.returnedAt} disabled={locked} onChange={changeReturnedAt} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <Button size="sm" secondary label="Đặt giờ hiện tại" disabled={locked} onPress={() => changeReturnedAt(returnLocalTime())} />
@@ -619,6 +642,7 @@ function ReturnForm({ id }: { id: string }) {
             target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: selected.vehicle.id }}
             title={`Ảnh & video trả xe (${selected.vehicle.license || selected.vehicle.name})`}
             description="Chụp ảnh/quay video xe lúc khách trả trực tiếp tại đây trước khi xác nhận."
+            onBusyChange={setMediaBusy}
             disabled={locked}
           />
           <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
@@ -989,12 +1013,6 @@ function ReturnForm({ id }: { id: string }) {
         <Button label={`Xác nhận trả ${review.fees.items.length} xe`} disabled={locked || query.isError || review.overpayment && !review.overpaymentAcknowledged} onPress={() => setConfirm(true)} />
         <Button label="Sửa khoản thu và hoàn" secondary disabled={locked} onPress={() => { setStep(2); clearReview(); top(); }} />
       </>}
-      <Button
-        secondary
-        label="Gửi Telegram trả xe"
-        disabled={action.busy}
-        onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, eventKind: 'return' } })}
-      />
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button size="sm" equalWidth label="Tải lại dữ liệu trả xe" secondary loading={query.isFetching} disabled={locked} onPress={() => { void query.refetch(); }} />
         <Button size="sm" equalWidth label="Ẩn bàn phím" secondary disabled={action.busy} onPress={() => Keyboard.dismiss()} />

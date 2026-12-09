@@ -20,7 +20,7 @@ import { Button, Card, Chip, InlineError, KeyValueRow, StateView, StatusBadge } 
 import { CheckboxField, FormField, ChoiceField } from "./form-fields";
 import { RentalDateTime } from "./rental-date-time";
 import { ConfirmEdit } from "./editor-sheet";
-import { InlineRenewalBill } from "./inline-record-media";
+import { InlineRecordMedia, InlineRenewalBill } from "./inline-record-media";
 
 const methods = [{ value: "cash", label: "Tiền mặt" }, { value: "transfer", label: "CK tài khoản cá nhân" }, { value: "company_transfer", label: "CK tài khoản công ty" }];
 export function RenewalEditor({ id,backfill=false }: { id: string;backfill?:boolean }) {
@@ -82,7 +82,9 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
     const frame = requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: !reducedMotion }));
     return () => cancelAnimationFrame(frame);
   }, [localError, action.error, action.key, reducedMotion]);
-  const locked = !action.checked || action.busy || action.checking || !!action.key || !!action.receipt;
+  const [uploadingBill, setUploadingBill] = useState(false);
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
+  const locked = uploadingEvidence || uploadingBill || !action.checked || action.busy || action.checking || !!action.key || !!action.receipt;
   const billKey = bill.data?.photoRevision ? `${bill.data.version}:${bill.data.photoRevision}` : "";
   const effectiveReviewedBill = reviewedBill || billKey;
   function review() {
@@ -248,8 +250,9 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           </View>}
           {item && (() => {
             const overdueMs = !item.completedAt && item.returnAt ? Math.max(0, referenceNow - Date.parse(item.returnAt)) : 0;
-            const overdueDays = Math.floor(overdueMs / 86_400_000);
-            const overdueHours = Math.floor((overdueMs % 86_400_000) / 3_600_000);
+            const totalOverdueHours = Math.ceil(overdueMs / 3_600_000);
+            const overdueDays = Math.floor(totalOverdueHours / 24);
+            const overdueHours = totalOverdueHours % 24;
             return (
               <View style={{ gap: 2, padding: 10, borderRadius: 10, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border }}>
                 {item.startedAt && <KeyValueRow label="Ngày thuê" value={renewalLocalTime(Date.parse(item.startedAt)).replace("T", " ")} />}
@@ -337,6 +340,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
                 )}
                 <InlineRenewalBill
                   contractId={id}
+                  onBusyChange={setUploadingBill}
                   version={data.nextVersion}
                   orderRevision={data.revision}
                   backfill={backfill}
@@ -361,9 +365,17 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           <Button size="sm" equalWidth secondary label="Ẩn bàn phím" onPress={Keyboard.dismiss} />
           <Button size="sm" equalWidth secondary label="Tải lại số liệu gia hạn" loading={query.isFetching || (effectivelyCollected && bill.isFetching)} disabled={action.busy || action.checking} onPress={() => { setReviewedBill(""); void query.refetch(); if (effectivelyCollected) void bill.refetch(); }} />
         </View>
+        {data.nextVersion >= 2 && data.available && <InlineRecordMedia
+          target={{ entity: 'contracts', id: Number(id), kind: 'renewal', referenceId: data.nextVersion }}
+          title="Ảnh và video xe trong lần gia hạn"
+          description="Thêm ảnh tình trạng xe, video và bill bổ sung cho kỳ này."
+          slotFilter={slot => slot.slot !== `renewal-${data.nextVersion}-document-1`}
+          disabled={locked}
+          onBusyChange={setUploadingEvidence}
+        />}
       </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title="Xác nhận gia hạn?" message={`${confirm.occurred_at ? `Giao dịch gia hạn thực tế ${confirm.occurred_at.replace("T"," ")}. ` : ""}${data.code} · ${item?.license || ""} · phiên bản #${confirm.expected_version}. Nguồn khách ghi nhận doanh số: ${resolvedSourceName}. Hẹn trả mới ${confirm.return_at.replace("T", " ")}. Phí gia hạn ${money(Number(confirm.amount))}${parsedExtra > 0 ? ` (gồm ${extraName.trim() || "phí khác"} ${money(parsedExtra)})` : ""}; tổng hợp đồng sau lưu ${money(data.totalAmount===null?null:data.totalAmount + Number(confirm.amount))}.${outside ? ` Phí thu ngoài ${money(outside)} (${confirm.outside_name}), không cộng tổng hợp đồng.` : ""}${confirm.receipt ? ` Đã thực nhận ${money(Number(confirm.amount) + outside)} · ${accountLabel || ""} · ${confirm.receipt.paid_at.replace("T", " ")}. Bill đã rà soát cho đúng phiên bản.` : " Chưa thu tiền; lưu phí thỏa thuận và hẹn trả, không tạo phiếu thu."}${confirm.expected_amount !== undefined && confirm.expected_amount !== confirm.amount ? ` Phí khác gợi ý ${money(Number(confirm.expected_amount))}; xác nhận đúng thỏa thuận.` : ""}`}
-      confirmLabel="Xác nhận lưu gia hạn" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void action.submit(input); }} />}
+      confirmLabel="Xác nhận lưu gia hạn" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); if (!uploadingBill && !uploadingEvidence) void action.submit(input); }} />}
     {resolving && <ConfirmEdit title="Đối chiếu yêu cầu gia hạn?" message="Nếu đã ghi, ứng dụng trả lại đúng phiên bản và phiếu thu đã lưu. Nếu chưa ghi, máy chủ khóa mã cũ trước khi cho rà soát lại. Gia hạn hoặc khoản tiền đã ghi không bị hủy."
       confirmLabel="Đối chiếu gia hạn với máy chủ" onCancel={() => setResolving(false)} onConfirm={() => { setResolving(false); void action.resolve(); }} />}
     {action.exit && <ConfirmEdit title={action.busy ? "Đang lưu gia hạn" : "Rời bước gia hạn?"} busy={action.busy} message={action.busy ? "Chờ máy chủ xác nhận kết quả." : "Nội dung chưa gửi sẽ mất. Mã yêu cầu đã gửi được giữ trên thiết bị để đối chiếu khi mở lại."}

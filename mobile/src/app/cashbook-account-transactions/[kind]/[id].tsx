@@ -38,27 +38,12 @@ function Transactions({ kind, id }: { kind: CashbookAccountKind; id: string }) {
       </Card>
       <SegmentedBar value={type} onChange={setType} options={[{ value: "income", label: "Phiếu thu", count: income.length }, { value: "expense", label: "Phiếu chi", count: expense.length }]} />
       <FileExportButton
-        label={`Tải Excel phiếu ${type === "income" ? "thu" : "chi"} (${visible.length})`}
-        disabled={!valid || query.isFetching || query.isError || !visible.length}
-        load={(signal) =>
-          api!.exportWorkbook(
-            {
-              filename: `himoto-so-quy-${kind}-${id}-${type}`,
-              headers: ["Mã phiếu", "Loại", "Số tiền (VND)", "Hợp đồng", "Ngày", "Giờ", "Người ghi", "Nội dung"],
-              rows: visible.map((r) => [
-                r.id,
-                type === "income" ? "Thu" : "Chi",
-                r.amount,
-                r.contractCode || "",
-                r.date ? r.date.split("-").reverse().join("/") : "",
-                r.time || "",
-                r.actorName || "",
-                r.content || "",
-              ]),
-            },
-            signal,
-          )
-        }
+        key={`${from}:${to}:${type}`}
+        label={`Tải Excel phiếu ${type === "income" ? "thu" : "chi"}`}
+        disabled={!valid || query.isFetching || query.isError}
+        load={signal => api!.exportCashbookAccountTransactions(kind, id, new URLSearchParams({
+          export: type, ...(from ? { from } : {}), ...(to ? { to } : {}),
+        }), signal)}
       />
     </View>}
     renderItem={({ item }) => <Card style={{ gap: 6, padding: 13 }}>

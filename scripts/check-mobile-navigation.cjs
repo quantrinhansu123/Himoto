@@ -39,6 +39,7 @@ const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, '
   '../../../../shared/vietnam-date': loadDomain(path.join(root, 'shared/vietnam-date')),
   '../../../shared/mobile-managed-accounts': loadDomain(path.join(root, 'shared/mobile-managed-accounts')),
   '../../../shared/contract-approval': loadDomain(path.join(root, 'shared/contract-approval')),
+  '../../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),
   '../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),
   '../../../../shared/mobile-contract-workspaces': workspaces,
   '@/providers/session': { useSession: () => ({ session: { user }, api, logout: async () => {}, restore: async () => {} }) },
@@ -90,9 +91,15 @@ async function main() {
   assert(markBadDebt, 'Overdue contract must expose Chuyển sang Nợ xấu in row menu');
   markBadDebt.props.onPress(); assert.deepEqual(pushed.pop(), { pathname: '/contract-lifecycle/[id]', params: { id: '101', action: 'mark_bad_debt' } });
   const ownershipRow = { ...record, monitoring: { rentalType: 'ownership' } };
+  assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership_terms'));
+  user.role = 'ownership_staff';
   assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership_terms'));
+  user.role = 'staff';
+  assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.finalize']).includes('approve'));
+  user.role = 'branch_manager';
   assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.finalize']).includes('approve'));
   assert(!actionKeys('contracts', { ...ownershipRow, approvedAt: '2026-11-20T00:00:00Z' }, ['contracts.read','contracts.finalize']).includes('approve'));
+  user.role = 'staff';
   assert.deepEqual(actionKeys('vehicles'), ['view','history']);
   assert(actionKeys('vehicles', record, ['vehicles.read','vehicles.transfer']).includes('transfer'));
   assert(actionKeys('vehicles', record, ['vehicles.read','vehicles.write']).includes('status'));

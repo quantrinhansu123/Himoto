@@ -27,7 +27,8 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
   useEffect(() => { if (write.key || write.error) { scroll.current?.scrollTo({ y: 0, animated: false }); AccessibilityInfo.announceForAccessibility(write.error || 'Kiểm tra kết quả sửa trả xe.'); } }, [write.key, write.error]);
   const options = write.query.data?.options, itemId = anchor || String(options?.rows[0]?.itemId || '');
   const profile = useQuery({ queryKey: ['return-correction-profile', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, itemId, version], queryFn: ({ signal }) => api!.returnCorrection(id, itemId, signal), enabled: !!api && !!itemId && !write.key && !write.query.isPending, retry: false, gcTime: 0, staleTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
-  const data = profile.data, disabled = write.busy || !!write.key || profile.isError || write.query.isError || write.query.isFetching;
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const data = profile.data, disabled = mediaBusy || write.busy || !!write.key || profile.isError || write.query.isError || write.query.isFetching;
   const text = { color: theme.text, fontSize: 16, lineHeight: 24 }, muted = { color: theme.muted, fontSize: 14, lineHeight: 22 };
   function acceptAnchor(value: string) { setAnchor(value); setDirty(false); setVersion(v => v + 1); }
   const choices = options?.rows.map(r => ({ value: String(r.itemId), label: `Lượt #${r.itemId} · ${r.license || r.name} · ${dateTime(r.returnedAt)}` })) || [];
@@ -68,6 +69,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
           onChange={setMediaLineId}
         />}
         <InlineRecordMedia
+          onBusyChange={setMediaBusy}
           target={{
             entity: 'contracts',
             id: Number(id),
@@ -84,7 +86,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
       {data && <ReturnCorrectionForm key={`${data.anchorItemId}:${version}`} initial={data} disabled={disabled || !!data.blockedReason} onDirty={() => { setDirty(true); if (!anchor) setAnchor(itemId); }} onReview={setConfirm} />}
       {data && !write.key && <Button secondary label="Tải hồ sơ lượt trả mới nhất" disabled={write.busy || profile.isFetching} onPress={() => setReload(true)} />}
     </KeyboardFormScrollView>
-    {confirm && <ConfirmEdit title="Thay thế quyết toán lượt trả đã ghi?" message={`${data?.code || `Hợp đồng #${id}`}\n${confirm.items.map(i => `Xe / lượt #${i.item_id} · trả ${dateTime(i.returned_at)} · phí trễ ${money(Number(i.fee_override || 0))} · sửa ${money(Number(i.repair_fee || 0))} · giảm sớm ${money(Number(i.early_discount || 0))}`).join('\n')}\nCác khoản thu: ${money(confirm.settlement.receipts.reduce((sum, r) => sum + Number(r.amount), 0))}\nHoàn tiền thuê: ${money(Number(confirm.settlement.rental_refund?.amount || 0))}\n\nHệ thống thay thế các phiếu thu và hoàn tiền thuê thuộc lượt này, đồng thời giữ lịch sử thay đổi.\nLý do: ${confirm.reason || 'Không nhập'}`} confirmLabel="Xác nhận sửa quyết toán lượt trả" busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void write.save(input); }} />}
+    {confirm && <ConfirmEdit title="Thay thế quyết toán lượt trả đã ghi?" message={`${data?.code || `Hợp đồng #${id}`}\n${confirm.items.map(i => `Xe / lượt #${i.item_id} · trả ${dateTime(i.returned_at)} · phí trễ ${money(Number(i.fee_override || 0))} · sửa ${money(Number(i.repair_fee || 0))} · giảm sớm ${money(Number(i.early_discount || 0))}`).join('\n')}\nCác khoản thu: ${money(confirm.settlement.receipts.reduce((sum, r) => sum + Number(r.amount), 0))}\nHoàn tiền thuê: ${money(Number(confirm.settlement.rental_refund?.amount || 0))}\n\nHệ thống thay thế các phiếu thu và hoàn tiền thuê thuộc lượt này, đồng thời giữ lịch sử thay đổi.\nLý do: ${confirm.reason || 'Không nhập'}`} confirmLabel="Xác nhận sửa quyết toán lượt trả" busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); if (!mediaBusy) void write.save(input); }} />}
     {!!switchTo && <ConfirmEdit title="Đổi sang lượt trả khác?" message="Nội dung chưa gửi của lượt đang sửa sẽ mất." confirmLabel="Mở lượt trả đã chọn" onCancel={() => setSwitchTo('')} onConfirm={() => { acceptAnchor(switchTo); setSwitchTo(''); }} />}
     {reload && <ConfirmEdit title="Tải lại hồ sơ trả xe mới nhất?" message="Thay nội dung đang sửa bằng số liệu xe và tiền mới nhất từ máy chủ." confirmLabel="Tải lại hồ sơ trả xe" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void profile.refetch().then(result => { if (result.data) { setDirty(false); setVersion(v => v + 1); } }); }} />}
     {exit && <ConfirmEdit title={write.busy ? 'Đang sửa quyết toán trả xe' : 'Rời màn sửa hồ sơ trả xe?'} message={write.busy ? 'Chờ máy chủ xác nhận trước khi rời.' : 'Nội dung chưa gửi sẽ mất. Mã đã gửi được giữ để đối chiếu trong Tài khoản.'} confirmLabel="Rời màn sửa hồ sơ trả xe" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) exit(); }} />}
@@ -125,6 +127,9 @@ function ReturnCorrectionForm({ initial, disabled, onDirty, onReview }: { initia
   function review() {
     Keyboard.dismiss();
     if (rows.some(r => !/^[1-9]\d{0,12}$/.test(r.amount) || !validDraftTime(r.paid_at) || (r.method === 'deposit_offset' ? r.kind === 'rental_refund' || initial.depositOffsetAllowed === false : !initial.accounts.some(a => a.method === r.method && a.id === r.account_id)))) { setError('Nhập ngày giờ, số tiền dương và tài khoản / két đang hoạt động cho từng khoản thu/hoàn.'); return; }
+    const invalidAccount = (value?: string) => Boolean(value?.trim() && !/^[A-Z0-9-]{3,34}$/i.test(value.replace(/[\s.]/g, '')));
+    if (rows.some(row => row.kind === 'rental_refund' && row.method !== 'cash' && invalidAccount(row.recipient_account)) ||
+        (deferred && invalidAccount(recipient.account))) { setError('Kiểm tra số tài khoản khách nhận hoàn tiền.'); return; }
     if (depositOffsetTotal > baseHeld) { setError(`Tổng khấu trừ vào cọc (${money(depositOffsetTotal)}) vượt cọc có thể khấu trừ (${money(baseHeld)}).`); return; }
     if (items.some(i => !validDraftTime(i.returned_at) || !/^\d{1,7}$/.test(i.hourly_rate) || [i.fee_override, i.repair_fee, i.early_discount].some(v => !/^\d{1,13}$/.test(v || '')))) { setError('Nhập ngày trả và số tiền nguyên VND cho từng xe, kể cả khoản bằng 0.'); return; }
     const receiptPayment = (r: Row): MobileReturnReceiptMoney => ({ amount: r.amount, method: r.method, account_id: r.method === 'deposit_offset' ? 0 : r.account_id, paid_at: r.paid_at });

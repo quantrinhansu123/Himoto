@@ -137,6 +137,7 @@ export function DraftPeople<T extends MobileContractFormInput>({
 }) {
   const theme = useTheme();
   const d = input.draft;
+  const [manualTls, setManualTls] = useState(false);
   const salesFollowsSource = useRef(
     !d.sales_staff_id && !d.sales_staff_name?.trim() && !d.tls_staff_id,
   );
@@ -240,7 +241,8 @@ export function DraftPeople<T extends MobileContractFormInput>({
       !row.roles.includes("sales")
     );
   };
-  const salesValue = d.tls_staff_id
+  const tlsSelected = Boolean(d.tls_staff_id || (!d.sales_staff_id && !d.sales_staff_name?.trim() && d.customer_source === 'TLS' && manualTls));
+  const salesValue = tlsSelected
     ? "TLS"
     : d.sales_staff_name ||
     staff.find((row) => String(row.id) === d.sales_staff_id)?.name ||
@@ -249,6 +251,7 @@ export function DraftPeople<T extends MobileContractFormInput>({
   function changeSalesText(value: string) {
     const needle = normalizeKey(value);
     salesFollowsSource.current = !needle;
+    setManualTls(['tls', 'telesale', 'telesales'].includes(needle));
     if (!needle) {
       set({ sales_staff_id: "", sales_staff_name: "", tls_staff_id: "" });
       return;
@@ -257,7 +260,7 @@ export function DraftPeople<T extends MobileContractFormInput>({
       set({
         sales_staff_id: "",
         sales_staff_name: "",
-        tls_staff_id: "",
+        tls_staff_id: d.tls_staff_id,
         customer_source: "TLS",
       });
       return;
@@ -418,12 +421,13 @@ export function DraftPeople<T extends MobileContractFormInput>({
         />
         <ChoiceField
           label="Chọn từ danh sách NVKD / TPKD / TLS"
-          value={d.tls_staff_id ? "TLS" : d.sales_staff_id || ""}
+          value={tlsSelected ? "TLS" : d.sales_staff_id || ""}
           disabled={disabled}
           searchable
           choices={salesPickerChoices}
           onChange={(val) => {
             salesFollowsSource.current = !val;
+            setManualTls(val === 'TLS');
             if (!val) {
               set({ sales_staff_id: "", sales_staff_name: "", tls_staff_id: "" });
               return;
@@ -432,7 +436,7 @@ export function DraftPeople<T extends MobileContractFormInput>({
               set({
                 sales_staff_id: "",
                 sales_staff_name: "",
-                tls_staff_id: "",
+                tls_staff_id: d.tls_staff_id,
                 customer_source: "TLS",
               });
               return;

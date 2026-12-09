@@ -27,12 +27,14 @@ export function ShiftStockPhotos({
   onRevealPreview,
   onScrollToList,
   onChanged,
+  onStateChange,
 }: {
   report: ShiftReport;
   writable: boolean;
   onRevealPreview?: (relativeY: number) => void;
   onScrollToList?: () => void;
   onChanged?: () => void;
+  onStateChange?: (state: { hasPhoto: boolean; blocking: boolean }) => void;
 }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient();
   const currentDay = isShiftStockDay(report.payload.date);
@@ -74,10 +76,15 @@ export function ShiftStockPhotos({
     if (!controller.current) setLeave(() => repeat);
   });
 
+  useEffect(() => {
+    onStateChange?.({ hasPhoto: !!platePhoto, blocking: !!busy });
+  }, [platePhoto, busy, onStateChange]);
+
   useEffect(() => () => {
+    onStateChange?.({ hasPhoto: false, blocking: false });
     controller.current?.abort();
     file.current?.photo.dispose();
-  }, []);
+  }, [onStateChange]);
 
   if ((report.payload.report_type ?? 'end_shift') !== 'end_shift' ||
     !canWrite && !report.stock_captures?.length && report.status === 'submitted') return null;

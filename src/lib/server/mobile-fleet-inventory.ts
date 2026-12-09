@@ -14,7 +14,7 @@ export async function readMobileFleetInventory(user:SessionUser,query:URLSearchP
   if([...query].some(([key])=>!keys.includes(key)||query.getAll(key).length!==1))throw new MobileError('Bộ lọc kho xe không hợp lệ.');
   const search=(query.get('search')||'').trim(),store=query.get('store')||'',availability=query.get('availability')||'',page=query.get('page')||'1';
   if(search.length>100||store&&!/^[1-9]\d{0,14}$/.test(store)||!['','ready','blocked'].includes(availability)||!/^[1-9]\d{0,5}$/.test(page))throw new MobileError('Bộ lọc kho xe không hợp lệ.');
-  return withMobileData(user,'fleet_read',async()=>{
+  return withMobileData(user,user.branch_scoped?'':'fleet_read',async()=>{
     const plate=search.toUpperCase().replace(/[^A-Z0-9]/g,''),needle=normalize(search);
     // The authoritative inventory function already computes availability. Do not
     // fetch rental blockers, draft payloads or all vehicles into application RAM.

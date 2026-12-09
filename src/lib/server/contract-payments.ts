@@ -97,6 +97,10 @@ export async function readPaymentContext(client: Database, id: number, options?:
   // Paginated clients still need totals over the entire history, including
   // company receipts and prior rental refunds. Never calculate these from a page.
   const historyTotals = options ? (await client.query(`SELECT count(*) AS total,
+      count(*) FILTER(WHERE t.type<>'out' AND t.status='approved') AS income_count,
+      count(*) FILTER(WHERE t.type='out' AND t.status='approved') AS expense_count,
+      COALESCE(sum(t.value) FILTER(WHERE t.type<>'out' AND t.status='approved'),0) AS income_total,
+      COALESCE(sum(t.value) FILTER(WHERE t.type='out' AND t.status='approved'),0) AS expense_total,
       COALESCE(sum(t.value) FILTER(WHERE t.type<>'out' AND t.bank_owner_type='company' AND t.status='approved'),0) AS company_paid,
       count(*) FILTER(WHERE t.type<>'out' AND t.bank_owner_type='company' AND t.status='approved') AS company_count,
       COALESCE(sum(t.value) FILTER(WHERE t.type='out' AND t.name='order:rental_refund' AND t.status='approved'),0) AS rental_refunded
@@ -125,7 +129,7 @@ export async function readPaymentContext(client: Database, id: number, options?:
   const rentalRefunded=historyTotals?Number(historyTotals.rental_refunded):history.rows.filter(row=>row.type==='out'&&row.name==='order:rental_refund'&&row.tx_status==='approved').reduce((sum,row)=>sum+Number(row.amount),0);
   const rentalRefundable=total===null||paid===null||!Number.isSafeInteger(earlyDiscount)||!Number.isSafeInteger(rentalRefunded)?0:Math.max(Math.min(earlyDiscount-rentalRefunded,paid-total),0);
   const items = await client.query(`SELECT d.id,d.vehicle_id,v.name,v.license,
-      ${dailyPriceSql()} AS daily_price,d.return_at,d.total_renewal_amount,d.completed_at,d.xmin::text AS revision
+      ${dailyPriceSql()} AS daily_price,d.rent_at,d.return_at,d.total_renewal_amount,d.completed_at,d.xmin::text AS revision
     FROM himoto.order_vehicle_details d LEFT JOIN ${contractVehicleLabelSource('ARRAY[$1::bigint]')} v ON v.id=d.vehicle_id JOIN himoto.orders o ON o.id=d.order_id
     WHERE d.order_id=$1 AND d.deleted_at IS NULL ORDER BY d.id`, [id]);
   const composer = order.draft_payload?.management_composer;
@@ -140,8 +144,15 @@ export async function readPaymentContext(client: Database, id: number, options?:
     rental_refundable:rentalRefundable,
     company_paid_amount: historyTotals?Number(historyTotals.company_paid):company.reduce((sum, row) => sum + Number(row.amount), 0), company_payment_count: historyTotals?Number(historyTotals.company_count):company.length,
     ...(options?{history_page:historyPage,history_pages:historyPages,history_total:historyTotal}:{}),
+    ...(historyTotals ? { history_summary: {
+      incomeCount: Number(historyTotals.income_count),
+      expenseCount: Number(historyTotals.expense_count),
+      incomeTotal: Number(historyTotals.income_total),
+      expenseTotal: Number(historyTotals.expense_total),
+    } } : {}),
     end_date: order.end_date instanceof Date ? order.end_date.toISOString() : order.end_date == null ? null : String(order.end_date),
     items: items.rows.filter(row=>!row.completed_at).map(row => ({ id: Number(row.id), vehicle_id: Number(row.vehicle_id), name: String(row.name || ''), license: String(row.license || ''), revision: String(row.revision),
+      rent_at: row.rent_at instanceof Date ? row.rent_at.toISOString() : row.rent_at == null ? null : String(row.rent_at),
       return_at: row.return_at instanceof Date ? row.return_at.toISOString() : row.return_at == null ? null : String(row.return_at), renewal_amount: row.total_renewal_amount == null ? 0 : money(row.total_renewal_amount),
       daily_price: row.daily_price == null ? null : money(row.daily_price) })),
     accounts: accounts.rows.map(row => ({ ...row, id: Number(row.id), store_id: Number(row.store_id) })),

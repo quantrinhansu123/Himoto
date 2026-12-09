@@ -12,6 +12,16 @@ async function run(){
   for(const task of [()=>ocrDto.plateSelectionIndex(['301'],['301'],'303',true),()=>ocrDto.plateSelectionIndex([''],['302'],'303',true),()=>ocrDto.plateSelectionIndex([''],[''],'303',false)])assert.throws(task);
   assert.equal(ocrDto.plateSelectionIndex(['301'],['303'],'303',false),0);
   checks.push('Rental/plate/signed/supplemental slots bind exact order/vehicle; OCR preserves empty-line and concurrent-selection rules from web');
+  const groups = load(path.resolve(root, '../shared/contract-photos'));
+  for (const [slot, expected] of [
+    ['customer-id-front-extra-2', 'customer'], ['customer-driver-license', 'customer'], ['driver-license', 'customer'],
+    ['rental-1', 'vehicle'], ['handover-video-3', 'vehicle'], ['rental-16-extra-2', 'vehicle'],
+    ['rental-signed-2', 'document'], ['rental-document-1-extra-2', 'document'], ['handover-document-2', 'document'],
+  ]) {
+    const matched = [groups.isContractCustomerPhoto(slot), groups.isContractVehiclePhoto(slot), groups.isContractDocumentPhoto(slot)];
+    assert.deepEqual(matched, ['customer', 'vehicle', 'document'].map(group => group === expected), slot);
+  }
+  checks.push('Issued contract galleries classify customer documents, vehicle media and signed documents into distinct slots');
   const {orderContractPhotoUploads}=load(path.resolve(root,'../shared/mobile-contract-photo-order'));
   const selected=['rental-document-1','rental-signed-2','driver-license','handover-1','plate-304','driver-license-extra-2','customer-id-back-extra-2','plate-303','customer-id-front','rental-1'].map((slot,index)=>({slot,index,phase:'untrusted'}));
   const ordered=orderContractPhotoUploads(selected,101,['303','304']);

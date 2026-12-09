@@ -40,7 +40,7 @@ export interface ContractPayment {
 export interface RenewalLine { item_id: number; item_revision: string; return_at: string; amount: string }
 export interface RenewalItem {
   id: number; vehicle_id: number; name: string; license: string; revision: string;
-  return_at: string | null; renewal_amount: number | null; daily_price: number | null;
+  rent_at?: string | null; return_at: string | null; renewal_amount: number | null; daily_price: number | null;
 }
 export interface PaymentContext {
   id: number; code: string; status: string; store_id: number; revision: string;
@@ -53,6 +53,7 @@ export interface PaymentContext {
   accounts: PaymentAccount[]; history: ContractPayment[];
   renewals?: {version:number; before_return_at:string|null; return_at:string; amount:number; fee_editable:boolean}[];
   items: RenewalItem[]; end_date: string | null;
+  history_summary?: { incomeCount: number; expenseCount: number; incomeTotal: number; expenseTotal: number };
   history_page?: number; history_pages?: number; history_total?: number;
   billing?: import('./contract-billing').InstallmentBalance;
   billing_base_total?: number | null;

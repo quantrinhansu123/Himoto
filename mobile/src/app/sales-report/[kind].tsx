@@ -4,6 +4,7 @@ import { useLocalSearchParams } from "expo-router";
 import { ScrollView, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { isSalesReportKind, type ReportSection, type ReportValue, type SalesReportKind } from "../../../../shared/mobile-reports";
+import { hasMobileRevenueAccess } from "../../../../shared/access-permissions";
 import { useSession } from "@/providers/session";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { StateView } from "@/components/ui";
@@ -15,8 +16,8 @@ function ReportDetail({ kind, filters }: { kind: SalesReportKind; filters: strin
   const [sectionPages, setSectionPages] = useState<Record<string, number>>({});
   if (paging) { query.set("page", String(paging.page)); query.set("size", String(paging.size)); }
   query.set('section_pages', JSON.stringify(sectionPages));
-  const params = query.toString(), allowed = session!.user.permissions.includes("revenue.read");
-  const report = useQuery({ queryKey: ["sales-report", session!.user.id, kind, params], queryFn: ({ signal }) => api!.salesReport(kind, params, signal), enabled: allowed, retry: false });
+  const params = query.toString(), allowed = hasMobileRevenueAccess(session?.user);
+  const report = useQuery({ queryKey: ["sales-report", session!.user.id, session!.user.scopeAllRevenue, kind, params], queryFn: ({ signal }) => api!.salesReport(kind, params, signal), enabled: allowed, retry: false });
   const pullRefresh = usePullToRefresh(() => report.refetch());
   if (!allowed) return <StateView title="Không có quyền xem báo cáo" />;
   if (report.isPending) return <StateView title="Đang mở chi tiết báo cáo" loading />;
@@ -69,5 +70,5 @@ function ReportDetail({ kind, filters }: { kind: SalesReportKind; filters: strin
 export default function ReportDetailRoute() {
   const { kind, filters = "" } = useLocalSearchParams<{ kind: string; filters?: string }>(), { api, session } = useSession();
   if (!api || !session || !isSalesReportKind(kind)) return <StateView title="Không mở được báo cáo" />;
-  return <ReportDetail key={`${kind}:${filters}:${api.origin}:${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}`} kind={kind} filters={filters} />;
+  return <ReportDetail key={`${kind}:${filters}:${api.origin}:${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.scopeAllRevenue}:${session.user.permissions.join(",")}`} kind={kind} filters={filters} />;
 }

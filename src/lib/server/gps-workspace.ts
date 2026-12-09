@@ -28,5 +28,5 @@ export async function readGpsWorkspace(db:Pick<PoolClient,'query'>,store:string,
 // Preserve the web mapping mutation, including the stop clocks on an actual reassignment.
 export async function writeGpsMapping(db:Pick<PoolClient,'query'>,deviceId:number,vehicleId:number|null) {
   return db.query(`UPDATE himoto.gps_devices SET stopped_since=CASE WHEN vehicle_id IS DISTINCT FROM $2::bigint THEN NULL ELSE stopped_since END,provider_stopped_since=CASE WHEN vehicle_id IS DISTINCT FROM $2::bigint THEN NULL ELSE provider_stopped_since END,vehicle_id=$2,mapping_status=CASE WHEN $2::bigint IS NULL THEN 'manual_unmapped' ELSE 'manual' END,updated_at=now() AT TIME ZONE 'UTC'
-      WHERE id=$1 AND ($2::bigint IS NULL OR EXISTS(SELECT 1 FROM himoto.vehicles WHERE id=$2)) RETURNING id`,[deviceId,vehicleId]);
+      WHERE id=$1 AND ($2::bigint IS NULL OR EXISTS(SELECT 1 FROM himoto.vehicles WHERE id=$2 AND deleted_at IS NULL)) RETURNING id`,[deviceId,vehicleId]);
 }

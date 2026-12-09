@@ -488,7 +488,7 @@ export function ContractDetailView({
 }: {
   record: MobileRecord;
   isRefetching: boolean;
-  onRefresh: () => void;
+  onRefresh: () => Promise<unknown>;
 }) {
   const theme = useTheme();
   const { api, session } = useSession();
@@ -548,11 +548,11 @@ export function ContractDetailView({
   const canRecoverVehicle = (isBadDebt || Boolean(detail?.badDebtClosedAt)) && permissions.includes("contracts.return");
   const isOwnership = ["ownership", "ownership_cd"].includes(detail?.rentalType || record.monitoring?.rentalType || "");
   const canEdit = session?.user.role === "admin" || permissions.includes("contracts.draft");
-  const canPay = status !== "draft" && status !== "cancelled" && permissions.some((p) => p === "finance.read" || p === "finance.write");
+  const canPay = status !== "draft" && status !== "cancelled" && permissions.includes("finance.write");
   const canEditRentalTerms = status !== "draft" && !isOwnership && !isInstallment && canEdit;
   const totalAmount = detail?.totalAmount ?? record.totalAmount;
   const paidAmount = detail?.paidAmount ?? record.paidAmount;
-  const remaining = totalAmount != null && paidAmount != null ? Math.max(totalAmount - paidAmount, 0) : null;
+  const remaining = !detail?.paymentMismatch && totalAmount != null && paidAmount != null ? Math.max(totalAmount - paidAmount, 0) : null;
   const depositHeld = detail?.depositHeld ?? null;
 
   const vehicles = detail?.vehicles.length
@@ -575,11 +575,12 @@ export function ContractDetailView({
           rentAt: record.startsAt,
           returnAt: record.endsAt,
           completedAt: "",
+          swappedAt: "",
         },
       ];
 
   const pullRefresh = usePullToRefresh(async () => {
-    onRefresh();
+    await onRefresh();
     await detailQuery.refetch();
   });
 
@@ -704,7 +705,7 @@ export function ContractDetailView({
                   onPress={() => router.push({ pathname: "/swap-editor/[id]", params: { id } })}
                 />
               )}
-              {permissions.some((p) => p === "finance.read" || p === "finance.write") && (
+              {permissions.includes("finance.write") && (
                 <Button
                   size="sm"
                   equalWidth
@@ -946,7 +947,7 @@ export function ContractDetailView({
                   <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>
                     Thông tin xe thuê số {index + 1}
                   </Text>
-                  {vehicle.completedAt ? <StatusBadge status="completed" label="Đã trả" /> : null}
+                  {vehicle.swappedAt ? <StatusBadge status="pending" label="Đã đổi" /> : vehicle.completedAt ? <StatusBadge status="completed" label="Đã trả" /> : null}
                 </View>
                 <KeyValueRow label="Tên xe" strong value={vehicle.name} />
                 <KeyValueRow label="Biển số" strong valueColor={theme.primary} selectable value={vehicle.license} />
@@ -961,9 +962,9 @@ export function ContractDetailView({
                 {!!vehicle.borrowHats && <KeyValueRow label="Số mũ mượn" value={vehicle.borrowHats} />}
                 {!!vehicle.borrowRaincoats && <KeyValueRow label="Số áo mưa" value={vehicle.borrowRaincoats} />}
                 <KeyValueRow label="Thuê lúc" value={vehicle.rentAt ? dateTime(vehicle.rentAt) : "—"} />
-                <KeyValueRow label={vehicle.completedAt ? "Đã trả" : "Hẹn trả"} strong value={vehicle.completedAt ? dateTime(vehicle.completedAt) : vehicle.returnAt ? dateTime(vehicle.returnAt) : "—"} />
-                {!!vehicle.rentAt && !!(vehicle.completedAt || vehicle.returnAt) && (
-                  <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(vehicle.rentAt, vehicle.completedAt || vehicle.returnAt)} />
+                <KeyValueRow label={vehicle.swappedAt ? "Đã đổi" : vehicle.completedAt ? "Đã trả" : "Hẹn trả"} strong value={vehicle.swappedAt ? dateTime(vehicle.swappedAt) : vehicle.completedAt ? dateTime(vehicle.completedAt) : vehicle.returnAt ? dateTime(vehicle.returnAt) : "—"} />
+                {!!vehicle.rentAt && !!(vehicle.swappedAt || vehicle.completedAt || vehicle.returnAt) && (
+                  <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(vehicle.rentAt, vehicle.swappedAt || vehicle.completedAt || vehicle.returnAt) } />
                 )}
               </Card>
             ))}
@@ -1165,12 +1166,14 @@ export function ContractDetailView({
                 <Button
                   size="sm"
                   secondary
-                  label="Giấy tờ và CCCD trong hợp đồng"
+                  label={detail?.customer.id && permissions.includes('customers.read') ? 'Giấy tờ và CCCD khách hàng' : 'Giấy tờ trong hợp đồng'}
                   icon={<FileText size={14} color={theme.text} />}
                   onPress={() =>
                     router.push({
                       pathname: "/record-media/[entity]/[id]",
-                      params: { entity: "contracts", id, kind: "rental", referenceId: id },
+                      params: detail?.customer.id && permissions.includes('customers.read')
+                        ? { entity: "customers", id: String(detail.customer.id), kind: "customer", referenceId: String(detail.customer.id) }
+                        : { entity: "contracts", id, kind: "rental", referenceId: id },
                     })
                   }
                 />

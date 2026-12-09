@@ -43,6 +43,7 @@ export function useContractLifecycleWrite(id: string) {
       if (!reserved.created) { const found = await api.lifecycleResult(reserved.key); if (found.result && found.result.operation !== reserved.operation) throw Error('Kết quả không khớp thao tác gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
       reservedEntry = { key: reserved.key, operation: reserved.operation };
       const found = await api.saveContractLifecycle(id, input, reserved.key);
+      await pendingWrites.complete(scope, reserved.operation, reserved.key).catch(() => {});
       if (active(version)) { setReceipt(found); invalidate(); }
     } catch (cause) {
       if (reservedEntry && await releasePendingOnRejection(scope, reservedEntry.operation, reservedEntry.key, cause)) {

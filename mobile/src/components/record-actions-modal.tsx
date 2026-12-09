@@ -487,11 +487,17 @@ export function RecordActionsModal({
       });
     }
 
-    // 14. Sửa loại HĐ / mức đóng ngày (khớp Web: hợp đồng thuê sở hữu)
+    // 14. Sửa loại HĐ / mức đóng ngày (khớp Web: admin | ownership_manager | ownership_staff + contracts.draft)
+    const userRole = session?.user.role || "";
+    const canEditOwnershipTerms =
+      has("contracts.draft") &&
+      (isAdminAccount(session?.user) ||
+        userRole === "ownership_manager" ||
+        userRole === "ownership_staff");
     if (
       !["draft", "cancelled"].includes(status) &&
       isOwnership &&
-      (has("contracts.draft") || has("contracts.settle"))
+      canEditOwnershipTerms
     ) {
       actions.push({
         id: "ownership_terms",
@@ -507,12 +513,17 @@ export function RecordActionsModal({
       });
     }
 
-    // 15. Duyệt hợp đồng (khớp Web: thuê sở hữu chưa duyệt)
+    // 15. Duyệt hợp đồng (khớp Web: admin | ownership_manager | branch_manager + contracts.finalize)
+    const canApproveOwnership =
+      has("contracts.finalize") &&
+      (isAdminAccount(session?.user) ||
+        userRole === "ownership_manager" ||
+        userRole === "branch_manager");
     if (
       !["draft", "cancelled"].includes(status) &&
       !record.approvedAt &&
       isOwnership &&
-      has("contracts.finalize")
+      canApproveOwnership
     ) {
       actions.push({
         id: "approve",
@@ -554,8 +565,13 @@ export function RecordActionsModal({
             params: { id },
           }),
       });
-      // Khớp Web DataTable.tsx 6a192fe: Sửa giá thuê cho hợp đồng thuê thường đã phát hành
-      if (!isOwnership) {
+      // Khớp Web DataTable.tsx: Sửa giá thuê cho hợp đồng thuê thường đã phát hành (quản lý / admin)
+      const canEditRentalTerms =
+        !isOwnership &&
+        (isAdminAccount(session?.user) ||
+          userRole === "ownership_manager" ||
+          userRole === "branch_manager");
+      if (canEditRentalTerms) {
         actions.push({
           id: "rental_terms",
           label: "Sửa giá thuê",

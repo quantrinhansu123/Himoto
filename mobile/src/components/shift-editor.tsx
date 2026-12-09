@@ -69,7 +69,11 @@ type SavePlan = {
   submit: boolean;
   draftSaved: boolean;
   draftKey: string;
+  draftRevision?: number;
+  draftRecordId?: number;
+  savedDraftId?: number;
   submitKey: string;
+  submitRevision?: number;
 };
 
 const transferTime = new Intl.DateTimeFormat("vi-VN", {
@@ -176,8 +180,10 @@ export function ShiftEditor({
   const [issues, setIssues] = useState<ShiftFormIssue[]>([]);
   const [duplicate, setDuplicate] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<PendingShiftMediaItem[]>([]);
+  const [stockState, setStockState] = useState<{ hasPhoto: boolean; blocking: boolean }>({ hasPhoto: false, blocking: false });
   const pendingMediaRef = useRef<PendingShiftMediaItem[]>([]);
   const pendingPlanRef = useRef<SavePlan | null>(null);
+  const deleteKeyRef = useRef<{ fileId: string; key: string } | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
   const [transferPreview, setTransferPreview] = useState<{
     key: string;
@@ -366,7 +372,7 @@ export function ShiftEditor({
     if (!api || tab !== "inventory" || inventoryTab !== "transfers" || !input.store_id || !input.date || autofilledTransfers) {
       return;
     }
-    if (transferPreview.key === transferStamp && transferPreview.rows) return;
+    if (transferPreview.key === transferStamp) return;
     if (loadingTransferRef.current === transferStamp) return;
     const controller = new AbortController();
     loadingTransferRef.current = transferStamp;
@@ -455,28 +461,37 @@ export function ShiftEditor({
     setError("");
     setNotice("");
     try {
+      const key =
+        deleteKeyRef.current?.fileId === file.id
+          ? deleteKeyRef.current.key
+          : uuid.v4().toLowerCase();
+      deleteKeyRef.current = { fileId: file.id, key };
       const saved = await api.deleteShiftMedia(
         record.id,
         file.id,
         file.stage,
         file.category,
         record.revision,
-        uuid.v4().toLowerCase(),
+        key,
       );
+      deleteKeyRef.current = null;
       if (!alive.current) return;
-      setRecord((current) =>
-        current
-          ? {
-              ...current,
-              revision: saved.revision,
-              media: (current.media || []).filter((m) => m.id !== file.id),
-            }
-          : current,
-      );
+      setRecord((current) => {
+        if (!current) return current;
+        const nextMedia = (current.media || []).filter((m) => m.id !== file.id);
+        const remainingCategories = new Set(nextMedia.map((m) => m.category));
+        return {
+          ...current,
+          revision: saved.revision,
+          media: nextMedia,
+          photos: (current.photos || []).filter((p) => p !== file.category || remainingCategories.has(p)),
+        };
+      });
       setNotice("Đã xóa minh chứng.");
       void cache.invalidateQueries({ queryKey: ["shifts"] });
       void cache.invalidateQueries({ queryKey: ["shift", session!.user.id, String(record.id)] });
     } catch (cause) {
+      if (isDefiniteClientRejection(cause)) deleteKeyRef.current = null;
       if (alive.current) setError((cause as Error).message || "Chưa xóa được minh chứng.");
     } finally {
       running.current = false;
@@ -489,6 +504,13 @@ export function ShiftEditor({
 
   async function prepareAndSave(submit: boolean, skipSubmitConfirm = false) {
     if (!api || !session || running.current) return;
+    if (stockState.hasPhoto || stockState.blocking) {
+      setTab("inventory");
+      setInventoryTab("vehicles");
+      setError("Đang có ảnh biển số xe Lưu kho chưa gửi xong. Gửi hoặc hủy ảnh biển số trước khi lưu/chốt báo cáo.");
+      requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: true }));
+      return;
+    }
     setError("");
     setNotice("");
     setIssues([]);
@@ -609,35 +631,42 @@ export function ShiftEditor({
 
       if (!plan.draftSaved) {
         setSaveStatus("Đang lưu bản nháp báo cáo…");
-        let revision = currentRecord?.revision;
-        if (currentRecord) {
+        if (currentRecord && plan.draftRevision === undefined) {
           const latest = await api.shift(String(currentRecord.id));
           if (latest.status !== "draft") {
             throw new ApiError("Báo cáo đã chốt. Mở lại báo cáo để kiểm tra.", 409, "CONFLICT");
           }
-          revision = latest.revision;
+          plan.draftRevision = latest.revision;
+          plan.draftRecordId = latest.id;
           currentRecord = latest;
         }
-        activeOp = currentRecord ? `shift.update:${currentRecord.id}` : "shift.create";
-        activeKey = plan.draftKey;
+        const targetId = plan.draftRecordId ?? currentRecord?.id;
+        const targetRevision = plan.draftRevision ?? currentRecord?.revision;
+        activeOp = targetId ? `shift.update:${targetId}` : "shift.create";
+        const reserved = await pendingWrites.reserve(scope, activeOp, () => plan.draftKey);
+        if (reserved !== plan.draftKey) throw new ApiError('Còn bản nháp ca chờ đối chiếu. Mở Tài khoản để kiểm tra kết quả.', 409, 'REQUEST_KEY_REUSED');
+        activeKey = reserved;
         const saved = await api.saveShift(
           {
             payload: plan.input,
             status: "draft",
-            ...(currentRecord ? { id: currentRecord.id, revision } : {}),
+            ...(targetId ? { id: targetId, revision: targetRevision } : {}),
           },
           plan.draftKey,
         );
+        await pendingWrites.complete(scope, activeOp, reserved).catch(() => {});
         if (!alive.current) return;
-        await pendingWrites.complete(scope, activeOp, activeKey).catch(() => {});
         activeOp = null;
         activeKey = null;
         plan.draftSaved = true;
-
-        const refreshed = await api.shift(String(saved.id));
+        plan.savedDraftId = saved.id;
+      }
+      if (plan.savedDraftId) {
+        const refreshed = await api.shift(String(plan.savedDraftId));
         if (!alive.current) return;
         currentRecord = refreshed;
         setRecord(refreshed);
+        plan.savedDraftId = undefined;
       }
 
       const queued = [...pendingMediaRef.current];
@@ -675,19 +704,24 @@ export function ShiftEditor({
 
       if (plan.submit && currentRecord) {
         setSaveStatus("Đang chốt và gửi báo cáo…");
+        if (plan.submitRevision === undefined) {
+          plan.submitRevision = currentRecord.revision;
+        }
         activeOp = `shift.update:${currentRecord.id}`;
-        activeKey = plan.submitKey;
+        const reserved = await pendingWrites.reserve(scope, activeOp, () => plan.submitKey);
+        if (reserved !== plan.submitKey) throw new ApiError('Còn thao tác chốt ca chờ đối chiếu. Mở Tài khoản để kiểm tra kết quả.', 409, 'REQUEST_KEY_REUSED');
+        activeKey = reserved;
         await api.saveShift(
           {
             payload: plan.input,
             status: "submitted",
             id: currentRecord.id,
-            revision: currentRecord.revision,
+            revision: plan.submitRevision,
           },
           plan.submitKey,
         );
+        await pendingWrites.complete(scope, activeOp, reserved).catch(() => {});
         if (!alive.current) return;
-        await pendingWrites.complete(scope, activeOp, activeKey).catch(() => {});
         activeOp = null;
         activeKey = null;
 
@@ -1071,9 +1105,10 @@ export function ShiftEditor({
                   </Card>
                 ) : (
                   <ShiftStockPhotos
-                    key={`${record.id}:${record.revision}`}
+                    key={String(record.id)}
                     report={record}
                     writable={record.status === "draft"}
+                    onStateChange={setStockState}
                     onChanged={() => {
                       void refreshSavedRecord(record.id);
                     }}
@@ -1254,7 +1289,8 @@ export function ShiftEditor({
 
             {(!stockPhotosRequired ||
               record?.photos?.includes("vehicles") ||
-              record?.media?.some((item) => item.category === "vehicles")) &&
+              record?.media?.some((item) => item.category === "vehicles") ||
+              pendingMedia.some((item) => item.category === "vehicles")) &&
               renderInlineEvidence(["vehicles"])}
           </Card>
         )}

@@ -36,7 +36,7 @@ function grantState(grant: RegistrationGrant, now = Date.now()) {
 function Board({ initialDate, initialStaff }: { initialDate?: string; initialStaff?: string }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient(), running = useRef(false);
   const startDay = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : dutyToday();
-  const [month, setMonth] = useState(() => startDay.slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(initialStaff ?? ''), [day, setDay] = useState(startDay);
+  const [month, setMonth] = useState(() => startDay.slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(() => canManageShiftRegistration(session!.user) ? initialStaff ?? '' : ''), [day, setDay] = useState(startDay);
   const [range,setRange]=useState(()=>registrationMonthRange(startDay.slice(0, 7))),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
   const [pending, setPending] = useState<{ input: RegistrationInput; staff: RegisteredStaff } | null>(null), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reason,setReason]=useState(''),[confirmedBy,setConfirmedBy]=useState(''),[channel,setChannel]=useState(''),[note,setNote]=useState('');

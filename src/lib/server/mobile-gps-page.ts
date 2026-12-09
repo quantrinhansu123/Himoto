@@ -62,7 +62,7 @@ export async function readMobileGpsPage(db: Pick<PoolClient, 'query'>, query: Mo
     query.provider, query.state, query.search.toLowerCase(), query.page, query.vehicle_status]);
   const row = result.rows[0];
   const events = devicesOnly ? { rows: [] } : await readGpsEvents(db, query.store, query.event_source, query.event_device);
-  const stores = await db.query('SELECT id,store_name FROM himoto.stores ORDER BY store_name,id');
+  const stores = await db.query(`SELECT s.id,s.store_name FROM himoto.stores s WHERE ${nonDemoStoreAliasSql('s', 'all')} ORDER BY s.store_name,s.id`);
   const iso = (value: unknown) => value == null ? null : value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
   const dates = ['sync_received_at','heartbeat_at','provider_reported_at','position_recorded_at','stopped_since','provider_stopped_since'];
   return {

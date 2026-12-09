@@ -10,6 +10,7 @@ import {
   CircleUserRound,
 } from "lucide-react-native";
 import { useSession } from "@/providers/session";
+import { isRestrictedCallRole } from "../../../../shared/access-permissions";
 import { useTheme } from "@/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text, useWindowDimensions } from "react-native";
@@ -20,6 +21,7 @@ export default function TabLayout() {
   const { fontScale } = useWindowDimensions();
   const { session } = useSession();
   const permissions = session?.user.permissions || [];
+  const restrictedCall = isRestrictedCallRole(session?.user);
   return (
     <Tabs
       screenListeners={({ route }) => ({
@@ -59,6 +61,7 @@ export default function TabLayout() {
         name="index"
         options={{
           title: "Thao tác",
+          href: restrictedCall ? null : undefined,
           tabBarIcon: ({ color, size }) => (
             <House color={color} size={size} />
           ),

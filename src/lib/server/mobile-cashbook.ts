@@ -183,6 +183,24 @@ export async function readMobileCashbookTransactions(user: SessionUser, rawKind:
       type: row.type === "out" ? "expense" : "income", amount: Number(row.amount ?? 0), actorName: String(row.user_name || ""), contractCode: String(row.contract_code || ""), content: String(row.content || "") })) };
   }, true);
 }
+export async function exportMobileCashbookTransactions(user: SessionUser, rawKind: string, rawId: string, params: URLSearchParams) {
+  allowed(user);
+  const kind = mobileCashbookKind(rawKind), id = accountId(rawId);
+  paramsOnly(params, ["from", "to", "export"]);
+  const type = params.get("export");
+  if (type !== "income" && type !== "expense") throw new MobileError("Loại phiếu xuất không hợp lệ.");
+  const { from, to } = dateRange(params);
+  return transaction(user, true, async client => {
+    if (!await profile(client, kind, id)) throw new MobileError("Tài khoản không còn trong phạm vi truy cập.", 404, "NOT_FOUND");
+    const rows = await readDatabaseCashbookTransactions(client, kind, id, from, to, true);
+    return mobileFilteredWorkbook(`himoto-so-quy-${kind}-${id}-${type}`, ["ID", "Ngày", "Giờ", "Mã HĐ", "Nội dung", "Người thực hiện", "Số tiền"],
+      rows.filter(row => row.type === (type === "expense" ? "out" : "in")).map(row => {
+        const {date, time} = cashbookDateTime(row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at);
+        return [String(row.id), date?.split("-").reverse().join("/") ?? "", time ?? "", String(row.contract_code || ""), String(row.content || ""),
+          String(row.user_name || ""), Number(row.amount || 0)];
+      }));
+  }, true);
+}
 export async function saveMobileCashbookAccount(user: SessionUser, rawKind: string, rawId: string | null, action: "create" | "update" | "status" | "delete", request: NextRequest) {
   allowed(user, true); const kind = mobileCashbookKind(rawKind), id = rawId === null ? null : accountId(rawId), key = mobileRequestKey(request.headers.get("Idempotency-Key"));
   if ((action === "create") !== (id === null) || request.nextUrl.searchParams.size) throw new MobileError("Thao tác tài khoản không hợp lệ.");

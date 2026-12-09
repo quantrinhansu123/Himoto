@@ -190,7 +190,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() =>
                     router.push({
                       pathname: "/vehicle-transfer-editor/[id]",
-                      params: { id, ...(transfer?.id ? { eventId: String(transfer.id) } : {}) },
+                      params: { id, ...(!isTransferSender && transfer?.id ? { eventId: String(transfer.id) } : {}) },
                     })
                   }
                 />
@@ -266,12 +266,12 @@ function VehicleProfile({ id }: { id: string }) {
           <VehicleProfileCard profile={row} />
 
           {/* Inline Vehicle Photos & Registration Papers (Giống Web VehicleDetail) */}
-          <InlineRecordMedia
+          {isAdminAccount(session?.user) && <InlineRecordMedia
             target={{ entity: "vehicles", id: Number(id), kind: "vehicle", referenceId: Number(id) }}
             title="Ảnh xe & Giấy tờ xe"
             description="Xem và bổ sung ảnh hiện trạng xe hoặc giấy tờ xe (Cà vẹt chỉ quản trị viên quản lý)."
             readOnly={!row.canEdit}
-          />
+          />}
 
           {/* Counter Action Grid (Lưới tác vụ quầy 2 cột chuẩn Mobile & Web) */}
           <Card style={{ gap: 14, padding: 16 }}>
@@ -449,27 +449,9 @@ function VehicleProfile({ id }: { id: string }) {
               )}
               {historyQuery.data && !!historyQuery.data.rows.length && (
                 <FileExportButton
-                  label={`Tải Excel lịch sử xe (${historyQuery.data.rows.length})`}
+                  label={`Tải Excel lịch sử xe (${historyQuery.data.total})`}
                   disabled={historyQuery.isFetching}
-                  load={(signal) =>
-                    api!.exportWorkbook(
-                      {
-                        filename: `himoto-lich-su-xe-${id}`,
-                        headers: ["Thời điểm", "Sự kiện", "Biển số", "Cơ sở đi", "Cơ sở đến", "Vị trí", "Người thực hiện", "Ghi chú"],
-                        rows: (historyQuery.data?.rows || []).map((r) => [
-                          r.at ? dateTime(r.at) : "",
-                          r.label,
-                          r.license || "",
-                          r.responsible_store || "",
-                          r.beneficiary_store || "",
-                          r.location || "",
-                          r.actor || "",
-                          r.note || "",
-                        ]),
-                      },
-                      signal,
-                    )
-                  }
+                  load={signal => api!.exportVehicleHistory(id, new URLSearchParams({ export: "1", action: historyAction, search: debouncedSearch }), signal)}
                 />
               )}
               {historyQuery.isError && <InlineError message={historyQuery.error.message} />}

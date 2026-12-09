@@ -13,6 +13,7 @@ import type {
   MobileDraftCustomer,
   MobileDraftVehicle,
 } from "@himoto/mobile-contract";
+import { validDraftTime } from '@himoto/mobile-draft-validation';
 import { useSession } from "@/providers/session";
 import { money, useTheme } from "@/theme";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -356,6 +357,7 @@ export function DraftVehiclePicker({
   initialStore,
   selectedIds,
   lifecycleId,
+  rentalWindow,
   ownershipStoreIds,
   historical = false,
   monthly = false,
@@ -366,6 +368,7 @@ export function DraftVehiclePicker({
   initialStore: string;
   selectedIds: string[];
   lifecycleId?: string;
+  rentalWindow?: { startsAt: string; endsAt: string; draftId?: number };
   ownershipStoreIds?: number[];
   historical?: boolean;
   monthly?: boolean;
@@ -383,19 +386,26 @@ export function DraftVehiclePicker({
   // Match Web VehiclePicker: typing >= 2 chars searches across all stores so plates at other branches are found immediately.
   const effectiveStore = settled.trim().length >= 2 ? "" : store;
   const query = useInfiniteQuery({
-    queryKey: ["draft-vehicle-picker", session?.user.id, lifecycleId, effectiveStore, settled],
+    queryKey: ["draft-vehicle-picker", session?.user.id, lifecycleId, effectiveStore, settled, rentalWindow],
     initialPageParam: 1,
     enabled: !!api,
     gcTime: 0,
-    queryFn: ({ pageParam, signal }) =>
-      (lifecycleId ? (query: string, signal?: AbortSignal) => api!.lifecycleInventory(lifecycleId, query, signal) : api!.draftInventory)(
+    queryFn: async ({ pageParam, signal }) => {
+      const inventory = await (lifecycleId ? (query: string, signal?: AbortSignal) => api!.lifecycleInventory(lifecycleId, query, signal) : api!.draftInventory)(
         new URLSearchParams({
           page: String(pageParam),
           search: settled,
           ...(effectiveStore ? { store: effectiveStore } : {}),
         }).toString(),
         signal,
-      ),
+      );
+      const conflicts = !historical && rentalWindow && inventory.rows.length &&
+        validDraftTime(rentalWindow.startsAt) && validDraftTime(rentalWindow.endsAt) && rentalWindow.endsAt > rentalWindow.startsAt
+        ? await api!.draftAvailability({ ...rentalWindow, vehicleIds: inventory.rows.map(row => Number(row.vehicle.id)) }, signal)
+        : null;
+      const blocked = new Set(conflicts?.vehicles.filter(row => row.hasHardBlocker).map(row => row.id));
+      return {...inventory, rows: inventory.rows.map(row => ({...row, rentalConflict: blocked.has(Number(row.vehicle.id))}))};
+    },
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });
   const needle = settled.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -485,6 +495,7 @@ export function DraftVehiclePicker({
                   priceLabel,
                   notInOwnershipStock ? "Chưa vào kho Thuê sở hữu" : "",
                   inTransitBlocked ? "Xe đang luân chuyển kho — không thể giao" : "",
+                  item.rentalConflict ? "Trùng lịch thuê" : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -494,7 +505,7 @@ export function DraftVehiclePicker({
                 disabled={
                   selectedIds.includes(item.vehicle.id) ||
                   notInOwnershipStock ||
-                  inTransitBlocked ||
+                  inTransitBlocked || item.rentalConflict ||
                   (!!lifecycleId && item.status !== "ready")
                 }
                 onPress={() =>

@@ -6,6 +6,7 @@ import { uuid } from 'expo';
 import { copyText } from '@/lib/clipboard';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 import { useTheme } from '@/theme';
 import { accountWriteOperations, type ManagedAccount } from '../../../shared/mobile-managed-accounts';
 import { Button, Card, InfoBanner, InlineError } from './ui';
@@ -116,13 +117,8 @@ export function ManagedPasswordPanel({ record }: { record: ManagedAccount }) {
       setPassword(result.password);
       setShown(true);
     } catch (cause) {
-      const status = typeof (cause as { status?: unknown })?.status === 'number' ? (cause as { status: number }).status : 0;
-      if (activeKey && status >= 400 && status < 500) {
-        const resolved = await api.resolveWrite(activeKey, operation).catch(() => null);
-        if (resolved && (resolved.status === 'cancelled' || resolved.status === 'committed')) {
-          await pendingWrites.complete(scope, operation, activeKey).catch(() => {});
-          if (alive.current) setPending(false);
-        }
+      if (activeKey && await releasePendingOnRejection(scope, operation, activeKey, cause)) {
+        if (alive.current) setPending(false);
       }
       if (alive.current) setError((cause as Error).message || 'Chưa xem được mật khẩu. Vui lòng thử lại.');
     } finally {

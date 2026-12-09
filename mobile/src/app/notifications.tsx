@@ -316,8 +316,8 @@ export default function Notifications() {
               <Bell size={20} color={theme.primary} />
             </View>
             <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '800', flexShrink: 1 }}>
                   Trung tâm thông báo
                 </Text>
                 {unreadCount > 0 && (

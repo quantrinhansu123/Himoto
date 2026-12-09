@@ -59,7 +59,8 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
     const frame = requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: !reducedMotion }));
     return () => cancelAnimationFrame(frame);
   }, [localError, action.error, action.key, reducedMotion]);
-  const locked = !action.checked || action.busy || action.checking || !!action.key || !!action.receipt;
+  const [uploadingBill, setUploadingBill] = useState(false);
+  const locked = uploadingBill || !action.checked || action.busy || action.checking || !!action.key || !!action.receipt;
   const amount = customAmount ?? (data ? String(data.period.remaining) : ""), note = customNote ?? (data ? `Thu gia hạn #${data.period.version} · ${data.code}` : "");
   const availableAccounts = data?.accounts.filter(row => row.method === method) || [];
   const effectiveAccount = account || (availableAccounts.length === 1 ? `${method}:${availableAccounts[0].id}` : "");
@@ -160,6 +161,7 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
           {(billLedger.pending||!!billLedger.error)&&<InlineError message={billLedger.error||"Có lần lưu bill chưa được xác nhận. Mở bước bill và kiểm tra kết quả trước khi ghi khoản thu."}/>}
           <InlineRenewalBill
             contractId={id}
+            onBusyChange={setUploadingBill}
             version={data.period.version}
             orderRevision={data.revision}
             collection
@@ -178,7 +180,7 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
         </View>
       </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title="Xác nhận khoản đã thu theo kỳ?" message={`${data.code} · kỳ gia hạn #${confirm.version}. Thực nhận ${money(Number(confirm.amount))} · ${chosenAccount?.label || ""} · ${confirm.paid_at.replace("T", " ")}. Phí kỳ còn thiếu sau lần thu: ${money(data.period.remaining - Number(confirm.amount))}. Tổng hợp đồng và hẹn trả được giữ nguyên.${confirm.acknowledge_overpayment ? ` Khoản thu vượt số tiền hợp đồng còn thiếu ${money(Number(confirm.amount) - data.rentalRemaining!)}; chỉ xác nhận khi tiền đã thực nhận đúng như trên.` : ""}`}
-      confirmLabel="Xác nhận đã thu cho kỳ" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); void action.submit(input); }} />}
+      confirmLabel="Xác nhận đã thu cho kỳ" onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); if (!uploadingBill) void action.submit(input); }} />}
     {overlays}
   </SafeAreaView>;
 }

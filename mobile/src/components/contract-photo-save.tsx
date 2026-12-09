@@ -11,6 +11,7 @@ import { pendingContractPhotoLabel } from '@/lib/contract-photo-label';
 import type { useContractPhotos } from '@/hooks/use-contract-photos';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { uploadSignedRecordVideo } from '@/lib/record-video';
 import { isDirectVideoCandidate, putDirectRecordVideo } from '@/lib/direct-record-video';
@@ -341,6 +342,9 @@ export function ContractPhotoSave({
         await pendingWrites.complete(scope, vidOp, reserved.key);
         if (!current(at)) return;
         docs.current.markVideoSaved(item.id, contractId);
+      } catch (cause) {
+        await releasePendingOnRejection(scope, vidOp, reserved.key, cause);
+        throw cause;
       } finally {
         clearTimeout(timeout);
       }
@@ -354,6 +358,7 @@ export function ContractPhotoSave({
     setBusy(true);
     setError('');
     setConfirm(null);
+    let activePhotoKey = '';
     try {
       let skipped = 0;
       for (const row of orderContractPhotoUploads(
@@ -385,6 +390,7 @@ export function ContractPhotoSave({
             'Còn thao tác ảnh trên hợp đồng này. Vào Tài khoản để đối chiếu trước khi lưu ảnh.',
           );
         }
+        activePhotoKey = reserved.key;
         setKey(reserved.key);
         if (!reserved.created) {
           throw Error('Có yêu cầu ảnh khác trên hồ sơ. Đối chiếu mã cũ trước khi gửi.');
@@ -404,6 +410,7 @@ export function ContractPhotoSave({
         );
         if (!current(at)) return;
         await acknowledge(proof, reserved.key);
+        activePhotoKey = '';
         if (!current(at)) return;
       }
       if (!skipped && docs.current.getVideos().some((v) => v.savedTo !== contractId)) {
@@ -419,7 +426,14 @@ export function ContractPhotoSave({
         await finishPhotos();
       }
     } catch (cause) {
-      if (current(at)) fail(cause);
+      const released = await releasePendingOnRejection(scope, operation, activePhotoKey, cause);
+      if (current(at)) {
+        if (released) {
+          attempt.current = null;
+          setKey(null);
+        }
+        fail(cause);
+      }
     } finally {
       running.current = false;
       if (alive.current) setBusy(false);

@@ -24,9 +24,12 @@ export function ReminderBatch({ ids, onClose, onSent, onOpenHistory }: { ids: nu
         setSendingId(item.id);
         const c = item.context, operation = reminderOperation(c.id), intent = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase()); if (!alive.current) return;
         setItems(previous => previous.map(row => row.id === item.id ? { ...row, key: intent.key } : row));
+        let sent = false;
         try {
           if (!intent.created) throw Error(`${c.code}: còn lần gửi chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.`);
-          await api.sendReminder({ order_id: c.id, revision: c.revision, amount: c.amount, phone: c.phone, message: c.message }, intent.key); if (!alive.current) return;
+          await api.sendReminder({ order_id: c.id, revision: c.revision, amount: c.amount, phone: c.phone, message: c.message }, intent.key);
+          sent = true;
+          if (!alive.current) return;
           const proof = await api.reminderResult(intent.key); if (!alive.current) return;
           if (proof.receipt.order_id !== c.id || proof.receipt.amount !== c.amount || proof.receipt.phone !== c.phone || proof.receipt.message !== c.message.trim()) throw Error(`${c.code}: lịch sử chưa khớp lần gửi. Giữ mã để đối chiếu.`);
           setItems(previous => previous.map(row => row.id === item.id ? { ...row, status: proof.receipt.status } : row));
@@ -35,7 +38,7 @@ export function ReminderBatch({ ids, onClose, onSent, onOpenHistory }: { ids: nu
           // explicit recovery while continuing the other authorized contracts.
           if(proof.receipt.status==="accepted"||proof.receipt.status==="failed")await pendingWrites.complete(scope,operation,intent.key);
         } catch(cause) {
-          const released = intent.created ? await releasePendingOnRejection(scope, operation, intent.key, cause) : false;
+          const released = intent.created && !sent ? await releasePendingOnRejection(scope, operation, intent.key, cause) : false;
           if(!alive.current)return;
           setItems(previous=>previous.map(row=>row.id===item.id?{...row,key:released?undefined:row.key,error:(cause as Error).message}:row));
         }

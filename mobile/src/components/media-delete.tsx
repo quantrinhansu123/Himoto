@@ -8,6 +8,7 @@ import {isMobileMediaIdentity,isMobileMediaSlot,type MobileMediaEntity,type Mobi
 import {mediaDeleteOperation,mediaMutationOperations,type MobileMediaDeleteReceipt} from '../../../shared/mobile-media-delete';
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {dateTime,useTheme} from '@/theme';
 import {Button,Card,InlineError,StateView} from './ui';
 import {BillPhoto} from './bill-photo';
@@ -44,13 +45,21 @@ function DeleteForm({entity,id,initial,slot}:{entity:MobileMediaEntity;id:number
   useFocusEffect(useCallback(()=>{void load();},[load]));
   async function remove(prepared:MobileMediaSlotInfo){
     if(!api||running.current||key||!prepared.photo)return;running.current=true;setBusy(true);setConfirm(null);setError('');setNotice('');
+    let reservedKey='';
     try{
       const pending=await pendingWrites.reserveExclusive(scope,operation,mediaMutationOperations(entity,id),()=>uuid.v4().toLowerCase());if(!alive.current)return;
-      if(pending.operation!==operation)throw Error('Còn thao tác ảnh trên hồ sơ này. Vào Tài khoản để đối chiếu trước khi xóa.');setKey(pending.key);
+      if(pending.operation!==operation)throw Error('Còn thao tác ảnh trên hồ sơ này. Vào Tài khoản để đối chiếu trước khi xóa.');reservedKey=pending.key;setKey(pending.key);
       if(!pending.created)throw Error('Còn yêu cầu xóa chưa đối chiếu. Giữ mã và kiểm tra kết quả trước.');
-      const proof=await api.deleteRecordMedia(prepared,pending.key);if(!alive.current)return;verify(proof);setReceipt(proof);setNotice('Đã xóa tệp khỏi đúng mục hồ sơ. Kiểm tra phiếu trước khi tiếp tục.');
+      const proof=await api.deleteRecordMedia(prepared,pending.key);if(!alive.current)return;verify(proof);await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});setKey(null);setReceipt(proof);setNotice('Đã xóa tệp khỏi đúng mục hồ sơ.');
       void cache.invalidateQueries({queryKey:['record-media']});
-    }catch(cause){if(alive.current){setError((cause as Error).message);setNotice('Chưa xác nhận kết quả xóa. Đối chiếu yêu cầu trước khi thử lại.');}}
+    }catch(cause){
+      const released=await releasePendingOnRejection(scope,operation,reservedKey,cause);
+      if(alive.current){
+        if(released)setKey(null);
+        setError((cause as Error).message);
+        if(!released)setNotice('Chưa xác nhận kết quả xóa. Đối chiếu yêu cầu trước khi thử lại.');
+      }
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve(){
@@ -64,8 +73,8 @@ function DeleteForm({entity,id,initial,slot}:{entity:MobileMediaEntity;id:number
   }
   const openPhotos=()=>router.replace({pathname:'/record-media/[entity]/[id]',params:{entity,id:String(id)}});
   async function acknowledge(){
-    if(!key||!receipt||running.current)return;running.current=true;setBusy(true);setError('');
-    try{verify(receipt);if(receipt.requestId!==key)throw Error('Phiếu xóa không khớp mã đang chờ.');await pendingWrites.complete(scope,operation,key);if(!alive.current)return;void cache.invalidateQueries({queryKey:['record-media']});openPhotos();}
+    if(!receipt||running.current)return;running.current=true;setBusy(true);setError('');
+    try{verify(receipt);if(key){if(receipt.requestId!==key)throw Error('Phiếu xóa không khớp mã đang chờ.');await pendingWrites.complete(scope,operation,key);}if(!alive.current)return;void cache.invalidateQueries({queryKey:['record-media']});openPhotos();}
     catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy(false);}
   }
   const photo=info?.photo,metadataReview=!!photo&&(!photo.readable||imageFailed);

@@ -29,6 +29,7 @@ export type PendingShiftMediaItem = {
   gps: AttendanceLocation | null;
   photo?: RecordMediaPhoto;
   video?: RecordVideo;
+  cloud?: MobileVideoCloudReceipt | MobileVideoBrowserReceipt;
 };
 
 export function disposePendingShiftMedia(items: readonly PendingShiftMediaItem[]) {
@@ -91,61 +92,89 @@ export async function uploadPendingShiftMediaItem({
     else signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), 240_000);
     const review = { revision, stage, category: item.category };
+    const findAlreadySaved = async (): Promise<{ revision: number; media: ShiftMedia } | null> => {
+      try {
+        const latest = await api.shift(String(reportId), controller.signal);
+        const existing = (latest.media || []).find((m) => m.id === mediaId);
+        if (existing) return { revision: latest.revision, media: existing };
+      } catch {}
+      return null;
+    };
     try {
-      onProgress?.("Đang kiểm tra cấu hình tải video…");
-      const config = await api.shiftVideoConfig(String(reportId), review, item.key, controller.signal);
-      let cloud: MobileVideoCloudReceipt | MobileVideoBrowserReceipt | undefined;
-      if (config.direct && (await isDirectVideoCandidate(item.video))) {
-        const hash = await item.video.sha256();
-        const signed = await api.signShiftDirectVideo(
-          String(reportId),
-          review,
-          item.key,
-          actorId,
-          item.video.size,
-          hash,
-          controller.signal,
-        );
-        if ("receipt" in signed) {
-          cloud = signed.receipt;
-        } else {
-          onProgress?.("Đang tải video lên bộ nhớ đám mây…");
-          await putDirectRecordVideo(item.video, signed, actorId, item.key, hash, controller.signal);
-          onProgress?.("Đang xác minh video…");
-          try {
-            cloud = (
-              await api.verifyShiftDirectVideo(String(reportId), review, item.key, signed.ticket, controller.signal)
-            ).receipt;
-          } catch (cause) {
-            if (!(cause instanceof ApiError && cause.code === "VIDEO_CONVERSION_REQUIRED")) throw cause;
+      let cloud: MobileVideoCloudReceipt | MobileVideoBrowserReceipt | undefined = item.cloud;
+      if (!cloud) {
+        onProgress?.("Đang kiểm tra cấu hình tải video…");
+        let config;
+        try {
+          config = await api.shiftVideoConfig(String(reportId), review, item.key, controller.signal);
+        } catch (cause) {
+          if (cause instanceof ApiError && cause.status === 409) {
+            const existing = await findAlreadySaved();
+            if (existing) return existing;
+          }
+          throw cause;
+        }
+        if (config.direct && (await isDirectVideoCandidate(item.video))) {
+          const hash = await item.video.sha256();
+          const signed = await api.signShiftDirectVideo(
+            String(reportId),
+            review,
+            item.key,
+            actorId,
+            item.video.size,
+            hash,
+            controller.signal,
+          );
+          if ("receipt" in signed) {
+            cloud = signed.receipt;
+          } else {
+            onProgress?.("Đang tải video lên bộ nhớ đám mây…");
+            await putDirectRecordVideo(item.video, signed, actorId, item.key, hash, controller.signal);
+            onProgress?.("Đang xác minh video…");
+            try {
+              cloud = (
+                await api.verifyShiftDirectVideo(String(reportId), review, item.key, signed.ticket, controller.signal)
+              ).receipt;
+            } catch (cause) {
+              if (!(cause instanceof ApiError && cause.code === "VIDEO_CONVERSION_REQUIRED")) throw cause;
+            }
           }
         }
-      }
-      if (!cloud) {
-        onProgress?.("Đang chuẩn hóa và tải video…");
-        const signed = await api.signShiftVideo(String(reportId), review, item.key, controller.signal);
-        cloud = await uploadSignedRecordVideo(item.video, signed, actorId, item.key, controller.signal);
+        if (!cloud) {
+          onProgress?.("Đang chuẩn hóa và tải video…");
+          const signed = await api.signShiftVideo(String(reportId), review, item.key, controller.signal);
+          cloud = await uploadSignedRecordVideo(item.video, signed, actorId, item.key, controller.signal);
+        }
+        item.cloud = cloud;
       }
       onProgress?.("Đang gắn video vào báo cáo…");
-      const saved = await api.saveShiftVideo(
-        String(reportId),
-        mediaId,
-        review,
-        cloud,
-        item.key,
-        item.gps,
-      );
-      return {
-        revision: saved.revision,
-        media: {
-          id: mediaId,
-          category: item.category,
-          stage,
-          mime_type: "video/mp4",
-          filename: item.filename,
-          url: api.shiftMediaSource(reportId, mediaId).uri,
-        },
-      };
+      try {
+        const saved = await api.saveShiftVideo(
+          String(reportId),
+          mediaId,
+          review,
+          cloud,
+          item.key,
+          item.gps,
+        );
+        return {
+          revision: saved.revision,
+          media: {
+            id: mediaId,
+            category: item.category,
+            stage,
+            mime_type: "video/mp4",
+            filename: item.filename,
+            url: api.shiftMediaSource(reportId, mediaId).uri,
+          },
+        };
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 409) {
+          const existing = await findAlreadySaved();
+          if (existing) return existing;
+        }
+        throw cause;
+      }
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
@@ -248,6 +277,9 @@ export function ShiftInlineEvidence({
     }
   }
 
+  const videoControllerRef = useRef<AbortController | null>(null);
+  const [invalidVideoIds, setInvalidVideoIds] = useState<Record<string, string>>({});
+
   async function captureVideo(slot: ShiftEvidenceSlot) {
     if (lock.current || disabled || readonly) return;
     if (totalVideos >= 3) {
@@ -259,6 +291,7 @@ export function ShiftInlineEvidence({
     setPrepProgress(null);
     setError("");
     const controller = new AbortController();
+    videoControllerRef.current = controller;
     try {
       const gpsPromise = locateAttendanceSilent();
       const video = await selectRecordVideo(
@@ -269,6 +302,7 @@ export function ShiftInlineEvidence({
       );
       if (!video) return;
       const gps = await gpsPromise;
+      if (controller.signal.aborted) { video.dispose(); return; }
       onAddItem({
         id: uuid.v4().toLowerCase(),
         key: uuid.v4().toLowerCase(),
@@ -279,8 +313,11 @@ export function ShiftInlineEvidence({
         video,
       });
     } catch (cause) {
-      setError((cause as Error).message || "Chưa quay được video minh chứng.");
+      if (!controller.signal.aborted) {
+        setError((cause as Error).message || "Chưa quay được video minh chứng.");
+      }
     } finally {
+      if (videoControllerRef.current === controller) videoControllerRef.current = null;
       lock.current = false;
       setBusySlot(null);
       setPrepProgress(null);
@@ -405,7 +442,24 @@ export function ShiftInlineEvidence({
                       key={item.video.uri}
                       source={{ uri: item.video.uri, useCaching: false }}
                       label={item.filename}
+                      onReady={(ready, duration) => {
+                        if (!ready) return;
+                        if (!Number.isFinite(duration) || duration <= 0 || duration > MOBILE_SHIFT_VIDEO_SECONDS) {
+                          setInvalidVideoIds((cur) => ({
+                            ...cur,
+                            [item.id]: `Video dài quá ${MOBILE_SHIFT_VIDEO_SECONDS} giây hoặc không đọc được thời lượng. Vui lòng bỏ và quay lại video ngắn hơn.`,
+                          }));
+                        } else {
+                          setInvalidVideoIds((cur) => {
+                            if (!cur[item.id]) return cur;
+                            const next = { ...cur };
+                            delete next[item.id];
+                            return next;
+                          });
+                        }
+                      }}
                     />
+                    {!!invalidVideoIds[item.id] && <InlineError message={invalidVideoIds[item.id]} />}
                     <Text style={{ color: theme.muted, fontSize: 12.5 }}>
                       {(item.video.size / 1024 / 1024).toFixed(1)} MB
                       {item.video.duration ? ` · ${Math.ceil(item.video.duration)} giây` : ""}
@@ -426,9 +480,18 @@ export function ShiftInlineEvidence({
             ))}
 
             {videoBusy && prepProgress !== null && (
-              <Text style={{ color: theme.muted, fontSize: 12.5 }}>
-                Đang chuẩn bị video… {prepProgress}%
-              </Text>
+              <View style={{ gap: 6 }}>
+                <Text style={{ color: theme.muted, fontSize: 12.5 }}>
+                  Đang chuẩn bị video… {prepProgress}%
+                </Text>
+                <Button
+                  size="sm"
+                  secondary
+                  danger
+                  label="Hủy chuẩn bị video"
+                  onPress={() => videoControllerRef.current?.abort()}
+                />
+              </View>
             )}
 
             {!readonly && Platform.OS !== "web" && (

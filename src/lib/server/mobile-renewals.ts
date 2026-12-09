@@ -39,7 +39,7 @@ export async function mobileRenewalItems(client:PoolClient,id:number,context:Pay
       .filter(item=>backfill||!item.completed_at||context.status==="bad_debt")
       .map(item=>({id:item.item_id,vehicleId:item.vehicle_id,name:item.vehicle_name,license:item.license,revision:item.item_revision,returnAt:item.scheduled_return_at,dailyPrice:item.daily_price,renewalAmount:backfill?null:(activeById.get(item.item_id)?.renewal_amount??item.daily_price??null),startedAt:item.scheduled_start_at,completedAt:item.completed_at}));
   }
-  return context.items.map(item=>({id:item.id,vehicleId:item.vehicle_id,name:item.name,license:item.license,revision:item.revision,returnAt:item.return_at,dailyPrice:item.daily_price,renewalAmount:item.renewal_amount}));
+  return context.items.map(item=>({id:item.id,vehicleId:item.vehicle_id,name:item.name,license:item.license,revision:item.revision,returnAt:item.return_at,startedAt:item.rent_at??null,dailyPrice:item.daily_price,renewalAmount:item.renewal_amount}));
 }
 
 export async function readMobileRenewalPreparation(user: SessionUser, value: string, request: NextRequest): Promise<MobileRenewalPreparation> {

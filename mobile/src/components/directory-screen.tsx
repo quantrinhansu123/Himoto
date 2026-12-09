@@ -33,7 +33,7 @@ export function DirectoryScreen({ kind, initialStore }: { kind: MobileDirectoryK
     else { setStoreOverride(null); setGlobalStore(next); }
   };
   const [input, setInput] = useState(""), [status, setStatus] = useState("");
-  const [position, setPosition] = useState(""), search = useDebouncedValue(input);
+  const [position, setPosition] = useState(""), search = useDebouncedValue(input.trim());
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [storeTab, setStoreTab] = useState<"stores" | "work_shifts">("stores");
   const searchAllStaff = kind === 'staff' && !initialStore && canReadAll && Boolean(search);

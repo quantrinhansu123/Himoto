@@ -11,7 +11,7 @@ const BranchContext = createContext<BranchContextValue | null>(null);
 export function BranchProvider({ children }: PropsWithChildren) {
   const { session } = useSession();
   const userKey = session
-    ? `${session.user.id}:${session.user.storeId ?? ""}:${session.user.allStores}:${session.user.allStoresRead}`
+    ? `${session.user.id}:${session.user.storeId ?? ""}:${session.user.allStores}:${session.user.allStoresRead}:${session.user.allContractsRead}:${session.user.scopeAllRevenue}`
     : "";
   const defaultStore = session?.user.allStores
     ? "all"
@@ -23,7 +23,12 @@ export function BranchProvider({ children }: PropsWithChildren) {
 
   const selectStore = (next: string) => {
     if (!session) return;
-    const canReadAll = Boolean(session.user.allStores || session.user.allStoresRead);
+    const canReadAll = Boolean(
+      session.user.allStores ||
+        session.user.allStoresRead ||
+        session.user.allContractsRead ||
+        session.user.scopeAllRevenue,
+    );
     if (!canReadAll && session.user.storeId && next !== String(session.user.storeId)) {
       setOverride({ key: userKey, store: String(session.user.storeId) });
       return;

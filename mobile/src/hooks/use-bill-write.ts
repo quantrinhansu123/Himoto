@@ -63,6 +63,7 @@ export function useBillWrite(id: string, dirty: boolean, returnToRenewal = false
       if(!current(at))return;
       if(bytes.byteLength!==photo.size||bytes.byteLength>2*1024*1024)throw Error("Ảnh chuẩn bị đã thay đổi. Đối chiếu mã rồi chọn lại ảnh.");
       const saved=await (collection?api.uploadCollectionBill(id,version,revision,expectedPhotoRevision,bytes,pending):api.uploadRenewalBill(id,version,revision,expectedPhotoRevision,bytes,pending,backfill));
+      await pendingWrites.complete(scope,operation,pending).catch(()=>{});
       if(current(at))accept(saved);
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(current(at))setKey(null);}

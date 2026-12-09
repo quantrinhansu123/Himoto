@@ -181,13 +181,14 @@ export async function readContractHistory(client: Database, id: number): Promise
 
   const swapTable = await client.query("SELECT to_regclass('himoto.management_contract_vehicle_swaps') IS NOT NULL AS ready");
   if (swapTable.rows[0]?.ready) {
-    const swaps = await client.query(`SELECT w.id,w.created_at,u.name AS actor,f.license AS from_license,f.name AS from_name,t.license AS to_license,t.name AS to_name
+    const swaps = await client.query(`SELECT w.id,w.created_at,w.from_vehicle_id,w.to_vehicle_id,u.name AS actor,f.license AS from_license,f.name AS from_name,t.license AS to_license,t.name AS to_name
       FROM himoto.management_contract_vehicle_swaps w
       LEFT JOIN himoto.users u ON u.id=w.actor_id
       LEFT JOIN himoto.vehicles f ON f.id=w.from_vehicle_id
       LEFT JOIN himoto.vehicles t ON t.id=w.to_vehicle_id
       WHERE w.order_id=$1`, [id]);
     for (const row of swaps.rows) changes.push({ id: `swap-${row.id}`, kind: 'swap', at: iso(row.created_at), actor: String(row.actor || '—'), amount: null,
+      swap: {fromId: Number(row.from_vehicle_id), toId: Number(row.to_vehicle_id), fromLicense: String(row.from_license || ''), fromName: String(row.from_name || '')},
       title: 'Đổi xe', detail: `${row.from_license || row.from_name || '—'} → ${row.to_license || row.to_name || '—'}` });
   }
 

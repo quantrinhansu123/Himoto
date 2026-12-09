@@ -34,6 +34,8 @@ type CollectionRow = {
   method: MobileInitialCollection["method"];
   account: string;
   paidAt: string;
+  label?: string;
+  automatic?: boolean;
 };
 const now = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
 const validAmount = (v: string) =>
@@ -89,54 +91,56 @@ function PreparationForm({ id }: { id: string }) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  const [mediaBusy, setMediaBusy] = useState(false);
   const data = query.data,
     reserving =
       !data?.historical &&
       (mode ?? (data?.reservation ? "reservation" : "rental")) ===
         "reservation",
     handover = data?.status === "deposit_contract";
+  const rentalRemain = Math.max(0, (data?.totalAmount ?? 0) - (data?.rentalPaid ?? 0));
+  const depositRemain = Math.max(0, (data?.depositAmount ?? 0) - (data?.depositPaid ?? 0));
   const defaultRows: CollectionRow[] = (() => {
     if (!data || data.status !== "draft") return [];
-    const methodFromText = (raw?: string): MobileInitialCollection["method"] => {
-      if (!raw) return "transfer";
-      if (raw.includes("công ty")) return "company_transfer";
-      if (raw.includes("Tiền mặt")) return "cash";
-      return "transfer";
+    type Method = MobileInitialCollection['method'];
+    const fallback: Method = (['transfer', 'company_transfer', 'cash'] as const).find(method => data.accounts.some(a => a.method === method)) ?? 'transfer';
+    const methods = (raw?: string): Method[] => {
+      const labels = raw?.split(',').map(label => label.trim().toLowerCase()).filter(Boolean) ?? [];
+      const mapped: Method[] = labels.map(label => label.includes('công ty') ? 'company_transfer' : label.includes('tiền mặt') ? 'cash' : 'transfer');
+      return mapped.length ? [...new Set(mapped)] : [fallback];
     };
-    const pickAccount = (method: MobileInitialCollection["method"]) => {
-      const match = data.accounts.find((a) => a.method === method);
-      return match ? `${match.method}:${match.id}` : "";
-    };
-    const paidAt = reserving ? now() : historicalReceiptTime(data.startsAt);
+    const paidAt = reserving ? now() : historicalReceiptTime(data.startsAt) || now();
     const next: CollectionRow[] = [];
-    const rentalRemain = data.totalAmount != null && data.rentalPaid != null ? Math.max(0, data.totalAmount - data.rentalPaid) : 0;
-    const depositRemain = data.depositAmount != null ? Math.max(0, data.depositAmount - data.depositPaid) : 0;
-    const initialRentalAmount = reserving ? (depositRemain > 0 ? depositRemain : rentalRemain) : rentalRemain;
-    if (initialRentalAmount > 0) {
-      const method = methodFromText(reserving ? (data.expectedDepositMethod || data.expectedRentalMethod) : data.expectedRentalMethod);
-      next.push({
-        key: 1,
-        purpose: "rental",
-        amount: String(initialRentalAmount),
-        method,
-        account: pickAccount(method),
-        paidAt,
-      });
+    function add(purpose: CollectionRow['purpose'], method: Method, amount: string, label?: string, automatic?: boolean) {
+      const account = data!.accounts.find(row => row.method === method);
+      next.push({ key: -(next.length + 1), purpose, method, amount, account: account ? `${method}:${account.id}` : '', paidAt, label, automatic });
     }
-    if (!reserving && depositRemain > 0) {
-      const method = methodFromText(data.expectedDepositMethod);
-      next.push({
-        key: 2,
-        purpose: "deposit",
-        amount: String(depositRemain),
-        method,
-        account: pickAccount(method),
-        paidAt,
-      });
+    function seed(purpose: CollectionRow['purpose'], due: number, selected: Method[], label?: string) {
+      if (due <= 0) return;
+      selected.forEach((method, index) => add(purpose, method, selected.length === 1 ? String(due) : '', label,
+        !reserving && selected.length > 1 && index === selected.length - 1));
     }
+    if (reserving) {
+      seed("rental", Math.max(0, (data.depositAmount ?? 0) - (data.rentalPaid ?? 0)), methods(data.expectedDepositMethod || data.expectedRentalMethod));
+      return next;
+    }
+    const rentMethods = methods(data.expectedRentalMethod);
+    const fees = data.expectedCharges ?? [];
+    const feeTotal = fees.reduce((sum, item) => sum + Number(item.amount), 0);
+    if (feeTotal > 0 && feeTotal <= rentalRemain) {
+      seed("rental", rentalRemain - feeTotal, rentMethods, 'Tiền thuê xe');
+      fees.forEach(fee => add("rental", fee.method ?? rentMethods[0], fee.amount, fee.name));
+    } else seed("rental", rentalRemain, rentMethods);
+    seed("deposit", depositRemain, methods(data.expectedDepositMethod));
     return next;
   })();
-  const rows = customRows ?? defaultRows;
+  const sourceRows = customRows ?? defaultRows;
+  const rows = sourceRows.map(row => {
+    if (!row.automatic) return row;
+    const others = sourceRows.filter(other => other.key !== row.key && other.purpose === row.purpose);
+    const due = row.purpose === 'rental' ? rentalRemain : depositRemain;
+    return { ...row, amount: others.every(other => validAmount(other.amount)) ? String(Math.max(0, due - others.reduce((sum, other) => sum + Number(other.amount), 0))) : '' };
+  });
   const setRows = (updater: CollectionRow[] | ((old: CollectionRow[]) => CollectionRow[])) => {
     setCustomRows((prev) => {
       const base = prev ?? defaultRows;
@@ -145,7 +149,7 @@ function PreparationForm({ id }: { id: string }) {
   };
   const active = data?.status === "draft" || handover,
     disabled =
-      action.busy || action.checking || !!action.receipt || query.isFetching;
+      action.busy || action.checking || !!action.receipt || query.isFetching || mediaBusy;
   const issues = data
     ? reserving
       ? data.issues.reservation
@@ -167,9 +171,7 @@ function PreparationForm({ id }: { id: string }) {
           ? "Phát hành hợp đồng đã trả"
           : "Xác nhận lưu chính thức";
   function update(key: number, patch: Partial<CollectionRow>) {
-    setRows((old) =>
-      old.map((row) => (row.key === key ? { ...row, ...patch } : row)),
-    );
+    setRows(old => old.map(row => row.key === key ? { ...row, ...patch, ...(patch.amount === undefined ? {} : { automatic: false }) } : row));
     setLocalError("");
   }
   function review() {
@@ -185,7 +187,7 @@ function PreparationForm({ id }: { id: string }) {
       return;
     }
     try {
-      const receipts = rows.map((row, index): MobileInitialCollection => {
+      const receipts = rows.filter(row => !(row.automatic && row.amount === '0')).map((row, index): MobileInitialCollection => {
         const account = data.accounts.find(
           (account) =>
             `${account.method}:${account.id}` === row.account &&
@@ -267,7 +269,7 @@ function PreparationForm({ id }: { id: string }) {
         }}
       >
         <Stack.Screen options={{ title: "Kết quả xác nhận" }} />
-        {heading("Lần xác nhận trước đã thành công")}
+        {heading("Xác nhận hợp đồng thành công")}
         {text(
           "Mở hợp đồng để xem trạng thái và các khoản đã ghi nhận. Không gửi lại để tạo thêm phiếu thu.",
         )}
@@ -288,7 +290,7 @@ function PreparationForm({ id }: { id: string }) {
                 pathname: "/contract-telegram/[id]",
                 params: {
                   id,
-                  eventKind: reserving ? "reservation" : handover ? "handover" : "rental",
+                  eventKind: action.receipt?.action === "handover" ? "handover" : reserving ? "reservation" : "rental",
                 },
               }),
             );
@@ -422,7 +424,7 @@ function PreparationForm({ id }: { id: string }) {
                         label={
                           data.depositPaid + depositCollected >= data.depositAmount
                             ? "Tiền cọc: Đủ"
-                            : `Tiền cọc: Thiếu ${money(data.depositAmount - data.depositPaid - depositCollected)}`
+                            : `Tiền cọc: Thiếu ${money(data.depositAmount - (reserving ? (data.rentalPaid ?? 0) : data.depositPaid) - depositCollected)}`
                         }
                       />
                     )}
@@ -536,6 +538,7 @@ function PreparationForm({ id }: { id: string }) {
                   }}
                   title={handover ? "Ảnh & video bàn giao xe" : "Ảnh & video hợp đồng / bill"}
                   description="Chụp hoặc chọn ảnh/video trực tiếp tại đây trước khi xác nhận."
+                  onBusyChange={setMediaBusy}
                   disabled={disabled}
                 />
               )}
@@ -562,7 +565,7 @@ function PreparationForm({ id }: { id: string }) {
             const isBackdated = !!item.paidAt && item.paidAt.slice(0, 10) < today;
             return (
             <Card style={{ gap: 14 }}>
-              {heading(`Khoản ${index + 1}`)}
+              {heading(`Khoản ${index + 1}${item.label ? ` · ${item.label}` : ''}`)}
               <ChoiceField
                 label={`Loại tiền khoản ${index + 1}`}
                 value={reserving ? "rental" : item.purpose}
@@ -722,7 +725,7 @@ function PreparationForm({ id }: { id: string }) {
           onConfirm={() => {
             const body = confirm;
             setConfirm(null);
-            void action.submit(handover ? "handover" : "finalize", body);
+            if (!mediaBusy) void action.submit(handover ? "handover" : "finalize", body);
           }}
         />
       )}

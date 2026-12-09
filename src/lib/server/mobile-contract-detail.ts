@@ -1,7 +1,7 @@
 import "server-only";
 import { hasPermission } from "@/lib/management/permissions";
 import { mapApiRow } from "@/lib/management/repository";
-import { contractStaffStoreId, createContractDraft } from "@/lib/management/contract-document";
+import { contractStaffStoreId, createContractDraft, emptyVehicle } from "@/lib/management/contract-document";
 import { CONTRACT_LIST_SQL } from "./contract-drafts";
 import { contractVehicleDetailsSql } from "./contract-vehicle-reads";
 import { readContractHistory } from "./contract-history";
@@ -66,6 +66,11 @@ export async function readMobileContractDetail(
       const legacyVehicles = JSON.parse(String(row.legacy_items_json || "[]")) as Record<string, unknown>[];
       const sourceVehicles = row.status !== "draft" && liveVehicles.length ? liveVehicles : legacyVehicles.length ? legacyVehicles : liveVehicles;
 
+      const swaps = (history?.changes ?? []).filter(change => change.swap).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      const currentVehicles = row.status !== 'draft' && liveVehicles.length ? liveVehicles.map(live => {
+        const id = text(live.vehicle_id ?? live.id);
+        return draft.vehicles.find(vehicle => vehicle.id === id) ?? { ...emptyVehicle(), id };
+      }) : draft.vehicles;
       const payload = (raw.draft_payload && typeof raw.draft_payload === "object" ? raw.draft_payload : {}) as Record<string, unknown>;
       const composer = (payload.management_composer && typeof payload.management_composer === "object" ? payload.management_composer : {}) as Record<string, unknown>;
       const approval = (composer.approval && typeof composer.approval === "object" ? composer.approval : null) as Record<string, unknown> | null;
@@ -180,8 +185,18 @@ export async function readMobileContractDetail(
           customerNote: draft.customer.warning_note,
           relatives: draft.relatives.filter((r) => r.name || r.phone),
         },
-        vehicles: draft.vehicles.map((v, index) => {
-          const live = sourceVehicles[index] || sourceVehicles.find((s) => String(s.vehicle_id ?? s.id) === v.id) || {};
+        vehicles: [...swaps.map(change => {
+          const swap = change.swap!;
+          const vehicle = draft.vehicles.find(v => Number(v.id) === swap.fromId);
+          const received = [...swaps].reverse().find(item => item.swap?.toId === swap.fromId && Date.parse(item.at) < Date.parse(change.at));
+          return {
+            id: String(swap.fromId), name: swap.fromName || vehicle?.name || '', license: swap.fromLicense || vehicle?.license || '',
+            stockStoreName: vehicle?.stock_store_name || '', color: vehicle?.color || '', typeText: vehicle?.type_text || '', brand: vehicle?.brand || '', year: vehicle?.year || '',
+            driverName: vehicle?.driver_name || '', driverLicenseNumber: vehicle?.driver_license_number || '', driverLicenseIssuedOn: vehicle?.driver_license_issued_on || '',
+            borrowHats: '', borrowRaincoats: '', rentAt: received?.at || vehicle?.rent_at || draft.start_date, returnAt: '', completedAt: '', swappedAt: change.at,
+          };
+        }), ...currentVehicles.map((v) => {
+          const live = sourceVehicles.find((s) => String(s.vehicle_id ?? s.id) === v.id) || {};
           return {
             id: v.id,
             name: v.name || text(live.name),
@@ -196,11 +211,11 @@ export async function readMobileContractDetail(
             driverLicenseIssuedOn: v.driver_license_issued_on,
             borrowHats: v.borrow_hats || text(live.borrow_hats),
             borrowRaincoats: v.borrow_raincoats || text(live.borrow_raincoats),
-            rentAt: text(live.rent_at || v.rent_at || draft.start_date),
+            rentAt: text([...swaps].reverse().find(change => change.swap?.toId === Number(v.id))?.at || live.rent_at || v.rent_at || draft.start_date),
             returnAt: text(live.return_at || v.return_at || draft.end_date),
             completedAt: text(live.completed_at),
           };
-        }),
+        })],
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
@@ -208,5 +223,5 @@ export async function readMobileContractDetail(
     } finally {
       client.release();
     }
-  });
+  }, 'contracts');
 }

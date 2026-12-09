@@ -3,13 +3,16 @@ import { Platform, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Camera, ImagePlus, Trash2, Video } from "lucide-react-native";
+import { mediaOperation } from '../../../shared/mobile-record-media';
+import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 import type {
   MobileMediaIdentity,
   MobileMediaPhoto,
   MobileMediaSlot,
   MobileMediaTarget,
 } from "../../../shared/mobile-record-media";
-import type { MobileVideoCloudReceipt } from "../../../shared/mobile-video";
+import { videoOperation, type MobileVideoCloudReceipt } from "../../../shared/mobile-video";
 import type { MobileVideoBrowserReceipt } from "../../../shared/mobile-video-upload";
 import { photoBaseSlot } from "../../../shared/photo-slot-groups";
 import { useSession } from "@/providers/session";
@@ -160,33 +163,35 @@ export function InlineRecordMedia({
     setError("");
     const controller = new AbortController();
     abortRef.current = controller;
+    const scope = {origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores};
+    const operation = mediaOperation(target.entity, target.id);
+    let changed = false;
     try {
-      const prepared: { bytes: ArrayBuffer; name: string }[] = [];
-      await selectRecordMediaPhotos(camera, controller.signal, async (photo) => {
+      await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
+        let key: string | undefined;
         try {
+          if (!alive.current || controller.signal.aborted) return;
+          setStatusText(`Đang tải ảnh ${index + 1}/${total}…`);
+          let info = await api.mediaSlotInfo(target, baseSlot.slot, controller.signal);
+          while (info.photo) {
+            if (!info.nextSlot) throw Error(`Nhóm "${baseSlot.label}" đã đầy số lượng ảnh tối đa.`);
+            info = await api.mediaSlotInfo(target, info.nextSlot, controller.signal);
+          }
           const bytes = await photo.bytes();
-          prepared.push({ bytes, name: `${baseSlot.slot}.jpg` });
+          if (!alive.current || controller.signal.aborted) return;
+          const intent = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase());
+          if (!intent.created) throw Error('Còn lần lưu ảnh cần đối chiếu trong Tài khoản.');
+          key = intent.key;
+          await api.uploadRecordMedia(info.target, info.slot, null, bytes, key);
+          changed = true;
+          await pendingWrites.complete(scope, operation, key);
+        } catch (cause) {
+          if (key) await releasePendingOnRejection(scope, operation, key, cause);
+          throw cause;
         } finally {
           photo.dispose();
         }
       });
-      if (!prepared.length || !alive.current) return;
-      for (let i = 0; i < prepared.length; i++) {
-        if (!alive.current || controller.signal.aborted) break;
-        setStatusText(`Đang tải ảnh ${i + 1}/${prepared.length}…`);
-        let info = await api.mediaSlotInfo(target, baseSlot.slot, controller.signal);
-        while (info.photo) {
-          if (!info.nextSlot) {
-            throw Error(`Nhóm "${baseSlot.label}" đã đầy số lượng ảnh tối đa.`);
-          }
-          info = await api.mediaSlotInfo(target, info.nextSlot, controller.signal);
-        }
-        const key = uuid.v4().toLowerCase();
-        await api.uploadRecordMedia(info.target, info.slot, null, prepared[i].bytes, key);
-      }
-      if (alive.current) {
-        invalidateAll();
-      }
     } catch (cause) {
       if (alive.current && !controller.signal.aborted) {
         setError((cause as Error).message || "Chưa tải được ảnh.");
@@ -194,6 +199,7 @@ export function InlineRecordMedia({
     } finally {
       running.current = false;
       if (alive.current) {
+        if (changed) invalidateAll();
         setBusySlot(null);
         setStatusText("");
       }
@@ -210,6 +216,9 @@ export function InlineRecordMedia({
     abortRef.current = controller;
     const timeout = setTimeout(() => controller.abort(), 240_000);
     let video = null as Awaited<ReturnType<typeof selectRecordVideo>>;
+    const scope = {origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores};
+    const operation = videoOperation(target.id);
+    let reservedKey: string | undefined;
     try {
       video = await selectRecordVideo(camera, controller.signal, 60, (percent) => {
         if (alive.current) setStatusText(`Đang xử lý video (${percent}%)…`);
@@ -277,11 +286,16 @@ export function InlineRecordMedia({
       }
       if (!alive.current) return;
       setStatusText("Đang lưu video vào hồ sơ…");
+      const intent = await pendingWrites.reserveExclusive(scope, operation, [operation], () => key);
+      if (!intent.created) throw Error('Còn lần lưu video cần đối chiếu trong Tài khoản.');
+      reservedKey = intent.key;
       await api.saveRecordVideo(info, cloud, key);
+      await pendingWrites.complete(scope, operation, key).catch(() => {});
       if (alive.current) {
         invalidateAll();
       }
     } catch (cause) {
+      if (reservedKey) await releasePendingOnRejection(scope, operation, reservedKey, cause);
       if (alive.current) {
         setError(
           controller.signal.aborted
@@ -609,6 +623,7 @@ export function InlineRenewalBill({
   backfill = false,
   disabled = false,
   onUploaded,
+  onBusyChange,
 }: {
   contractId: string;
   version: number;
@@ -617,6 +632,7 @@ export function InlineRenewalBill({
   backfill?: boolean;
   disabled?: boolean;
   onUploaded?: (photoRevision: string) => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const { api, session } = useSession();
   const theme = useTheme();
@@ -624,6 +640,7 @@ export function InlineRenewalBill({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   const alive = useRef(true);
 
   useEffect(() => {

@@ -55,7 +55,8 @@ async function readRecoveryOrder(db:Database,id:number) {
   if(!resolution)throw recoveryConflict('Chưa đọc được số dư nợ gốc.');
   const count=(await db.query('SELECT count(*)::int AS total,count(*) FILTER(WHERE completed_at IS NULL)::int AS remaining '+
     'FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL',[id])).rows[0];
-  let reason=order.order_status!=='bad_debt'?'Chỉ thu hồi riêng ở hợp đồng Nợ xấu.':Number(count.remaining)===0?'Tất cả xe đã ghi nhận trả hoặc thu hồi.':null;
+  const closedBadDebt = order.order_status === 'completed' && Boolean(order.draft_payload?.management_composer?.lifecycle?.payment_closure);
+  let reason=order.order_status!=='bad_debt'&&!closedBadDebt?'Chỉ thu hồi riêng ở hợp đồng Nợ xấu.':Number(count.remaining)===0?'Tất cả xe đã ghi nhận trả hoặc thu hồi.':null;
   let stopped:string|null=null;
   try{const planned=badDebtRecoveryPlan(order.draft_payload);stopped=planned.frozenStop?iso(planned.frozenStop+':00+07:00'):null;}
   catch(error){if(error instanceof ContractReturnError)reason=reason??error.message;else throw error;}

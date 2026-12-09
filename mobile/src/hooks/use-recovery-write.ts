@@ -32,7 +32,7 @@ export function useRecoveryWrite(id:string,dirty:boolean) {
     }).catch(cause=>{if(!cancelled&&alive.current){setError((cause as Error).message);setChecking(false);}});
     return()=>{cancelled=true;};
   },[api,scope,operation]);
-  function openReceipt(){disablePrevention();router.replace({pathname:'/recovery/[id]',params:{id}});}
+  function openReceipt(receiptKey?: string){disablePrevention();router.replace({pathname:'/recovery/[id]',params:{id,...(receiptKey ? { receiptKey } : {})}});}
   async function submit(input:MobileRecoveryRecordInput){
     if(!api||!scope||!checked||key||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');
@@ -44,7 +44,8 @@ export function useRecoveryWrite(id:string,dirty:boolean) {
       setKey(pending.key);if(!pending.created)return;
       reservedKey=pending.key;
       await api.recordRecovery(id,input,pending.key);
-      if(alive.current)openReceipt();
+      await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
+      if(alive.current)openReceipt(pending.key);
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
       if(alive.current)setError((cause as Error).message);

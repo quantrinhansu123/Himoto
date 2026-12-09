@@ -71,12 +71,13 @@ function project(context: PaymentContext, user: SessionUser,swapFee=false): Mobi
     purposes: purposes(context, !canOperateAcrossStores(user, "finance.write") || user.scope_all === true || user.store_id === context.store_id).filter(purpose=>!swapFee||purpose==='extra'),
     renewalItems:context.items.map(item=>({id:item.id,vehicleId:item.vehicle_id,name:item.name,license:item.license,revision:item.revision,returnAt:item.return_at,dailyPrice:item.daily_price,renewalAmount:item.renewal_amount})),
     accounts: (["cash", "transfer", "company_transfer"] as const).flatMap((method) =>
-      paymentAccounts(context, method).map((row) => ({ id: row.id, method, label: row.label }))),
+      paymentAccounts(context, method).map((row) => ({ id: row.id, method, label: row.label, bankName: row.bank_name ?? undefined, accountNumber: row.account_number ?? undefined, ownerName: row.owner_name ?? undefined }))),
     billing: context.billing ? {
       expectedTotal: context.billing.expected_total, periodCount: context.billing.period_count,
       paidPeriods: context.billing.paid_periods, dueAmount: context.billing.due_amount,
       remainingToOwn: context.billing.remaining_to_own, nextDueAt: context.billing.next_due_at,
     } : null,
+    ...(context.history_summary ? { historySummary: context.history_summary } : {}),
     history: {
       page: context.history_page ?? 1, pages: context.history_pages ?? 1, total: context.history_total ?? context.history.length,
       rows: context.history.map((row) => ({

@@ -36,7 +36,7 @@ import {
   X,
 } from "lucide-react-native";
 import type { CatalogueKind, MobileRecord } from "@himoto/mobile-contract";
-import { contractWorkspace, type MobileContractScope } from "../../../shared/mobile-contract-workspaces";
+import { contractWorkspace, MOBILE_OVERDUE_BUCKETS, type MobileContractScope } from "../../../shared/mobile-contract-workspaces";
 import { VehicleThumbnail } from './vehicle-thumbnail';
 import {
   Button,
@@ -389,28 +389,34 @@ export function CatalogueScreen({
   const [to, setTo] = useState("");
   const [storeBasis, setStoreBasis] = useState("source");
   const datesValid = !from || !to || from <= to;
+  const isBranchScoped = Boolean(session?.user.allowedStores?.length);
+  const canReadAllFleet = kind === "vehicles" && !isBranchScoped;
   const defaultStore =
-    kind === "vehicles"
+    canReadAllFleet
       ? "all"
       : session?.user.storeId
         ? String(session.user.storeId)
         : "all";
-  const canReadAllStores = Boolean(session?.user.allStores || session?.user.allStoresRead);
+  const canReadAllStores = Boolean(
+    session?.user.allStores ||
+      session?.user.allStoresRead ||
+      (kind === "contracts" && session?.user.allContractsRead),
+  );
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
   const [storeOverride, setStoreOverride] = useState<string | null>(
-    initialStore ? (kind === "vehicles" || canReadAllStores ? initialStore : defaultStore) : null,
+    initialStore ? (canReadAllFleet || canReadAllStores ? initialStore : defaultStore) : null,
   );
   const store =
-    kind !== "vehicles" && !canReadAllStores
+    !canReadAllFleet && !canReadAllStores
       ? defaultStore
       : storeOverride !== null
         ? storeOverride
-        : kind === "vehicles"
+        : canReadAllFleet
           ? "all"
           : globalStore || defaultStore;
   const setStore = (next: string) => {
-    if (kind !== "vehicles" && !canReadAllStores) return;
-    if (initialStore || kind === "vehicles") setStoreOverride(next);
+    if (!canReadAllFleet && !canReadAllStores) return;
+    if (initialStore || canReadAllFleet) setStoreOverride(next);
     else {
       setStoreOverride(null);
       setGlobalStore(next);
@@ -423,6 +429,7 @@ export function CatalogueScreen({
   const [actionRecord, setActionRecord] = useState<MobileRecord | null>(null);
   const [extraFilters, setExtraFilters] = useState<{
     rentalType?: string;
+    contractTypeId?: string;
     ownershipTerm?: string;
     overdueBucket?: string;
     overdueDays?: string;
@@ -501,8 +508,10 @@ export function CatalogueScreen({
     ...(kind === "contracts"
       ? {
         ...(extraFilters.rentalType ? { rental_type: extraFilters.rentalType } : {}),
+        ...(extraFilters.contractTypeId ? { contract_type_id: extraFilters.contractTypeId } : {}),
         ...(extraFilters.ownershipTerm ? { ownership_term_months: extraFilters.ownershipTerm } : {}),
         ...(extraFilters.overdueBucket ? { overdue_bucket: extraFilters.overdueBucket } : {}),
+        ...(extraFilters.overdueDays ? { overdue_days: extraFilters.overdueDays, overdue_compare: extraFilters.overdueCompare || "eq" } : {}),
       }
       : {}),
     ...(kind === "vehicles"
@@ -517,7 +526,7 @@ export function CatalogueScreen({
       : {}),
   }), [kind, extraFilters]);
   const query = useInfiniteQuery({
-    queryKey: ["catalogue", session?.user.id, session?.user.storeId, session?.user.allStores, kind, search, status, store, scope, from, to, storeBasis, operationsCatalogue, customerId, extraParams],
+    queryKey: ["catalogue", session?.user.id, session?.user.storeId, session?.user.allStores, session?.user.allStoresRead, session?.user.allContractsRead, kind, search, status, store, scope, from, to, storeBasis, operationsCatalogue, customerId, extraParams],
     initialPageParam: 1,
     queryFn: ({ pageParam, signal }) =>
       (operationsCatalogue ? (_kind: CatalogueKind, query: string, signal: AbortSignal) => api!.operationContracts(query, signal) : api!.catalogue)(
@@ -538,10 +547,18 @@ export function CatalogueScreen({
     staleTime: 30_000,
     gcTime: 300_000,
   });
-  // Counts are independent of the selected status and never block the first page.
+  const contractTypesQuery = useQuery({
+    queryKey: ["contract-types", session?.user.id],
+    queryFn: ({ signal }) => api!.contractTypes(signal),
+    enabled: kind === "contracts" && !!api && !!allowed && filtersOpen,
+    staleTime: 300_000,
+    retry: false,
+  });
+  const statsStatus = status === "overdue" || status === "bad_debt" ? status : "";
+  // Counts are independent of normal status tabs; include overdue/bad_debt when computing overdueCounts.
   const statistics = useQuery({
-    queryKey: ['catalogue', 'status-counts', 'contracts', session?.user.id, session?.user.storeId, session?.user.allStores, scope, search, store, from, to, storeBasis, customerId, extraParams],
-    queryFn: ({ signal }) => api!.catalogue('contracts', new URLSearchParams({ statistics: '1', size: '1', scope, search, store, from, to, store_basis: storeBasis, ...(customerId ? { customer_id: customerId } : {}), ...(kind === 'contracts' ? extraParams : {}) }).toString(), signal),
+    queryKey: ['catalogue', 'status-counts', 'contracts', session?.user.id, session?.user.storeId, session?.user.allStores, session?.user.allStoresRead, session?.user.allContractsRead, scope, statsStatus, search, store, from, to, storeBasis, customerId, extraParams],
+    queryFn: ({ signal }) => api!.catalogue('contracts', new URLSearchParams({ statistics: '1', size: '1', scope, ...(statsStatus ? { status: statsStatus } : {}), search, store, from, to, store_basis: storeBasis, ...(customerId ? { customer_id: customerId } : {}), ...(kind === 'contracts' ? extraParams : {}) }).toString(), signal),
     enabled: kind === 'contracts' && !!api && !!allowed && datesValid && query.isSuccess,
     staleTime: 30_000, gcTime: 300_000, retry: false,
   });
@@ -593,15 +610,17 @@ export function CatalogueScreen({
         message="Liên hệ quản trị viên nếu cần thay đổi phạm vi công việc."
       />
     );
-  const stores = (workspace.data?.stores || []).filter(
-    (item) =>
-      kind === "vehicles" ||
-      canReadAllStores ||
-      item.id === session?.user.storeId,
-  );
+  const stores = isBranchScoped && !canReadAllStores
+    ? (session?.user.allowedStores || [])
+    : (workspace.data?.stores || []).filter(
+        (item) =>
+          canReadAllFleet ||
+          canReadAllStores ||
+          item.id === session?.user.storeId,
+      );
   const storeName =
     store === "all"
-      ? kind === "vehicles" || canReadAllStores
+      ? canReadAllFleet || canReadAllStores
         ? "Toàn bộ cơ sở"
         : "Cơ sở được phân công"
       : stores.find((item) => String(item.id) === store)?.name ||
@@ -1013,15 +1032,11 @@ export function CatalogueScreen({
           )}
 
           {/* Overdue Bucket Chips on Overdue tab/workspace */}
-          {kind === "contracts" && (scope === "overdue" || status === "overdue") && (
+          {kind === "contracts" && (scope === "overdue" || status === "overdue" || status === "bad_debt") && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
               {[
                 { key: "", label: "Tất cả mức trễ" },
-                { key: "d1_3", label: "1–3 ngày" },
-                { key: "d4_7", label: "4–7 ngày" },
-                { key: "d8_15", label: "8–15 ngày" },
-                { key: "d16_30", label: "16–30 ngày" },
-                { key: "gt30", label: "> 30 ngày" },
+                ...MOBILE_OVERDUE_BUCKETS,
               ].map((b) => {
                 const active = (extraFilters.overdueBucket || "") === b.key;
                 const bCount = b.key ? new Map(statistics.data?.overdueCounts || query.data?.pages[0]?.overdueCounts || []).get(b.key) : undefined;
@@ -1247,7 +1262,8 @@ export function CatalogueScreen({
           selected={{ status, store, from, to, storeBasis, ...extraFilters }}
           defaultStore={defaultStore}
           stores={stores}
-          allowAll={kind === "vehicles" || canReadAllStores}
+          allowAll={canReadAllFleet || canReadAllStores}
+          contractTypes={contractTypesQuery.data?.filter((t) => t.active).map((t) => ({ id: t.id, label: t.label }))}
           loading={workspace.isPending}
           error={workspace.isError}
           retry={() => {
@@ -1262,6 +1278,7 @@ export function CatalogueScreen({
             setStoreBasis(selection.storeBasis || "source");
             setExtraFilters({
               rentalType: selection.rentalType || undefined,
+              contractTypeId: selection.contractTypeId || undefined,
               ownershipTerm: selection.ownershipTerm || undefined,
               overdueBucket: selection.overdueBucket || undefined,
               sort: selection.sort || undefined,
@@ -1384,7 +1401,7 @@ export function CatalogueScreen({
             </View>
 
             <ScrollView style={{ maxHeight: 360 }}>
-              {(kind === "vehicles" || canReadAllStores) && (
+              {(canReadAllFleet || canReadAllStores) && (
                 <Pressable
                   onPress={() => {
                     setStore("all");

@@ -29,7 +29,7 @@ function selection(user: SessionUser, value: string, raw: URLSearchParams) {
   if (position) query.set('filter_position', position);
   let config = MANAGEMENT_CONFIG[kind];
   if (kind === 'contracts') {
-    const scope = query.get('scope'), monitoring = scope === 'ownership' || scope === 'overdue' || ['overdue', 'bad_debt'].includes(query.get('status') || '');
+    const scope = query.get('scope'), monitoring = scope === 'ownership' || scope === 'overdue' || ['overdue', 'bad_debt'].includes(query.get('status') || '') || Boolean(query.get('overdue_bucket'));
     const mode = scope === 'ownership' ? 'ownership' : monitoring ? 'monitoring' : scope === 'due' ? 'due' : 'rental';
     config = { ...config, columns: config.columns.map(c => c.key === 'rental_type' ? { ...c, key: 'contract_type_name', ...(scope === 'ownership' ? { hidden: false } : {}) } : c) };
     if (scope === 'vat') config = { ...config, columns: [...config.columns, ...VAT_CONTRACT_COLUMNS] };
@@ -59,7 +59,7 @@ export async function exportMobileCatalogue(user: SessionUser, value: string, re
   if (kind === 'contracts' || kind === 'customers') query.set('all', '1');
   else query.set('size', '50');
   query.set('page', '1');
-  return withMobileReadData(user, kind === 'vehicles' ? 'fleet_read' : '', async () => {
+  return withMobileReadData(user, kind === 'vehicles' && !user.branch_scoped ? 'fleet_read' : '', async () => {
     const client = await himotoPool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); await client.query("SET LOCAL statement_timeout='45s'");
@@ -85,6 +85,6 @@ export async function exportMobileCatalogue(user: SessionUser, value: string, re
       await client.query('COMMIT'); return { filename: `himoto-${kind}-${new Date().toISOString().slice(0,10)}.csv`,mimeType:'text/csv' as const,content:csv,rowCount:rows.length };
     } catch (error) { await client.query('ROLLBACK').catch(() => {}); if (error instanceof ManagementTableError) throw new MobileError(error.message); throw error; }
     finally { client.release(); }
-  });
+  }, kind);
 }
 export type { MobileCatalogueExportKind };

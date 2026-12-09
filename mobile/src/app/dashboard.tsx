@@ -5,6 +5,7 @@ import {useQuery} from '@tanstack/react-query';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {SlidersHorizontal} from 'lucide-react-native';
 import {DASHBOARD_PRESETS,DASHBOARD_METRICS,dashboardPeriod} from '../../../shared/mobile-dashboard';
+import {hasMobileRevenueAccess} from '../../../shared/access-permissions';
 import {vietnamDate} from '../../../shared/vietnam-date';
 import {useSession} from '@/providers/session';
 import {useGlobalBranch} from '@/providers/branch';
@@ -59,4 +60,4 @@ function Dashboard(){
     </>}
   </ScrollView></SafeAreaView>;
 }
-export default function Screen(){const{api,session}=useSession();if(!api||!session||!session.user.permissions.includes('revenue.read'))return <StateView title="Không có quyền xem Tổng quan giao dịch"/>;return <Dashboard key={[api.origin,session.token,session.user.storeId,session.user.allStores,session.user.scopeAllRevenue,session.user.allStoresRead].join('|')}/>;}
+export default function Screen(){const{api,session}=useSession();if(!api||!session||!hasMobileRevenueAccess(session.user))return <StateView title="Không có quyền xem Tổng quan giao dịch"/>;return <Dashboard key={[api.origin,session.token,session.user.storeId,session.user.allStores,session.user.scopeAllRevenue,session.user.allStoresRead].join('|')}/>;}

@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { depositRefundStatus, type DepositRefundRequest } from '../../../shared/deposit-refunds';
 import { PAYMENT_METHODS, vietnamPaymentTime, type PaymentMethod } from '../../../shared/payment-methods';
 import { validDraftTime } from '@himoto/mobile-draft-validation';
-import { ApiError } from '@/lib/api';
+import { formatMoneyDigits, isDefiniteClientRejection } from '@/lib/write-error';
 import { contractReturnOperations, lookupContractReturnPending } from '@/lib/contract-return-pending';
 import { pendingWrites } from '@/lib/pending-writes';
 import { selectRecordMediaPhoto, type RecordMediaPhoto } from '@/lib/record-media-photo';
@@ -48,13 +48,13 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
   const [transferMethod, setTransferMethod] = useState<'transfer' | 'company_transfer'>('transfer');
   const [transferAccountId, setTransferAccountId] = useState('');
   const [transferPaidAt, setTransferPaidAt] = useState<string>();
-  const [photo, setPhoto] = useState<RecordMediaPhoto|null>(null), [busy, setBusy] = useState(false);
+  const [photo, setPhoto] = useState<RecordMediaPhoto | null>(null), [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [confirm, setConfirm] = useState(false), [history, setHistory] = useState(false);
-  const [exit, setExit] = useState<(() => void)|null>(null);
-  const currentPhoto = useRef<RecordMediaPhoto|null>(null);
+  const [exit, setExit] = useState<(() => void) | null>(null);
+  const currentPhoto = useRef<RecordMediaPhoto | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
-  const picking = useRef<AbortController|null>(null), running = useRef(false), alive = useRef(true);
+  const picking = useRef<AbortController | null>(null), running = useRef(false), alive = useRef(true);
 
   useEffect(() => {
     alive.current = true;
@@ -88,14 +88,14 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
     setError('');
   }
   function selectVoucher(id: string) {
-    const voucher=data?.vouchers.find(row=>String(row.id)===id);
-    setReplaceId(id); setAmount(voucher?String(voucher.amount):undefined); setAccountId('');
+    const voucher = data?.vouchers.find(row => String(row.id) === id);
+    setReplaceId(id); setAmount(voucher ? String(voucher.amount) : undefined); setAccountId('');
     setSplit(false); setTransferAmount(''); setTransferAccountId(''); setTransferPaidAt(undefined);
-    if(voucher){
-      const previousMethod=voucher.method==='Tiền mặt'?'cash':voucher.method==='CK tài khoản công ty'?'company_transfer':'transfer';
+    if (voucher) {
+      const previousMethod = voucher.method === 'Tiền mặt' ? 'cash' : voucher.method === 'CK tài khoản công ty' ? 'company_transfer' : 'transfer';
       setMethod(previousMethod);
       setPaidAt(vietnamPaymentTime(new Date(voucher.paid_at)));
-      if(data?.accounts.some(account=>account.id===voucher.account_id&&account.method===previousMethod))setAccountId(String(voucher.account_id));
+      if (data?.accounts.some(account => account.id === voucher.account_id && account.method === previousMethod)) setAccountId(String(voucher.account_id));
     }
   }
   function changeMethod(next: PaymentMethod | 'split') {
@@ -192,7 +192,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
     setConfirm(false);
     setError('');
     setNotice('');
-    let key: string|undefined, sent = false;
+    let key: string | undefined, sent = false;
     try {
       const existing = await pendingWrites.reserveExclusive(scope, operation, contractReturnOperations(id), () => uuid.v4().toLowerCase());
       if (existing.operation !== operation) throw Error('Còn thao tác chưa rõ kết quả. Vào Tài khoản để đối chiếu trước khi lưu.');
@@ -209,11 +209,11 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
       sent = true;
       await accepted(await api!.saveDepositRefund(id, itemId, body, key), key);
     } catch (cause) {
-      if (key && (!sent || cause instanceof ApiError && ['INVALID_REFUND', 'REFUND_CONFLICT', 'NOT_FOUND', 'REQUEST_CANCELLED'].includes(cause.code))) {
+      if (key && (!sent || isDefiniteClientRejection(cause))) {
         await pendingWrites.complete(scope, operation, key).then(() => {
           cache.setQueryData(pendingKey, null);
           refreshBalances();
-        }).catch(() => {});
+        }).catch(() => { });
       }
       if (alive.current) { setError((cause as Error).message); scroll.current?.scrollTo({ y: 0, animated: true }); }
     } finally {
@@ -264,9 +264,9 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 22, fontWeight: '800' }}>Cọc còn giữ {money(data.held)}</Text>
           <CollapsibleList title="Phiếu hoàn cọc đã ghi" count={data.vouchers.length}
             summary={`${data.vouchers.length} phiếu`}>
-          {data.vouchers.map(row => <View key={row.id} style={{gap:8}}><Text style={text}>
-            Phiếu #{row.id} · {money(row.amount)} · {row.method}{row.account ? ` · ${row.account}` : ''} · {dateTime(row.paid_at)}
-          </Text>{!blocked && !intent && <Button secondary label={`Sửa phiếu #${row.id}`} disabled={disabled} onPress={() => update(() => selectVoucher(String(row.id)))}/>}</View>)}
+            {data.vouchers.map(row => <View key={row.id} style={{ gap: 8 }}><Text style={text}>
+              Phiếu #{row.id} · {money(row.amount)} · {row.method}{row.account ? ` · ${row.account}` : ''} · {dateTime(row.paid_at)}
+            </Text>{!blocked && !intent && <Button secondary label={`Sửa phiếu #${row.id}`} disabled={disabled} onPress={() => update(() => selectVoucher(String(row.id)))} />}</View>)}
           </CollapsibleList>
           {data.can_send_telegram && data.vouchers.length > 0 &&
             <Button secondary label="Gửi Telegram trả xe" disabled={busy || !!intent}
@@ -288,8 +288,8 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
               ...data.vouchers.map(row => ({ value: String(row.id), label: `Sửa phiếu #${row.id} · ${money(row.amount)}` })),
             ]} disabled={disabled} onChange={value => update(() => selectVoucher(value))} />}
           {max <= 0 && <Text style={muted}>Chọn phiếu chi cần sửa để tiếp tục.</Text>}
-          <FormField label={split ? 'Tiền mặt đã hoàn (VNĐ)' : 'Số tiền đã hoàn (VNĐ)'} value={entered} maxLength={13} keyboardType="number-pad" editable={!disabled}
-            onChangeText={value => update(() => setAmount(value.replace(/\D/g, '')))} />
+          <FormField label={split ? 'Tiền mặt đã hoàn (VNĐ)' : 'Số tiền đã hoàn (VNĐ)'} value={formatMoneyDigits(entered)} maxLength={17} keyboardType="number-pad" editable={!disabled}
+            onChangeText={value => update(() => setAmount(value.replace(/\D/g, '').slice(0, 13)))} />
           <ChoiceField label="Hình thức hoàn cọc" value={split ? 'split' : method}
             choices={[...PAYMENT_METHODS.map(row => ({ ...row })), { value: 'split', label: 'Tiền mặt + Chuyển khoản' }]}
             disabled={disabled} onChange={value => update(() => changeMethod(value as PaymentMethod | 'split'))} />
@@ -299,8 +299,8 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
           {!accounts.length && <Text style={muted}>Chưa có két hoặc tài khoản hoạt động cho hình thức này.</Text>}
           <RentalDateTime label={split ? 'chi tiền mặt' : 'chi hoàn cọc thực tế'} value={paidAt} disabled={disabled} onChange={value => update(() => setPaidAt(value))} />
           {split && <>
-            <FormField label="Tiền chuyển khoản đã hoàn (VNĐ)" value={transferAmount} maxLength={13} keyboardType="number-pad" editable={!disabled}
-              onChangeText={value => update(() => setTransferAmount(value.replace(/\D/g, '')))} />
+            <FormField label="Tiền chuyển khoản đã hoàn (VNĐ)" value={formatMoneyDigits(transferAmount)} maxLength={17} keyboardType="number-pad" editable={!disabled}
+              onChangeText={value => update(() => setTransferAmount(value.replace(/\D/g, '').slice(0, 13)))} />
             <ChoiceField label="Hình thức chuyển khoản" value={transferMethod}
               choices={PAYMENT_METHODS.filter(row => row.value !== 'cash').map(row => ({ ...row }))}
               disabled={disabled} onChange={value => update(() => { setTransferMethod(value as 'transfer' | 'company_transfer'); setTransferAccountId(''); })} />
@@ -318,10 +318,10 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
             <Button equalWidth secondary label="Chụp chứng từ" disabled={disabled} onPress={() => { void attach(true); }} />
             <Button equalWidth secondary label="Chọn ảnh chứng từ" disabled={disabled} onPress={() => { void attach(false); }} />
           </View>
-          {original && <View accessibilityLabel="Đối chiếu trước và sau khi sửa" style={{gap:8}}>
+          {original && <View accessibilityLabel="Đối chiếu trước và sau khi sửa" style={{ gap: 8 }}>
             <Text style={text}>Trước: {money(original.amount)} · {original.method} · {original.account} · {dateTime(original.paid_at)}</Text>
-            <Text style={text}>Sau: {entered ? money(Number(entered)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row=>row.value===method)?.label} · {account?.label || 'Chưa chọn tài khoản'} · {dateTime(`${paidAt}:00+07:00`)}</Text>
-            {split && <Text style={text}>{transferAmount ? money(Number(transferAmount)) : 'Chưa nhập tiền chuyển khoản'} · {PAYMENT_METHODS.find(row=>row.value===transferMethod)?.label} · {transferAccount?.label || 'Chưa chọn tài khoản'} · {dateTime(`${transferTime}:00+07:00`)}</Text>}
+            <Text style={text}>Sau: {entered ? money(Number(entered)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row => row.value === method)?.label} · {account?.label || 'Chưa chọn tài khoản'} · {dateTime(`${paidAt}:00+07:00`)}</Text>
+            {split && <Text style={text}>{transferAmount ? money(Number(transferAmount)) : 'Chưa nhập tiền chuyển khoản'} · {PAYMENT_METHODS.find(row => row.value === transferMethod)?.label} · {transferAccount?.label || 'Chưa chọn tài khoản'} · {dateTime(`${transferTime}:00+07:00`)}</Text>}
             <Text style={muted}>Khi lưu, hệ thống hủy hiệu lực phiếu #{original.id} và ghi {split ? 'hai phiếu' : 'phiếu'} thay thế.</Text>
           </View>}
           {!!error && <InlineError message={error} />}

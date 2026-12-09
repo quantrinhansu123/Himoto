@@ -434,7 +434,7 @@ function CustomerForm({
     const cleanedRelatives = effectiveForm.relatives.filter(
       (r) => r.name.trim() || r.relationship.trim() || r.phone.trim(),
     );
-    const allowIncomplete = Boolean((createFlow || profile?.status === "draft") && effectiveForm.status === "draft");
+    const allowIncomplete = Boolean((createFlow?.startDraft || profile?.status === "draft") && effectiveForm.status === "draft");
     let reservedKey = "";
     try {
       const key = await pendingWrites.reserve(scope, operation, () =>
@@ -578,7 +578,7 @@ function CustomerForm({
   }
   const disabled = busy || checking || !!receipt || !!documentStage || !allowed;
   const stores = (workspace.data?.stores || []).filter(
-    (store) => session?.user.allStores || store.id === session?.user.storeId,
+    (store) => session?.user.allStores || store.id === session?.user.storeId || store.id === profile?.store_id || session?.user.allowedStores?.some(allowed => allowed.id === store.id),
   );
   const effectiveStoreId = form.store_id || (id === null ? (stores[0]?.id ?? 0) : 0);
   const foreign = form.customer_type === "foreign";
@@ -965,7 +965,7 @@ function CustomerForm({
           <ChoiceField
             label="Trạng thái hồ sơ *"
             value={form.status}
-            choices={customerStatuses.filter((item) => item.value !== "draft" || Boolean(createFlow) || profile?.status === "draft")}
+            choices={customerStatuses.filter((item) => item.value !== "draft" || Boolean(createFlow?.startDraft) || profile?.status === "draft")}
             disabled={disabled}
             onChange={(value) =>
               update("status", value as MobileCustomerInput["status"])
@@ -1082,19 +1082,21 @@ function CustomerForm({
   const body = !allowed ? <SafeAreaView style={{ flex: 1, backgroundColor: theme.background, padding: 20, gap: 20 }}>
     <InlineError message="Quyền truy cập hồ sơ đã thay đổi. Quay lại và kiểm tra quyền trước khi tiếp tục." />
     <Button secondary label="Quay lại" onPress={() => { disablePrevention(); if (createFlow || editFlow) (createFlow || editFlow)!.onClose(); else router.back(); }} />
-  </SafeAreaView> : <>
+  </SafeAreaView> : documentStage && showDocumentSave ? (
+    <CustomerDocumentSave key={documentStage.customer.id} customer={documentStage.customer} documents={photos}
+      inline={Boolean(createFlow || editFlow)}
+      onClose={()=>setShowDocumentSave(false)} onComplete={async()=>{
+        const stage=documentStage;
+        if(token.current!==stage.token)throw Error('Phiên làm việc đã thay đổi. Giữ kết quả và kiểm tra lại đúng tài khoản.');
+        photos.clear();await stage.complete();
+        if(alive.current){setDocumentStage(null);setShowDocumentSave(false);}
+      }}/>
+  ) : <>
     {viewingMatch ? <CustomerMatchDetails match={viewingMatch} busy={busy || checking} error={error} onClose={closeMatch}
       onUse={usedExisting ? undefined : () => { void selectExisting(viewingMatch); }}
       onEdit={usedExisting ? undefined : () => { void selectExisting(viewingMatch, true); }} /> : content}
     {editingMatch && <CustomerForm key={editingMatch.match.customer.id} id={String(editingMatch.match.customer.id)} profile={editingMatch.profile}
       editFlow={{ onClose: () => setEditingMatch(null), onSaved: editedExisting }} />}
-    {documentStage&&showDocumentSave&&<CustomerDocumentSave key={documentStage.customer.id} customer={documentStage.customer} documents={photos}
-      onClose={()=>{scroll.current?.scrollTo({y:0,animated:false});setShowDocumentSave(false);}} onComplete={async()=>{
-        const stage=documentStage;
-        if(token.current!==stage.token)throw Error('Phiên làm việc đã thay đổi. Giữ kết quả và kiểm tra lại đúng tài khoản.');
-        photos.clear();await stage.complete();
-        if(alive.current){setDocumentStage(null);setShowDocumentSave(false);}
-      }}/>}
   </>;
   return createFlow || editFlow ? (
     <Modal animationType={reducedMotion ? "none" : "slide"} onRequestClose={requestClose}>

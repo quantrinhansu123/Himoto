@@ -39,6 +39,7 @@ export function useRentalTermsWrite(id: string) {
       if (!reserved.created) { const found = await api.rentalTermsResult(reserved.key); if (found.result && found.result.operation !== operation) throw Error('Kết quả sửa không khớp hợp đồng gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
       reservedKey = reserved.key;
       const found = await api.saveRentalTerms(id, input, reserved.key);
+      await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
       if (active(version)) { setReceipt(found); invalidate(); }
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {

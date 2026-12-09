@@ -56,8 +56,8 @@ function map(row: Record<string, unknown>): BatteryContract {
   };
 }
 
-export async function countBatteryContracts(client: Database, storeId?: number) {
-  const result=await client.query('SELECT count(*)::int AS total FROM himoto.battery_contracts WHERE deleted_at IS NULL AND ($1::bigint IS NULL OR store_id=$1)',[storeId??null]);
+export async function countBatteryContracts(client: Database, storeId?: number, vehicleContractId?: number) {
+  const result=await client.query('SELECT count(*)::int AS total FROM himoto.battery_contracts WHERE deleted_at IS NULL AND ($1::bigint IS NULL OR store_id=$1) AND ($2::bigint IS NULL OR vehicle_contract_id=$2)',[storeId??null,vehicleContractId??null]);
   const total=result.rows[0]?.total;
   if(!Number.isSafeInteger(total)||total<0)throw new Error('Không đọc được tổng hợp đồng pin / sạc.');
   return total as number;

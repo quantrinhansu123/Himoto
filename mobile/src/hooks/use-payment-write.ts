@@ -66,6 +66,7 @@ export function usePaymentWrite(id: string, dirty: boolean,swapFee=false) {
       reservedKey = pending;
       setKey(pending);
       const result = await api.recordPayment(id, input, pending);
+      await pendingWrites.complete(scope, operation, pending).catch(() => {});
       if (current(original)) accept(result);
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {

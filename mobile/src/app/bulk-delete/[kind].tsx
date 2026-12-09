@@ -8,6 +8,7 @@ import {useQuery} from '@tanstack/react-query';
 import {isMobileBulkKind,MOBILE_BULK_LABELS,bulkDeleteOperation,type MobileBulkKind,type MobileBulkReview} from '../../../../shared/mobile-bulk-delete';
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {useTheme} from '@/theme';
 import {Button,Card,InlineError,StateView,StatusBadge} from '@/components/ui';
 import {FormField} from '@/components/form-fields';
@@ -17,17 +18,16 @@ function Bulk({kind,filters}:{kind:MobileBulkKind;filters:string}){
   const{api,session}=useSession(),theme=useTheme(),headerHeight=useSafeHeaderHeight(),[page,setPage]=useState(1),[selected,setSelected]=useState<Record<number,Row>>({}),[review,setReview]=useState<MobileBulkReview|null>(null),[confirm,setConfirm]=useState(''),[busy,setBusy]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(''),[exit,setExit]=useState<(()=>void)|null>(null),running=useRef(false),alive=useRef(true);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const disable=usePreventRemove(Object.keys(selected).length>0||busy||pending,({repeat})=>setExit(()=>repeat));
-  const allowed=kind==='contracts'?session!.user.permissions.includes('contracts.delete'):kind==='staff'?(session!.user.permissions.includes('hr.write')||session!.user.permissions.includes('settings.write')):session!.user.permissions.includes('settings.write');
+  const allowed=kind==='contracts'?session!.user.permissions.includes('contracts.delete'):kind==='staff'?session!.user.permissions.includes('hr.write'):session!.user.permissions.includes('settings.write');
   const query=useQuery({queryKey:['bulk-selection',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,kind,filters,page],queryFn:async({signal})=>{const params=new URLSearchParams(filters);params.set('page',String(page));params.set('size','50');return kind==='staff'||kind==='stores'?api!.directory(kind,params.toString(),signal):api!.catalogue(kind,params.toString(),signal);},enabled:allowed,retry:false});
   const count=Object.keys(selected).length,locked=busy||pending;
   function toggle(row:Row){if(locked||review)return;setSelected(current=>{const next={...current};if(next[row.id])delete next[row.id];else if(Object.keys(next).length<500)next[row.id]=row;return next;});}
   async function prepare(){if(running.current||locked||!count)return;running.current=true;setBusy(true);setError('');try{const next=await api!.bulkDeleteReview(kind,Object.keys(selected).map(Number));if(alive.current){setReview(next);setConfirm('');}}catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy(false);}}
-  async function remove(){if(running.current||locked||!review||confirm.trim().toUpperCase()!=='XOA')return;running.current=true;setBusy(true);setError('');try{
-    const scope={origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores},operation=bulkDeleteOperation(kind);
-    const intent=await pendingWrites.reserveExclusive(scope,operation,[operation],()=>uuid.v4().toLowerCase());if(!alive.current)return;setPending(true);
+  async function remove(){if(running.current||locked||!review||confirm.trim().toUpperCase()!=='XOA')return;running.current=true;setBusy(true);setError('');const scope={origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores},operation=bulkDeleteOperation(kind);let key='';try{
+    const intent=await pendingWrites.reserveExclusive(scope,operation,[operation],()=>uuid.v4().toLowerCase());if(!alive.current)return;key=intent.key;setPending(true);
     if(!intent.created)throw Error('Còn yêu cầu chưa rõ kết quả. Mở Tài khoản để đối chiếu mã gốc trước khi xóa.');
-    await api!.bulkDelete(review,intent.key);if(!alive.current)return;disable();router.replace({pathname:'/bulk-delete-result/[key]',params:{key:intent.key,kind}});
-  }catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy(false);}}
+    await api!.bulkDelete(review,intent.key);await pendingWrites.complete(scope,operation,intent.key).catch(()=>{});if(!alive.current)return;setPending(false);disable();router.replace({pathname:'/bulk-delete-result/[key]',params:{key:intent.key,kind}});
+  }catch(cause){const released=await releasePendingOnRejection(scope,operation,key,cause);if(alive.current){if(released)setPending(false);setError((cause as Error).message);}}finally{running.current=false;if(alive.current)setBusy(false);}}
   if(!allowed)return <StateView title="Không có quyền xóa danh sách này"/>;
   return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}>
     <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':'height'} keyboardVerticalOffset={Platform.OS==='ios'?headerHeight:0}>

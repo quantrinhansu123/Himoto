@@ -37,7 +37,7 @@ function mapVehicle(r:Record<string,unknown>):MobileGpsMappingVehicle {return{id
 const vehicleSql='SELECT v.id,v.xmin::text AS revision,v.license,v.name,s.store_name FROM himoto.vehicles v LEFT JOIN himoto.stores s ON s.id=COALESCE(v.current_store_id,v.store_id)';
 async function vehicle(db:PoolClient,id:number|null,lock=false) {
   if(id===null)return null;
-  const r=(await db.query(vehicleSql+' WHERE v.id=$1'+(lock?' FOR SHARE OF v':''),[id])).rows[0];
+  const r=(await db.query(vehicleSql+' WHERE v.id=$1 AND v.deleted_at IS NULL'+(lock?' FOR SHARE OF v':''),[id])).rows[0];
   if(!r)throw conflict();return mapVehicle(r);
 }
 export async function readMobileGpsMapping(user:SessionUser,raw:string) {

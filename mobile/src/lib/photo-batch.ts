@@ -1,5 +1,6 @@
 import type {RecordMediaPhoto} from './record-media-photo';
 import type {AttendanceLocation} from '../../../shared/mobile-support';
+import {isDefiniteClientRejection} from './write-error';
 export interface BatchPhoto {id:string;slot:string;width:number;height:number;size:number;key:string;attempt:unknown|null;state:'queued'|'saved';error:string;recordId?:number;gps?:AttendanceLocation|null}
 export interface PhotoBatchScope {origin:string;userId:number;storeId:number|null;allStores:boolean}
 export const photoBatchScopeKey=(scope:PhotoBatchScope,identity:string)=>JSON.stringify([scope,identity]);
@@ -25,10 +26,12 @@ export async function savePhotoBatch(store:PhotoBatchStore,adapter:PhotoBatchAda
   for(const row of await store.list()){
     if(!guard.current())return;
     if(row.state==='saved')continue;
+    let reserved=false;
     try{
       if(row.attempt===null){row.attempt=await adapter.prepare(row);await store.update(row);}
       if(!guard.current())return;
       await guard.reserve(row.key);
+      reserved=true;
       const photo=await store.photo(row);
       try{
         const bytes=await photo.bytes();
@@ -38,7 +41,13 @@ export async function savePhotoBatch(store:PhotoBatchStore,adapter:PhotoBatchAda
       }finally{photo.dispose();}
       // A server receipt is durable before releasing the local request lock.
       row.state='saved';row.error='';await store.update(row);await guard.complete(row.key);
-    }catch(error){row.error=(error as Error).message;await store.update(row);await changed();throw error;}
+    }catch(error){
+      if(reserved&&isDefiniteClientRejection(error)){
+        await guard.complete(row.key).catch(()=>{});
+        row.attempt=null;
+      }
+      row.error=(error as Error).message;await store.update(row);await changed();throw error;
+    }
     await changed();
   }
 }

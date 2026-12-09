@@ -22,6 +22,7 @@ export function isDefiniteClientRejection(cause: unknown): boolean {
   if (
     cause.code === "REQUEST_IN_PROGRESS" ||
     cause.code === "IDEMPOTENCY_CONFLICT" ||
+    cause.code === "REQUEST_KEY_REUSED" ||
     cause.code === "KEY_REUSED"
   ) {
     return false;

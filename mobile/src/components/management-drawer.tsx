@@ -44,7 +44,7 @@ import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { roles, useTheme } from "@/theme";
 import { canManageAccounts } from "../../../shared/mobile-managed-accounts";
-import { canWorkCallQueue, isAdminAccount, isRestrictedCallRole } from "../../../shared/access-permissions";
+import { canWorkCallQueue, hasMobileRevenueAccess, isAdminAccount, isRestrictedCallRole } from "../../../shared/access-permissions";
 import { Brand } from "./ui";
 
 interface DrawerItem {
@@ -175,6 +175,8 @@ export function ManagementDrawer({
       );
     }
     if (item.id === "integrations" || item.id === "client-errors") return isAdminAccount(session?.user);
+    if (item.id === "dashboard" || item.id === "staff-sales") return hasMobileRevenueAccess(session?.user);
+    if (item.id === "contract-types") return permissions.includes("contracts.read") && permissions.includes("settings.write");
     if (item.id === "call-queue") return canWorkCallQueue(session?.user);
     if (item.id === "staff" || item.id === "shift-registrations" || item.id === "duty-roster") {
       return session?.user.has_hr_position === true && permissions.includes("hr.read");

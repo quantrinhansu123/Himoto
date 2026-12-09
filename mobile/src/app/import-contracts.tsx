@@ -39,13 +39,19 @@ function Importer(){
   async function backup(){if(running.current||locked||!preview)return;running.current=true;setBusy('Đang lưu và đọc lại bản sao lưu…');setError('');try{const hash=await verifyContractImportBackup(backupScope,preview);if(alive.current)setVerified(hash);}catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy('');}}
   function openResult(key:string){setLeaving(true);disable();router.replace({pathname:'/import-result/[key]',params:{key}});}
   async function save(){setConfirm(false);if(running.current||locked||!preview||verified!==preview.backupSha)return;running.current=true;setBusy('Đang xác minh bản sao lưu và nhập nháp…');setError('');
+    let activeOp='',activeKey='';
     try{
       const verifiedBackupSha=await verifyContractImportBackup(backupScope,preview);if(!alive.current)return;
       const operation=`import.contracts:${preview.batchId}`,old=(await pendingWrites.list(scope,true)).filter(p=>p.operation.startsWith('import.')).map(p=>p.operation),intent=await pendingWrites.reserveExclusive(scope,operation,[operation,...old],()=>uuid.v4().toLowerCase());
-      if(!alive.current)return;if(intent.operation!==operation)throw Error('Còn lần nhập Excel chưa đối chiếu. Mở Tài khoản để xử lý mã gốc.');setPending({key:intent.key,operation});if(!intent.created)throw Error('Giữ mã nhập cũ để đối chiếu trước khi gửi lại.');
+      if(!alive.current)return;if(intent.operation!==operation)throw Error('Còn lần nhập Excel chưa đối chiếu. Mở Tài khoản để xử lý mã gốc.');activeOp=operation;activeKey=intent.key;setPending({key:intent.key,operation});if(!intent.created)throw Error('Giữ mã nhập cũ để đối chiếu trước khi gửi lại.');
       const value=await api!.importContracts({files,batchId:preview.batchId,revision:preview.revision,expectedAdded:preview.expectedAdded,backupSha:preview.backupSha,backupSnapshotSha:preview.backupSnapshotSha,manifestSha:preview.manifestSha,signature:preview.signature,verifiedBackupSha},intent.key);
-      if(!alive.current)return;if(value.actorId!==scope.userId)throw Error('Xác nhận nhập không khớp tài khoản. Giữ mã gốc.');openResult(intent.key);
-    }catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy('');}
+      if(!alive.current)return;if(value.actorId!==scope.userId)throw Error('Xác nhận nhập không khớp tài khoản. Giữ mã gốc.');await pendingWrites.complete(scope,operation,intent.key).catch(()=>{});setPending(null);openResult(intent.key);
+    }catch(cause){
+      const status=(cause as {status?:number})?.status,code=(cause as {code?:string})?.code;
+      const definite4xx=typeof status==='number'&&status>=400&&status<500&&status!==408&&status!==429&&code!=='REQUEST_IN_PROGRESS'&&code!=='IDEMPOTENCY_CONFLICT'&&code!=='REQUEST_KEY_REUSED'&&code!=='KEY_REUSED';
+      if(activeOp&&activeKey&&definite4xx){await pendingWrites.complete(scope,activeOp,activeKey).catch(()=>{});if(alive.current)setPending(null);}
+      if(alive.current)setError((cause as Error).message);
+    }finally{running.current=false;if(alive.current)setBusy('');}
   }
   async function resolve(){setResolving(false);if(running.current||!pending)return;running.current=true;setBusy('Đang đối chiếu lần nhập…');setError('');try{const result=await api!.resolveWrite(pending.key,pending.operation);if(!alive.current)return;if(result.status==='committed'){openResult(pending.key);return;}await pendingWrites.complete(scope,pending.operation,pending.key);if(!alive.current)return;setPending(null);resetReview();setNotice('Máy chủ xác nhận chưa nhập và đã khóa mã cũ. Các file vẫn được giữ; xem trước và sao lưu lại trước khi gửi.');}catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy('');}}
   return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><ScrollView contentContainerStyle={{padding:16,paddingBottom:40,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>

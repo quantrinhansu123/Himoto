@@ -8,6 +8,7 @@ import type { CustomerStoreInput, CustomerStoreResult, CustomerStoreRow, MobileS
 import type { MobileImportReceipt } from '../../../shared/mobile-customer-import';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 import { pickWorkbook, type PickedWorkbook } from '@/lib/pick-workbook';
 import { useCsvExport } from '@/hooks/use-csv-export';
 import { dateTime, useTheme } from '@/theme';
@@ -60,24 +61,33 @@ function Importer() {
   async function save() {
     if (!api || running.current || disabled || needsReview || !ready) return;
     running.current = true; setStage('Đang cập nhật từng phần'); setError(''); setConfirm(false); setPage(1); list.current?.scrollToOffset({ offset: 0, animated: false });
+    let activeOp = '';
+    let activeKey = '';
     try {
       for (let i = 0; i < batches.length; i++) {
         const batch = batches[i]; if (!batch.result.ready) continue;
         const operation = `import.cstores:${batch.id}`, previous = (await pendingWrites.list(scope, true)).filter(p => p.operation.startsWith('import.')).map(p => p.operation);
         const savedIntent = await pendingWrites.reserveExclusive(scope, operation, [...new Set([operation, ...previous])], () => uuid.v4().toLowerCase());
         if (savedIntent.operation !== operation) throw Error('Còn lần nhập Excel chưa đối chiếu. Mở Tài khoản để xử lý mã gốc trước.');
+        activeOp = operation; activeKey = savedIntent.key;
         const active: Intent = { key: savedIntent.key, operation, expected: batch.result.ready, counted: false }; if (!alive.current) return; setIntent(active); setProof(null);
         const result = requireProof(savedIntent.created ? await api.saveStoreMatch(batch.id, { rows: batch.inputs, revision: batch.result.revision }, active.key) : (await api.importResult(active.key)).receipt, active);
+        await pendingWrites.complete(scope, operation, active.key).catch(() => {});
+        activeOp = ''; activeKey = '';
         invalidate(); if (!alive.current) return;
         setIntent({ ...active, counted: true }); setConfirmed(n => n + result.count); setProof(result); setProgress(`Đã xác nhận cập nhật phần ${i + 1}/${batches.length}: ${result.count} khách hàng.`);
         if (batches.slice(i + 1).some(b => b.result.ready > 0)) {
-          // The explicit whole-file confirmation permits sequential parts.
-          // Close only a proven part; an uncertain UUID always stays pending.
-          await pendingWrites.complete(scope, operation, active.key); if (!alive.current) return; setIntent(null); setProof(null);
+          setIntent(null); setProof(null);
         }
       }
       if (alive.current) setDone(true);
-    } catch (cause) { if (alive.current) { setError((cause as Error).message); setNeedsReview(true); invalidate(); } }
+    } catch (cause) {
+      const released = await releasePendingOnRejection(scope, activeOp, activeKey, cause);
+      if (alive.current) {
+        if (released) { setIntent(null); setProof(null); }
+        setError((cause as Error).message); setNeedsReview(true); invalidate();
+      }
+    }
     finally { running.current = false; if (alive.current) setStage(''); }
   }
   async function resolve() {

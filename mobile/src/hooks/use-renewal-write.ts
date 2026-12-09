@@ -62,6 +62,7 @@ export function useRenewalWrite(id: string, dirty: boolean) {
       reservedKey = pending;
       setKey(pending);
       const saved = await api.recordRenewal(id, input, pending);
+      await pendingWrites.complete(scope, operation, pending).catch(() => {});
       if (current(at)) accept(saved);
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {

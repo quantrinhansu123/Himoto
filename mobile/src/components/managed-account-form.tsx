@@ -228,12 +228,11 @@ export function ManagedAccountForm({
       }
     } catch (cause) {
       const status = typeof (cause as { status?: unknown })?.status === 'number' ? (cause as { status: number }).status : 0;
-      if (activeKey && status >= 400 && status < 500) {
-        const resolved = await api.resolveWrite(activeKey, operation).catch(() => null);
-        if (resolved && resolved.status === 'cancelled') {
-          await pendingWrites.complete(scope, operation, activeKey).catch(() => { });
-          if (alive.current) setPending(false);
-        }
+      const code = (cause as { code?: unknown })?.code;
+      const definite4xx = status >= 400 && status < 500 && status !== 408 && status !== 429 && code !== 'REQUEST_IN_PROGRESS' && code !== 'IDEMPOTENCY_CONFLICT' && code !== 'REQUEST_KEY_REUSED' && code !== 'KEY_REUSED';
+      if (activeKey && definite4xx) {
+        await pendingWrites.complete(scope, operation, activeKey).catch(() => { });
+        if (alive.current) setPending(false);
       }
       if (alive.current) setError((cause as Error).message);
     } finally {
@@ -328,7 +327,7 @@ export function ManagedAccountForm({
                 })}
                 </CollapsibleList>
               </View>}
-              {isAdminActor && !restrictedCallRole && (
+              {isAdminActor && !restrictedCallRole && form.access_role !== 'admin' && (
                 <CheckboxField
                   label="Cấp thêm quyền xem doanh thu tất cả cơ sở"
                   checked={Boolean(form.scope_all_revenue)}
@@ -336,8 +335,8 @@ export function ManagedAccountForm({
                   onChange={(checked) => update('scope_all_revenue', checked)}
                 />
               )}
-              <CheckboxField
-                label="Cho phép tài khoản đăng nhập"
+            <CheckboxField
+              label="Cho phép tài khoản đăng nhập"
               checked={form.enabled}
               disabled={busy || pending || record?.id === session!.user.id}
               onChange={(checked) => update('enabled', checked)}

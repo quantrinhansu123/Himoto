@@ -4,7 +4,7 @@ import DateTimePicker, {
   DateTimePickerAndroid,
 } from "@react-native-community/datetimepicker";
 import { CalendarDays, X } from "lucide-react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "./ui";
 import { dateLabel, dateValue, type DateFieldProps } from "./date-field.types";
 import { useTheme } from "@/theme";
@@ -66,7 +66,6 @@ export function DateField({
         >
           <CalendarDays size={18} color={theme.muted} accessible={false} />
           <Text
-            numberOfLines={1}
             style={{
               color: value ? theme.text : theme.muted,
               fontSize: 14.5,
@@ -107,6 +106,7 @@ export function DateField({
           animationType={reducedMotion ? "none" : "fade"}
           onRequestClose={() => setOpen(false)}
         >
+          <SafeAreaProvider>
           <View
             style={{
               flex: 1,
@@ -150,6 +150,7 @@ export function DateField({
               <Button secondary label="Hủy" onPress={() => setOpen(false)} />
             </SafeAreaView>
           </View>
+          </SafeAreaProvider>
         </Modal>
       )}
     </View>

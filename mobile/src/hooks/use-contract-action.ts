@@ -24,6 +24,7 @@ export function useContractAction(id: string, dirty: boolean) {
     [fields, setFields] = useState<Record<string, string>>({});
   const [receipt, setReceipt] = useState<{
     value: MobileWriteReceipt;
+    action: MobileContractAction;
     operation: string;
     key: string;
   } | null>(null);
@@ -76,7 +77,8 @@ export function useContractAction(id: string, dirty: boolean) {
             502,
             "INVALID_RESPONSE",
           );
-        setReceipt({ value: found.receipt, operation, key });
+        setSaved(true);
+        setReceipt({ value: found.receipt, action, operation, key });
         return true;
       }
     }
@@ -146,7 +148,10 @@ export function useContractAction(id: string, dirty: boolean) {
       reservedKey = key;
       const result = await api.contractAction(id, action, input, key);
       await pendingWrites.complete(scope, operation, key).catch(() => {});
-      if (alive.current && current === token.current) open(result);
+      if (alive.current && current === token.current) {
+        setSaved(true);
+        setReceipt({ value: result, action, operation, key });
+      }
     } catch (cause) {
       if (reservedKey) {
         await releasePendingOnRejection(scope, operation, reservedKey, cause);

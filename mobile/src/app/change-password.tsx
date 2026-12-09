@@ -11,6 +11,7 @@ import { uuid } from "expo";
 import { Eye, EyeOff, KeyRound } from "lucide-react-native";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useTheme } from "@/theme";
 import {
   Button,
@@ -185,20 +186,17 @@ function Form() {
       setLeaving(true);
       prevent();
       await api.changeOwnPassword({ current, password, confirmation }, intent.key);
+      await pendingWrites.complete(scope, "account.change-password", intent.key).catch(() => {});
       activeKey = "";
       if (!alive.current) return;
+      setPending(false);
       setCurrent("");
       setPassword("");
       setConfirmation("");
       setKey(intent.key);
     } catch (cause) {
-      const status = typeof (cause as { status?: unknown })?.status === "number" ? (cause as { status: number }).status : 0;
-      if (activeKey && status >= 400 && status < 500) {
-        const resolved = await api.resolveWrite(activeKey, "account.change-password").catch(() => null);
-        if (resolved && resolved.status === "cancelled") {
-          await pendingWrites.complete(scope, "account.change-password", activeKey).catch(() => {});
-          if (alive.current) setPending(false);
-        }
+      if (activeKey && await releasePendingOnRejection(scope, "account.change-password", activeKey, cause)) {
+        if (alive.current) setPending(false);
       }
       if (alive.current) {
         setLeaving(false);

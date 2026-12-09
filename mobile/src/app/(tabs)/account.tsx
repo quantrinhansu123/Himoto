@@ -254,7 +254,7 @@ export default function Account() {
           />
           <ListActionRow
             title="Hướng dẫn và hỏi đáp"
-            subtitle="Quy trình thao tác, sổ tay 17 chương & FAQ"
+            subtitle="Quy trình thao tác, sổ tay 18 chương & FAQ"
             icon={<BookOpen size={18} color={theme.success} accessible={false} />}
             iconBg={theme.successBackground}
             onPress={() => router.push("/guide")}

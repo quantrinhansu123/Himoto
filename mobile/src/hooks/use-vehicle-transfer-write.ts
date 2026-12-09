@@ -31,7 +31,7 @@ export function useVehicleTransferWrite(id:string,dirty:boolean) {
     catch(cause){if(alive.current)setError((cause as Error).message);}
     finally{running.current=false;if(alive.current)setChecking(false);}
   },[scope,id]);
-  function openReceipt(action:MobileVehicleTransferAction){disablePrevention();router.replace({pathname:'/vehicle-transfer/[id]',params:{id,action}});}
+  function openReceipt(action:MobileVehicleTransferAction,receiptKey?:string){disablePrevention();router.replace({pathname:'/vehicle-transfer/[id]',params:{id,action,...(receiptKey ? { receiptKey } : {})}});}
   async function submit(input:MobileVehicleTransferRecordInput){
     if(!api||!scope||!checked||pending.length||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');
@@ -44,8 +44,9 @@ export function useVehicleTransferWrite(id:string,dirty:boolean) {
       reservedKey=reserved.key;
       setPending([{action:input.action,key:reserved.key}]);
       await api.recordVehicleTransfer(id,input,reserved.key);
+      await pendingWrites.complete(scope,operation,reserved.key).catch(()=>{});
       void cache.invalidateQueries({queryKey:['notifications']});
-      if(alive.current)openReceipt(input.action);
+      if(alive.current)openReceipt(input.action,reserved.key);
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){
         if(alive.current)setPending([]);

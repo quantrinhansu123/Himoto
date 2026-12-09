@@ -16,6 +16,7 @@ export interface ContractChange {
   id: string; kind: ContractChangeKind; at: string; actor: string;
   title: string; detail: string; amount: number | null;
   version?: ContractVersionSnapshot;
+  swap?: {fromId: number; toId: number; fromLicense: string; fromName: string};
 }
 export interface ContractCashflow {
   id: number; at: string; type: 'income' | 'expense'; reason: string; note: string;

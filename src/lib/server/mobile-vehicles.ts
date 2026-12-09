@@ -14,9 +14,10 @@ import { CONTRACT_CUSTOMER_NAME_SQL } from './contract-customer-read';
 import { readDraftVehicleRentals } from './draft-vehicle-rentals';
 import type {MobileVehicleContracts} from '../../../shared/mobile-vehicles';
 import { readVehicleHistory, VehicleHistoryError } from "./vehicle-history";
+import { BulkDeleteError, deleteVehicles } from './bulk-delete';
 import { readPendingVehicleTransfer } from "./vehicle-transfers";
 import { readTransferHistory, parseTransferHistory, TransferHistoryError } from "./vehicle-transfer-history";
-import {readAllExportRows} from './mobile-filtered-workbook';
+import {mobileFilteredWorkbook, readAllExportRows} from './mobile-filtered-workbook';
 import { VEHICLE_HISTORY_ACTIONS, isVehicleProfile, type MobileVehicleProfile, type MobileVehicleOptions, type MobileVehicleResult, type MobileVehicleHistory, type MobileTransferHistory } from "../../../shared/mobile-vehicles";
 
 function requireVehicle(user: SessionUser, write = false) {
@@ -26,7 +27,7 @@ export function mobileVehicleId(raw: string) {
   if (!/^[1-9]\d{0,14}$/.test(raw)) throw new MobileError("Mã xe không hợp lệ.");
   return Number(raw);
 }
-async function transaction<T>(user: SessionUser, write: boolean, run: (client: PoolClient) => Promise<T>, operation = write ? "" : "fleet_read") {
+async function transaction<T>(user: SessionUser, write: boolean, run: (client: PoolClient) => Promise<T>, operation = write || user.branch_scoped ? "" : "fleet_read") {
   return withMobileData(user, operation, async () => {
     const client = await himotoPool.connect();
     try {
@@ -35,7 +36,7 @@ async function transaction<T>(user: SessionUser, write: boolean, run: (client: P
       const value = await run(client); await client.query("COMMIT"); return value;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
-      if (error instanceof VehicleSaveError || error instanceof VehicleHistoryError) throw new MobileError(error.message, error.status, error.status === 409 ? "CONFLICT" : "INVALID_REQUEST");
+      if (error instanceof VehicleSaveError || error instanceof VehicleHistoryError || error instanceof BulkDeleteError) throw new MobileError(error.message, error.status, error.status === 409 ? "CONFLICT" : "INVALID_REQUEST");
       if (error instanceof TransferHistoryError) throw new MobileError(error.message);
       throw error;
     } finally { client.release(); }
@@ -44,30 +45,32 @@ async function transaction<T>(user: SessionUser, write: boolean, run: (client: P
 async function profile(client: PoolClient, user: SessionUser, id: number): Promise<MobileVehicleProfile> {
   const row = (await client.query(`SELECT v.id,v.name,v.license,v.brand,v.type,v.year,v.color,v.chassis,v.engine,v.odometer,v.daily_price,v.cost_price,v.status,
     COALESCE(v.current_store_id,v.store_id) AS current_store_id,s.store_name,v.store_id AS owner_store_id,os.store_name AS owner_store_name,v.xmin::text AS revision,
+    beneficiary.store_name AS beneficiary_store_name,
     EXISTS(SELECT 1 FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id
       WHERE d.vehicle_id=v.id AND d.deleted_at IS NULL AND d.completed_at IS NULL AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}
         AND o.order_status IN ('renting','overdue','wait_payment','pending','deposit_contract')) AS has_open_contract
     FROM himoto.vehicles v LEFT JOIN himoto.stores s ON s.id=COALESCE(v.current_store_id,v.store_id)
-    LEFT JOIN himoto.stores os ON os.id=v.store_id WHERE v.id=$1 AND v.deleted_at IS NULL`, [id])).rows[0];
+    LEFT JOIN himoto.stores os ON os.id=v.store_id
+    LEFT JOIN himoto.vehicle_rental_sources(ARRAY[$1::bigint]) rental_source ON rental_source.vehicle_id=v.id
+    LEFT JOIN himoto.stores beneficiary ON beneficiary.id=rental_source.store_id
+    WHERE v.id=$1 AND v.deleted_at IS NULL`, [id])).rows[0];
   if (!row) throw new MobileError("Xe không tồn tại hoặc ngoài phạm vi hiện tại.", 404, "NOT_FOUND");
   const text = (value: unknown) => value == null ? "" : String(value);
   const status = ({ rent: "using", maintenance: "repairing", holding: "pending" } as Record<string, string>)[text(row.status)] || text(row.status);
   const extraRow = await client.query(`SELECT
       COALESCE(${CONTRACT_CUSTOMER_NAME_SQL}, '') AS holder_name,
-      bs.store_name AS beneficiary_store_name,
-      CASE WHEN o.order_status IN ('renting','overdue') AND d.return_at < now()
+      CASE WHEN d.return_at < now()
         THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (now() - d.return_at)) / 86400.0))::int
         ELSE NULL END AS overdue_days
     FROM himoto.order_vehicle_details d
     JOIN himoto.orders o ON o.id = d.order_id
     LEFT JOIN himoto.customers c ON c.id = o.customer_id
-    LEFT JOIN himoto.stores bs ON bs.id = o.store_id
     WHERE d.vehicle_id = $1 AND d.deleted_at IS NULL AND d.completed_at IS NULL AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}
       AND o.order_status IN ('renting','overdue','wait_payment','pending','deposit_contract')
-    ORDER BY d.rent_at DESC, o.id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null).catch(() => null);
-  const draftRentals = await readDraftVehicleRentals(client, [id]).catch(() => []);
+    ORDER BY d.rent_at DESC, o.id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null);
+  const draftRentals = await readDraftVehicleRentals(client, [id]);
   const pendingTransferRow = status === "in_transit"
-    ? await readPendingVehicleTransfer(client, id).catch(() => null)
+    ? await readPendingVehicleTransfer(client, id, false)
     : null;
   const gpsRow = await client.query(`SELECT
       CASE WHEN g.provider_status='not_visible_in_account' THEN 'unavailable'
@@ -83,18 +86,19 @@ async function profile(client: PoolClient, user: SessionUser, id: number): Promi
     ORDER BY (g.provider_status IS DISTINCT FROM 'not_visible_in_account') DESC,
       CASE WHEN g.management_status IN ('online','stopped')
         AND COALESCE(a.last_success_at,g.sync_received_at)>=now()-interval '10 minutes' THEN 1 ELSE 0 END DESC,
-      COALESCE(a.last_success_at,g.sync_received_at) DESC NULLS LAST, g.heartbeat_at DESC NULLS LAST, g.id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null).catch(() => null);
+      COALESCE(a.last_success_at,g.sync_received_at) DESC NULLS LAST, g.heartbeat_at DESC NULLS LAST, g.id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null);
   const iso = (v: unknown) => v == null ? null : v instanceof Date ? v.toISOString() : String(v);
+  const costPrice = text(row.cost_price).trim().replace(/[., ](?=\d{3}(?:[., ]|$))/g, "");
   const result: MobileVehicleProfile = {
     id: Number(row.id), revision: String(row.revision), values: {
       name: text(row.name), license: text(row.license), brand: text(row.brand), type: row.type === "electric" ? "xe_dien" : text(row.type),
       year: row.year == null ? null : Number(row.year), store_id: Number(row.current_store_id), status, color: text(row.color), chassis: text(row.chassis), engine: text(row.engine),
-      odometer: row.odometer == null ? null : Number(row.odometer), daily_price: row.daily_price == null ? null : Number(row.daily_price), cost_price: row.cost_price == null || row.cost_price === '' ? null : Number(row.cost_price), note: "", revision: String(row.revision),
+      odometer: row.odometer == null ? null : Number(row.odometer), daily_price: row.daily_price == null ? null : Number(row.daily_price), cost_price: /^\d+$/.test(costPrice) && Number.isSafeInteger(Number(costPrice)) ? Number(costPrice) : null, note: "", revision: String(row.revision),
     }, storeName: text(row.store_name), ownerStoreId: row.owner_store_id == null ? null : Number(row.owner_store_id), ownerStoreName: text(row.owner_store_name),
     hasOpenContract: row.has_open_contract === true, inTransit: status === "in_transit", canEdit: hasPermission(user, "vehicles.write"),
     typeLabel: VEHICLE_TYPES.find(type => type.value === (row.type === "electric" ? "xe_dien" : row.type))?.label || text(row.type),
     holderName: extraRow?.holder_name ? String(extraRow.holder_name) : null,
-    beneficiaryStoreName: extraRow?.beneficiary_store_name ? String(extraRow.beneficiary_store_name) : text(row.owner_store_name) || null,
+    beneficiaryStoreName: text(row.beneficiary_store_name) || null,
     overdueDays: extraRow?.overdue_days != null && Number(extraRow.overdue_days) > 0 ? Number(extraRow.overdue_days) : null,
     hasDraftContract: draftRentals.length > 0,
     canDelete: hasPermission(user, "settings.write"),
@@ -185,12 +189,7 @@ export async function deleteMobileVehicle(user: SessionUser, rawId: string) {
   if (!hasPermission(user, "settings.write")) throw new MobileError("Tài khoản không có quyền xóa xe.", 403, "FORBIDDEN");
   const id = mobileVehicleId(rawId);
   return transaction(user, true, async client => {
-    const current = (await client.query("SELECT id, license, status FROM himoto.vehicles WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", [id])).rows[0];
-    if (!current) throw new MobileError("Xe không tồn tại hoặc đã bị xóa.", 404, "NOT_FOUND");
-    if (String(current.status) === "in_transit") throw new MobileError("Xe đang Chờ luân chuyển, không thể xóa.", 409, "CONFLICT");
-    const hasOrders = (await client.query("SELECT 1 FROM himoto.order_vehicle_details WHERE vehicle_id=$1 AND deleted_at IS NULL LIMIT 1", [id])).rowCount;
-    if (hasOrders) throw new MobileError("Xe đã có lịch sử hợp đồng, không thể xóa.", 409, "CONFLICT");
-    await client.query("UPDATE himoto.vehicles SET deleted_at=now(), updated_at=now() WHERE id=$1", [id]);
+    await deleteVehicles(client, [id]);
     return { id, deleted: true as const };
   });
 }
@@ -202,14 +201,33 @@ export async function readMobileVehicleResult(user: SessionUser, key: string): P
     return { key, operation: String(row.operation), receipt: { id: Number(row.resource_id), revision: String(row.resource_revision), replayed: true }, current: await profile(client, user, Number(row.resource_id)) };
   });
 }
-export async function readMobileVehicleHistory(user: SessionUser, rawId: string, params: URLSearchParams): Promise<MobileVehicleHistory> {
-  requireVehicle(user); const id = mobileVehicleId(rawId);
+function vehicleHistoryFilters(params: URLSearchParams) {
   for (const [key] of params) if (!["page", "action", "search"].includes(key) || params.getAll(key).length !== 1) throw new MobileError("Bộ lọc lịch sử xe không hợp lệ.");
   const requested = params.get("page") || "1", action = params.get("action") || "", search = (params.get("search") || "").trim();
   if (!/^[1-9]\d{0,5}$/.test(requested) || search.length > 120 || action && !VEHICLE_HISTORY_ACTIONS.some(row => row.value === action)) throw new MobileError("Trang hoặc bộ lọc lịch sử không hợp lệ.");
+  return {requested, action, search};
+}
+async function filteredVehicleHistory(client: PoolClient, id: number, action: string, search: string) {
+  const fold = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+  const needle = fold(search);
+  return (await readVehicleHistory(client, id)).filter(row => (!action || row.action === action) &&
+    fold([row.label, row.actor, row.note, row.responsible_store, row.beneficiary_store, row.location].join(" ")).includes(needle));
+}
+export async function exportMobileVehicleHistory(user: SessionUser, rawId: string, params: URLSearchParams) {
+  requireVehicle(user); const id = mobileVehicleId(rawId);
+  const {action, search} = vehicleHistoryFilters(params);
   return transaction(user, false, async client => {
-    const fold = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
-    const events = (await readVehicleHistory(client, id)).filter(row => (!action || row.action === action) && fold([row.label, row.actor, row.note, row.responsible_store, row.beneficiary_store, row.location].join(" ")).includes(fold(search)));
+    const events = await filteredVehicleHistory(client, id, action, search);
+    return mobileFilteredWorkbook(`himoto-lich-su-xe-${id}`, ["Thời điểm", "Sự kiện", "Tên xe", "Biển số", "Cơ sở phụ trách", "Cơ sở hưởng lợi", "Vị trí", "Người thực hiện", "Ghi chú", "Thay đổi"],
+      events.map(r => [r.at, r.label, r.vehicle_name, r.license, r.responsible_store, r.beneficiary_store, r.location, r.actor, r.note,
+        (r.changes || []).map(change => `${change.label}: ${change.from ?? '—'} → ${change.to ?? '—'}`).join("\n")]));
+  });
+}
+export async function readMobileVehicleHistory(user: SessionUser, rawId: string, params: URLSearchParams): Promise<MobileVehicleHistory> {
+  requireVehicle(user); const id = mobileVehicleId(rawId);
+  const {requested, action, search} = vehicleHistoryFilters(params);
+  return transaction(user, false, async client => {
+    const events = await filteredVehicleHistory(client, id, action, search);
     const pages = Math.max(1, Math.ceil(events.length / 25)), page = Math.min(Number(requested), pages);
     return { id, rows: events.slice((page - 1) * 25, page * 25).map(row => ({
       key: row.key, action: row.action, label: row.label, vehicle_name: row.vehicle_name, license: row.license, location: row.location,
@@ -227,7 +245,7 @@ export function readMobileTransferExportRows(user:SessionUser,params:URLSearchPa
   return transaction(user,false,async client=>{
     await client.query("SET LOCAL statement_timeout='60s'");
     return readAllExportRows(page=>readTransferHistory(client,new URLSearchParams({...Object.fromEntries(params),page:String(page)})),row=>row.id);
-  });
+  }, 'fleet_read');
 }
 export async function readMobileTransferHistory(user: SessionUser, params: URLSearchParams): Promise<MobileTransferHistory> {
   requireVehicle(user);transferFilters(params);

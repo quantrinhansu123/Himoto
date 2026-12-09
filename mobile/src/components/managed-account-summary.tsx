@@ -22,6 +22,9 @@ export function ManagedAccountSummary({ account: r, permissions = false }: { acc
           <View style={{ gap: 2 }}>
             <KeyValueRow label="Vai trò" value={r.access_role ? ACCESS_ROLES[r.access_role].label : 'Tài khoản hiện có'} />
             <KeyValueRow label="Phạm vi" value={r.scope_all ? 'Toàn hệ thống' : r.store_name || 'Chờ phân cơ sở'} />
+            {r.scope_all_revenue === true && !r.scope_all && (
+              <KeyValueRow label="Xem doanh thu" value="Tất cả cơ sở" />
+            )}
             {!!r.staff_code && (
               <KeyValueRow label="Nhân sự" value={`${r.staff_code}${r.staff_status === 'leave' ? ' · Đã nghỉ việc' : ''}`} />
             )}

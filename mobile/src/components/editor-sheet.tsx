@@ -92,6 +92,7 @@ export function ConfirmEdit({
   onConfirm,
   confirmLabel = "Xác nhận",
   busy = false,
+  inline = false,
 }: {
   title: string;
   message: string;
@@ -99,20 +100,16 @@ export function ConfirmEdit({
   onConfirm?: () => void;
   confirmLabel?: string;
   busy?: boolean;
+  inline?: boolean;
 }) {
   const theme = useTheme(),
     reduced = useReducedMotion();
-  return (
-    <Modal
-      transparent
-      animationType={reduced ? "none" : "fade"}
-      onRequestClose={onCancel}
-    >
-      <SafeAreaProvider>
+  const dialog = (
       <SafeAreaView
         accessibilityViewIsModal
         style={{
           flex: 1,
+          ...(inline ? { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } as const : {}),
           padding: 20,
           backgroundColor: theme.scrim,
           justifyContent: "center",
@@ -156,7 +153,11 @@ export function ConfirmEdit({
           )}
         </ScrollView>
       </SafeAreaView>
-      </SafeAreaProvider>
+  );
+  if (inline) return dialog;
+  return (
+    <Modal transparent animationType={reduced ? "none" : "fade"} onRequestClose={onCancel}>
+      <SafeAreaProvider>{dialog}</SafeAreaProvider>
     </Modal>
   );
 }

@@ -11,6 +11,7 @@ import {
 } from "lucide-react-native";
 import { Card, StateView } from "@/components/ui";
 import { useSession } from "@/providers/session";
+import { hasMobileRevenueAccess } from "../../../shared/access-permissions";
 import { useTheme } from "@/theme";
 
 interface ReportItem {
@@ -95,7 +96,13 @@ export default function ReportsHub() {
   ];
 
   const filterReports = (items: ReportItem[]) =>
-    items.filter((item) => !item.permission || permissions.includes(item.permission));
+    items.filter(
+      (item) =>
+        !item.permission ||
+        (item.permission === "revenue.read"
+          ? hasMobileRevenueAccess(session.user)
+          : permissions.includes(item.permission)),
+    );
 
   const visibleBusiness = filterReports(businessReports);
   const visibleOperational = filterReports(operationalReports);

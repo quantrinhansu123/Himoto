@@ -4,6 +4,7 @@ import { usePreventRemove } from 'expo-router';
 import { Linking, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSession } from '@/providers/session';
+import { canConfigureMobileAttendance } from '../../../shared/access-permissions';
 import { isDefiniteClientRejection } from '@/lib/write-error';
 import { useTheme } from '@/theme';
 import { locateAttendance } from '@/lib/attendance-capture';
@@ -14,8 +15,9 @@ import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 
 export default function Route() {
   const { api, session } = useSession(), theme = useTheme(), running = useRef(false), locateEpoch = useRef(0);
+  const allowed = canConfigureMobileAttendance(session?.user);
   const [store, setStore] = useState(''), [latitude, setLatitude] = useState(''), [longitude, setLongitude] = useState(''), [busy, setBusy] = useState(false), [locating, setLocating] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [confirm, setConfirm] = useState(false), [uncertain, setUncertain] = useState(false);
-  const query = useQuery({ queryKey: ['attendance-locations', session?.user.id, session?.user.storeId, session?.user.allStores], queryFn: ({ signal }) => api!.attendanceLocations(signal), enabled: !!api && !!session, retry: false });
+  const query = useQuery({ queryKey: ['attendance-locations', session?.user.id, session?.user.storeId, session?.user.allStores], queryFn: ({ signal }) => api!.attendanceLocations(signal), enabled: !!api && !!session && allowed, retry: false });
   usePreventRemove(busy && !locating, () => {});
   const lat = latitude.trim() ? Number(latitude) : NaN, lng = longitude.trim() ? Number(longitude) : NaN;
   const valid = !!store && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180;
@@ -52,6 +54,7 @@ export default function Route() {
     setBusy(false);
     setLocating(false);
   }
+  if (!allowed) return <StateView title="Không có quyền cài đặt vị trí chấm công" message="Liên hệ quản trị viên hoặc HCNS để cấu hình tọa độ cơ sở." />;
   const selectedRow = query.data?.find(item => String(item.id) === store);
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
     <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>Chọn cơ sở và kiểm tra tọa độ dùng để xác nhận vị trí chấm công và kiểm kê ca.</Text>

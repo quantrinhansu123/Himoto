@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 import { SHIFT_SUMMARY_FIELDS,OWNERSHIP_REPORT_GROUPS,reconciliation,ownershipReportText,shiftReportTypeLabel,shiftVehicleTotal,type ShiftReport,type ShiftTransfer } from "../../../shared/mobile-shift-reports";
 import { useSession } from "@/providers/session";
-import { useTheme,money } from "@/theme";
+import { useTheme,money,dateTime } from "@/theme";
 import { Card, KeyValueRow, StatusBadge } from "./ui";
 import { FileExportButton } from "./file-export-button";
 
@@ -47,8 +47,8 @@ export function ShiftSummary({report}:{report:ShiftReport}){
         label="Tải Excel danh sách xe điều chuyển (.xlsx)"
         load={signal=>api.exportWorkbook({
           filename:`himoto-dieu-chuyen-ca-${report.id}`,
-          headers:["Biển số","Chiều","Cơ sở đi","Cơ sở đến","Thời điểm","Trạng thái"],
-          rows:transfers.map(t=>[t.plate||"",t.direction==="out"?"Đi":"Đến",t.from||"",t.to||"",t.at,transferStatuses[t.status]]),
+          headers:["Biển số","Chiều","Cơ sở đi","Cơ sở đến","Giờ chuyển","Trạng thái","Giờ xác nhận"],
+          rows:transfers.map(t=>[t.plate||"",t.direction==="out"?"Đi":"Đến",t.from||"",t.to||"",dateTime(t.at),transferStatuses[t.status],t.resolved_at?dateTime(t.resolved_at):null]),
         },signal)}
       />}
     </View>}

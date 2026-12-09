@@ -78,7 +78,7 @@ function Followup({ data, reload }: { data: CollectionFollowupView; reload: () =
           <Text style={{ color: theme.text, fontSize: 13.5, lineHeight: 20 }}>{conflict.notes || '(Trống)'}</Text>
           <RNView style={{ flexDirection: 'row', gap: 8 }}>
             <Button size="sm" equalWidth secondary label="Dùng ghi chú mới" onPress={() => { setDraft(conflict); setBaselineObj(conflict); setConflict(null); setError(''); }} />
-            <Button size="sm" equalWidth label="Giữ nội dung đang nhập" onPress={() => { setDraft(prev => ({ ...prev, revision: conflict.revision })); setConflict(null); setError(''); }} />
+            <Button size="sm" equalWidth label="Giữ nội dung đang nhập" onPress={() => { setDraft(prev => ({ ...prev, revision: conflict.revision, ...(statusDisabled ? { contact_status: conflict.contact_status, handling_status: conflict.handling_status } : {}) })); setBaselineObj(conflict); setConflict(null); setError(''); }} />
           </RNView>
         </Card>
       )}

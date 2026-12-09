@@ -3,8 +3,12 @@ import type { SessionUser } from "./management-session";
 import { dataAccess, withCrossStoreOperation } from "./access-context";
 import type { CrossStoreOperation } from "@/lib/management/permissions";
 
-export function canMobileCrossStoreRead(user: SessionUser) {
-  return user.scope_all === true || user.scope_all_read === true;
+export function canMobileCrossStoreRead(user: SessionUser, kind?: string) {
+  return (
+    user.scope_all === true ||
+    user.scope_all_read === true ||
+    (kind === "contracts" && user.scope_all_contracts_read === true)
+  );
 }
 
 export function withMobileData<T>(
@@ -28,8 +32,12 @@ export function withMobileReadData<T>(
   user: SessionUser,
   operation: string,
   task: () => Promise<T>,
+  kind?: string,
 ) {
-  const crossStoreRead = user.scope_all_read === true && user.scope_all !== true;
+  const crossStoreRead =
+    (user.scope_all_read === true ||
+      (kind === "contracts" && user.scope_all_contracts_read === true)) &&
+    user.scope_all !== true;
   return dataAccess.run(
     {
       ...user,
