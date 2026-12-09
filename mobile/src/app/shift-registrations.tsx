@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { usePreventRemove } from 'expo-router';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronRight, Lock, Search, SlidersHorizontal, Unlock, X } from 'lucide-react-native';
@@ -11,7 +11,7 @@ import { useSession } from '@/providers/session';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
-import { Button, Card, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
+import { Button, Card, InfoBanner, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import { ChoiceField, FormField } from '@/components/form-fields';
 import { ConfirmEdit, EditorSheet } from '@/components/editor-sheet';
 import { DateField } from '@/components/date-field';
@@ -32,12 +32,14 @@ function grantState(grant: RegistrationGrant, now = Date.now()) {
   return { label: 'Chưa dùng', active: true };
 }
 
-function Board() {
+function Board({ initialDate, initialStaff }: { initialDate?: string; initialStaff?: string }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient(), running = useRef(false);
-  const [month, setMonth] = useState(() => dutyToday().slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(''), [day, setDay] = useState(dutyToday);
-  const [range,setRange]=useState(()=>registrationMonthRange(month)),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
-  const [pending, setPending] = useState<{ input: RegistrationInput; staff: RegisteredStaff } | null>(null), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState('');
+  const startDay = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : dutyToday();
+  const [month, setMonth] = useState(() => startDay.slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(initialStaff ?? ''), [day, setDay] = useState(startDay);
+  const [range,setRange]=useState(()=>registrationMonthRange(startDay.slice(0, 7))),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
+  const [pending, setPending] = useState<{ input: RegistrationInput; staff: RegisteredStaff } | null>(null), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reason,setReason]=useState(''),[confirmedBy,setConfirmedBy]=useState(''),[channel,setChannel]=useState(''),[note,setNote]=useState('');
+  const [lockWeekOverride, setLockWeekOverride] = useState('');
   const [grantTarget,setGrantTarget]=useState<{staff:RegisteredStaff;date:string;week:string}|null>(null);
   const [grantError,setGrantError]=useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -45,19 +47,22 @@ function Board() {
   const query = useQuery({ queryKey: ['shift-registrations', session!.user.id, range.from,range.to], queryFn: ({ signal }) => api!.registrationRange(range.from,range.to, signal), retry: false });
   usePreventRemove(busy, () => {});
   const dates = useMemo(() => registrationDates(range.from,range.to), [range.from, range.to]), data = query.data, selectedDay = dates.includes(day) ? day : dates[0];
+  const weekOptions = useMemo(() => [...new Set(dates.map(d => dutyWeekStart(d)))], [dates]);
   const canLock = canLockShiftRegistration({...session!.user,scope_all:session!.user.allStores});
   const writable = canManageShiftRegistration(session!.user), locked = busy || query.isFetching || query.isError || uncertain;
   const selectedWeek=dutyWeekStart(selectedDay);
-  const weekMode=data?.week_states?.find(s=>s.week===selectedWeek)?.mode ?? 'auto';
+  const lockWeek = weekOptions.includes(lockWeekOverride) ? lockWeekOverride : selectedWeek;
+  const weekMode=data?.week_states?.find(s=>s.week===lockWeek)?.mode ?? 'auto';
   const weekLocked=data?.locked_weeks?.includes(selectedWeek) ?? false;
   async function toggleWeek(mode:'auto'|'open'|'locked') {
     if (!canLock || !data || locked || running.current || !reason.trim() || weekMode === mode) return;
-    running.current=true; setBusy(true); setError('');
+    running.current=true; setBusy(true); setError(''); setNotice('');
     try {
-      await api!.setRegistrationWeekLock(selectedWeek,mode,reason);
+      await api!.setRegistrationWeekLock(lockWeek,mode,reason);
       setReason('');
       await query.refetch();
       void cache.invalidateQueries({queryKey:['self-shift-registration']});
+      setNotice(`Đã chuyển tuần ${lockWeek.split('-').reverse().join('/')} sang trạng thái ${modeLabels[mode]}.`);
     } catch (cause) {
       setError(cause instanceof Error?cause.message:'Không đổi được trạng thái khóa tuần.');
       setUncertain(true);
@@ -65,17 +70,19 @@ function Board() {
   }
   async function grant() {
     if (!grantTarget || running.current) return;
-    running.current=true;setBusy(true);setGrantError('');
+    running.current=true;setBusy(true);setGrantError('');setNotice('');
     try {
       await api!.manageRegistrationGrant({action:'grant',staff_id:grantTarget.staff.id,week:grantTarget.week,work_date:grantTarget.date,confirmed_by:confirmedBy,channel,note});
+      const who = grantTarget.staff.name;
       setGrantTarget(null);setConfirmedBy('');setChannel('');setNote('');setGrantError('');await query.refetch();
+      setNotice(`Đã ghi nhận xác nhận quản lý cho ${who}.`);
     } catch(cause) {setGrantError(cause instanceof Error?cause.message:'Không ghi nhận được xác nhận.');}
     finally {running.current=false;setBusy(false);}
   }
   async function revoke(id:string) {
     if(running.current)return;
-    running.current=true;setBusy(true);setError('');
-    try {await api!.manageRegistrationGrant({action:'revoke',id});await query.refetch();}
+    running.current=true;setBusy(true);setError('');setNotice('');
+    try {await api!.manageRegistrationGrant({action:'revoke',id});await query.refetch();setNotice(`Đã thu hồi xác nhận #${id}.`);}
     catch(cause){setError((cause as Error).message);}
     finally{running.current=false;setBusy(false);}
   }
@@ -102,9 +109,10 @@ function Board() {
   async function reload() { if (running.current) return; const result = await query.refetch(); if (!result.isError) { setUncertain(false); setError(''); } }
   async function save() {
     if (!pending || running.current) return;
-    running.current = true; setBusy(true); setError(''); const plan = pending; setPending(null);
+    running.current = true; setBusy(true); setError(''); setNotice(''); const plan = pending; setPending(null);
     try {
       await api!.saveRegistration(plan.input); await query.refetch(); void cache.invalidateQueries({ queryKey: ['self-shift-registration'] });
+      setNotice(`Đã lưu ca ${plan.input.shift_code || 'Chưa đăng ký'} cho ${plan.staff.name} (${plan.input.work_date.split('-').reverse().join('/')}).`);
     } catch (cause) { setError((cause as Error).message + ' Làm mới bảng để đối chiếu trước khi đăng ký tiếp.'); setUncertain(true); }
     finally { running.current = false; setBusy(false); }
   }
@@ -196,6 +204,11 @@ function Board() {
         </Pressable>
       </View>
 
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Button size="sm" equalWidth secondary label="Đăng ký ca của tôi" disabled={busy} onPress={() => router.push('/self-shift-registration')} />
+        <Button size="sm" equalWidth secondary label="Xem lịch trực chung" disabled={busy} onPress={() => router.push('/duty-roster')} />
+      </View>
+
       {/* Search Bar + Filter Toggle + Lock Toggle */}
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 10, borderColor: theme.controlBorder, backgroundColor: theme.surface, paddingHorizontal: 11, minHeight: 44 }}>
@@ -266,8 +279,17 @@ function Board() {
       {canLock && lockOpen && (
         <Card style={{ gap: 10, padding: 13 }}>
           <Text style={{ color: theme.text, fontWeight: '800', fontSize: 14.5 }}>
-            Khóa / mở tuần {selectedWeek.split('-').reverse().join('/')} · {modeLabels[weekMode]}
+            Khóa / mở tuần {lockWeek.split('-').reverse().join('/')} · {modeLabels[weekMode]}
           </Text>
+          {weekOptions.length > 1 && (
+            <ChoiceField
+              label="Chọn tuần cần khóa / mở"
+              value={lockWeek}
+              disabled={busy}
+              choices={weekOptions.map(w => ({ value: w, label: `Tuần ${w.split('-').reverse().join('/')} – ${dutyAddDays(w, 6).split('-').reverse().join('/')}` }))}
+              onChange={setLockWeekOverride}
+            />
+          )}
           <FormField label="Lý do mở/khóa thủ công hoặc trở lại tự động" value={reason} onChangeText={setReason} maxLength={2000} editable={!busy} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {(['open', 'locked', 'auto'] as const).map(targetMode => (
@@ -277,17 +299,23 @@ function Board() {
         </Card>
       )}
 
-      {writable && data?.grants?.filter(g => g.week === selectedWeek).map(g => {
+      {writable && data?.grants?.filter(g => weekOptions.includes(g.week)).map(g => {
         const status = grantState(g);
         const staffName = data.staff.find(p => p.id === g.staff_id)?.name ?? g.staff_id;
         const storeName = data.stores.find(s => s.id === g.store_id)?.name ?? `Cơ sở #${g.store_id}`;
         return <Card key={g.id} style={{ gap: 6, padding: 12 }}>
-          <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13.5 }}>#{g.id} · {staffName} ({storeName}) · {g.work_date ? g.work_date.split('-').reverse().join('/') : g.week.split('-').reverse().join('/')} · {status.label}</Text>
+          <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13.5 }}>#{g.id} · {staffName} ({storeName}) · {g.work_date ? g.work_date.split('-').reverse().join('/') : `Cả tuần ${g.week.split('-').reverse().join('/')}`} · {status.label}</Text>
           <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>{g.confirmed_by} · {g.channel} · {g.note} · Hạn {new Date(g.expires_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</Text>
           {status.active && <Button size="sm" secondary label="Thu hồi" disabled={locked} onPress={() => void revoke(g.id)} />}
         </Card>;
       })}
-      {!!error && <InlineError message={error} />}
+      {!!notice && <InfoBanner tone="success" message={notice} />}
+      {!!error && (
+        <View style={{ gap: 8 }}>
+          <InlineError message={error} />
+          {uncertain && <Button size="sm" secondary label="Tải lại để kiểm tra" loading={query.isFetching} disabled={busy} onPress={() => void reload()} />}
+        </View>
+      )}
     </View>}
     renderItem={({ item: person }) => {
       const row = byStaffDay.get(`${person.id}:${selectedDay}`);
@@ -326,7 +354,7 @@ function Board() {
     </Card>}
   />{pending && <ConfirmEdit title="Lưu đăng ký ca?" message={`${pending.staff.name} · ${pending.input.work_date.split('-').reverse().join('/')}\n${pending.input.shift_code || 'Chưa đăng ký'}`} confirmLabel="Lưu đăng ký ca" onCancel={() => setPending(null)} onConfirm={() => void save()} />}
     {grantTarget && <EditorSheet title="Ghi nhận xác nhận quản lý" onClose={() => { if (!busy) { setGrantTarget(null); setGrantError(''); } }}>
-      <KeyboardFormScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
+      <KeyboardFormScrollView inModal contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
         <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{grantTarget.staff.name} · {grantTarget.staff.store_name}</Text>
         <Text style={{ color: theme.muted, lineHeight: 22 }}>Ngày áp dụng: {grantTarget.date.split('-').reverse().join('/')} (tuần {grantTarget.week.split('-').reverse().join('/')}) · Dùng một lần cho ô ca này, hết hạn sau 24 giờ. Hệ thống không tự đọc tin nhắn group.</Text>
         <FormField label="Tên quản lý xác nhận" value={confirmedBy} onChangeText={setConfirmedBy} maxLength={200} editable={!busy} />
@@ -338,4 +366,10 @@ function Board() {
       </KeyboardFormScrollView>
     </EditorSheet>}</SafeAreaView>;
 }
-export default function Route() { const { api, session } = useSession(); return !api || !session ? <StateView title="Không có quyền xem đăng ký ca" /> : <Board key={`${api.origin}:${session.token}:${session.user.permissions.join(',')}`} />; }
+export default function Route() {
+  const { api, session } = useSession();
+  const params = useLocalSearchParams<{ date?: string; staff?: string }>();
+  const dateParam = typeof params.date === 'string' ? params.date : undefined;
+  const staffParam = typeof params.staff === 'string' ? params.staff : undefined;
+  return !api || !session ? <StateView title="Không có quyền xem đăng ký ca" /> : <Board key={`${api.origin}:${session.token}:${session.user.permissions.join(',')}:${dateParam || ''}:${staffParam || ''}`} initialDate={dateParam} initialStaff={staffParam} />;
+}

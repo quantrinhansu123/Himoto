@@ -47,7 +47,7 @@ function Inventory({initialStore}:{initialStore:string}){
         </View>
         <View style={{flexDirection:'row',gap:10}}>
           <Button size="sm" equalWidth secondary label={`Mở hồ sơ xe ${item.license||item.id}`} onPress={()=>router.push({pathname:'/vehicle/[id]',params:{id:String(item.id)}})}/>
-          {session!.user.permissions.some(p=>p==='vehicles.transfer'||p==='vehicles.receive')&&<Button size="sm" equalWidth secondary label={`Chuyển xe ${item.license||item.id}`} onPress={()=>router.push({pathname:'/vehicle-transfer-editor/[id]',params:{id:String(item.id)}})}/>}
+          {((item.status==='in_transit'&&session!.user.permissions.some(p=>p==='vehicles.transfer'||p==='vehicles.receive'))||(item.status!=='in_transit'&&session!.user.permissions.includes('vehicles.transfer')))&&<Button size="sm" equalWidth secondary label={`${item.status==='in_transit'?'Xử lý nhận xe':'Chuyển xe'} ${item.license||item.id}`} onPress={()=>router.push({pathname:'/vehicle-transfer-editor/[id]',params:{id:String(item.id)}})}/>}
         </View>
       </Card>}
       ListFooterComponent={!waiting&&data&&data.pages>1?<PaginationBar page={data.page} pages={data.pages} total={data.total} unit="xe" loading={query.isFetching} onPrev={()=>move(data.page-1)} onNext={()=>move(data.page+1)}/>:undefined}
@@ -60,7 +60,7 @@ export default function Route(){
   const mode=params.purpose==='transfer'?'transfer':params.purpose==='status'?'status':'browse';
   if(!api||!session?.user.permissions.includes('vehicles.read')||(mode==='transfer'&&!session.user.permissions.includes('vehicles.transfer'))||(mode==='status'&&!session.user.permissions.includes('vehicles.write')))return <StateView title="Không có quyền thực hiện thao tác kho xe"/>;
   if(mode==='transfer'&&!session.user.allStores&&!session.user.storeId)return <StateView title="Tài khoản chưa được phân cơ sở chuyển xe"/>;
-  const initialStore=mode==='browse'?'':/^[1-9]\d{0,14}$/.test(params.store??'')?params.store!:'';
+  const initialStore=/^[1-9]\d{0,14}$/.test(params.store??'')?params.store!:'';
   if(mode==='transfer')return <VehicleTransferEditor id={null} initialStore={initialStore} />;
   if(mode==='status')return <VehicleStatusEditor id={null} initialStore={initialStore} />;
   return <><Stack.Screen options={{title:'Kho xe toàn hệ thống'}} />

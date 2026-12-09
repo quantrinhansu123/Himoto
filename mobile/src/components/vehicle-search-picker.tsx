@@ -25,6 +25,7 @@ export function VehicleSearchPicker({
   placeholder = 'Nhập biển số hoặc tên xe…',
   disabled = false,
   initialStore = '',
+  restrictStore = '',
   onSelect,
 }: {
   label?: string;
@@ -33,6 +34,7 @@ export function VehicleSearchPicker({
   placeholder?: string;
   disabled?: boolean;
   initialStore?: string;
+  restrictStore?: string;
   onSelect: (vehicle: MobileFleetVehicle) => void;
 }) {
   const { api, session } = useSession();
@@ -53,7 +55,7 @@ export function VehicleSearchPicker({
 
   const filter = new URLSearchParams({
     search: debounced,
-    store: debounced ? '' : initialStore,
+    store: restrictStore || (debounced ? '' : initialStore),
     availability: '',
     page: String(page),
   }).toString();
@@ -82,7 +84,12 @@ export function VehicleSearchPicker({
         accessibilityRole="button"
         accessibilityLabel={label}
         disabled={disabled}
-        onPress={() => setOpen(true)}
+        onPress={() => {
+          setSearch('');
+          setDebounced('');
+          setPage(1);
+          setOpen(true);
+        }}
         style={({ pressed }) => ({
           minHeight: 46,
           paddingHorizontal: 12,

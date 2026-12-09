@@ -75,8 +75,14 @@ function Periods({ id }: { id: string }) {
         </View>
         {data.canWrite && item.remaining > 0 && <Button label={`Thu cho kỳ gia hạn #${item.version}`} disabled={!data.available || stale || query.isFetching}
           onPress={() => router.push({ pathname: "/renewal-payment/[id]", params: { id, version: String(item.version) } })} />}
-        <Button size="sm" secondary label={`Gửi Telegram kỳ #${item.version}`}
-          onPress={() => router.push({ pathname: "/contract-telegram/[id]", params: { id, event: `renewal:${id}:${item.version}`, onlyEvent: "1" } })} />
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {(session?.user.permissions.includes("contracts.renew") || session?.user.permissions.includes("finance.write")) && (
+            <Button size="sm" equalWidth secondary label="Sửa kỳ / phí"
+              onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "renewal", id } })} />
+          )}
+          <Button size="sm" equalWidth secondary label={`Gửi Telegram #${item.version}`}
+            onPress={() => router.push({ pathname: "/contract-telegram/[id]", params: { id, event: `renewal:${id}:${item.version}`, onlyEvent: "1" } })} />
+        </View>
       </Card>}
       ListFooterComponent={<View style={{ gap: 12, paddingTop: 8 }}>
         {query.isFetchNextPageError && <InlineError message="Chưa tải được các kỳ tiếp theo. Các kỳ đã tải vẫn được giữ." />}

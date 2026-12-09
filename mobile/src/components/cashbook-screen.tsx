@@ -54,7 +54,9 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
     else { setStoreOverride(null); setGlobalStore(next); }
   };
   const [selected, setSelected] = useState<Map<string, MobileCashbookVoucher>>(new Map());
-  const [input, setInput] = useState(""), search = useDebouncedValue(input), [actor, setActor] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState("");
+  const [input, setInput] = useState(""), search = useDebouncedValue(input), [actorState, setActorState] = useState({ store, value: "" }), [from, setFrom] = useState(""), [to, setTo] = useState("");
+  const actor = actorState.store === store ? actorState.value : "";
+  const setActor = (value: string) => setActorState({ store, value });
   const [open, setOpen] = useState(false), [expanded, setExpanded] = useState(false), [accountsOpen, setAccountsOpen] = useState(false), [selectMode, setSelectMode] = useState(false), [kind, setKind] = useState<"income" | "expense">("income");
   const [allAccounts, setAllAccounts] = useState(false);
   const [incomeState, setIncome] = useState({ page: 1, limit: "10", sort: "date", direction: "desc", filter: "" }), [expenseState, setExpense] = useState(incomeState);
@@ -107,7 +109,7 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
           />
         )}
       </ScrollView>
-      <FileExportButton key={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} label="Tải Excel theo bộ lọc" disabled={!valid || query.isFetching || query.isError || !data || input.trim() !== search.trim()} load={signal => api!.cashbookExcel(new URLSearchParams({ store_id: store, search, actor, from, to }).toString(), signal)} />
+      <FileExportButton key={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} label="Tải Excel theo bộ lọc" disabled={!valid || query.isFetching || query.isError || !data || (data.income.total + data.expense.total) === 0 || input.trim() !== search.trim()} load={signal => api!.cashbookExcel(new URLSearchParams({ store_id: store, search, actor, from, to }).toString(), signal)} />
       {open && <Card style={{ gap: 10 }}>
         <FormField label="Tìm phiếu thu chi" value={input} onChangeText={setInput} maxLength={300} />
         <ChoiceField label="Cơ sở sổ quỹ" value={store} choices={[...(canReadAll ? [{ value: "all", label: "Tất cả cơ sở" }] : []), ...stores.map(row => ({ value: String(row.id), label: row.name }))]} searchable onChange={value => { setStore(value); setActor(""); }} />
@@ -122,7 +124,7 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
         </View>
         <ChoiceField label="Sắp xếp phiếu" value={paging.sort} choices={CASHBOOK_SORTS} onChange={sort => updatePaging({ sort })} />
         <ChoiceField label="Chiều sắp xếp phiếu" value={paging.direction} choices={[{ value: "desc", label: "Giảm dần" }, { value: "asc", label: "Tăng dần" }]} onChange={direction => updatePaging({ direction })} />
-        <ChoiceField label="Số phiếu mỗi trang" value={paging.limit} choices={[5, 10, 25, 50].map(value => ({ value: String(value), label: String(value) }))} onChange={limit => updatePaging({ limit })} />
+        <ChoiceField label="Số phiếu mỗi trang" value={paging.limit} choices={[5, 10, 20, 50].map(value => ({ value: String(value), label: String(value) }))} onChange={limit => updatePaging({ limit })} />
         {!valid && <InlineError message="Đến ngày phải bằng hoặc sau Từ ngày." />}
       </Card>}
       <Card style={{ gap: 10 }}>
@@ -171,7 +173,7 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
           )}
           <SegmentedBar value={accountStatus} onChange={setAccountStatus} options={[{value:'active',label:'Đang sử dụng'},{value:'inactive',label:'Ngừng sử dụng'},{value:'all',label:'Tất cả tài khoản'}]} />
           {accounts.isPending && <SkeletonList count={2} lines={2} />}
-          {accounts.isError && <InlineError message={accounts.error.message} />}
+          {accounts.isError && <View style={{ gap: 8 }}><InlineError message={accounts.error.message} /><Button size="sm" secondary label="Thử lại" onPress={() => { void accounts.refetch(); }} /></View>}
           <FileExportButton key={accountParams} label="Tải Excel tài khoản theo bộ lọc" disabled={accounts.isFetching||accounts.isError||!balances.length}
             load={signal=>api!.cashbookAccountsExcel(accountParams,signal)} />
           {(allAccounts ? balances : balances.slice(0,3)).map(row=><Pressable key={`${row.kind}:${row.id}`} accessibilityRole="button"
@@ -195,7 +197,7 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
           <Button size="sm" equalWidth secondary label="Chọn cả trang" disabled={!current?.rows.length} onPress={() => setSelected(previous => { const next = new Map(previous); for (const row of current?.rows || []) next.set(row.id, row); return next; })} />
           {!!selected.size && <Button size="sm" equalWidth secondary label={`Bỏ chọn (${selected.size})`} onPress={() => setSelected(new Map())} />}
         </View>
-        <CashbookDeleteActions key="voucher-delete-actions" selected={[...selected.values()].map(row => ({ id: row.id, amount: row.amount ?? 0 }))} filters={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} type={kind} disabled={!valid || query.isPending || query.isError} onDeleted={() => { setSelected(new Map()); setSelectMode(false); }} />
+        <CashbookDeleteActions key="voucher-delete-actions" selected={[...selected.values()].map(row => ({ id: row.id, amount: row.amount ?? 0 }))} filters={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} type={kind} disabled={!valid || query.isPending || query.isFetching || query.isError || input.trim() !== search.trim()} onDeleted={() => { setSelected(new Map()); setSelectMode(false); }} />
       </Card>}
       {query.isError && <InlineError message={query.error.message} />}
     </View>}

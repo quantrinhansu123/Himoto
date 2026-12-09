@@ -113,7 +113,7 @@ function Recovery({id,action}:{id:string;action:MobileVehicleTransferAction}) {
         </Card>
         <Button label="Xác nhận đã kiểm tra phiếu kho" loading={busy} onPress={()=>{void acknowledge();}}/>
         <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-          <Button size="sm" equalWidth label={mediaLabel} secondary disabled={busy} onPress={()=>{void acknowledge('media');}}/>
+          <Button size="sm" equalWidth label={mediaLabel} secondary disabled={busy} onPress={()=>router.push({pathname:'/record-media/[entity]/[id]',params:mediaEvent?{entity:'vehicles',id,kind:receipt.action as 'transfer'|'receive',referenceId:String(mediaEvent.id)}:{entity:'vehicles',id}})}/>
           {!!receipt.events[0]&&(receipt.action==='transfer'||receipt.action==='receive')&&<Button size="sm" equalWidth label="Gửi Telegram điều chuyển" secondary disabled={busy} onPress={()=>{void acknowledge('telegram');}}/>}
         </View>
         <Button label="Tải lại phiếu kho" secondary loading={busy} onPress={()=>{void load();}}/>

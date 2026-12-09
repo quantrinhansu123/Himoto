@@ -119,9 +119,11 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
       const currentNow = now();
       setAction(next);
       setAt(currentNow);
+      setNote('');
+      setVehicles([]);
       setConfirmed(false);
       setHoldUntil(next === 'update_hold' ? context.holdUntil || '' : '');
-      if (next === 'resume' && !resumeEnd) setResumeEnd(context.suggestedResumeEnd || addRentalMonths(currentNow, 1) || '');
+      setResumeEnd(next === 'resume' ? (context.suggestedResumeEnd || addRentalMonths(currentNow, 1) || '') : '');
     });
   }
   const currentPreview = preview.data?.at === at && (!resumeEnd || preview.data?.end === resumeEnd) && preview.data?.revision === context.revision;
@@ -131,11 +133,13 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
     if (action === 'resume' && (vehicles.length !== context.resumeVehicleCount || !currentPreview || preview.isFetching || preview.isError || inventory.isError)) { setError('Chọn đủ xe và kiểm tra lịch thuê lại trước khi xác nhận.'); return; }
     onReview({ action: action as MobileLifecycleAction, revision: context.revision, at, note: note.trim(), confirmed: true, ...(['hold', 'update_hold'].includes(action) ? { hold_until: holdUntil } : {}), ...(action === 'resume' ? { vehicle_ids: vehicles.map(v => Number(v.id)), resume_end: preview.data!.end } : {}) });
   }
+  const canCloseUnpaid = context.status === 'bad_debt' && !context.allReturned && Boolean(session?.user.permissions.includes('contracts.settle'));
+  const visibleActions = context.actions.filter(a => !(canCloseUnpaid && a.action === 'close_bad_debt' && !a.enabled));
   return <Card style={{ gap: 16 }}>
     <View style={{ gap: 10 }}>
       <Text accessibilityRole="header" style={{ ...text, fontSize: 17, fontWeight: '800' }}>Thao tác tình trạng hợp đồng</Text>
       <View style={{ gap: 10 }}>
-        {context.actions.map(a => {
+        {visibleActions.map(a => {
           const isSelected = action === a.action;
           const isMarkBadDebt = a.action === 'mark_bad_debt';
           const isPrimaryAction = a.action === 'close_bad_debt' || a.action === 'resume';
@@ -167,9 +171,12 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
         <CollapsibleList title="Danh sách xe thuê lại" count={vehicles.length} summary={`Đã chọn ${vehicles.length} xe`}>
           {vehicles.map(v => <View key={v.id} style={{ gap: 8 }}><Text style={text}>#{v.id} · {v.license} · {v.name}</Text><Button secondary danger label={`Bỏ xe thuê lại ${v.license}`} disabled={disabled} onPress={() => changed(() => setVehicles(rows => rows.filter(r => r.id !== v.id)))} /></View>)}
         </CollapsibleList>
-        <Button secondary label="Chọn xe đang rảnh để thuê lại" disabled={disabled || inventory.isPending || inventory.isError || vehicles.length >= context.resumeVehicleCount} onPress={() => setPicker(true)} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Button size="sm" secondary label="Chọn xe đang rảnh để thuê lại" disabled={disabled || inventory.isPending || inventory.isError || vehicles.length >= context.resumeVehicleCount} onPress={() => setPicker(true)} />
+          <Button size="sm" secondary label="Tải lại kho xe" loading={inventory.isFetching} disabled={disabled} onPress={() => void inventory.refetch()} />
+        </View>
         {inventory.isPending && <Text style={muted}>Đang tải kho xe…</Text>}
-        {inventory.isError && <><InlineError message={inventory.error.message} /><Button secondary label="Tải lại kho xe" disabled={disabled} onPress={() => void inventory.refetch()} /></>}
+        {inventory.isError && <InlineError message={inventory.error.message} />}
         {preview.isFetching && <Text style={muted}>Đang tính lịch còn lại…</Text>}
         {preview.isError && <><InlineError message={preview.error.message} /><Button secondary label="Tính lại lịch thuê" disabled={disabled} onPress={() => void preview.refetch()} /></>}
         {currentPreview && preview.data && <>

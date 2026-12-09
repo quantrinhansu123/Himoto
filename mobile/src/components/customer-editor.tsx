@@ -309,7 +309,7 @@ function CustomerForm({
         (next as unknown as Record<string,unknown>)[key]=customer.details[key as keyof typeof customer.details];
     }
     next.customer_type=customer.details.customer_type==='foreign'?'foreign':'vietnam';
-    next.status=customer.status==='draft'?'draft':customer.status==='bad_debt'?'blacklist':customer.status==='warning'?'warning':'active';
+    next.status=customer.status==='draft'?'draft':customer.status==='blacklist'||customer.status==='bad_debt'?'blacklist':customer.status==='warning'?'warning':'active';
     next.relatives=customer.relatives;formRef.current=next;setForm(next);
     setMatches(null);setViewingMatch(null);setError('');setDocumentStage({customer,complete,token:session.token});setShowDocumentSave(true);
     scroll.current?.scrollTo({y:0,animated:false});return true;
@@ -413,7 +413,8 @@ function CustomerForm({
   }
   async function submit() {
     if (!allowed || !api || !session || !scope || saving.current || checking || processingMatch.current || receipt||documentStage||photos.picking||photos.reading) return;
-    const invalid = customerErrors(form, id === null);
+    const effectiveForm = { ...form, store_id: effectiveStoreId };
+    const invalid = customerErrors(effectiveForm, id === null);
     setErrors(invalid);
     setError("");
     setErrorCode("");
@@ -428,7 +429,7 @@ function CustomerForm({
     saving.current = true;
     setBusy(true);
     const submittedToken = session.token;
-    const cleanedRelatives = form.relatives.filter(
+    const cleanedRelatives = effectiveForm.relatives.filter(
       (r) => r.name.trim() || r.relationship.trim() || r.phone.trim(),
     );
     try {
@@ -439,9 +440,9 @@ function CustomerForm({
       const result = await api.saveCustomer(
         id,
         {
-          ...form,
+          ...effectiveForm,
           relatives: cleanedRelatives,
-          allow_incomplete: form.status === "draft",
+          allow_incomplete: effectiveForm.status === "draft",
           ...(id ? { revision } : {}),
         },
         key,
@@ -573,6 +574,7 @@ function CustomerForm({
   const stores = (workspace.data?.stores || []).filter(
     (store) => session?.user.allStores || store.id === session?.user.storeId,
   );
+  const effectiveStoreId = form.store_id || (id === null ? (stores[0]?.id ?? 0) : 0);
   const foreign = form.customer_type === "foreign";
   const incomplete = form.status === "draft";
   const relativeSlots = [0, 1].map(
@@ -834,12 +836,12 @@ function CustomerForm({
           )}
 
           <FormField
-            label={`${foreign ? "Hộ chiếu / Giấy tờ quốc tế" : "CCCD / CMND"}${!incomplete ? " *" : ""}`}
+            label={`${foreign ? "Hộ chiếu / Giấy tờ quốc tế" : "CCCD / CMND"}${!incomplete && id === null ? " *" : ""}`}
             value={form.id_card}
             onChangeText={(value) => update("id_card", value)}
             error={errors.id_card}
             editable={!disabled}
-            maxLength={foreign ? 100 : 12}
+            maxLength={foreign ? 100 : 32}
             autoCapitalize="characters"
             keyboardType={foreign ? "default" : "number-pad"}
           />
@@ -883,7 +885,7 @@ function CustomerForm({
             maxLength={255}
           />
           <FormField
-            label={`Nơi ở hiện tại${!foreign && !incomplete ? " *" : ""}`}
+            label={`Nơi ở hiện tại${!foreign && !incomplete && id === null ? " *" : ""}`}
             hint="Nhập nơi khách đang ở: số nhà, phường/xã, quận/huyện."
             value={form.address}
             onChangeText={(value) => update("address", value)}
@@ -892,17 +894,6 @@ function CustomerForm({
             maxLength={2000}
             multiline
             autoComplete="street-address"
-          />
-          <FormField
-            label="Email"
-            value={form.email}
-            onChangeText={(value) => update("email", value)}
-            error={errors.email}
-            editable={!disabled}
-            maxLength={254}
-            autoCapitalize="none"
-            autoComplete="email"
-            keyboardType="email-address"
           />
           <FormField
             label="Số giấy phép lái xe"
@@ -934,7 +925,7 @@ function CustomerForm({
           />
           <ChoiceField
             label="Cơ sở nguồn khách *"
-            value={String(form.store_id)}
+            value={String(effectiveStoreId)}
             choices={stores.map((store) => ({
               value: String(store.id),
               label: store.name,
@@ -1073,7 +1064,7 @@ function CustomerForm({
   );
   const body = !allowed ? <SafeAreaView style={{ flex: 1, backgroundColor: theme.background, padding: 20, gap: 20 }}>
     <InlineError message="Quyền truy cập hồ sơ đã thay đổi. Quay lại và kiểm tra quyền trước khi tiếp tục." />
-    <Button secondary label="Quay lại" onPress={() => { disablePrevention(); (createFlow || editFlow)?.onClose(); }} />
+    <Button secondary label="Quay lại" onPress={() => { disablePrevention(); if (createFlow || editFlow) (createFlow || editFlow)!.onClose(); else router.back(); }} />
   </SafeAreaView> : <>
     {viewingMatch ? <CustomerMatchDetails match={viewingMatch} busy={busy || checking} error={error} onClose={closeMatch}
       onUse={usedExisting ? undefined : () => { void selectExisting(viewingMatch); }}

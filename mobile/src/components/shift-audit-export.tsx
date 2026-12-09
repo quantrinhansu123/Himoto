@@ -35,7 +35,7 @@ export function ShiftAuditExport({report,disabled=false}:{report:ShiftReport;dis
           row.delta_pgd,
           row.delta,
           row.delta_app,
-          row.missing?'Chưa đủ':row.different?'Lệch':'Khớp',
+          row.unavailable?'Thiếu nguồn app':row.missing?'Chưa đủ':row.different?'Lệch':'Khớp',
           report.audit?.input.explanations[row.key]||'',
         ]),
       },signal)}

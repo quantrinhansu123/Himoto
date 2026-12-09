@@ -18,9 +18,9 @@ import { ConfirmEdit } from './editor-sheet';
 
 export type ContractPhotoMode = 'customer' | 'license' | 'plates' | 'vehicle' | 'evidence';
 
-const VEHICLE_SLOTS = contractPhotoSlots('rental')
-  .filter((s) => !s.key.includes('-video-'))
-  .slice(0, 6);
+const ALL_VEHICLE_SLOTS = contractPhotoSlots('rental').filter(
+  (s) => !s.key.includes('-video-'),
+);
 const VEHICLE_VIDEO_SLOTS = [
   { key: 'rental-video-1', label: 'Video tình trạng xe 1' },
   { key: 'rental-video-2', label: 'Video tình trạng xe 2' },
@@ -73,8 +73,16 @@ export function ContractPhotoFields({
             .filter((v) => v.id)
             .map((v) => ({ key: `plate-${v.id}`, label: `Biển số ${v.license || v.name}` })),
         ];
-      case 'vehicle':
-        return VEHICLE_SLOTS;
+      case 'vehicle': {
+        const filledKeys = new Set(photos.photos.map((p) => photoBaseSlot(p.slot)));
+        let lastVisible = 5;
+        ALL_VEHICLE_SLOTS.forEach((slot, idx) => {
+          if (filledKeys.has(slot.key) && idx + 1 > lastVisible) {
+            lastVisible = Math.min(ALL_VEHICLE_SLOTS.length - 1, idx + 1);
+          }
+        });
+        return ALL_VEHICLE_SLOTS.slice(0, lastVisible + 1);
+      }
       case 'evidence':
         return EVIDENCE_SLOTS;
     }
@@ -151,7 +159,11 @@ export function ContractPhotoFields({
                 disabled={locked || photos.reading}
                 loading={photos.picking}
                 onPress={() => {
-                  void photos.pickMany(slots.map((s) => s.key));
+                  const targetKeys =
+                    resolvedMode === 'vehicle'
+                      ? ALL_VEHICLE_SLOTS.map((s) => s.key)
+                      : slots.map((s) => s.key);
+                  void photos.pickMany(targetKeys);
                 }}
               />
             )}

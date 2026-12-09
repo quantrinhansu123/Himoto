@@ -21,6 +21,7 @@ export function CustomerDocumentFields({
   const theme = useTheme();
   const [removing, setRemoving] = useState<string | null>(null);
   const locked = disabled || documents.picking;
+  const section = license ? documents.sections.license : documents.sections.id;
   const slots = license
     ? [{ key: 'driver_license', label: 'Giấy phép lái xe' }]
     : foreign
@@ -48,17 +49,17 @@ export function CustomerDocumentFields({
             disabled={locked || documents.reading}
             loading={documents.picking}
             onPress={() => {
-              void documents.pick('id_front', false, true);
+              void documents.pick('id_front', false, 'all');
             }}
           />
-          {!!documents.error && <InlineError message={documents.error} />}
-          {!!documents.notice && (
+          {!!section.error && <InlineError message={section.error} />}
+          {!!section.notice && (
             <Text accessibilityLiveRegion="polite" style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
-              {documents.notice}
+              {section.notice}
             </Text>
           )}
-          {documents.reading && (
-            <Button size="sm" secondary label="Bỏ qua đọc giấy tờ" onPress={documents.skip} />
+          {section.reading && (
+            <Button size="sm" secondary label="Bỏ qua đọc giấy tờ" onPress={() => documents.skip('id')} />
           )}
         </Card>
       )}
@@ -74,34 +75,33 @@ export function CustomerDocumentFields({
           </Text>
           <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
             {license
-              ? 'Chụp hoặc chọn ảnh giấy phép lái xe để AI tự điền số và ngày cấp.'
+              ? 'Chụp hoặc chọn nhiều ảnh giấy phép lái xe để AI tự điền số và ngày cấp.'
               : 'Chọn nhiều ảnh từ thư viện hoặc chụp từng mặt. Ảnh sẽ được lưu cùng hồ sơ khách hàng.'}
           </Text>
         </View>
 
-        {!license && (
-          <Button
-            size="sm"
-            secondary
-            icon={<ImagePlus size={15} color={theme.text} />}
-            label="Chọn nhiều ảnh"
-            disabled={locked || documents.reading}
-            onPress={() => {
-              void documents.pick('id_front', false, true);
-            }}
-          />
-        )}
+        <Button
+          size="sm"
+          secondary
+          icon={<ImagePlus size={15} color={theme.text} />}
+          label="Chọn nhiều ảnh"
+          disabled={locked || documents.reading}
+          onPress={() => {
+            if (license) void documents.pick('driver_license', false, false);
+            else void documents.pick('id_front', false, 'cccd');
+          }}
+        />
 
         {license && (
           <>
-            {!!documents.error && <InlineError message={documents.error} />}
-            {!!documents.notice && (
+            {!!section.error && <InlineError message={section.error} />}
+            {!!section.notice && (
               <Text accessibilityLiveRegion="polite" style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
-                {documents.notice}
+                {section.notice}
               </Text>
             )}
-            {documents.reading && (
-              <Button size="sm" secondary label="Bỏ qua đọc giấy tờ" onPress={documents.skip} />
+            {section.reading && (
+              <Button size="sm" secondary label="Bỏ qua đọc giấy tờ" onPress={() => documents.skip('license')} />
             )}
           </>
         )}

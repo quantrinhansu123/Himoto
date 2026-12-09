@@ -10,7 +10,7 @@ export function VehicleImportReceipt({ receipt, disabled = false }: { receipt: M
   return <Card style={{ gap: 12 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 22, fontWeight: '700' }}>{r.mode === 'reset' ? `Đã xóa ${r.removed} xe` : r.mode === 'replace' ? `Đã thay ${r.existing} xe bằng ${r.inserted} xe` : `Đã cập nhật ${r.updated}, thêm ${r.inserted} xe`}</Text>
     {r.mode !== 'reset' && <Text style={text}>Bỏ qua {r.skipped} dòng ngoài cơ sở đã chọn. {r.mode === 'sync' ? `Giữ ${r.retained} xe ngoài phần nhập.` : 'Danh sách trước thay thế được giữ trong bản sao lưu.'}</Text>}
     <Text style={muted}>Ghi nhận {dateTime(r.recordedAt)}. Đây là kết quả lần gửi gốc; danh sách xe có thể đã được chỉnh sửa tiếp.</Text><Text selectable style={muted}>Mã lần gửi: {r.key}</Text><Text selectable style={muted}>Bản sao lưu: {r.backupId}</Text>
-    {session?.user.permissions.includes('contracts.read') && <Button secondary label="Tải bản sao lưu JSON trước thay đổi" loading={download.busy} disabled={disabled} onPress={() => void download.run(signal => api!.vehicleImportBackup(r.backupId, signal))} />}
+    {session?.user.permissions.includes('settings.write') && <Button secondary label="Tải bản sao lưu JSON trước thay đổi" loading={download.busy} disabled={disabled} onPress={() => void download.run(signal => api!.vehicleImportBackup(r.backupId, signal))} />}
     {!!download.error && <InlineError message={download.error} />}{!!download.message && <Text accessibilityLiveRegion="polite" style={muted}>{download.message}</Text>}
   </Card>;
 }

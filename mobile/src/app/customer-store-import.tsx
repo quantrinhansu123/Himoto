@@ -41,9 +41,10 @@ function Importer() {
   }
   async function inspect(picked?: PickedWorkbook) {
     if (running.current || intent || blocked || !api) return;
-    running.current = true; setStage('Đang chọn file Excel'); setError(''); setDone(false); setNeedsReview(true); setConfirm(false); controller.current = new AbortController();
+    running.current = true; setStage('Đang chọn file Excel'); setError(''); setProgress(''); setDone(false); setNeedsReview(true); setConfirm(false); controller.current = new AbortController();
     try {
       const source = picked || await pickWorkbook(); if (!source || !alive.current) return;
+      if (!picked) setConfirmed(0);
       setFile(source); setBatches([]); setPage(1); setFilter('all');
       const parts: MobileStoreMatchFilePage[] = []; setStage('Đang đọc Excel');
       await api.storeMatchFile(source.name, source.bytes.buffer, part => { parts.push(part); if (alive.current) setProgress(`Đã đọc ${part.offset + part.inputs.length}/${part.total} dòng.`); }, controller.current.signal);
@@ -124,15 +125,15 @@ function Importer() {
               api!.exportWorkbook(
                 {
                   filename: 'himoto-kiem-tra-khop-co-so',
-                  headers: ['Dòng', 'Trạng thái', 'Khách hàng', 'CCCD', 'Cơ sở hiện tại', 'Cơ sở sẽ lưu', 'Lỗi'],
+                  headers: ['Dòng', 'Căn cước', 'Khách hàng khớp', 'Cơ sở hiện tại', 'Cơ sở trong Excel', 'Cơ sở sẽ lưu', 'Kết quả'],
                   rows: visible.map((r) => [
                     r.rowNumber,
-                    r.state === 'ready' ? 'Sẽ cập nhật' : r.state === 'unchanged' ? 'Đã đúng' : 'Lỗi',
-                    r.customer_name || '',
                     r.values.id_card || '',
-                    r.previous_store_name || '',
-                    r.store_name || r.values.store || '',
-                    r.errors.join('; '),
+                    r.customer_id ? `${r.customer_name} (#${r.customer_id})` : r.customer_name || '',
+                    r.previous_store_name || 'Chưa có cơ sở',
+                    r.values.store || '',
+                    r.store_name || '',
+                    [r.state === 'ready' ? 'Sẽ cập nhật' : r.state === 'unchanged' ? 'Đã đúng cơ sở' : 'Lỗi', ...r.errors].join(' · '),
                   ]),
                 },
                 signal,

@@ -27,11 +27,12 @@ function RecoveryForm({id}:{id:string}) {
   const {api,session}=useSession(),theme=useTheme(),reduced=useReducedMotion(),scroll=useRef<ScrollViewInstance>(null);
   const [step,setStep]=useState(0),[page,setPage]=useState(1);
   const [selection,setSelection]=useState<{order:MobileRecoveryPreparation;item:MobileRecoveryItem}|null>(null);
-  const [recoveredAt,setRecoveredAt]=useState(()=>returnLocalTime()),[note,setNote]=useState('');
+  const [recoveredAt,setRecoveredAt]=useState(''),[note,setNote]=useState('');
   const [review,setReview]=useState<MobileRecoveryPreview|null>(null),[input,setInput]=useState<MobileRecoveryInput|null>(null);
   const [previewing,setPreviewing]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[resolve,setResolve]=useState(false),[reload,setReload]=useState(false);
   const alive=useRef(true),running=useRef(false),abort=useRef<AbortController|null>(null),autoPicked=useRef(false);
-  const action=useRecoveryWrite(id,!!selection||!!note);
+  const [autoPickedItemId,setAutoPickedItemId]=useState<number|null>(null),[selectionTouched,setSelectionTouched]=useState(false);
+  const action=useRecoveryWrite(id,!!note||!!recoveredAt||(!!selection&&(selectionTouched||selection.item.id!==autoPickedItemId)));
   const query=useQuery({queryKey:['recovery-preparation',session?.user.id,session?.user.storeId,session?.user.allStores,id,page],
     queryFn:({signal})=>api!.recoveryPreparation(id,page,signal),enabled:action.checked&&!action.key&&step===0,placeholderData:keepPreviousData,
     staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
@@ -43,7 +44,7 @@ function RecoveryForm({id}:{id:string}) {
     const avail=d.items.rows.filter(r=>r.available);
     if(d.items.total===1&&avail.length===1){
       autoPicked.current=true;
-      const timer=setTimeout(()=>setSelection(prev=>prev??{order:d,item:avail[0]}),0);
+      const timer=setTimeout(()=>{setAutoPickedItemId(avail[0].id);setSelection(prev=>prev??{order:d,item:avail[0]});},0);
       return ()=>clearTimeout(timer);
     }
   },[query.data,selection]);
@@ -63,7 +64,7 @@ function RecoveryForm({id}:{id:string}) {
     finally{running.current=false;if(alive.current)setPreviewing(false);}
   }
   function refresh(){
-    setReload(false);setSelection(null);setPage(1);setStep(0);clearReview();top();void query.refetch();
+    setReload(false);setSelection(null);setSelectionTouched(false);setAutoPickedItemId(null);autoPicked.current=false;setPage(1);setStep(0);clearReview();top();void query.refetch();
   }
   const overlays=<>
     {resolve&&<ConfirmEdit title="Đối chiếu thu hồi xe?" message="Nếu đã ghi, mở đúng phiếu gốc. Nếu chưa ghi, máy chủ khóa mã cũ để chặn yêu cầu đến muộn."
@@ -113,7 +114,7 @@ function RecoveryForm({id}:{id:string}) {
         summary={`${data.items.total} xe · Trang ${data.items.page}/${data.items.pages}`}>
       {data.items.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn thu hồi xe '+(row.license||row.name||('#'+row.vehicleId))}
         accessibilityState={{checked:selection?.item.id===row.id,disabled:locked||query.isFetching||!row.available}} disabled={locked||query.isFetching||!row.available}
-        onPress={()=>{setSelection({order:data,item:row});clearReview();}}
+        onPress={()=>{setSelectionTouched(true);setSelection({order:data,item:row});clearReview();}}
         style={{minHeight:64,gap:6,padding:14,borderRadius:12,borderWidth:selection?.item.id===row.id?2:1,borderColor:selection?.item.id===row.id?theme.primary:theme.border,opacity:row.available?1:0.65}}>
         <Text style={{color:theme.text,fontSize:16,fontWeight:'700'}}>{row.license||('Xe #'+row.vehicleId)}</Text>
         <Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{row.name}</Text>
@@ -122,11 +123,13 @@ function RecoveryForm({id}:{id:string}) {
       </Pressable>)}
       </CollapsibleList>}
       {data?.items.total===0&&<Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>Không có dòng xe cần thu hồi.</Text>}
-      {data&&<Text style={{color:theme.muted,fontSize:13.5}}>Trang {data.items.page}/{data.items.pages} · {data.items.total} dòng xe</Text>}
-      <View style={{flexDirection:'row',gap:10}}>
-        <Button size="sm" equalWidth label="Trang xe thu hồi trước" secondary disabled={locked||query.isFetching||page===1} onPress={()=>{setPage(p=>p-1);top();}}/>
-        <Button size="sm" equalWidth label="Trang xe thu hồi tiếp" secondary disabled={locked||query.isFetching||!data||page>=data.items.pages} onPress={()=>{setPage(p=>p+1);top();}}/>
-      </View>
+      {data&&data.items.pages>1&&<>
+        <Text style={{color:theme.muted,fontSize:13.5}}>Trang {data.items.page}/{data.items.pages} · {data.items.total} dòng xe</Text>
+        <View style={{flexDirection:'row',gap:10}}>
+          <Button size="sm" equalWidth label="Trang xe thu hồi trước" secondary disabled={locked||query.isFetching||page===1} onPress={()=>{setPage(p=>p-1);top();}}/>
+          <Button size="sm" equalWidth label="Trang xe thu hồi tiếp" secondary disabled={locked||query.isFetching||!data||page>=data.items.pages} onPress={()=>{setPage(p=>p+1);top();}}/>
+        </View>
+      </>}
       <Button label="Tải lại xe cần thu hồi" secondary loading={query.isFetching} disabled={locked} onPress={()=>selection?setReload(true):void query.refetch()}/>
       <Button label="Nhập ngày thu hồi" disabled={locked||!selection||query.isFetching||query.isError} onPress={()=>{setStep(1);top();}}/>
     </Card>}
@@ -136,8 +139,11 @@ function RecoveryForm({id}:{id:string}) {
         <KeyValueRow label="Xe thu hồi" value={selection.item.license||selection.item.name} emphasize />
         <KeyValueRow label="Nhận xe từ" value={`${selection.item.startsAt?dateTime(selection.item.startsAt):'Chưa có ngày'}${selection.order.ownership?' · Thuê sở hữu':''}`} />
       </View>
-      <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>Ngày và giờ thực tế theo giờ Việt Nam.</Text>
+      <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>Nhập đúng ngày và giờ thực tế đã thu hồi xe theo giờ Việt Nam.</Text>
       <RentalDateTime label="thu hồi thực tế" value={recoveredAt} onChange={v=>{setRecoveredAt(v);clearReview();}} disabled={locked}/>
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+        <Button size="sm" secondary label="Đặt giờ hiện tại" disabled={locked} onPress={()=>{setRecoveredAt(returnLocalTime());clearReview();}}/>
+      </View>
       <FormField label="Ghi chú thu hồi" hint="Tối đa 1.000 ký tự" value={note} onChangeText={v=>{setNote(v);clearReview();}} editable={!locked} multiline maxLength={1000}/>
       <Button label="Rà soát thu hồi xe" loading={previewing} disabled={locked} onPress={()=>{void preview();}}/>
       <View style={{flexDirection:'row',gap:10}}>

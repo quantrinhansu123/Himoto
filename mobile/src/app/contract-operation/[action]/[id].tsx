@@ -9,7 +9,7 @@ import {
 } from '../../../../../shared/mobile-contract-operations';
 import { PAYMENT_METHODS, vietnamPaymentTime, type PaymentMethod } from '../../../../../shared/payment-methods';
 import { validDraftTime } from '@himoto/mobile-draft-validation';
-import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from '@/components/ui';
+import { Button, Card, InfoBanner, InlineError, KeyValueRow, StateView, StatusBadge } from '@/components/ui';
 import { CheckboxField, ChoiceField, FormField } from '@/components/form-fields';
 import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 import { RentalDateTime } from '@/components/rental-date-time';
@@ -21,18 +21,25 @@ import { dateTime, money, useTheme } from '@/theme';
 type Write = ReturnType<typeof useContractOperation>;
 type Context<T extends ContractOperation> = Extract<ContractOperationContext, { action: T }>;
 
-function PaymentFields({ method, onMethod, account, onAccount, accounts, at, onAt, disabled }: {
+function PaymentFields({ method, onMethod, account, onAccount, accounts, at, onAt, disabled, autoPickFirst = false }: {
   method: PaymentMethod; onMethod: (value: PaymentMethod) => void; account: string; onAccount: (value: string) => void;
-  accounts: ContractOperationAccount[]; at: string; onAt: (value: string) => void; disabled: boolean;
+  accounts: ContractOperationAccount[]; at: string; onAt: (value: string) => void; disabled: boolean; autoPickFirst?: boolean;
 }) {
   const choices = accounts.filter(row => row.method === method).map(row => ({ value: String(row.id), label: row.label }));
+  const effectiveAccount = account || (autoPickFirst ? choices[0]?.value ?? '' : choices.length === 1 ? choices[0].value : '');
   return <>
+    <RentalDateTime label="thu thực tế" value={at} disabled={disabled} onChange={onAt} />
     <ChoiceField label="Hình thức thanh toán" choices={PAYMENT_METHODS.map(row => ({ ...row }))} value={method}
-      disabled={disabled} onChange={value => { onMethod(value as PaymentMethod); onAccount(''); }} />
-    <ChoiceField label="Tài khoản hoặc két nhận" value={account || (choices.length === 1 ? choices[0].value : '')} choices={choices}
+      disabled={disabled} onChange={value => {
+        const nextMethod = value as PaymentMethod;
+        onMethod(nextMethod);
+        const nextChoices = accounts.filter(row => row.method === nextMethod);
+        onAccount(autoPickFirst || nextChoices.length === 1 ? String(nextChoices[0]?.id ?? '') : '');
+      }} />
+    <ChoiceField label="Tài khoản hoặc két nhận" value={effectiveAccount} choices={choices}
       placeholder={choices.length ? 'Chọn tài khoản đã nhận' : 'Chưa có tài khoản phù hợp'} disabled={disabled || !choices.length}
       onChange={onAccount} searchable />
-    <RentalDateTime label="thu thực tế" value={at} disabled={disabled} onChange={onAt} />
+    {choices.length === 0 && <InlineError message="Chưa có tài khoản / két hoạt động phù hợp với hình thức này." />}
   </>;
 }
 
@@ -101,7 +108,10 @@ function Swap({ data, write, initialSwap }: { data: Context<'battery_swap'>; wri
           <Text style={{ color: theme.text, fontWeight: '700' }}>Lượt #{row.id} · {row.license}</Text>
           <StatusBadge status={row.status === 'confirmed' ? 'completed' : 'draft'} label={row.status === 'confirmed' ? 'Đã xác nhận' : 'Chưa xác nhận'} />
         </View>
-        {row.status === 'confirmed' && <KeyValueRow label="Pin & phí" value={`${row.battery_percent}% · Phí ${money(row.fee)}`} />}
+        {row.status === 'confirmed' && <>
+          <KeyValueRow label="Pin & phí" value={`${row.battery_percent}% · Phí ${money(row.fee)}`} />
+          {!!row.confirmed_at && <KeyValueRow label="Xác nhận lúc" value={dateTime(row.confirmed_at)} />}
+        </>}
         <Button secondary label={row.status === 'draft' && data.can_write ? 'Tiếp tục lượt đổi pin' : 'Xem lượt đổi pin'} disabled={write.busy}
           onPress={() => { write.clearReceipt(); setSelected(String(row.id)); }} />
       </Card>)}
@@ -117,7 +127,7 @@ function SwapForm({ data, swap, write }: { data: Context<'battery_swap'>; swap: 
   const valid = /^\d{1,3}$/.test(percent) && Number(percent) <= 100;
   const fee = valid && Number(percent) < BATTERY_SWAP_LOW_PERCENT ? BATTERY_SWAP_FEE : 0;
   const accounts = data.accounts.filter(row => row.method === method);
-  const account = accounts.find(row => String(row.id) === selected) ?? (accounts.length === 1 ? accounts[0] : undefined);
+  const account = accounts.find(row => String(row.id) === selected) ?? accounts[0];
   function review() {
     Keyboard.dismiss();
     if (!valid || fee && collect && (!account || !validDraftTime(at))) {
@@ -137,7 +147,7 @@ function SwapForm({ data, swap, write }: { data: Context<'battery_swap'>; swap: 
     {fee > 0 && <>
       <CheckboxField label={`Đã nhận phí đổi pin ${money(fee)} (pin dưới ${BATTERY_SWAP_LOW_PERCENT}%)`} checked={collect} disabled={write.locked} onChange={setCollect} />
       {collect && <PaymentFields method={method} onMethod={setMethod} account={selected} onAccount={setSelected} accounts={data.accounts}
-        at={at} onAt={setAt} disabled={write.locked} />}
+        at={at} onAt={setAt} disabled={write.locked} autoPickFirst />}
     </>}
     <FormField label="Pin giao / nhận, ghi chú" value={note} maxLength={1000} multiline editable={!write.locked} onChangeText={setNote} />
     {!!error && <InlineError message={error} />}
@@ -150,7 +160,8 @@ function SwapForm({ data, swap, write }: { data: Context<'battery_swap'>; swap: 
   </>;
 }
 
-function Settlement({ data, write, initialMode }: { data: Context<'payment_settlement'>; write: Write; initialMode?: ContractSettlementMode }) {
+function Settlement({ data, write, initialMode, onModeChange }: { data: Context<'payment_settlement'>; write: Write; initialMode?: ContractSettlementMode; onModeChange: (mode: ContractSettlementMode) => void }) {
+  const { session } = useSession();
   const theme = useTheme(), id = String(data.id), closed = data.status === 'completed';
   const [mode, setMode] = useState<ContractSettlementMode>(() => (initialMode === 'partial' || initialMode === 'full' || (!closed && initialMode === 'close_unpaid') ? initialMode : 'partial'));
   const [amount, setAmount] = useState(''), [method, setMethod] = useState<PaymentMethod>('cash');
@@ -166,6 +177,12 @@ function Settlement({ data, write, initialMode }: { data: Context<'payment_settl
     : mode === 'full'
       ? (closed ? 'Thu đủ công nợ' : 'Thu đủ và đóng hợp đồng')
       : 'Ghi nhận thanh toán một phần';
+  const modeDescription = mode === 'close_unpaid'
+    ? 'Đóng hợp đồng không ghi phiếu thu; công nợ còn lại và tiền cọc (nếu có) tiếp tục được theo dõi.'
+    : mode === 'full'
+      ? (closed ? 'Ghi nhận thu đủ toàn bộ công nợ còn lại của hợp đồng đã đóng.' : 'Ghi nhận thu đủ phần công nợ còn thiếu và đóng hợp đồng ngay.')
+      : 'Ghi nhận khoản thanh toán một phần; hợp đồng giữ nguyên trạng thái và tiếp tục theo dõi phần còn thiếu.';
+  const canOpenFinance = Boolean(session?.user.permissions.some(p => p === 'finance.read' || p === 'finance.write'));
   function review() {
     Keyboard.dismiss();
     const current = data.items.flatMap(row => vehicles[row.id]?.revision === row.revision ? [vehicles[row.id]] : []);
@@ -194,12 +211,15 @@ function Settlement({ data, write, initialMode }: { data: Context<'payment_settl
       </View>
       {closed && data.items.length > 0 && <Button secondary label="Ghi nhận xe đã thu hồi"
         onPress={() => router.push({ pathname: '/recovery-editor/[id]', params: { id } })} />}
+      {canOpenFinance && <Button secondary label="Lịch sử / thu chi khác"
+        onPress={() => router.push({ pathname: '/finance/[id]', params: { id } })} />}
     </Card>
     {data.blocked_reason ? <InlineError message={data.blocked_reason} /> : <Card style={{ gap: 16 }}>
       <ChoiceField label="Cách thanh toán và đóng hợp đồng" value={mode} choices={[
         { value: 'partial', label: 'Thanh toán một phần' }, { value: 'full', label: closed ? 'Thu đủ công nợ' : 'Thu đủ và đóng hợp đồng' },
         ...(!closed ? [{ value: 'close_unpaid', label: 'Đóng hợp đồng không thu tiền' }] : []),
-      ]} disabled={write.locked} onChange={value => setMode(value as ContractSettlementMode)} />
+      ]} disabled={write.locked} onChange={value => { const next = value as ContractSettlementMode; setMode(next); onModeChange(next); }} />
+      <InfoBanner tone={mode === 'close_unpaid' ? 'warning' : 'info'} title={title} message={modeDescription} />
       {mode === 'partial' ? <FormField label="Số tiền thanh toán (VNĐ)" value={amount} maxLength={13} keyboardType="number-pad"
         editable={!write.locked} onChangeText={value => setAmount(value.replace(/\D/g, ''))} />
         : <Text style={text}>Số tiền thu lần này {money(Number(entered))}</Text>}
@@ -226,7 +246,12 @@ function Settlement({ data, write, initialMode }: { data: Context<'payment_settl
 
 function Operation({ id, action, swapId, initialMode }: { id: string; action: ContractOperation; swapId?: string; initialMode?: ContractSettlementMode }) {
   const theme = useTheme(), write = useContractOperation(id, action), data = write.query.data;
+  const [settlementMode, setSettlementMode] = useState<ContractSettlementMode>(initialMode ?? 'partial');
   const receipt = write.receipt && action !== 'battery_swap';
+  const telegramParams = {
+    id,
+    ...(action === 'payment_settlement' && settlementMode !== 'partial' ? { eventKind: 'return' } : action === 'no_show' ? { eventKind: 'reservation' } : {}),
+  };
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title: CONTRACT_OPERATIONS[action] }} />
     <KeyboardFormScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
@@ -244,17 +269,17 @@ function Operation({ id, action, swapId, initialMode }: { id: string; action: Co
           onPress={() => action === 'delete_reservation' ? router.dismissTo('/(tabs)/contracts')
             : router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } })} />
         {action !== 'delete_reservation' && <Button secondary label="Gửi Telegram hợp đồng"
-          onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, ...(action === 'payment_settlement' ? { eventKind: 'return' } : action === 'no_show' ? { eventKind: 'reservation' } : {}) } })} />}
+          onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: telegramParams })} />}
         {action === 'payment_settlement' && <Button secondary label="Xem phiếu thu / chi"
           onPress={() => router.push({ pathname: '/contract-history/[id]', params: { id, tab: 'cashflow' } })} />}
       </Card> : <>
         {write.query.isPending && <StateView title="Đang tải dữ liệu hợp đồng" loading />}
         {write.query.isError && <StateView title="Chưa mở được thao tác" message={write.query.error.message} retry={() => { void write.query.refetch(); }} />}
         {data?.action === 'battery_swap' && <Swap data={data} write={write} initialSwap={swapId} />}
-        {data?.action === 'payment_settlement' && <Settlement data={data} write={write} initialMode={initialMode} />}
+        {data?.action === 'payment_settlement' && <Settlement data={data} write={write} initialMode={initialMode} onModeChange={setSettlementMode} />}
         {(data?.action === 'no_show' || data?.action === 'delete_reservation') && <Reservation data={data} write={write} />}
-        {data && action !== 'delete_reservation' && <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy}
-          onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, ...(action === 'payment_settlement' ? { eventKind: 'return' } : action === 'no_show' ? { eventKind: 'reservation' } : {}) } })} />}
+        {data && action !== 'delete_reservation' && action !== 'battery_swap' && <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy}
+          onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: telegramParams })} />}
         {data && <Button secondary label="Tải lại dữ liệu" loading={write.query.isRefetching} disabled={write.busy}
           onPress={() => { void write.query.refetch(); }} />}
       </>}

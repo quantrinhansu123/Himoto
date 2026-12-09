@@ -81,9 +81,14 @@ export function BatteryTelegramStatus({
             {query.data.text}
           </Text>
           <Text style={{color:theme.muted}}>{query.data.photo_count??0} ảnh sẽ gửi. {disabled?'Lưu hết bộ ảnh đang chọn trước khi gửi.':''}</Text>
-          {query.data.can_send && (
+          {!query.data.eligible && (
+            <Text style={{ color: theme.muted, lineHeight: 22 }}>
+              Lượt này chưa đủ điều kiện gửi Telegram (chỉ gửi cho hợp đồng hoặc lượt gia hạn/trả hợp lệ).
+            </Text>
+          )}
+          {query.data.eligible && query.data.can_send && (
             <Button
-              label={`Rà soát gửi Telegram ${actionLabel}`}
+              label={query.data.status === "sent" ? "Gửi ảnh bổ sung Telegram" : `Rà soát gửi Telegram ${actionLabel}`}
               loading={busy}
               disabled={disabled}
               onPress={() => setConfirm(true)}

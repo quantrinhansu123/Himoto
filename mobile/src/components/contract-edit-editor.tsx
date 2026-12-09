@@ -91,7 +91,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
   }
 
   async function saveProfileOnly(current: MobileContractEditInput) {
-    if (!api || !profile || profileBusy) return;
+    if (!api || !profile || !profile.revision || profileBusy) return;
     setProfileBusy(true);
     setLocalError('');
     try {
@@ -155,7 +155,38 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
   }
   const branchName = stores.find(s => String(s.id) === d?.store_id)?.name || '';
   const statusLocked = profile?.input.status === 'bad_debt' || Boolean((profile as { badDebtClosedAt?: string | null } | undefined)?.badDebtClosedAt);
-  const props = value ? { input: value, change, disabled, errors: {} } : null;
+  function validateContractNumber(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return 'Nhập số hợp đồng giấy.';
+    if (/^(NHAP|EXCEL)-/i.test(trimmed)) return 'Số hợp đồng đã phát hành không được bắt đầu bằng NHAP- hoặc EXCEL-.';
+    if (trimmed.length > 32) return 'Số hợp đồng tối đa 32 ký tự.';
+    return '';
+  }
+
+  function requestSaveConfirm() {
+    Keyboard.dismiss();
+    if (!value) return;
+    const numErr = validateContractNumber(value.draft.contract_number);
+    if (numErr) {
+      setLocalError(numErr);
+      setStep(0);
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
+    setLocalError('');
+    setConfirm(true);
+  }
+
+  const contractNumberError = d ? validateContractNumber(d.contract_number) : '';
+  const resolvedRepName = d ? (d.staff_name || staff.data?.rows.find(r => String(r.id) === d.staff_id)?.name || '') : '';
+  const statusChoices = [
+    ...issuedContractStatuses.map(status => ({ value: status, label: contextualStatusLabel('contracts', status) || status })),
+    ...(value && !issuedContractStatuses.includes(value.status as (typeof issuedContractStatuses)[number])
+      ? [{ value: value.status, label: contextualStatusLabel('contracts', value.status) || value.status }]
+      : []),
+  ];
+  const editErrors: Record<string, string> = contractNumberError ? { contract_number: contractNumberError } : {};
+  const props = value ? { input: value, change, disabled, errors: editErrors } : null;
 
   const footer = value && !write.key ? (
     keyboardVisible ? (
@@ -168,7 +199,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
             label={editMode === 'profile' ? 'Lưu bổ sung hồ sơ' : 'Lưu hợp đồng'}
             loading={write.busy || profileBusy}
             disabled={disabled || write.query.isError || write.query.isFetching}
-            onPress={() => { Keyboard.dismiss(); setConfirm(true); }}
+            onPress={requestSaveConfirm}
           />
         </View>
       </View>
@@ -184,7 +215,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
             label={editMode === 'profile' ? 'Lưu bổ sung hồ sơ (giữ tiền & kho)' : 'Lưu hợp đồng'}
             loading={write.busy || profileBusy}
             disabled={disabled || write.query.isError || write.query.isFetching}
-            onPress={() => { Keyboard.dismiss(); setConfirm(true); }}
+            onPress={requestSaveConfirm}
           />
         </View>
       </View>
@@ -307,9 +338,18 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                       onChange={term => set('ownership_term_months', term as MobileContractDraft['ownership_term_months'])}
                     />
                   )}
-                  <FormField label="Mã hợp đồng / Số HĐ giấy" value={d.contract_number} editable={!disabled} maxLength={32} onChangeText={v => set('contract_number', v)} />
+                  <FormField
+                    label="Mã hợp đồng / Số HĐ giấy *"
+                    value={d.contract_number}
+                    editable={!disabled}
+                    maxLength={32}
+                    hint="Nhập đúng số trên hợp đồng giấy, giữ nguyên số 0 đầu."
+                    error={contractNumberError || undefined}
+                    onChangeText={v => set('contract_number', v)}
+                  />
                   <DateField label="Ngày ký hợp đồng" value={d.signed_on} disabled={disabled} onChange={v => set('signed_on', v)} />
-                  <DateField label="Ngày tạo / nhập hợp đồng" value={d.created_on} disabled={disabled} onChange={v => set('created_on', v)} />
+                  <DateField label="Ngày tạo / nhập hợp đồng *" value={d.created_on} disabled={disabled} onChange={v => set('created_on', v)} />
+                  <Text style={muted}>Ngày nhập hồ sơ trên hệ thống. Không đổi ngày thuê, tiền hay kho xe.</Text>
                   <ChoiceField
                     label="Liên kết nguồn khách"
                     value={d.store_id}
@@ -329,18 +369,6 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   />
                   {staff.isError && <InlineError message="Chưa tải được nhân sự. Có thể giữ thông tin hiện tại hoặc nhập tên." />}
                   <DraftPeople input={value} change={change} disabled={disabled} staff={staff.data?.rows || []} stores={options.vehicleStores} representative={false} />
-                  <ChoiceField
-                    label="Trạng thái hợp đồng"
-                    value={value.status}
-                    disabled={disabled || statusLocked}
-                    choices={issuedContractStatuses.map(status => ({ value: status, label: contextualStatusLabel('contracts', status) || status }))}
-                    onChange={status => change({ ...value, status })}
-                  />
-                  <Text style={muted}>
-                    {statusLocked
-                      ? 'Chỉ quản trị viên được đóng qua thao tác Đóng hợp đồng nợ xấu sau khi trả đủ xe; công nợ tiếp tục được theo dõi.'
-                      : 'Chỉ đổi nhãn trạng thái trên hợp đồng; không tự trả xe hay chỉnh kho.'}
-                  </Text>
                   {d.backfill && (
                     <>
                       <ChoiceField
@@ -350,14 +378,28 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                         disabled={disabled || editMode === 'profile' || !editTime}
                         onChange={v => set('backfill', { note: d.backfill!.note, ...(v === 'returned' ? { returned_at: '' } : {}) })}
                       />
-                      <FormField label="Lý do nhập bổ sung" value={d.backfill.note} editable={!disabled && editMode !== 'profile'} multiline maxLength={1000} onChangeText={v => set('backfill', { ...d.backfill!, note: v })} />
                       {d.backfill.returned_at !== undefined && (
                         <RentalDateTime label="trả xe thực tế" value={d.backfill.returned_at} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => set('backfill', { ...d.backfill!, returned_at: v })} />
                       )}
+                      <FormField label="Lý do nhập bổ sung" value={d.backfill.note} editable={!disabled && editMode !== 'profile'} multiline maxLength={1000} onChangeText={v => set('backfill', { ...d.backfill!, note: v })} />
                     </>
                   )}
                 </DraftSection>
                 <DraftRequirements {...props} />
+                <Card style={{ gap: 10 }}>
+                  <ChoiceField
+                    label="Trạng thái hợp đồng"
+                    value={value.status}
+                    disabled={disabled || statusLocked}
+                    choices={statusChoices}
+                    onChange={status => change({ ...value, status })}
+                  />
+                  <Text style={muted}>
+                    {statusLocked
+                      ? 'Chỉ quản trị viên được đóng qua thao tác Đóng hợp đồng nợ xấu sau khi trả đủ xe; công nợ tiếp tục được theo dõi.'
+                      : 'Chỉ đổi nhãn trạng thái trên hợp đồng; không tự trả xe hay chỉnh kho.'}
+                  </Text>
+                </Card>
               </>
             )}
 
@@ -378,7 +420,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   {session?.user.permissions.includes('customers.read') && <Button size="sm" equalWidth secondary label="Chọn hồ sơ khách" disabled={disabled} onPress={() => setCustomerPicker(true)} />}
                   {session?.user.permissions.includes('customers.read') && session.user.permissions.includes('customers.write') && <Button size="sm" equalWidth secondary label="Thêm khách mới" disabled={disabled} onPress={() => setCustomerCreate(true)} />}
                 </View>
-                <DraftParty {...props} />
+                <DraftParty {...props} editingIssued />
               </>
             )}
 
@@ -431,7 +473,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
 
             {step === 4 && (
               <>
-                <DraftSigning {...props} editingIssued customerFound />
+                <DraftSigning {...props} editingIssued customerFound representativeName={resolvedRepName} />
                 <DraftSection title="Kiểm tra trước khi lưu">
                   <Text style={text}>{d.contract_number || 'Chưa có số hợp đồng'} · {contextualStatusLabel('contracts', value.status)}</Text>
                   <Text style={text}>Khách: {d.customer.name || 'Chưa nhập'} · Cơ sở: {branchName || d.store_id}</Text>
@@ -454,6 +496,41 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
       {!!printHtml && (
         <EditorSheet title="Xem mẫu in" onClose={() => setPrintHtml('')}>
           <View style={{ flex: 1 }}><PrintPaper html={printHtml} /></View>
+          {Platform.OS !== 'web' && (
+            <View style={{ padding: 14, flexDirection: 'row', gap: 10, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}>
+              <Button
+                size="sm"
+                equalWidth
+                label="Mở hộp thoại in"
+                onPress={() => {
+                  void (async () => {
+                    try {
+                      const Print = await import('expo-print');
+                      await Print.printAsync({ html: printHtml, width: 841.89, height: 595.28, orientation: Print.Orientation.landscape });
+                    } catch (e) { setLocalError((e as Error).message); }
+                  })();
+                }}
+              />
+              <Button
+                size="sm"
+                equalWidth
+                secondary
+                label="Chia sẻ PDF"
+                onPress={() => {
+                  void (async () => {
+                    try {
+                      const Print = await import('expo-print');
+                      const Sharing = await import('expo-sharing');
+                      const generated = await Print.printToFileAsync({ html: printHtml, width: 841.89, height: 595.28, margins: { top: 0, left: 0, right: 0, bottom: 0 } });
+                      if (await Sharing.isAvailableAsync()) {
+                        await Sharing.shareAsync(generated.uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: 'Himoto · Mẫu in hợp đồng' });
+                      }
+                    } catch (e) { setLocalError((e as Error).message); }
+                  })();
+                }}
+              />
+            </View>
+          )}
         </EditorSheet>
       )}
       {confirm && value && (
@@ -478,7 +555,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
         />
       )}
       {customerPicker && <DraftCustomerPicker onClose={() => setCustomerPicker(false)} onPick={row => { setCustomerPicker(false); setPendingCustomer(row); }} />}
-      {customerCreate && d && <CustomerCreateSheet storeId={Number(d.store_id) || null} onClose={() => setCustomerCreate(false)} onPick={row => { setCustomerCreate(false); setPendingCustomer(row); }} />}
+      {customerCreate && d && <CustomerCreateSheet storeId={Number(d.store_id) || null} foreign={d.customer.customer_type === 'foreign'} onClose={() => setCustomerCreate(false)} onPick={row => { setCustomerCreate(false); setPendingCustomer(row); }} />}
       {vehiclePickerIndex !== null && options && d && value && (
         <DraftVehiclePicker
           stores={options.vehicleStores}

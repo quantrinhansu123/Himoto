@@ -45,9 +45,9 @@ function CustomerImporter() {
     } catch (cause) { if (epoch.current === version) setError((cause as Error).message); }
     finally { reading.current = false; if (epoch.current === version) setLoading(false); }
   }
-  const rows = preview?.result.rows || [], filtered = rows.filter(r => filter === 'all' || r.state === filter), pages = Math.max(1, Math.ceil(filtered.length / 25)), current = Math.min(page, pages), pageRows = filtered.slice((current - 1) * 25, current * 25), chosen = rows.filter(r => r.state === 'valid' && selected.has(r.rowNumber));
+  const rows = preview?.result.rows || [], filtered = rows.filter(r => filter === 'all' || (filter === 'issues' ? r.state === 'invalid' || r.state === 'duplicate' : r.state === filter)), pages = Math.max(1, Math.ceil(filtered.length / 25)), current = Math.min(page, pages), pageRows = filtered.slice((current - 1) * 25, current * 25), chosen = rows.filter(r => r.state === 'valid' && selected.has(r.rowNumber));
   const mustReview = needsReview || preview?.allowIncomplete !== allowIncomplete;
-  return <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Nhập Excel khách hàng' }} />
+  return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Nhập Excel khách hàng' }} />
     <FlatList<CustomerImportRow> ref={list} data={write.key ? [] : pageRows} keyExtractor={r => String(r.rowNumber)} contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled"
       ListHeaderComponent={<View style={{ gap: 14, marginBottom: 10 }}>
         {!!error && <InlineError message={error} />}{!!write.error && <InlineError message={write.error} />}{!!write.notice && <Text style={muted}>{write.notice}</Text>}
@@ -62,7 +62,7 @@ function CustomerImporter() {
           {picked && <><Text style={text}>File đang kiểm tra: {picked.name}</Text><Button secondary label="Thử kiểm tra lại file đã chọn" disabled={disabled} onPress={() => void inspect(picked)} /></>}
           {preview && <>
             <Card style={{ gap: 10 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 21, fontWeight: '700' }}>2. Kiểm tra và chọn dòng</Text><Text style={text}>{preview.filename}</Text><Text accessibilityLiveRegion="polite" style={text}>{preview.result.total} dòng · Hợp lệ {preview.result.valid} · Lỗi {preview.result.invalid} · Trùng {preview.result.duplicate}</Text><Text style={text}>Đã chọn {chosen.length} dòng hợp lệ; {preview.result.incomplete} hồ sơ thiếu được cho phép.</Text>{mustReview && <InlineError message="Cần kiểm tra lại dữ liệu trước khi nhập với chế độ hiện tại." />}<Button secondary label="Kiểm tra lại dữ liệu Excel" disabled={disabled} onPress={() => void inspect()} /></Card>
-            <ChoiceField label="Lọc dòng kiểm tra" value={filter} choices={[{ value: 'all', label: 'Tất cả dòng' }, { value: 'valid', label: 'Hợp lệ' }, { value: 'invalid', label: 'Lỗi' }, { value: 'duplicate', label: 'Trùng' }]} disabled={disabled} onChange={v => { setFilter(v); setPage(1); }} />
+            <ChoiceField label="Lọc dòng kiểm tra" value={filter} choices={[{ value: 'all', label: 'Tất cả dòng' }, { value: 'issues', label: 'Lỗi / trùng' }, { value: 'valid', label: 'Hợp lệ' }, { value: 'invalid', label: 'Lỗi' }, { value: 'duplicate', label: 'Trùng' }]} disabled={disabled} onChange={v => { setFilter(v); setPage(1); }} />
             {!!filtered.length && (
               <FileExportButton
                 label={`Tải Excel kết quả kiểm tra (${filtered.length} dòng)`}
@@ -70,17 +70,19 @@ function CustomerImporter() {
                 load={(signal) =>
                   api!.exportWorkbook(
                     {
-                      filename: 'himoto-kiem-tra-excel-khach-hang',
-                      headers: ['Dòng', 'Kết quả', 'Họ tên', 'Điện thoại', 'CCCD/CMND', 'Cơ sở', 'Địa chỉ', 'Lỗi / Cảnh báo'],
+                      filename: 'himoto-kiem-tra-nhap-khach-hang',
+                      headers: ['Dòng', 'Khách hàng', 'Điện thoại', 'CCCD / CMND', 'Email', 'Địa chỉ', 'Cơ sở', 'Trạng thái', 'Ghi chú / cảnh báo', 'Kết quả'],
                       rows: filtered.map((r) => [
                         r.rowNumber,
-                        r.state === 'valid' ? 'Hợp lệ' : r.state === 'duplicate' ? 'Trùng' : 'Lỗi',
                         r.values.name || '',
                         r.values.phone || '',
                         r.values.id_card || '',
-                        r.values.store || '',
+                        r.values.email || '',
                         r.values.address || '',
-                        [...r.errors, ...r.warnings].join('; '),
+                        r.values.store || '',
+                        r.values.status === 'draft' ? 'Chưa hoàn tất' : statuses[r.values.status] || r.values.status || '',
+                        r.values.warning_note || '',
+                        [r.state === 'valid' ? 'Hợp lệ' : r.state === 'duplicate' ? 'Trùng' : 'Lỗi', ...r.errors, ...r.warnings].join(' · '),
                       ]),
                     },
                     signal,
@@ -93,7 +95,7 @@ function CustomerImporter() {
           </>}
         </>}
       </View>}
-      renderItem={({ item }) => <Card style={{ gap: 8 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 18, fontWeight: '700' }}>Dòng {item.rowNumber} · {item.state === 'valid' ? 'Hợp lệ' : item.state === 'duplicate' ? 'Trùng' : 'Lỗi'}</Text><Text selectable style={text}>{item.values.name || 'Chưa có tên'} · {item.values.phone || 'Chưa có điện thoại'}</Text><Text selectable style={muted}>CCCD/CMND: {item.values.id_card || 'Chưa có'} · Cơ sở: {item.values.store || 'Chưa có'}</Text><Text selectable style={muted}>Địa chỉ: {item.values.address || 'Chưa có'}{item.values.email ? ` · ${item.values.email}` : ''}</Text><Text style={muted}>Trạng thái: {item.values.status === 'draft' ? 'Chưa hoàn tất' : statuses[item.values.status] || item.values.status}</Text>{!!item.values.warning_note && <Text selectable style={text}>{item.values.warning_note}</Text>}{item.errors.map((e, i) => <Text key={i} style={text}>{e}</Text>)}{item.warnings.map((w, i) => <Text key={i} style={muted}>{w}</Text>)}{item.state === 'valid' && <Pressable accessibilityRole="checkbox" accessibilityLabel={`Chọn dòng ${item.rowNumber}`} accessibilityState={{ checked: selected.has(item.rowNumber), disabled: disabled || mustReview }} disabled={disabled || mustReview} onPress={() => setSelected(current => { const next = new Set(current); if (next.has(item.rowNumber)) next.delete(item.rowNumber); else next.add(item.rowNumber); return next; })} style={{ minHeight: 48, padding: 12, borderWidth: 1, borderColor: selected.has(item.rowNumber) ? theme.primary : theme.border, borderRadius: 10 }}><Text style={{ ...text, color: selected.has(item.rowNumber) ? theme.primary : theme.text }}>{selected.has(item.rowNumber) ? 'Đã chọn dòng này' : 'Chọn dòng này để nhập'}</Text></Pressable>}</Card>}
+      renderItem={({ item }) => <Card style={{ gap: 8 }}><Text accessibilityRole="header" style={{ ...text, fontSize: 18, fontWeight: '700' }}>Dòng {item.rowNumber} · {item.state === 'valid' ? 'Hợp lệ' : item.state === 'duplicate' ? 'Trùng' : 'Lỗi'}</Text><Text selectable style={text}>{item.values.name || 'Chưa có tên'} · {item.values.phone || 'Chưa có điện thoại'}</Text><Text selectable style={muted}>CCCD/CMND: {item.values.id_card || 'Chưa có'} · Cơ sở: {item.values.store || 'Chưa có'}</Text><Text selectable style={muted}>Địa chỉ: {item.values.address || 'Chưa có'}{item.values.email ? ` · ${item.values.email}` : ''}</Text><Text style={muted}>Trạng thái: {item.values.status === 'draft' ? 'Chưa hoàn tất' : statuses[item.values.status] || item.values.status}</Text>{!!item.values.warning_note && <Text selectable style={text}>{item.values.warning_note}</Text>}{item.errors.map((e, i) => <Text key={i} style={{ ...muted, color: theme.danger }}>{e}</Text>)}{item.warnings.map((w, i) => <Text key={i} style={muted}>{w}</Text>)}{item.state === 'valid' && <Pressable accessibilityRole="checkbox" accessibilityLabel={`Chọn dòng ${item.rowNumber}`} accessibilityState={{ checked: selected.has(item.rowNumber), disabled: disabled || mustReview }} disabled={disabled || mustReview} onPress={() => setSelected(current => { const next = new Set(current); if (next.has(item.rowNumber)) next.delete(item.rowNumber); else next.add(item.rowNumber); return next; })} style={{ minHeight: 48, padding: 12, borderWidth: 1, borderColor: selected.has(item.rowNumber) ? theme.primary : theme.border, borderRadius: 10 }}><Text style={{ ...text, color: selected.has(item.rowNumber) ? theme.primary : theme.text }}>{selected.has(item.rowNumber) ? 'Đã chọn dòng này' : 'Chọn dòng này để nhập'}</Text></Pressable>}</Card>}
       ListFooterComponent={!write.key && preview && pages > 1 ? <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}><Button equalWidth secondary label="Trang kiểm tra trước" disabled={disabled || current <= 1} onPress={() => setPage(current - 1)} /><Button equalWidth secondary label="Trang kiểm tra sau" disabled={disabled || current >= pages} onPress={() => setPage(current + 1)} /></View> : undefined}
     />
     {preview && !write.key && <View style={{ padding: 16, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}><Button label={`Kiểm tra và nhập ${chosen.length} khách đã chọn`} loading={write.busy} disabled={disabled || csv.busy || mustReview || !chosen.length || write.query.isPending || write.query.isError} onPress={() => setConfirm({ allowIncomplete: preview.allowIncomplete, rows: chosen.map(r => ({ rowNumber: r.rowNumber, values: r.values, errors: [] })) })} /></View>}

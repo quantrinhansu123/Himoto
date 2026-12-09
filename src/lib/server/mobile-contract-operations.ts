@@ -2,7 +2,7 @@ import 'server-only';
 import type { PoolClient } from 'pg';
 import type { NextRequest } from 'next/server';
 import { PAYMENT_METHODS, paymentAccounts, type PaymentContext } from '@/lib/management/contract-payments';
-import { hasPermission } from '@/lib/management/permissions';
+import { canOperateAcrossStores, hasPermission } from '@/lib/management/permissions';
 import {
   CONTRACT_OPERATION_PERMISSIONS, contractOperationKey, isContractOperationContext,
   type ContractOperation, type ContractOperationContext,
@@ -70,7 +70,7 @@ export function readMobileContractOperation(user: SessionUser, value: string, ac
     const common = { id, code: String(order.code), revision: String(order.revision), status: String(order.order_status), blocked_reason: '' };
     let result: ContractOperationContext;
     if (action === 'battery_swap') {
-      const can_write = hasPermission(user, 'contracts.renew') && (user.scope_all === true || user.store_id === Number(order.store_id));
+      const can_write = hasPermission(user, 'contracts.renew') && (user.scope_all === true || canOperateAcrossStores(user, 'contracts.renew') || user.store_id === Number(order.store_id));
       const data = await readBatterySwaps(db, id);
       const payment = can_write && data.items.length ? await readPaymentContext(db, id, { page: 1, size: 0 }) : null;
       result = { ...common, action, can_write, accounts: payment ? accounts(payment) : [],

@@ -108,7 +108,7 @@ function Recovery({id}:{id:string}) {
         {session?.user.permissions.includes('contracts.return')&&<Button secondary label="Phí thêm" disabled={busy}
           onPress={()=>router.push({pathname:'/payment/[id]',params:{id,purpose:'extra',fromSwap:'1',swap:String(receipt.swapId)}})}/>}
         <Button secondary label="Gửi Telegram đổi xe" disabled={busy} onPress={()=>{void acknowledge('telegram');}}/>
-        <Button secondary label="Ảnh & video đổi xe" disabled={busy} onPress={()=>{void acknowledge('media');}}/>
+        <Button secondary label="Ảnh & video đổi xe" disabled={busy} onPress={()=>router.push({pathname:'/record-media/[entity]/[id]',params:{entity:'contracts',id,kind:'swap',referenceId:String(receipt.swapId)}})}/>
         <Button label="Tải lại phiếu đổi xe" secondary loading={busy} onPress={()=>{void load();}}/>
       </>}
     </ScrollView>

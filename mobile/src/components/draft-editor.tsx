@@ -29,6 +29,7 @@ import {
 import { useSession } from "@/providers/session";
 import { useTheme, dateTime } from "@/theme";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useDraftWrite } from "@/hooks/use-draft-write";
 import { ApiError } from "@/lib/api";
 import {
@@ -42,6 +43,8 @@ import {
   errorDraftStep,
   newDraftInput,
   restoreDraftType,
+  shiftDraftStartDate,
+  syncDraftQuoteTotal,
   type DraftErrors,
 } from "@/lib/draft-form";
 import { Button, Card, InlineError, StateView, StatusBadge } from "./ui";
@@ -204,8 +207,8 @@ function DraftForm({
   const theme = useTheme();
   const reduced = useReducedMotion();
   const { api, session } = useSession();
-  const [input, setInput] = useState(
-    () =>
+  const [input, setInput] = useState(() => {
+    const raw =
       work?.initialInput ??
       (profile
         ? restoreDraftType(profile.input, options)
@@ -229,15 +232,25 @@ function DraftForm({
               });
             }
             return value;
-          })()),
-  );
+          })());
+    if (raw.draft.tls_staff_id && raw.draft.customer_source !== "TLS") {
+      return { ...raw, draft: { ...raw.draft, customer_source: "TLS" } };
+    }
+    return raw;
+  });
   const [baseline, setBaseline] = useState(() => JSON.stringify(input));
   const [step, setStep] = useState(work?.initialStep ?? 0);
   const [errors, setErrors] = useState<DraftErrors>({});
   const [typeManager, setTypeManager] = useState(false);
   const [daysDraft, setDaysDraft] = useState<string | null>(null);
-  const [lookup, setLookup] = useState("");
+  const [lookup, setLookup] = useState(() => input.draft.customer_lookup || "");
   const [submittedLookup, setSubmittedLookup] = useState("");
+  const debouncedLookup = useDebouncedValue(lookup.trim(), 350);
+  const [selectedCustomerInfo, setSelectedCustomerInfo] = useState<{
+    status: string;
+    storeId: number | null;
+    storeName: string;
+  } | null>(null);
   const [printHtml, setPrintHtml] = useState("");
   const [previewBusy, setPreviewBusy] = useState(false);
   const previewRequest = useRef<AbortController | null>(null);
@@ -319,12 +332,40 @@ function DraftForm({
         previous,
       );
       const nextCustomer = { ...current.draft.customer, ...merged.applied };
+      const idCardChanged =
+        Boolean(merged.applied.id_card) &&
+        merged.applied.id_card!.replace(/\s/g, "") !==
+          (current.draft.customer.id_card || "").replace(/\s/g, "");
+      const nextVehicles = current.draft.vehicles.map((v) => ({
+        ...v,
+        ...(!v.driver_name || v.driver_name === current.draft.customer.name
+          ? { driver_name: nextCustomer.name }
+          : {}),
+        ...(!v.driver_license_number ||
+        v.driver_license_number === current.draft.customer.driver_license_number
+          ? { driver_license_number: nextCustomer.driver_license_number }
+          : {}),
+        ...(!v.driver_license_issued_on ||
+        v.driver_license_issued_on === current.draft.customer.driver_license_issued_on
+          ? { driver_license_issued_on: nextCustomer.driver_license_issued_on }
+          : {}),
+      }));
       const next: MobileDraftInput = {
         ...current,
-        draft: { ...current.draft, customer: nextCustomer },
+        draft: {
+          ...current.draft,
+          ...(idCardChanged ? { customer_id: null } : {}),
+          customer: nextCustomer,
+          vehicles: nextVehicles,
+        },
       };
       inputRef.current = next;
       setInput(next);
+      if (idCardChanged && merged.applied.id_card) {
+        setSelectedCustomerInfo(null);
+        setLookup(merged.applied.id_card);
+        setSubmittedLookup(merged.applied.id_card.trim());
+      }
       return merged.applied;
     },
   });
@@ -427,20 +468,54 @@ function DraftForm({
   );
   const needsApproval = requiresOwnershipApproval(input.rental_type);
 
+  const isValidLookupQuery = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    const digits = trimmed.replace(/\D/g, "");
+    if (digits.length >= 9) return true;
+    return d.customer.customer_type === "foreign" && trimmed.length >= 4;
+  };
+  const activeLookup = submittedLookup || (isValidLookupQuery(debouncedLookup) ? debouncedLookup : "");
+
   const exactCustomer = useQuery({
     queryKey: [
       "draft-inline-customer",
       api?.origin,
       session?.user.id,
       session?.user.storeId,
-      submittedLookup,
+      activeLookup,
     ],
-    queryFn: ({ signal }) => api!.draftCustomer({ query: submittedLookup }, signal),
-    enabled: !!api && canReadCustomers && step === 1 && !!submittedLookup,
+    queryFn: ({ signal }) => api!.draftCustomer({ query: activeLookup }, signal),
+    enabled: !!api && canReadCustomers && step === 1 && !!activeLookup,
     retry: false,
     gcTime: 0,
     staleTime: 0,
   });
+
+  // Auto-select unique customer match when no customer is selected yet (matches Web ContractComposer).
+  const autoAppliedLookup = useRef("");
+  useEffect(() => {
+    if (!activeLookup || !exactCustomer.data || exactCustomer.data.rows.length !== 1) return;
+    const match = exactCustomer.data.rows[0];
+    const sig = `${activeLookup}:${match.id}`;
+    if (autoAppliedLookup.current === sig) return;
+    if (!inputRef.current.draft.customer_id) {
+      autoAppliedLookup.current = sig;
+      const timer = setTimeout(() => {
+        const applied = chooseDraftCustomer(inputRef.current, match);
+        inputRef.current = applied;
+        setInput(applied);
+        setSelectedCustomerInfo({
+          status: match.status,
+          storeId: match.storeId,
+          storeName: match.storeName,
+        });
+        setErrors({});
+        write.clearError();
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [activeLookup, exactCustomer.data, write]);
 
   const staff = useQuery({
     queryKey: ["draft-staff", session?.user.id],
@@ -472,8 +547,9 @@ function DraftForm({
 
   function change(next: MobileDraftInput) {
     if (disabled) return;
-    inputRef.current = next;
-    setInput(next);
+    const synced = syncDraftQuoteTotal(next, false);
+    inputRef.current = synced;
+    setInput(synced);
     setErrors({});
     setLocalError("");
     write.clearError();
@@ -499,24 +575,6 @@ function DraftForm({
 
   function save(action: "issue" | "approve" | null = null) {
     if (photos.picking || photos.pickingVideo || photos.reading) return;
-    if (
-      photos
-        .getPhotos()
-        .some(
-          (p) =>
-            p.slot.startsWith("scan_plate") ||
-            (p.slot.startsWith("plate-") &&
-              !d.vehicles.some(
-                (v) => p.slot === `plate-${v.id}` || p.slot.startsWith(`plate-${v.id}-extra-`),
-              )),
-        )
-    ) {
-      setLocalError(
-        "Có ảnh biển số chưa gắn đúng xe đang chọn. Rà soát, gắn xe hoặc bỏ ảnh này trước khi lưu nháp.",
-      );
-      setStep(2);
-      return;
-    }
     Keyboard.dismiss();
     const fields = draftErrors(input);
     if (Object.keys(fields).length) {
@@ -588,6 +646,21 @@ function DraftForm({
     options.stores.find((row) => String(row.id) === d.store_id)?.name || "";
   const isOwnership =
     d.ownership || input.rental_type === "ownership" || input.rental_type === "ownership_cd";
+  const isOwnershipStoreName = (name: string) =>
+    name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .includes("thue so huu");
+  const ownershipVehicleStores = isOwnership
+    ? options.vehicleStores.filter((row) => isOwnershipStoreName(row.name))
+    : options.vehicleStores;
+  const effectiveVehicleStores =
+    ownershipVehicleStores.length > 0 ? ownershipVehicleStores : options.vehicleStores;
+  const resolvedRepName =
+    d.staff_name ||
+    staff.data?.rows.find((row) => String(row.id) === d.staff_id)?.name ||
+    "";
   const mediaBusy = photos.picking || photos.pickingVideo || photos.reading;
   const props = { input, change, disabled, errors };
 
@@ -870,7 +943,7 @@ function DraftForm({
 
         {!!Object.keys(errors).length && (
           <InlineError
-            message={Object.values(errors)[0] || "Kiểm tra các mục được đánh dấu."}
+            message={Object.values(errors).filter(Boolean).join("\n") || "Kiểm tra các mục được đánh dấu."}
           />
         )}
         {!!localError && <InlineError message={localError} />}
@@ -959,6 +1032,7 @@ function DraftForm({
                     label="thực tế trả xe"
                     value={d.backfill.returned_at}
                     disabled={disabled}
+                    error={errors.backfill_returned_at}
                     onChange={(value) =>
                       set("backfill", { ...d.backfill!, returned_at: value })
                     }
@@ -970,6 +1044,7 @@ function DraftForm({
                   editable={!disabled}
                   maxLength={1000}
                   multiline
+                  error={errors.backfill}
                   onChangeText={(value) => set("backfill", { ...d.backfill!, note: value })}
                 />
               </Card>
@@ -985,7 +1060,24 @@ function DraftForm({
                     { value: "reservation", label: "Nhận cọc giữ xe (chưa giao xe)" },
                   ]}
                   disabled={disabled}
-                  onChange={(value) => set("reservation", value === "reservation")}
+                  onChange={(value) => {
+                    const nextReservation = value === "reservation";
+                    if (nextReservation && !d.reservation) {
+                      const nextStart = addRentalDuration(d.start_date, 1, "day") || d.start_date;
+                      const nextEnd = addRentalDuration(nextStart, 1, "day") || d.end_date;
+                      change({
+                        ...input,
+                        draft: alignDraftWindow({
+                          ...d,
+                          reservation: true,
+                          start_date: nextStart,
+                          end_date: nextEnd,
+                        }),
+                      });
+                    } else {
+                      set("reservation", nextReservation);
+                    }
+                  }}
                 />
               )}
               <ChoiceField
@@ -1043,7 +1135,7 @@ function DraftForm({
                 editable={!disabled}
                 maxLength={32}
                 onChangeText={(value) => set("contract_number", value)}
-                hint="Để trống nếu chưa có số hợp đồng giấy."
+                hint="Nhập đúng số HĐ giấy. Khi hoàn tất, hệ thống và Telegram dùng số này, giữ nguyên số 0 đầu. Để trống để cấp số tự động."
                 error={errors.contract_number}
               />
               <DateField
@@ -1060,6 +1152,9 @@ function DraftForm({
                 disabled={disabled}
                 error={errors.created_on}
               />
+              <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+                Ngày nhập hồ sơ trên hệ thống. Gợi ý hôm nay, có thể chọn ngày khác.
+              </Text>
               <ChoiceField
                 label="Liên kết nguồn khách"
                 value={d.store_id}
@@ -1067,7 +1162,7 @@ function DraftForm({
                   value: String(row.id),
                   label: row.name,
                 }))}
-                disabled={disabled || !session?.user.allStores}
+                disabled={disabled || (!session?.user.allStores && options.stores.length <= 1)}
                 error={errors.store_id}
                 onChange={(value) =>
                   change({
@@ -1075,6 +1170,7 @@ function DraftForm({
                     draft: {
                       ...d,
                       store_id: value,
+                      vehicle_store_id: d.vehicle_store_id || d.store_id || value,
                       customer_source_url:
                         options.stores.find((row) => String(row.id) === value)?.name ?? "",
                     },
@@ -1110,15 +1206,16 @@ function DraftForm({
                 stores={options.vehicleStores}
                 representative={false}
               />
+            </DraftSection>
 
+            <DraftRequirements {...props} />
+
+            <Card style={{ padding: 14 }}>
               <View
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  paddingTop: 6,
-                  borderTopWidth: 1,
-                  borderTopColor: theme.border,
                 }}
               >
                 <Text style={{ color: theme.muted, fontSize: 13.5, fontWeight: "600" }}>
@@ -1126,9 +1223,7 @@ function DraftForm({
                 </Text>
                 <StatusBadge status="draft" label="Lưu nháp" />
               </View>
-            </DraftSection>
-
-            <DraftRequirements {...props} />
+            </Card>
           </>
         )}
 
@@ -1139,15 +1234,29 @@ function DraftForm({
               <ChoiceField
                 label="Cửa hàng xe *"
                 value={d.vehicle_store_id || d.store_id}
-                choices={options.vehicleStores.map((row) => ({
+                choices={effectiveVehicleStores.map((row) => ({
                   value: String(row.id),
                   label: row.name,
                 }))}
                 disabled={disabled}
                 error={errors.vehicle_store_id}
                 searchable
-                onChange={(value) => set("vehicle_store_id", value)}
+                onChange={(value) =>
+                  change({
+                    ...input,
+                    draft: {
+                      ...d,
+                      vehicle_store_id: value,
+                      ...(!d.store_id ? { store_id: value } : {}),
+                    },
+                  })
+                }
               />
+              {isOwnership && (
+                <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+                  Hợp đồng thuê sở hữu chỉ giao xe từ kho Thuê sở hữu.
+                </Text>
+              )}
               <DraftRepresentative
                 input={input}
                 change={change}
@@ -1184,10 +1293,18 @@ function DraftForm({
                   onChangeText={(value) => {
                     setLookup(value);
                     setSubmittedLookup("");
+                    autoAppliedLookup.current = "";
+                    if (d.customer_id && value.trim()) {
+                      setSelectedCustomerInfo(null);
+                      change({
+                        ...input,
+                        draft: { ...d, customer_id: null, customer_lookup: value },
+                      });
+                    }
                   }}
                   onSubmitEditing={() => {
                     Keyboard.dismiss();
-                    setSubmittedLookup(lookup.trim());
+                    if (lookup.trim()) setSubmittedLookup(lookup.trim());
                   }}
                 />
                 <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1202,7 +1319,7 @@ function DraftForm({
                     onPress={() => {
                       Keyboard.dismiss();
                       const value = lookup.trim();
-                      if (value === submittedLookup) void exactCustomer.refetch();
+                      if (value === activeLookup) void exactCustomer.refetch();
                       else setSubmittedLookup(value);
                     }}
                   />
@@ -1210,12 +1327,12 @@ function DraftForm({
                     <Button
                       size="sm"
                       equalWidth
-                      secondary={!(submittedLookup && exactCustomer.data?.rows.length === 0)}
+                      secondary={!(activeLookup && exactCustomer.data?.rows.length === 0)}
                       icon={
                         <UserPlus
                           size={15}
                           color={
-                            submittedLookup && exactCustomer.data?.rows.length === 0
+                            activeLookup && exactCustomer.data?.rows.length === 0
                               ? theme.primaryText
                               : theme.text
                           }
@@ -1240,23 +1357,26 @@ function DraftForm({
                     setCustomerPicker(true);
                   }}
                 />
-                {!!submittedLookup && exactCustomer.isError && (
+                {!!activeLookup && exactCustomer.isError && (
                   <InlineError message={exactCustomer.error.message} />
                 )}
-                {!!submittedLookup && exactCustomer.data?.rows.length === 0 && (
+                {!!activeLookup && exactCustomer.data?.rows.length === 0 && (
                   <Text accessibilityLiveRegion="polite" style={{ color: theme.muted, fontSize: 13.5 }}>
                     {canWriteCustomers
                       ? "Chưa tìm thấy hồ sơ. Kiểm tra thông tin hoặc bấm Thêm mới."
                       : "Chưa tìm thấy hồ sơ. Kiểm tra lại thông tin tra cứu."}
                   </Text>
                 )}
-                {!!submittedLookup &&
-                  exactCustomer.data?.rows.map((customer) => (
+                {!!activeLookup &&
+                  exactCustomer.data &&
+                  exactCustomer.data.rows.length > 0 &&
+                  (exactCustomer.data.rows.length > 1 || d.customer_id !== exactCustomer.data.rows[0].id) &&
+                  exactCustomer.data.rows.map((customer) => (
                     <Button
                       key={customer.id}
                       size="sm"
                       secondary
-                      label={`${customer.details.name} · ${customer.details.phone || customer.details.id_card || customer.id}`}
+                      label={`${customer.details.name} · ${customer.details.phone || customer.details.id_card || customer.id}${customer.status === "blacklist" || customer.status === "bad_debt" ? " · [CẢNH BÁO NỢ XẤU]" : customer.status === "warning" ? " · [Cần lưu ý]" : ""}`}
                       disabled={disabled}
                       onPress={() => {
                         setPendingCustomer(customer);
@@ -1264,6 +1384,57 @@ function DraftForm({
                       }}
                     />
                   ))}
+                {d.customer_id && selectedCustomerInfo && (
+                  <View
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor:
+                        selectedCustomerInfo.status === "blacklist" ||
+                        selectedCustomerInfo.status === "bad_debt"
+                          ? theme.danger
+                          : selectedCustomerInfo.status === "warning"
+                            ? theme.warning
+                            : theme.border,
+                      backgroundColor: theme.background,
+                      gap: 6,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
+                        Hồ sơ khách hàng #{d.customer_id}
+                      </Text>
+                      <StatusBadge
+                        status={selectedCustomerInfo.status}
+                        label={
+                          selectedCustomerInfo.status === "blacklist" ||
+                          selectedCustomerInfo.status === "bad_debt"
+                            ? "Khách bị chặn / Nợ xấu"
+                            : selectedCustomerInfo.status === "warning"
+                              ? "Có cảnh báo"
+                              : selectedCustomerInfo.status === "draft"
+                                ? "Hồ sơ nháp"
+                                : "Đang hoạt động"
+                        }
+                      />
+                    </View>
+                    {(selectedCustomerInfo.status === "blacklist" ||
+                      selectedCustomerInfo.status === "bad_debt") && (
+                      <InlineError message="Cảnh báo: khách hàng bị chặn / có nợ xấu. Kiểm tra kỹ lịch sử trước khi giao xe." />
+                    )}
+                    <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+                      Cơ sở nguồn khách (hồ sơ): {selectedCustomerInfo.storeName || "Chưa xác định"}
+                      {"\n"}
+                      Cơ sở ghi nhận doanh thu HĐ: {branchName || "Chưa chọn"}
+                      {selectedCustomerInfo.storeId &&
+                      d.store_id &&
+                      String(selectedCustomerInfo.storeId) !== d.store_id
+                        ? "\nLưu ý: Khách thuộc cơ sở khác với cơ sở lập hợp đồng."
+                        : ""}
+                    </Text>
+                  </View>
+                )}
               </DraftSection>
             )}
 
@@ -1290,6 +1461,11 @@ function DraftForm({
                     label="Dùng hồ sơ này"
                     onPress={() => {
                       setInput(chooseDraftCustomer(input, pendingCustomer));
+                      setSelectedCustomerInfo({
+                        status: pendingCustomer.status,
+                        storeId: pendingCustomer.storeId,
+                        storeName: pendingCustomer.storeName,
+                      });
                       setPendingCustomer(null);
                       setErrors({});
                       write.clearError();
@@ -1345,7 +1521,7 @@ function DraftForm({
                 value={d.start_date}
                 onChange={(value) => {
                   setDaysDraft(null);
-                  change(changeDraftTime(input, "start_date", value));
+                  change(shiftDraftStartDate(input, value));
                 }}
                 disabled={disabled}
                 error={errors.start_date}
@@ -1366,20 +1542,26 @@ function DraftForm({
                 keyboardType="number-pad"
                 maxLength={4}
                 editable={!disabled}
+                error={
+                  daysDraft !== null && daysDraft.trim() !== "" && !addRentalDays(d.start_date, daysDraft.trim())
+                    ? "Nhập số ngày hợp lệ từ 1 trở lên."
+                    : errors.rental_days
+                }
                 onChangeText={(value) => {
-                  setDaysDraft(value);
-                  const nextEnd = addRentalDays(d.start_date, value.trim());
+                  const cleaned = value.replace(/\D/g, "");
+                  setDaysDraft(cleaned);
+                  const nextEnd = addRentalDays(d.start_date, cleaned);
                   if (nextEnd) {
                     setDaysDraft(null);
                     change(changeDraftTime(input, "end_date", nextEnd));
                   }
                 }}
-                hint="Nhập số ngày để tự tính ngày trả, giữ cùng giờ thuê. Có thể sửa hẹn trả trực tiếp."
+                hint="Nhập số ngày để tự tính ngày trả, giữ cùng giờ thuê. Có thể sửa hẹn trả trực tiếp. Doanh thu ghi theo ngày thực thu."
               />
               <ChoiceField
                 label="Cửa hàng xe"
                 value={d.vehicle_store_id || d.store_id}
-                choices={options.vehicleStores.map((row) => ({
+                choices={effectiveVehicleStores.map((row) => ({
                   value: String(row.id),
                   label: row.name,
                 }))}
@@ -1474,7 +1656,7 @@ function DraftForm({
               vehicles={d.vehicles}
               disabled={disabled}
               mode="plates"
-              canOcr={canWriteCustomers}
+              canOcr
             />
 
             <ContractPhotoFields
@@ -1510,6 +1692,7 @@ function DraftForm({
             <DraftSigning
               {...props}
               customerFound={Boolean(d.customer_id)}
+              representativeName={resolvedRepName}
               evidencePhotos={
                 <ContractPhotoFields
                   photos={photos}
@@ -1606,12 +1789,23 @@ function DraftForm({
       {customerCreate && (
         <CustomerCreateSheet
           storeId={Number(d.store_id) || Number(d.vehicle_store_id) || session?.user.storeId || null}
-          idCard={lookup.trim()}
+          idCard={
+            /^\d{9}$|^\d{12}$/.test(lookup.replace(/\s/g, ""))
+              ? lookup.replace(/\s/g, "")
+              : d.customer.customer_type === "foreign"
+                ? lookup.trim()
+                : ""
+          }
           foreign={d.customer.customer_type === "foreign"}
           startDraft={Boolean(d.reservation)}
           onClose={() => setCustomerCreate(false)}
           onPick={(row) => {
             setInput((current) => chooseDraftCustomer(current, row));
+            setSelectedCustomerInfo({
+              status: row.status,
+              storeId: row.storeId,
+              storeName: row.storeName,
+            });
             setCustomerCreate(false);
             setErrors({});
             write.clearError();
@@ -1655,8 +1849,15 @@ function DraftForm({
 
       {vehiclePickerIndex !== null && (
         <DraftVehiclePicker
-          stores={options.vehicleStores}
+          stores={effectiveVehicleStores}
           initialStore={d.vehicle_store_id || d.store_id}
+          ownershipStoreIds={
+            isOwnership && ownershipVehicleStores.length > 0
+              ? ownershipVehicleStores.map((s) => s.id)
+              : undefined
+          }
+          historical={Boolean(d.backfill?.returned_at)}
+          monthly={d.package_name === "Theo tháng"}
           selectedIds={d.vehicles
             .filter((_, i) => i !== vehiclePickerIndex)
             .map((row) => row.id)}
@@ -1664,29 +1865,34 @@ function DraftForm({
           onPick={(row, meta) => {
             try {
               const targetIdx = vehiclePickerIndex;
-              let next: MobileDraftInput;
-              if (d.vehicles[targetIdx]?.id) {
-                // Replace the specific chosen vehicle row while preserving driver/equipment info
-                const prevRow = d.vehicles[targetIdx];
-                const mergedLine = addDraftVehicle(
-                  { ...input, draft: { ...d, vehicles: [{ ...prevRow, id: "" }] } },
-                  row,
-                ).draft.vehicles[0];
-                next = {
-                  ...input,
-                  draft: {
-                    ...d,
-                    vehicles: d.vehicles.map((v, i) => (i === targetIdx ? mergedLine : v)),
-                  },
-                };
-              } else {
-                next = addDraftVehicle(input, row);
-              }
-              if (!next.draft.unit_price && meta?.dailyPrice && meta.dailyPrice > 0) {
-                next = {
-                  ...next,
-                  draft: { ...next.draft, unit_price: String(meta.dailyPrice) },
-                };
+              const prevRow = d.vehicles[targetIdx] ?? emptyDraftVehicle();
+              const mergedLine = addDraftVehicle(
+                { ...input, draft: { ...d, vehicles: [{ ...prevRow, id: "" }] } },
+                row,
+              ).draft.vehicles[0];
+              let next: MobileDraftInput = {
+                ...input,
+                draft: {
+                  ...d,
+                  ...(targetIdx === 0 && meta?.storeId
+                    ? { vehicle_store_id: String(meta.storeId) }
+                    : {}),
+                  vehicles: d.vehicles.map((v, i) => (i === targetIdx ? mergedLine : v)),
+                },
+              };
+              if (targetIdx === 0 && d.package_name !== "Tùy chọn") {
+                const pickedRate =
+                  d.package_name === "Theo tháng"
+                    ? meta?.monthlyPrice
+                    : d.package_name === "Theo tuần" && meta?.dailyPrice != null
+                      ? meta.dailyPrice * 7
+                      : meta?.dailyPrice;
+                if (pickedRate != null && pickedRate > 0) {
+                  next = {
+                    ...next,
+                    draft: { ...next.draft, unit_price: String(pickedRate) },
+                  };
+                }
               }
               change(next);
               setVehiclePickerIndex(null);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, Keyboard, ScrollView, Text, View } from 'react-native';
+import { AppState, Keyboard, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -10,32 +10,51 @@ import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InfoBanner, InlineError, KeyValueRow, StateView, StatusBadge } from '@/components/ui';
 import { ChoiceField, FormField } from '@/components/form-fields';
 import { BillPhoto } from '@/components/bill-photo';
+import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
+
+function buildClientQrUrl(baseUrl: string, targetAmount: number): string {
+  try {
+    const parsed = new URL(baseUrl);
+    if (targetAmount > 0) parsed.searchParams.set('amount', String(targetAmount));
+    else parsed.searchParams.delete('amount');
+    return parsed.toString();
+  } catch {
+    return baseUrl;
+  }
+}
+
 export default function ContractQrScreen() {
   const { id } = useLocalSearchParams<{ id: string }>(), { api, session } = useSession();
   if (!api || !session || !/^[1-9]\d{0,14}$/.test(id) || !session.user.permissions.includes('contracts.read')) return <StateView title="Không mở được QR hợp đồng" />;
   return <ContractQr key={`${api.origin}:${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(',')}:${id}`} id={id} />;
 }
 function ContractQr({ id }: { id: string }) {
-  const { api, session } = useSession(), theme = useTheme(), [active, setActive] = useState(AppState.currentState === 'active'), [bankId, setBankId] = useState(''), [amount, setAmount] = useState<number | null>(null), [amountText, setAmountText] = useState(''), [error, setError] = useState(''), [copied, setCopied] = useState('');
+  const { api, session } = useSession(), theme = useTheme(), [active, setActive] = useState(AppState.currentState === 'active'), [bankId, setBankId] = useState(''), [amountText, setAmountText] = useState(''), [error, setError] = useState(''), [copied, setCopied] = useState('');
   useEffect(() => { const listener = AppState.addEventListener('change', s => setActive(s === 'active')); return () => listener.remove(); }, []);
-  const query = useQuery({ queryKey: ['contract-qr', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, bankId, amount], gcTime: 0, retry: false, staleTime: 0, refetchInterval: active ? 4000 : false, refetchIntervalInBackground: false, enabled: !!api && active,
-    queryFn: ({ signal }) => api!.contractQr(id, new URLSearchParams({ ...(bankId ? { account_id: bankId } : {}), ...(amount === null ? {} : { amount: String(amount) }) }), signal) });
+  // Poll base contract QR (without ?amount=) so partial SePay payments never trigger a 400 error mid-poll.
+  const query = useQuery({ queryKey: ['contract-qr', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, bankId], gcTime: 0, retry: false, staleTime: 0, refetchInterval: active ? 4000 : false, refetchIntervalInBackground: false, enabled: !!api && active,
+    queryFn: ({ signal }) => api!.contractQr(id, new URLSearchParams(bankId ? { account_id: bankId } : {}), signal) });
   const p = query.data, text = { color: theme.text, fontSize: 15, lineHeight: 22 }, muted = { color: theme.muted, fontSize: 13, lineHeight: 20 };
+  const remainingDebt = p && p.total !== null && p.paid !== null ? Math.max(0, p.total - p.paid) : (p?.amount ?? null);
+  const parsedCustom = amountText !== '' && /^(0|[1-9]\d{0,12})$/.test(amountText) ? Number(amountText) : null;
+  const effectiveAmount = parsedCustom !== null
+    ? (remainingDebt !== null && remainingDebt > 0 ? Math.min(parsedCustom, remainingDebt) : parsedCustom)
+    : (p?.amount ?? 0);
+  const liveQrUrl = p?.qrUrl ? buildClientQrUrl(p.qrUrl, effectiveAmount) : '';
   async function handleCopy(label: string, val: string) {
     if (await copyText(val)) setCopied(`Đã sao chép ${label}`);
   }
-  function applyAmount() {
-    Keyboard.dismiss(); if (amountText !== '' && !/^(0|[1-9]\d{0,12})$/.test(amountText)) { setError('Nhập số tiền nguyên VND từ 0 đến 9.999.999.999.999.'); return; }
-    const next = amountText === '' ? null : Number(amountText);
-    const remainingDebt = p && p.total !== null && p.paid !== null ? Math.max(0, p.total - p.paid) : null;
-    if (next !== null && next > 0 && remainingDebt !== null && remainingDebt > 0 && next > remainingDebt) {
-      setError(`Số tiền tạo QR (${money(next)}) đang vượt công nợ hiện tại (${money(remainingDebt)}). Kiểm tra lại trước khi gửi khách.`);
-      return;
+  function handleAmountChange(raw: string) {
+    const digits = raw.replace(/\D/g, '');
+    setAmountText(digits);
+    if (digits !== '' && remainingDebt !== null && remainingDebt > 0 && Number(digits) > remainingDebt) {
+      setError(`Số tiền tạo QR (${money(Number(digits))}) vượt công nợ hiện tại (${money(remainingDebt)}). Mã QR tự giới hạn theo công nợ.`);
+    } else {
+      setError('');
     }
-    setError(''); if (next === amount) void query.refetch(); else setAmount(next);
   }
   const paidInFull = Boolean(p && p.total !== null && p.paid !== null && p.total > 0 && p.paid >= p.total);
-  return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Chuyển khoản theo hợp đồng' }} /><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+  return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Chuyển khoản theo hợp đồng' }} /><KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
     {query.isPending && <StateView title="Đang lấy tài khoản nhận và công nợ" loading />}
     {query.isError && <StateView title="Chưa xác nhận được QR hiện tại" message={(query.error as Error).message} retry={() => void query.refetch()} />}
     {!!error && <InlineError message={error} />}
@@ -49,29 +68,30 @@ function ContractQr({ id }: { id: string }) {
         </View>
         <KeyValueRow label="Giá trị hợp đồng" value={money(p.total)} />
         <KeyValueRow label="Đã thu tiền thuê" value={money(p.paid)} />
-        <KeyValueRow label="Số tiền trên mã QR" value={money(p.amount)} emphasize valueColor={theme.primary} />
+        <KeyValueRow label="Còn phải thu" value={money(remainingDebt)} emphasize />
+        <KeyValueRow label="Số tiền trên mã QR" value={money(effectiveAmount)} emphasize valueColor={theme.primary} />
         <Text style={muted}>Cập nhật: {dateTime(new Date(query.dataUpdatedAt).toISOString())}. Tự kiểm tra khoản thu khi màn hình đang mở.</Text>
         {p.mode === 'test' && <InfoBanner tone="warning" message={`SePay đang ở chế độ thử. Đã nhận mô phỏng: ${money(p.receivedDemo)}.`} />}
       </Card>
       <ChoiceField label="Tài khoản nhận của cơ sở hợp đồng" value={bankId || String(p.bankId || '')} choices={[{ value: '', label: 'Chọn tài khoản / dùng mặc định của cơ sở' }, ...p.accounts.map(a => ({ value: String(a.id), label: `${a.bankCode} · ${a.accountNumber} · ${a.accountName}${a.ownerType === 'company' ? ' (công ty)' : ''}` }))]} searchable onChange={v => { setBankId(v); setError(''); }} />
-      <FormField label="Số tiền cần tạo QR (VND)" value={amountText} keyboardType="number-pad" maxLength={13} onChangeText={setAmountText} hint="Để trống lấy công nợ hiện tại. Nhập 0 để không cố định số tiền trên mã." />
+      <FormField label="Số tiền cần tạo QR (VND)" value={amountText} keyboardType="number-pad" maxLength={13} onChangeText={handleAmountChange} hint="Để trống lấy công nợ hiện tại. Nhập 0 để không cố định số tiền trên mã." />
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button size="sm" equalWidth label="Tạo / cập nhật QR" loading={query.isPending} onPress={applyAmount} />
-        <Button size="sm" equalWidth secondary label="Lấy mặc định" disabled={query.isPending} onPress={() => { setBankId(''); setAmount(null); setAmountText(''); setError(''); void query.refetch(); }} />
+        <Button size="sm" equalWidth secondary label="Lấy mặc định" disabled={query.isPending} onPress={() => { Keyboard.dismiss(); setBankId(''); setAmountText(''); setError(''); void query.refetch(); }} />
+        <Button size="sm" equalWidth secondary label="Kiểm tra thanh toán" loading={query.isFetching} onPress={() => { Keyboard.dismiss(); void query.refetch(); }} />
       </View>
-      {!query.isError && p.configured && p.bank && p.qrUrl ? <Card style={{ gap: 10 }}>
-        <BillPhoto key={p.qrUrl} source={{ uri: p.qrUrl }} label={`QR chuyển khoản hợp đồng ${p.code}`} context="thanh toán" />
+      {!query.isError && p.configured && p.bank && liveQrUrl ? <Card style={{ gap: 10 }}>
+        <BillPhoto key={liveQrUrl} source={{ uri: liveQrUrl }} label={`QR chuyển khoản hợp đồng ${p.code}`} context="thanh toán" />
         <KeyValueRow label="Ngân hàng & STK" value={`${p.bank.bankCode} · ${p.bank.accountNumber}`} selectable emphasize />
         <KeyValueRow label="Chủ tài khoản" value={p.bank.accountName} selectable />
         <KeyValueRow label="Nội dung CK" value={p.memo} selectable emphasize />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Button size="sm" equalWidth secondary icon={<Copy size={13} color={theme.text} />} label="Chép STK" onPress={() => void handleCopy('số tài khoản', p.bank!.accountNumber)} />
           <Button size="sm" equalWidth secondary icon={<Copy size={13} color={theme.text} />} label="Chép nội dung" onPress={() => void handleCopy('nội dung chuyển khoản', p.memo)} />
-          {p.amount > 0 && <Button size="sm" equalWidth secondary icon={<Copy size={13} color={theme.text} />} label="Chép số tiền" onPress={() => void handleCopy('số tiền', String(p.amount))} />}
+          {effectiveAmount > 0 && <Button size="sm" equalWidth secondary icon={<Copy size={13} color={theme.text} />} label="Chép số tiền" onPress={() => void handleCopy('số tiền', String(effectiveAmount))} />}
         </View>
-        {p.amount === 0 && <Text style={muted}>Mã không cố định số tiền; đối chiếu thỏa thuận trước khi chuyển.</Text>}
+        {effectiveAmount === 0 && <Text style={muted}>Mã không cố định số tiền; đối chiếu thỏa thuận trước khi chuyển.</Text>}
         <Text style={muted}>Kiểm tra ngân hàng, số tài khoản, chủ tài khoản, tiền và nội dung trong ứng dụng ngân hàng. Công nợ chỉ cập nhật sau khi hệ thống nhận giao dịch thực tế.</Text>
       </Card> : !query.isError && <Card><Text style={text}>{p.configurationMessage || 'Chưa có tài khoản hợp lệ để tạo QR. Chọn tài khoản nhận hoặc kiểm tra cấu hình cơ sở.'}</Text></Card>}
     </>}
-  </ScrollView></SafeAreaView>;
+  </KeyboardFormScrollView></SafeAreaView>;
 }

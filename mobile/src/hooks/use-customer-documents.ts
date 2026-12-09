@@ -8,21 +8,32 @@ import {selectCustomerDocumentBatch} from '@/lib/customer-document-picker';
 import {customerDocumentBody} from '@/lib/customer-document-body';
 
 export type CustomerDocumentPhoto={id:string;slot:string;photo:RecordMediaPhoto;savedTo?:number};
+type SectionKey='id'|'license';
+type SectionState={reading:boolean;error:string;notice:string};
+const emptySection=():SectionState=>({reading:false,error:'',notice:''});
 export function useCustomerDocuments(getForm:()=>MobileCustomerInput,onOcr:(fields:CustomerOcrFields,before:MobileCustomerInput,previous:CustomerOcrFields)=>CustomerOcrFields){
   const {api,session}=useSession();
-  const [photos,setPhotos]=useState<CustomerDocumentPhoto[]>([]),[picking,setPicking]=useState(false),[reading,setReading]=useState(false);
-  const [error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [photos,setPhotos]=useState<CustomerDocumentPhoto[]>([]),[picking,setPicking]=useState(false);
+  const [sections,setSections]=useState<Record<SectionKey,SectionState>>({id:emptySection(),license:emptySection()});
   const current=useRef(photos),alive=useRef(true),busy=useRef(false),picker=useRef<AbortController|null>(null),reader=useRef<AbortController|null>(null);
   const epoch=useRef(0),previousAi=useRef<CustomerOcrFields>({}),token=useRef(session?.token);
   const get=useRef(getForm),apply=useRef(onOcr);
   useEffect(()=>{token.current=session?.token;get.current=getForm;apply.current=onOcr;},[session?.token,getForm,onOcr]);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;picker.current?.abort();reader.current?.abort();current.current.forEach(row=>row.photo.dispose());};},[]);
+  function setSection(section:SectionKey,patch:Partial<SectionState>){
+    setSections(prev=>({...prev,[section]:{...prev[section],...patch}}));
+  }
   function replace(rows:CustomerDocumentPhoto[]){current.current=rows;setPhotos(rows);}
   function append(photo:RecordMediaPhoto,base:string){
     const slot=nextCustomerDocumentSlot(base,current.current.map(row=>row.slot));
     const row={id:uuid.v4().toLowerCase(),slot,photo};replace([...current.current,row]);return row;
   }
-  function skip(){epoch.current++;reader.current?.abort();reader.current=null;setReading(false);setNotice('Đã bỏ qua AI. Ảnh được giữ; tiếp tục nhập và kiểm tra thông tin bằng tay.');}
+  function skip(section?:SectionKey){
+    epoch.current++;reader.current?.abort();reader.current=null;
+    const msg='Đã bỏ qua AI. Ảnh được giữ; tiếp tục nhập và kiểm tra thông tin bằng tay.';
+    if(section)setSection(section,{reading:false,notice:msg});
+    else setSections(prev=>({id:{...prev.id,reading:false,notice:prev.id.reading?msg:prev.id.notice},license:{...prev.license,reading:false,notice:prev.license.reading?msg:prev.license.notice}}));
+  }
   async function read(rows:CustomerDocumentPhoto[],many=false){
     if(!api||!session||!rows.length||!alive.current)return;
     reader.current?.abort();const controller=new AbortController();reader.current=controller;
@@ -30,37 +41,53 @@ export function useCustomerDocuments(getForm:()=>MobileCustomerInput,onOcr:(fiel
     const selected=many?rows.slice(0,3).reduce<CustomerDocumentPhoto[]>((list,row)=>list.reduce((n,item)=>n+item.photo.size,0)+row.photo.size<=3*1024*1024?[...list,row]:list,[]):rows.slice(0,1);
     if(!selected.length)return;
     const slot=selected[0].slot;
+    const section:SectionKey=!many&&slot.startsWith('driver_license')?'license':'id';
     const kind:CustomerOcrKind=many?'customer_documents':slot.startsWith('driver_license')?'driver_license':before.customer_type==='foreign'?'passport':slot.startsWith('id_front')?'customer_documents':'cccd_back';
-    setReading(true);setError('');setNotice('Đang đọc giấy tờ. Anh/chị vẫn có thể sửa thông tin đang nhập.');
+    setSection(section,{reading:true,error:'',notice:'Đang đọc giấy tờ. Anh/chị vẫn có thể sửa thông tin đang nhập.'});
     try{
-      const expected=/^[A-Z0-9-]{3,100}$/i.test(before.id_card)?before.id_card:'';
+      const expected=kind==='cccd_back'&&/^[A-Z0-9-]{3,100}$/i.test(before.id_card)?before.id_card:'';
       const body=many&&kind==='customer_documents'?await customerDocumentBody(selected.map(row=>row.photo)):await selected[0].photo.bytes();
       const result=await api.customerOcr(kind,body,uuid.v4().toLowerCase(),expected,controller.signal);
       if(!alive.current||controller.signal.aborted||epoch.current!==at||token.current!==atToken)return;
+      const hasFields=Object.values(result.fields).some(v=>typeof v==='string'&&v.trim().length>0);
       const applied=apply.current(result.fields,before,previousAi.current);previousAi.current={...previousAi.current,...applied};
-      setNotice(['Đã đọc giấy tờ. Kiểm tra lại thông tin trước khi lưu.',...result.warnings].join('\n'));
-    }catch(failure){if(alive.current&&!controller.signal.aborted&&epoch.current===at&&token.current===atToken){setError((failure as Error).message);setNotice('Ảnh được giữ. Thử đọc lại hoặc tiếp tục nhập bằng tay.');}}
-    finally{if(alive.current&&epoch.current===at)setReading(false);}
+      if(!hasFields){
+        setSection(section,{
+          error:result.warnings[0]||'Không đọc được thông tin từ ảnh này. Vui lòng chụp rõ hơn hoặc nhập bằng tay.',
+          notice:'Ảnh được giữ. Thử đọc lại hoặc tiếp tục nhập bằng tay.',
+        });
+      }else{
+        setSection(section,{error:'',notice:['Đã đọc giấy tờ. Kiểm tra lại thông tin trước khi lưu.',...result.warnings].join('\n')});
+      }
+    }catch(failure){if(alive.current&&!controller.signal.aborted&&epoch.current===at&&token.current===atToken){setSection(section,{error:(failure as Error).message,notice:'Ảnh được giữ. Thử đọc lại hoặc tiếp tục nhập bằng tay.'});}}
+    finally{if(alive.current&&epoch.current===at)setSection(section,{reading:false});}
   }
-  async function pick(base:string,camera=false,many=false){
+  async function pick(base:string,camera=false,many:boolean|'all'|'cccd'=false){
     if(busy.current)return;
-    busy.current=true;setPicking(true);setError('');reader.current?.abort();epoch.current++;setReading(false);
+    const section:SectionKey=base==='driver_license'?'license':'id';
+    busy.current=true;setPicking(true);setSection(section,{error:''});reader.current?.abort();epoch.current++;
+    setSections(prev=>({id:{...prev.id,reading:false},license:{...prev.license,reading:false}}));
     const controller=new AbortController();picker.current=controller;const atToken=token.current;const added:CustomerDocumentPhoto[]=[];
     try{
-      if(many)await selectCustomerDocumentBatch(controller.signal,(photo,index)=>{
-        if(!alive.current||token.current!==atToken){photo.dispose();return;}
-        added.push(append(photo,['id_front','id_back','driver_license'][Math.min(index,2)]));
-      });
-      else{
+      if(many){
+        const slotPlan=many==='cccd'?['id_front','id_back']:['id_front','id_back','driver_license'];
+        await selectCustomerDocumentBatch(controller.signal,(photo,index)=>{
+          if(!alive.current||token.current!==atToken){photo.dispose();return;}
+          added.push(append(photo,slotPlan[Math.min(index,slotPlan.length-1)]));
+        });
+      }else{
         await selectRecordMediaPhotos(camera,controller.signal,photo=>{
           if(!alive.current||token.current!==atToken){photo.dispose();return;}added.push(append(photo,base));
         });
       }
-    }catch(failure){if(alive.current&&!controller.signal.aborted&&token.current===atToken)setError((failure as Error).message);}
-    finally{busy.current=false;if(alive.current){setPicking(false);if(token.current===atToken&&added.length)void read(added,many);}}
+    }catch(failure){if(alive.current&&!controller.signal.aborted&&token.current===atToken)setSection(section,{error:(failure as Error).message});}
+    finally{busy.current=false;if(alive.current){setPicking(false);if(token.current===atToken&&added.length)void read(added,Boolean(many));}}
   }
   function remove(id:string){skip();const row=current.current.find(row=>row.id===id);replace(current.current.filter(row=>row.id!==id));row?.photo.dispose();}
   function markSaved(id:string,customerId:number){replace(current.current.map(row=>row.id===id?{...row,savedTo:customerId}:row));}
-  function clear(){skip();const old=current.current;replace([]);old.forEach(row=>row.photo.dispose());setError('');setNotice('');previousAi.current={};}
-  return{photos,getPhotos:()=>current.current,picking,reading,error,notice,pick,read,skip,remove,markSaved,clear};
+  function clear(){skip();const old=current.current;replace([]);old.forEach(row=>row.photo.dispose());setSections({id:emptySection(),license:emptySection()});previousAi.current={};}
+  const reading=sections.id.reading||sections.license.reading;
+  const error=sections.id.error||sections.license.error;
+  const notice=sections.id.notice||sections.license.notice;
+  return{photos,getPhotos:()=>current.current,picking,reading,error,notice,sections,pick,read,skip,remove,markSaved,clear};
 }

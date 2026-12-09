@@ -356,6 +356,9 @@ export function DraftVehiclePicker({
   initialStore,
   selectedIds,
   lifecycleId,
+  ownershipStoreIds,
+  historical = false,
+  monthly = false,
   onClose,
   onPick,
 }: {
@@ -363,16 +366,24 @@ export function DraftVehiclePicker({
   initialStore: string;
   selectedIds: string[];
   lifecycleId?: string;
+  ownershipStoreIds?: number[];
+  historical?: boolean;
+  monthly?: boolean;
   onClose: () => void;
-  onPick: (row: MobileDraftVehicle, meta?: { dailyPrice?: number | null }) => void;
+  onPick: (
+    row: MobileDraftVehicle,
+    meta?: { dailyPrice?: number | null; monthlyPrice?: number | null; storeId?: number },
+  ) => void;
 }) {
   const theme = useTheme(),
     { api, session } = useSession();
   const [search, setSearch] = useState(""),
     [store, setStore] = useState(initialStore);
   const settled = useDebouncedValue(search);
+  // Match Web VehiclePicker: typing >= 2 chars searches across all stores so plates at other branches are found immediately.
+  const effectiveStore = settled.trim().length >= 2 ? "" : store;
   const query = useInfiniteQuery({
-    queryKey: ["draft-vehicle-picker", session?.user.id, lifecycleId, store, settled],
+    queryKey: ["draft-vehicle-picker", session?.user.id, lifecycleId, effectiveStore, settled],
     initialPageParam: 1,
     enabled: !!api,
     gcTime: 0,
@@ -381,18 +392,30 @@ export function DraftVehiclePicker({
         new URLSearchParams({
           page: String(pageParam),
           search: settled,
-          ...(store ? { store } : {}),
+          ...(effectiveStore ? { store: effectiveStore } : {}),
         }).toString(),
         signal,
       ),
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });
-  const rows = query.data?.pages.flatMap((page) => page.rows) || [];
+  const needle = settled.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const ownershipSet = ownershipStoreIds?.length ? new Set(ownershipStoreIds) : null;
+  const rows = [...(query.data?.pages.flatMap((page) => page.rows) || [])].sort((a, b) => {
+    if (needle) {
+      const aExact = a.vehicle.license.toLowerCase().replace(/[^a-z0-9]/g, "") === needle ? 0 : 1;
+      const bExact = b.vehicle.license.toLowerCase().replace(/[^a-z0-9]/g, "") === needle ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+    }
+    const aReady = a.status === "ready" ? 0 : 1;
+    const bReady = b.status === "ready" ? 0 : 1;
+    return aReady - bReady;
+  });
   return (
     <EditorSheet title="Chọn xe" onClose={onClose}>
       <View style={{ padding: 18, gap: 14 }}>
         <FormField
           label="Tìm tên xe hoặc biển số"
+          placeholder="Gõ biển số để tìm trên toàn hệ thống…"
           value={search}
           onChangeText={setSearch}
           maxLength={120}
@@ -414,7 +437,7 @@ export function DraftVehiclePicker({
           ]}
         />
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
-          {lifecycleId ? 'Chọn xe đang rảnh cho lượt thuê lại. Kho và lịch được kiểm tra lại khi xác nhận bàn giao.' : 'Chọn xe cho bản nháp. Kiểm tra lịch thuê sau khi chọn và nhập ngày giờ nhận/trả.'}
+          {lifecycleId ? 'Chọn xe đang rảnh cho lượt thuê lại. Kho và lịch được kiểm tra lại khi xác nhận bàn giao.' : 'Chọn xe cho bản nháp (ưu tiên xe Lưu kho). Gõ từ 2 ký tự để tìm biển số toàn hệ thống.'}
         </Text>
         {query.isRefetchError && <InlineError message={query.error.message} />}
       </View>
@@ -442,17 +465,45 @@ export function DraftVehiclePicker({
             )
               void query.fetchNextPage();
           }}
-          renderItem={({ item }) => (
-            <PickRow
-              title={`${item.vehicle.license} · ${item.vehicle.name}`}
-              subtitle={[item.storeName, item.dailyPrice != null ? `Giá ngày: ${money(item.dailyPrice)}` : ""].filter(Boolean).join(" · ")}
-              badge={<StatusBadge status={item.status} />}
-              label={`Chọn xe ${item.vehicle.license}`}
-              selected={selectedIds.includes(item.vehicle.id)}
-              disabled={selectedIds.includes(item.vehicle.id) || !!lifecycleId && item.status !== 'ready'}
-              onPress={() => onPick(item.vehicle, { dailyPrice: item.dailyPrice })}
-            />
-          )}
+          renderItem={({ item }) => {
+            const notInOwnershipStock = Boolean(
+              ownershipSet && !historical && !ownershipSet.has(item.storeId),
+            );
+            const priceLabel =
+              monthly && item.monthlyPrice != null
+                ? `Giá tháng: ${money(item.monthlyPrice)}`
+                : item.dailyPrice != null
+                  ? `Giá ngày: ${money(item.dailyPrice)}`
+                  : "";
+            return (
+              <PickRow
+                title={`${item.vehicle.license} · ${item.vehicle.name}`}
+                subtitle={[
+                  item.vehicle.brand,
+                  item.storeName,
+                  priceLabel,
+                  notInOwnershipStock ? "Chưa vào kho Thuê sở hữu" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                badge={<StatusBadge status={item.status} />}
+                label={`Chọn xe ${item.vehicle.license}`}
+                selected={selectedIds.includes(item.vehicle.id)}
+                disabled={
+                  selectedIds.includes(item.vehicle.id) ||
+                  notInOwnershipStock ||
+                  (!!lifecycleId && item.status !== "ready")
+                }
+                onPress={() =>
+                  onPick(item.vehicle, {
+                    dailyPrice: item.dailyPrice,
+                    monthlyPrice: item.monthlyPrice,
+                    storeId: item.storeId,
+                  })
+                }
+              />
+            );
+          }}
           ListEmptyComponent={
             <StateView
               title="Chưa tìm thấy xe"

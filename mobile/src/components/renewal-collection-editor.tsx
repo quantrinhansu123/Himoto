@@ -91,13 +91,16 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
           <KeyValueRow label="Số tiền đã thu" value={money(saved.amount)} emphasize />
           <KeyValueRow label="Thời hạn của kỳ" value={`${dateTime(saved.beforeReturnAt ?? saved.periodCreatedAt ?? "")} → ${dateTime(saved.returnAt)}`} />
           <KeyValueRow label="Phí kỳ còn thiếu" value={money(saved.remainingAfter)} emphasize />
-          <KeyValueRow label="Hình thức & tài khoản" value={`${methods.find(row => row.value === saved.method)?.label ?? saved.method} · TK #${saved.accountId}`} />
+          <KeyValueRow label="Hình thức & tài khoản" value={`${methods.find(row => row.value === saved.method)?.label ?? saved.method} · ${data?.accounts.find(row => row.method === saved.method && row.id === saved.accountId)?.label || `TK #${saved.accountId}`}`} />
           <KeyValueRow label="Thời điểm thu" value={dateTime(saved.paidAt)} />
         </View>
         <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>Tổng tiền hợp đồng và ngày hẹn trả được giữ nguyên.</Text>
         {!saved.current && <InlineError message="Kỳ hoặc phiếu thu đã được chỉnh sau lần ghi này. Đây là kết quả gốc; kiểm tra hồ sơ hiện tại trước khi thao tác tiếp." />}
         {!saved.billCurrent && <Text style={{ color: theme.warning, fontSize: 13.5, lineHeight: 20 }}>Ảnh bill trong hồ sơ đã thay đổi sau lần thu. Kết quả khoản thu gốc vẫn được giữ.</Text>}
         {!!action.error && <InlineError message={action.error} />}
+        {saved.method === "company_transfer" && (
+          <Button size="sm" secondary label="Mở danh sách HĐ cần xuất VAT" loading={action.checking} onPress={() => { void action.acknowledge(() => router.replace({ pathname: "/contracts-workspace/[scope]", params: { scope: "vat" } })); }} />
+        )}
         <Button label="Xác nhận đã kiểm tra khoản thu theo kỳ" loading={action.checking} onPress={() => { void action.acknowledge(); }} />
         <Button secondary label="Gửi Telegram gia hạn" loading={action.checking} onPress={() => { void action.acknowledge(() => router.replace({ pathname: "/contract-telegram/[id]", params: { id, event: `renewal:${id}:${saved.version}`, onlyEvent: "1" } })); }} />
       </Card></ScrollView>
@@ -145,7 +148,7 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
           <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>Khoản này thu cho kỳ đã lưu, không cộng lại phí hoặc đổi ngày hẹn trả.</Text>
         </Card>
         <Card style={{ gap: 16 }}>
-          <FormField label="Số tiền thu cho kỳ (VND)" value={amount} onChangeText={setAmount} editable={!locked && data.available} keyboardType="number-pad" maxLength={20} />
+          <FormField label="Số tiền thu cho kỳ (VND)" value={amount} onChangeText={v => setAmount(v.replace(/\D/g, ""))} editable={!locked && data.available} keyboardType="number-pad" maxLength={13} />
           <ChoiceField label="Hình thức thu theo kỳ" value={method} choices={methods} disabled={locked} onChange={value => { setMethod(value as MobileCollectionMethod); setAccount(""); }} />
           <ChoiceField label="Tài khoản nhận khoản thu theo kỳ" value={effectiveAccount} disabled={locked} searchable choices={availableAccounts.map(row => ({ value: `${row.method}:${row.id}`, label: row.label }))} onChange={setAccount} />
           {availableAccounts.length === 0 && <InlineError message={method === "company_transfer" ? "Chưa có tài khoản công ty đang hoạt động. Đổi hình thức hoặc thêm TK công ty trong Sổ quỹ." : "Chưa có tài khoản nhận đúng cơ sở hợp đồng cho hình thức này."} />}

@@ -70,7 +70,10 @@ function Recovery({id}:{id:string}) {
       if(!alive.current||epoch.current!==current)return;
       for(const queryKey of [['record'],['catalogue'],['overview'],['finance'],['cashbook'],['cashbook-accounts'],['contract-history'],['return-preparation'],['vehicle-profile'],['vehicle-history'],['fleet-inventory']])void cache.invalidateQueries({queryKey});
       if(target?.itemId)router.replace({pathname:'/return-correction/[id]',params:{id,itemId:target.itemId}});
-      else if(target?.telegram)router.replace({pathname:'/contract-telegram/[id]',params:{id,eventKind:'return'}});
+      else if(target?.telegram){
+        const itemIds=receipt.review.fees.items.map(r=>r.id).join(',');
+        router.replace({pathname:'/contract-telegram/[id]',params:{id,event:`return:${id}:${itemIds}`,eventKind:'return',...(receipt.review.fees.items[0]?{returnItemId:String(receipt.review.fees.items[0].id)}:{})}});
+      }
       else if(target?.refundItemId)router.replace({pathname:'/deposit-refund/[id]/[itemId]',params:{id,itemId:target.refundItemId}});
       else if(target?.cashbook)router.replace('/cashbook');
       else router.dismissTo({pathname:'/record/[kind]/[id]',params:{kind:'contracts',id}});
@@ -113,6 +116,7 @@ function Recovery({id}:{id:string}) {
             <Text style={{color:theme.muted,fontSize:15,lineHeight:24}}>{receipt.review.payments[i].label} · {dateTime(row.paidAt)}</Text>
           </View>)}
           {receipt.review.settlement.refund_deferred&&<Text style={{color:theme.warning,fontSize:16,lineHeight:25}}>Cọc chưa hoàn · còn giữ {money(receipt.review.after.depositHeld)}</Text>}
+          {receipt.review.after.rentalRefundable>0&&<Text style={{color:theme.warning,fontSize:15,lineHeight:22}}>Tiền thuê đã thu dư {money(receipt.review.after.rentalRefundable)} (chưa hoàn hết sau lượt trả).</Text>}
           {receipt.review.totals.totalIncrease>0&&<Text style={{color:theme.text,fontSize:16,lineHeight:25}}>Tổng phí tăng thêm {money(receipt.review.totals.totalIncrease)} theo khoản thực thu đã xác nhận.</Text>}
           {[
             ['Tổng phí sau quyết toán',money(receipt.review.after.totalAmount)],
@@ -127,7 +131,7 @@ function Recovery({id}:{id:string}) {
         {!!receipt.review.fees.items[0]&&<Button label="Sửa hồ sơ trả xe" secondary disabled={busy}
           onPress={()=>{void acknowledge({itemId:String(receipt.review.fees.items[0].id)});}}/>}
         <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-          {!!receipt.review.fees.items[0]&&receipt.review.after.depositHeld>0&&<Button size="sm" equalWidth secondary label="Bổ sung hoàn cọc" disabled={busy} onPress={()=>{void acknowledge({refundItemId:String(receipt.review.fees.items[0].id)});}}/>}
+          {!!receipt.review.fees.items[0]&&receipt.review.after.closesRental&&receipt.review.after.depositHeld>0&&<Button size="sm" equalWidth secondary label="Bổ sung hoàn cọc" disabled={busy} onPress={()=>{void acknowledge({refundItemId:String(receipt.review.fees.items[0].id)});}}/>}
           <Button size="sm" equalWidth secondary label="Điền thu/chi vào sổ quỹ" disabled={busy} onPress={()=>{void acknowledge({cashbook:true});}}/>
         </View>
         <Button label="Tải lại phiếu trả xe" secondary loading={busy} onPress={()=>{void load();}}/>

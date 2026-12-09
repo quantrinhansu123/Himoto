@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { uuid } from "expo";
-import { ScrollView, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { CASHBOOK_DELETE_OPERATION, CASHBOOK_DELETE_BATCH_SIZE, type VoucherDeleteRow } from "../../../shared/mobile-cashbook-delete";
 import { pendingWrites } from "@/lib/pending-writes";
 import { useSession } from "@/providers/session";
@@ -48,7 +49,7 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
     finally { running.current = false; if (alive.current) setBusy(false); }
   }
   return <EditorSheet title={complete ? "Kết quả xóa phiếu" : "Rà soát xóa phiếu sổ quỹ"} onClose={() => { if (!busy) onClose(); }}>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
+    <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
       <Card style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={{ color: complete ? theme.success : theme.text, fontSize: 22, fontWeight: "800" }}>{complete ? `Đã xác nhận xóa ${done} phiếu` : loading ? "Đang lấy toàn bộ phiếu theo bộ lọc" : `${rows.length} phiếu trong danh sách xóa`}</Text>
         <Text style={{ color: theme.text, lineHeight: 23 }}>Tổng số tiền trên phiếu: {ready ? money(amount) : "—"}</Text>
@@ -68,7 +69,7 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
       {!complete && !pending && plan.rows === null && <FormField label="Gõ XOA để xác nhận xóa toàn bộ danh sách" value={confirm} onChangeText={setConfirm} editable={!busy} autoCapitalize="characters" autoCorrect={false} maxLength={8} />}
       {!complete && <Button label={`Xóa ${rows.length} phiếu đã rà soát`} loading={busy} disabled={!ready || pending || plan.rows === null && confirm.trim().toUpperCase() !== "XOA"} onPress={() => { void remove(); }} />}
       <Button secondary label={complete ? "Đóng kết quả xóa phiếu" : "Đóng rà soát xóa phiếu"} disabled={busy} onPress={onClose} />
-    </ScrollView>
+    </KeyboardFormScrollView>
   </EditorSheet>;
 }
 export function CashbookDeleteActions({ selected, filters, type, disabled, onDeleted }: { selected: VoucherDeleteRow[]; filters: string; type: "income" | "expense"; disabled: boolean; onDeleted: () => void }) {

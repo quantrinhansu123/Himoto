@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { router, useFocusEffect } from 'expo-router';
-import { ScrollView, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { canManageAccounts, canRecoverAccountPasswords, validateNewPassword } from '../../../shared/mobile-managed-accounts';
 import type { MobileStaffAccount } from '../../../shared/mobile-staff-accounts';
 import { useSession } from '@/providers/session';
@@ -144,7 +145,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
             if (!saving) setEditing(null);
           }}
         >
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
+          <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
             <FormField
               label="Tên đăng nhập"
               value={loginName}
@@ -185,8 +186,13 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
               </>
             )}
             {!!saveError && <InlineError message={saveError} />}
-            <Button label="Lưu thay đổi tài khoản" loading={saving} onPress={() => void submitEdit()} />
-          </ScrollView>
+            <Button
+              label="Lưu thay đổi tài khoản"
+              loading={saving}
+              disabled={loginName.trim().toLowerCase() === editing.login_name.trim().toLowerCase() && !password && !confirmation}
+              onPress={() => void submitEdit()}
+            />
+          </KeyboardFormScrollView>
         </EditorSheet>
       )}
     </Card>

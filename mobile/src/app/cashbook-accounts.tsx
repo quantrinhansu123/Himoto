@@ -49,7 +49,7 @@ function Accounts({ initialStore,initialStatus }: { initialStore?: string;initia
         <KeyValueRow label="Tổng thu / Tổng chi" value={`${money(totalIncome)} / ${money(totalExpense)}`} />
         <KeyValueRow label="Tổng số dư hiện tại" value={money(total)} emphasize valueColor={total < 0 ? theme.danger : theme.primary} />
       </Card>}
-      <FileExportButton label="Tải Excel tài khoản theo bộ lọc" disabled={query.isFetching||query.isError||!rows.length}
+      <FileExportButton key={new URLSearchParams({store_id:store,status}).toString()} label="Tải Excel tài khoản theo bộ lọc" disabled={query.isFetching||query.isError||!rows.length}
         load={signal=>api!.cashbookAccountsExcel(new URLSearchParams({store_id:store,status}).toString(),signal)} />
     </View>}
     renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={`Mở tài khoản ${item.label}`} onPress={() => router.push({ pathname: "/cashbook-account/[kind]/[id]", params: { kind: item.kind, id: String(item.id) } })} style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}><CashbookAccountCard row={item} /></Pressable>}

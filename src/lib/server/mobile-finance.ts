@@ -57,7 +57,7 @@ function purposes(context: PaymentContext, refundInScope: boolean): MobilePaymen
   if (!context.completed_from_hold && active && (context.deposit_remaining ?? 0) > 0) result.push("deposit");
   if (!context.completed_from_hold && !context.hold_active && active && amounts) result.push("extra");
   if (refundInScope && active && context.deposit_held > 0) result.push("deposit_refund");
-  if (refundInScope && active && (context.rental_refundable ?? 0) > 0) result.push("rental_refund");
+  if (refundInScope && active) result.push("rental_refund");
   return result;
 }
 function project(context: PaymentContext, user: SessionUser,swapFee=false): MobileFinanceContext {

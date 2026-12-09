@@ -1,5 +1,5 @@
 import { Text, View } from "react-native";
-import type { MobileDutySchedule } from "../../../shared/mobile-duty-roster";
+import { localDutyTime, type MobileDutySchedule } from "../../../shared/mobile-duty-roster";
 import { dateTime, useTheme } from "@/theme";
 import { Card, KeyValueRow, StatusBadge } from "./ui";
 import { attendanceShift, shiftCreditLabel } from "../../../shared/attendance-shifts";
@@ -13,6 +13,10 @@ export function DutyScheduleCard({
 }) {
   const theme = useTheme();
   const shiftInfo = attendanceShift(row.shift_name);
+  const overnight = Boolean(
+    row.starts_at && row.ends_at &&
+    localDutyTime(row.starts_at).slice(0, 10) !== localDutyTime(row.ends_at).slice(0, 10),
+  );
   return (
     <Card style={{ gap: 8, padding: 13 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -33,7 +37,7 @@ export function DutyScheduleCard({
         <KeyValueRow label="Vai trò" value={row.role_in_shift} />
         <KeyValueRow
           label="Thời gian"
-          value={`${row.starts_at ? dateTime(row.starts_at) : row.duty_date} → ${row.ends_at ? dateTime(row.ends_at) : "Ca theo ngày"}`}
+          value={`${row.starts_at ? dateTime(row.starts_at) : row.duty_date} → ${row.ends_at ? dateTime(row.ends_at) : "Ca theo ngày"}${overnight ? " (qua đêm)" : ""}`}
         />
         {!!row.staff_phone && <KeyValueRow label="Điện thoại" value={row.staff_phone} selectable />}
         {!!row.notes && <KeyValueRow label="Ghi chú" value={row.notes} />}

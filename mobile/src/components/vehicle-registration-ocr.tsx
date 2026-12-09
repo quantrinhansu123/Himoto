@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import { uuid } from 'expo';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, ImagePlus, RotateCcw, Trash2 } from 'lucide-react-native';
@@ -61,7 +62,7 @@ export function VehicleRegistrationOcr({
 }: {
   values: VehicleOcrValues;
   disabled: boolean;
-  onApply: (values: VehicleOcrValues) => void;
+  onApply: (values: VehicleOcrValues, appliedKeys: (keyof VehicleOcrValues)[]) => void;
   vehicleId?: number;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -121,8 +122,16 @@ export function VehicleRegistrationOcr({
     [scope, queueId],
   );
 
-  const [store, setStore] = useState<PhotoBatchStore | null>(null);
-  const [rows, setRows] = useState<BatchPhoto[]>([]);
+  const [storeEntry, setStoreEntry] = useState<{
+    identity: string;
+    store: PhotoBatchStore;
+    rows: BatchPhoto[];
+  } | null>(null);
+  const store = storeEntry && storeEntry.identity === identity ? storeEntry.store : null;
+  const rows = useMemo(
+    () => (storeEntry && storeEntry.identity === identity ? storeEntry.rows : []),
+    [storeEntry, identity],
+  );
   const [pickingSlot, setPickingSlot] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [ocrState, setOcrState] = useState<
@@ -158,24 +167,18 @@ export function VehicleRegistrationOcr({
     };
   }, []);
 
-  const anyReading = Object.values(ocrState).some((s) => s.phase === 'reading');
   useEffect(() => {
-    onBusyChange(!!pickingSlot || saving || anyReading);
-  }, [onBusyChange, pickingSlot, saving, anyReading]);
+    onBusyChange(!!pickingSlot || saving);
+  }, [onBusyChange, pickingSlot, saving]);
 
   useEffect(() => {
-    if (!identity) {
-      setStore(null);
-      setRows([]);
-      return;
-    }
+    if (!identity) return;
     let cancelled = false;
     void openPhotoBatchStore(identity)
       .then(async (value) => {
         const list = await value.list();
         if (!cancelled) {
-          setStore(value);
-          setRows(list);
+          setStoreEntry({ identity, store: value, rows: list });
         }
       })
       .catch((cause) => {
@@ -187,9 +190,11 @@ export function VehicleRegistrationOcr({
   }, [identity]);
 
   const refreshStore = useCallback(async () => {
-    if (!store) return;
+    if (!store || !identity) return;
     const list = await store.list();
-    if (alive.current && identityRef.current === identity) setRows(list);
+    if (alive.current && identityRef.current === identity) {
+      setStoreEntry({ identity, store, rows: list });
+    }
   }, [store, identity]);
 
   const cancelOcr = useCallback((slotKey: string) => {
@@ -205,62 +210,74 @@ export function VehicleRegistrationOcr({
   }, []);
 
   const runOcr = useCallback(
-    async (slotKey: string, row: BatchPhoto) => {
-      if (!api || !store || !slotKey.startsWith('registration-')) return;
+    async (slotKey: string, targetRows: BatchPhoto[]) => {
+      if (!api || !store || !slotKey.startsWith('registration-') || !targetRows.length) return;
       const at = (ocrEpoch.current[slotKey] || 0) + 1;
       ocrEpoch.current[slotKey] = at;
       abortOcr.current[slotKey]?.abort();
       const controller = new AbortController();
       abortOcr.current[slotKey] = controller;
-      const before = { ...currentValues.current };
       setOcrState((prev) => ({
         ...prev,
-        [slotKey]: { phase: 'reading', message: 'Đang đọc ảnh đăng ký…' },
+        [slotKey]: { phase: 'reading', message: targetRows.length > 1 ? `Đang đọc ${targetRows.length} ảnh đăng ký…` : 'Đang đọc ảnh đăng ký…' },
       }));
-      let held: RecordMediaPhoto | undefined;
-      try {
-        held = await store.photo(row);
-        const result = await api.vehicleOcr(
-          await held.bytes(),
-          uuid.v4().toLowerCase(),
-          controller.signal,
-        );
-        if (!alive.current || controller.signal.aborted || ocrEpoch.current[slotKey] !== at) {
-          return;
+      const totalApplied = new Set<keyof VehicleOcrValues>();
+      let lastError = '';
+      for (const row of targetRows) {
+        if (!alive.current || controller.signal.aborted || ocrEpoch.current[slotKey] !== at) return;
+        const before = { ...currentValues.current };
+        let held: RecordMediaPhoto | undefined;
+        try {
+          held = await store.photo(row);
+          const result = await api.vehicleOcr(
+            await held.bytes(),
+            uuid.v4().toLowerCase(),
+            controller.signal,
+          );
+          if (!alive.current || controller.signal.aborted || ocrEpoch.current[slotKey] !== at) {
+            return;
+          }
+          const merged = mergeVehicleOcr(
+            currentValues.current,
+            result.fields,
+            before,
+            previousAi.current,
+          );
+          const appliedKeys = Object.keys(merged.applied) as (keyof VehicleOcrValues)[];
+          if (appliedKeys.length) {
+            currentValues.current = merged.values;
+            previousAi.current = { ...previousAi.current, ...merged.applied };
+            appliedKeys.forEach((k) => totalApplied.add(k));
+            onApplyRef.current(merged.values, appliedKeys);
+          }
+        } catch (cause) {
+          if (!alive.current || controller.signal.aborted || ocrEpoch.current[slotKey] !== at) {
+            return;
+          }
+          lastError = (cause as Error).message;
+        } finally {
+          held?.dispose();
         }
-        const merged = mergeVehicleOcr(
-          currentValues.current,
-          result.fields,
-          before,
-          previousAi.current,
-        );
-        const appliedKeys = Object.keys(merged.applied) as (keyof VehicleOcrValues)[];
-        if (appliedKeys.length) {
-          currentValues.current = merged.values;
-          previousAi.current = { ...previousAi.current, ...merged.applied };
-          onApplyRef.current(merged.values);
-        }
-        const missingAny = VEHICLE_OCR_FIELDS.some((k) => !merged.values[k]?.trim());
-        const message = `${
-          appliedKeys.length
-            ? `Đã điền ${appliedKeys.map((k) => OCR_LABELS[k]).join(', ')}.`
-            : 'Giữ nguyên thông tin đã nhập tay.'
-        }${missingAny ? ' Bổ sung trường còn thiếu hoặc chụp mặt còn lại.' : ''}`;
-        setOcrState((prev) => ({ ...prev, [slotKey]: { phase: 'done', message } }));
-      } catch (cause) {
-        if (!alive.current || controller.signal.aborted || ocrEpoch.current[slotKey] !== at) {
-          return;
-        }
+      }
+      if (!alive.current || controller.signal.aborted || ocrEpoch.current[slotKey] !== at) return;
+      if (lastError && totalApplied.size === 0) {
         setOcrState((prev) => ({
           ...prev,
           [slotKey]: {
             phase: 'error',
-            message: `${(cause as Error).message} Ảnh được giữ; anh/chị có thể nhập tay.`,
+            message: `${lastError} Ảnh được giữ; anh/chị có thể nhập tay.`,
           },
         }));
-      } finally {
-        held?.dispose();
+        return;
       }
+      const appliedList = [...totalApplied];
+      const missingAny = VEHICLE_OCR_FIELDS.some((k) => !currentValues.current[k]?.trim());
+      const message = `${
+        appliedList.length
+          ? `Đã điền ${appliedList.map((k) => OCR_LABELS[k]).join(', ')}.`
+          : 'Giữ nguyên thông tin đã nhập tay.'
+      }${missingAny ? ' Bổ sung trường còn thiếu hoặc chụp mặt còn lại.' : ''}`;
+      setOcrState((prev) => ({ ...prev, [slotKey]: { phase: 'done', message } }));
     },
     [api, store],
   );
@@ -273,6 +290,7 @@ export function VehicleRegistrationOcr({
       kind: 'vehicle' as const,
       referenceId: vehicleId,
     };
+    const occupiedByBase: Record<string, string[]> = {};
     const nextHint: { slot: string | null } = { slot: null };
     const adapter: PhotoBatchAdapter = {
       identity: queueId!,
@@ -292,7 +310,10 @@ export function VehicleRegistrationOcr({
         if (info.target.canWrite === false) {
           throw Error('Không có quyền bổ sung ảnh vào hồ sơ này.');
         }
-        nextHint.slot = nextPhotoInGroup(rowBase, [info.slot]);
+        const used = occupiedByBase[rowBase] ?? [];
+        if (!used.includes(info.slot)) used.push(info.slot);
+        occupiedByBase[rowBase] = used;
+        nextHint.slot = nextPhotoInGroup(rowBase, used);
         return info;
       },
       upload: async (row, attempt, bytes) => {
@@ -358,7 +379,7 @@ export function VehicleRegistrationOcr({
     setError('');
     const atToken = tokenRef.current;
     abortPick.current = new AbortController();
-    let firstAdded: BatchPhoto | undefined;
+    const addedRows: BatchPhoto[] = [];
     try {
       const existing = await store.list();
       await selectRecordMediaPhotos(camera, abortPick.current.signal, async (photo) => {
@@ -383,9 +404,9 @@ export function VehicleRegistrationOcr({
           };
           await store.add(row, photo);
           existing.push(row);
-          firstAdded ??= row;
-          if (alive.current && identityRef.current === identity) {
-            setRows([...existing]);
+          addedRows.push(row);
+          if (alive.current && identityRef.current === identity && identity) {
+            setStoreEntry({ identity, store, rows: [...existing] });
           }
         } finally {
           photo.dispose();
@@ -397,13 +418,13 @@ export function VehicleRegistrationOcr({
       running.current = false;
       if (alive.current) setPickingSlot(null);
       if (
-        firstAdded &&
+        addedRows.length > 0 &&
         alive.current &&
         tokenRef.current === atToken &&
         identityRef.current === identity
       ) {
         if (slotKey.startsWith('registration-')) {
-          void runOcr(slotKey, firstAdded);
+          void runOcr(slotKey, addedRows);
         }
         if (vehicleId !== undefined) {
           void uploadExistingVehiclePhotos();
@@ -436,6 +457,15 @@ export function VehicleRegistrationOcr({
       </View>
 
       {!!(error || work.error?.message) && <InlineError message={error || work.error!.message} />}
+      {vehicleId !== undefined && savedMedia.isPending && (
+        <Text style={{ color: theme.muted, fontSize: 13 }}>Đang tải ảnh giấy tờ đã lưu…</Text>
+      )}
+      {vehicleId !== undefined && savedMedia.isError && (
+        <View style={{ gap: 8 }}>
+          <InlineError message={savedMedia.error.message} />
+          <Button size="sm" secondary label="Tải lại ảnh hồ sơ" onPress={() => { void savedMedia.refetch(); }} />
+        </View>
+      )}
       {vehicleId !== undefined && hasUnsaved && !saving && (
         <Button
           size="sm"
@@ -518,7 +548,7 @@ export function VehicleRegistrationOcr({
                       label="Đọc lại ảnh"
                       disabled={blocked}
                       onPress={() => {
-                        void runOcr(key, slotRows[0]);
+                        void runOcr(key, slotRows);
                       }}
                     />
                   )
@@ -547,6 +577,17 @@ export function VehicleRegistrationOcr({
                   <Text style={{ color: theme.success, fontSize: 12.5, fontWeight: '600' }}>
                     Đã lưu trong hồ sơ xe
                   </Text>
+                  {vehicleId !== undefined && (
+                    <Button
+                      size="sm"
+                      secondary
+                      danger
+                      icon={<Trash2 size={14} color={theme.danger} />}
+                      label="Xóa ảnh đã lưu"
+                      disabled={blocked}
+                      onPress={() => router.push({ pathname: '/media-delete/[entity]/[id]', params: { entity: 'vehicles', id: String(vehicleId), kind: 'vehicle', referenceId: String(vehicleId), slot: photo.slot } })}
+                    />
+                  )}
                 </View>
               ))}
 

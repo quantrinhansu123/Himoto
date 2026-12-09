@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Text, View } from 'react-native';
+import { Keyboard, Text, View, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, usePreventRemove } from 'expo-router';
 import { uuid } from 'expo';
@@ -53,6 +53,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
   const [confirm, setConfirm] = useState(false), [history, setHistory] = useState(false);
   const [exit, setExit] = useState<(() => void)|null>(null);
   const currentPhoto = useRef<RecordMediaPhoto|null>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   const picking = useRef<AbortController|null>(null), running = useRef(false), alive = useRef(true);
 
   useEffect(() => {
@@ -131,7 +132,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
       currentPhoto.current = next;
       update(() => setPhoto(next));
     } catch (cause) {
-      if (alive.current) setError((cause as Error).message);
+      if (alive.current) { setError((cause as Error).message); scroll.current?.scrollTo({ y: 0, animated: true }); }
     } finally {
       picking.current = null;
       running.current = false;
@@ -214,7 +215,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
           refreshBalances();
         }).catch(() => {});
       }
-      if (alive.current) setError((cause as Error).message);
+      if (alive.current) { setError((cause as Error).message); scroll.current?.scrollTo({ y: 0, animated: true }); }
     } finally {
       running.current = false;
       if (alive.current) setBusy(false);
@@ -236,7 +237,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
         refreshBalances();
       }
     } catch (cause) {
-      if (alive.current) setError((cause as Error).message);
+      if (alive.current) { setError((cause as Error).message); scroll.current?.scrollTo({ y: 0, animated: true }); }
     } finally {
       running.current = false;
       if (alive.current) setBusy(false);
@@ -245,7 +246,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
 
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title: data ? `Bổ sung hoàn cọc · ${data.code}` : 'Bổ sung hoàn cọc' }} />
-    <KeyboardFormScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+    <KeyboardFormScrollView ref={scroll} contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
       {!!notice && <Text style={text} accessibilityLiveRegion="polite">{notice}</Text>}
       {!!error && (!data || intent || blocked) && <InlineError message={error} />}
       {pending.isError && <>
@@ -267,7 +268,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
             Phiếu #{row.id} · {money(row.amount)} · {row.method}{row.account ? ` · ${row.account}` : ''} · {dateTime(row.paid_at)}
           </Text>{!blocked && !intent && <Button secondary label={`Sửa phiếu #${row.id}`} disabled={disabled} onPress={() => update(() => selectVoucher(String(row.id)))}/>}</View>)}
           </CollapsibleList>
-          {data.can_send_telegram &&
+          {data.can_send_telegram && data.vouchers.length > 0 &&
             <Button secondary label="Gửi Telegram trả xe" disabled={busy || !!intent}
               onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, eventKind: 'return', returnItemId: itemId, ...(event ? { event } : {}) } })} />}
         </Card>
@@ -310,12 +311,6 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
             <RentalDateTime label="chuyển khoản" value={transferTime} disabled={disabled} onChange={value => update(() => setTransferPaidAt(value))} />
             <Text style={text}>Tổng hoàn {money(total)} / tối đa {money(max)}. Hệ thống ghi hai phiếu chi trong cùng một lần lưu.</Text>
           </>}
-          {original && <View accessibilityLabel="Đối chiếu trước và sau khi sửa" style={{gap:8}}>
-            <Text style={text}>Trước: {money(original.amount)} · {original.method} · {original.account} · {dateTime(original.paid_at)}</Text>
-            <Text style={text}>Sau: {entered ? money(Number(entered)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row=>row.value===method)?.label} · {account?.label || 'Chưa chọn tài khoản'} · {dateTime(`${paidAt}:00+07:00`)}</Text>
-            {split && <Text style={text}>{transferAmount ? money(Number(transferAmount)) : 'Chưa nhập tiền chuyển khoản'} · {PAYMENT_METHODS.find(row=>row.value===transferMethod)?.label} · {transferAccount?.label || 'Chưa chọn tài khoản'} · {dateTime(`${transferTime}:00+07:00`)}</Text>}
-            <Text style={muted}>Khi lưu, hệ thống hủy hiệu lực phiếu #{original.id} và ghi {split ? 'hai phiếu' : 'phiếu'} thay thế.</Text>
-          </View>}
           <FormField label="Lý do bổ sung hoặc sửa phiếu" value={reason} multiline maxLength={500} editable={!disabled}
             onChangeText={value => update(() => setReason(value))} />
           {photo && <BillPhoto label="Ảnh chứng từ hoàn cọc đã chọn" context="chứng từ hoàn cọc" source={{ uri: photo.uri }} />}
@@ -323,15 +318,22 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
             <Button equalWidth secondary label="Chụp chứng từ" disabled={disabled} onPress={() => { void attach(true); }} />
             <Button equalWidth secondary label="Chọn ảnh chứng từ" disabled={disabled} onPress={() => { void attach(false); }} />
           </View>
+          {original && <View accessibilityLabel="Đối chiếu trước và sau khi sửa" style={{gap:8}}>
+            <Text style={text}>Trước: {money(original.amount)} · {original.method} · {original.account} · {dateTime(original.paid_at)}</Text>
+            <Text style={text}>Sau: {entered ? money(Number(entered)) : 'Chưa nhập số tiền'} · {PAYMENT_METHODS.find(row=>row.value===method)?.label} · {account?.label || 'Chưa chọn tài khoản'} · {dateTime(`${paidAt}:00+07:00`)}</Text>
+            {split && <Text style={text}>{transferAmount ? money(Number(transferAmount)) : 'Chưa nhập tiền chuyển khoản'} · {PAYMENT_METHODS.find(row=>row.value===transferMethod)?.label} · {transferAccount?.label || 'Chưa chọn tài khoản'} · {dateTime(`${transferTime}:00+07:00`)}</Text>}
+            <Text style={muted}>Khi lưu, hệ thống hủy hiệu lực phiếu #{original.id} và ghi {split ? 'hai phiếu' : 'phiếu'} thay thế.</Text>
+          </View>}
           {!!error && <InlineError message={error} />}
           <Button label={action} loading={busy} disabled={disabled || max <= 0 || !accounts.length || (split && !transferAccounts.length)} onPress={() => {
             Keyboard.dismiss();
             const message = validate();
             setError(message);
             if (!message) setConfirm(true);
+            else scroll.current?.scrollToEnd({ animated: true });
           }} />
         </Card>}
-        <Button secondary label="Tải lại hồ sơ hoàn cọc" loading={query.isRefetching} disabled={busy} onPress={() => { void query.refetch(); }} />
+        <Button secondary label="Tải lại hồ sơ hoàn cọc" loading={query.isRefetching} disabled={busy} onPress={() => { void query.refetch().then(r => { if (r.data && alive.current) setDirty(false); }); }} />
       </>}
     </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title={`${action}?`}

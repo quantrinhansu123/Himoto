@@ -27,10 +27,11 @@ function SwapForm({id}:{id:string}) {
   const [vehicle,setVehicle]=useState<MobileSwapVehicle|null>(null),[search,setSearch]=useState(''),[applied,setApplied]=useState('');
   const [rentalOpen,setRentalOpen]=useState(true),[stockOpen,setStockOpen]=useState(true);
   const autoPicked=useRef(false);
+  const [autoPickedItemId,setAutoPickedItemId]=useState<number|null>(null),[selectionTouched,setSelectionTouched]=useState(false);
   const [review,setReview]=useState<MobileSwapPreview|null>(null),[input,setInput]=useState<MobileSwapInput|null>(null);
   const [previewing,setPreviewing]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[resolving,setResolving]=useState(false),[reload,setReload]=useState(false);
   const alive=useRef(true),running=useRef(false),abort=useRef<AbortController|null>(null);
-  const action=useSwapWrite(id,!!selection);
+  const action=useSwapWrite(id,!!vehicle||(!!selection&&(selectionTouched||selection.item.id!==autoPickedItemId)));
   const query=useQuery({queryKey:['swap-preparation',session?.user.id,session?.user.storeId,session?.user.allStores,id,page],
     queryFn:({signal})=>api!.swapPreparation(id,page,signal),enabled:action.checked&&!action.key&&step===0,placeholderData:keepPreviousData,
     staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
@@ -46,7 +47,7 @@ function SwapForm({id}:{id:string}) {
     const avail=d.items.rows.filter(r=>r.available);
     if(d.items.total===1&&avail.length===1){
       autoPicked.current=true;
-      const timer=setTimeout(()=>setSelection(prev=>prev??{order:d,item:avail[0]}),0);
+      const timer=setTimeout(()=>{setAutoPickedItemId(avail[0].id);setSelection(prev=>prev??{order:d,item:avail[0]});},0);
       return ()=>clearTimeout(timer);
     }
   },[query.data,selection]);
@@ -65,7 +66,7 @@ function SwapForm({id}:{id:string}) {
     finally{running.current=false;if(alive.current)setPreviewing(false);}
   }
   function reset(){
-    setReload(false);setSelection(null);setVehicle(null);setSearch('');setApplied('');setRentalOpen(false);setStockOpen(false);setCandidatePage(1);setPage(1);setStep(0);clearReview();top();
+    setReload(false);setSelection(null);setSelectionTouched(false);setAutoPickedItemId(null);autoPicked.current=false;setVehicle(null);setSearch('');setApplied('');setRentalOpen(true);setStockOpen(true);setCandidatePage(1);setPage(1);setStep(0);clearReview();top();
     void query.refetch();
   }
   const overlays=<>
@@ -121,10 +122,11 @@ function SwapForm({id}:{id:string}) {
         expanded={rentalOpen} onExpandedChange={setRentalOpen}>
       {data.items.rows.map(row=><Pressable key={row.id} accessibilityRole="radio" accessibilityLabel={'Chọn đổi xe '+(row.license||row.name||('#'+row.vehicleId))}
         accessibilityState={{checked:selection?.item.id===row.id,disabled:locked||query.isFetching||!row.available}} disabled={locked||query.isFetching||!row.available}
-        onPress={()=>{setSelection({order:data,item:row});setVehicle(null);setRentalOpen(false);setCandidatePage(1);clearReview();top();}}
+        onPress={()=>{setSelectionTouched(true);setSelection({order:data,item:row});setVehicle(null);setRentalOpen(false);setCandidatePage(1);clearReview();top();}}
         style={{minHeight:64,gap:6,padding:14,borderRadius:12,borderWidth:selection?.item.id===row.id?2:1,borderColor:selection?.item.id===row.id?theme.primary:theme.border,opacity:row.available?1:0.65}}>
         <Text style={{color:theme.text,fontSize:16,fontWeight:'700'}}>{row.license||('Xe #'+row.vehicleId)}</Text>
         <Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{row.name}</Text>
+        {!!row.returnAt&&<Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>Hạn trả: {dateTime(row.returnAt)}</Text>}
         {!!row.blockedReason&&<Text style={{color:theme.warning,fontSize:14,lineHeight:21}}>{row.blockedReason}</Text>}
       </Pressable>)}
       </CollapsibleList>}
@@ -139,6 +141,7 @@ function SwapForm({id}:{id:string}) {
       <Card style={{gap:12}}>
         <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>2. Chọn xe thay thế</Text>
         <KeyValueRow label="Xe đang thuê" value={selection.item.license||selection.item.name} emphasize />
+        {!!selection.item.returnAt&&<KeyValueRow label="Hạn trả" value={dateTime(selection.item.returnAt)} />}
         <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>{selection.order.ownership?'Chỉ chọn xe đã nhận vào kho Thuê sở hữu.':'Chỉ chọn xe đang Lưu kho tại cơ sở nguồn hợp đồng.'}</Text>
         <FormField label="Biển số hoặc tên xe thay thế" value={search} onChangeText={setSearch} maxLength={120} editable={!locked} returnKeyType="search" onSubmitEditing={applySearch}/>
         <Button label="Tìm trong kho thay thế" secondary disabled={locked} onPress={applySearch}/>

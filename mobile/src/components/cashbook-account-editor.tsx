@@ -2,7 +2,7 @@ import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { Platform, Text, type ScrollViewInstance, type TextInputInstance } from "react-native";
+import { Platform, Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { cashbookAccountValues, validateCashbookAccount, type CashbookAccountKind, type CashbookAccountInput, type MobileCashbookAccount } from "../../../shared/mobile-cashbook";
 import { useSession } from "@/providers/session";
@@ -34,21 +34,26 @@ function AccountForm({ profile, kind: initialKind, stores: storeRows, store }: {
     if (Object.keys(next).length) { scroll.current?.scrollTo({ y: 0 }); requestAnimationFrame(() => inputs.current[Object.keys(next)[0]]?.focus()); return; }
     setConfirm(true);
   }
-  return <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 24 + insets.bottom, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+  return <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 24 + insets.bottom, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}
+      footer={<View style={{ padding: 14, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}>
+        <View style={{ maxWidth: 724, width: "100%", alignSelf: "center", flexDirection: "row", gap: 10 }}>
+          <Button equalWidth secondary label="Hủy" disabled={write.busy} onPress={() => router.back()} />
+          <Button equalWidth label={profile ? "Rà soát và lưu tài khoản" : "Rà soát và thêm tài khoản"} onPress={review} loading={write.busy || write.checking} disabled={write.pending} />
+        </View>
+      </View>}>
       <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>{profile ? "Sửa tài khoản sổ quỹ" : "Thêm tài khoản sổ quỹ"}</Text>
       {write.pending && <InlineError message="Tài khoản còn yêu cầu chưa rõ kết quả. Mở Tài khoản → Thao tác cần đối chiếu trước khi lưu tiếp." />}
       {!!write.error && <InlineError message={write.error} />}
       {(write.pending || write.error) && <Button secondary label="Mở Tài khoản để đối chiếu" onPress={() => router.push("/(tabs)/account")} />}
       <Card style={{ gap: 16 }}>
-        <ChoiceField label="Loại tài khoản sổ quỹ" value={form.type} choices={types.filter(row => !profile || (profile.kind === "cash" ? row.value === "cash" : row.value !== "cash"))} onChange={value => change("type", value)} disabled={locked || profile?.kind === "cash"} />
-        <ChoiceField label="Cơ sở tài khoản sổ quỹ" value={form.store_id} choices={stores} onChange={value => change("store_id", value)} disabled={locked} searchable error={errors.store_id} />
+        <ChoiceField label="Loại tài khoản sổ quỹ *" value={form.type} choices={types.filter(row => !profile || (profile.kind === "cash" ? row.value === "cash" : row.value !== "cash"))} onChange={value => change("type", value)} disabled={locked || profile?.kind === "cash"} />
+        <ChoiceField label={`Cơ sở tài khoản sổ quỹ${form.type !== "company" ? " *" : ""}`} value={form.store_id} choices={stores} onChange={value => change("store_id", value)} disabled={locked} searchable error={errors.store_id} />
         {kind === "cash" ? <FormField label="Tên két / nội dung" value={form.name} onChangeText={value => change("name", value)} editable={!locked} maxLength={191} error={errors.name} hint="Để trống sẽ hiện Két tiền mặt #số." inputRef={value => { inputs.current.name = value; }} /> : <>
-          {([{ key: "bank_name", label: "Ngân hàng" }, { key: "owner_name", label: "Chủ tài khoản" }, { key: "account_number", label: "Số tài khoản" }] as const).map(field => <FormField key={field.key} label={field.label} value={form[field.key]} onChangeText={value => change(field.key, value)} editable={!locked} maxLength={191} autoCapitalize={field.key === "account_number" ? "none" : "words"} error={errors[field.key]} inputRef={value => { inputs.current[field.key] = value; }} />)}
+          {([{ key: "bank_name", label: "Ngân hàng *" }, { key: "owner_name", label: "Chủ tài khoản *" }, { key: "account_number", label: "Số tài khoản *" }] as const).map(field => <FormField key={field.key} label={field.label} value={form[field.key]} onChangeText={value => change(field.key, value)} editable={!locked} maxLength={191} autoCapitalize={field.key === "account_number" ? "none" : "words"} error={errors[field.key]} inputRef={value => { inputs.current[field.key] = value; }} />)}
         </>}
-        <FormField label="Số dư đầu kỳ (đồng)" value={form.opening_balance} onChangeText={value => change("opening_balance", value)} editable={!locked} maxLength={16} keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"} error={errors.opening_balance} hint="Số nguyên, cho phép số âm; không nhập dấu phân cách hàng nghìn." inputRef={value => { inputs.current.opening_balance = value; }} />
-        <ChoiceField label="Trạng thái sử dụng tài khoản" value={form.status} choices={[{ value: "active", label: "Đang sử dụng" }, { value: "inactive", label: "Ngừng sử dụng" }]} onChange={value => change("status", value)} disabled={locked} error={errors.status} />
+        <FormField label="Số dư đầu kỳ (đồng) *" value={form.opening_balance} onChangeText={value => change("opening_balance", value)} editable={!locked} maxLength={16} keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"} error={errors.opening_balance} hint="Số nguyên, cho phép số âm; không nhập dấu phân cách hàng nghìn." inputRef={value => { inputs.current.opening_balance = value; }} />
+        <ChoiceField label="Trạng thái sử dụng tài khoản *" value={form.status} choices={[{ value: "active", label: "Đang sử dụng" }, { value: "inactive", label: "Ngừng sử dụng" }]} onChange={value => change("status", value)} disabled={locked} error={errors.status} />
       </Card>
-      <Button label={profile ? "Rà soát và lưu tài khoản" : "Rà soát và thêm tài khoản"} onPress={review} loading={write.busy || write.checking} disabled={write.pending} />
     </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title={profile ? "Lưu thay đổi tài khoản?" : "Thêm tài khoản sổ quỹ?"} message={`${types.find(row => row.value === form.type)?.label}\n${kind === "cash" ? form.name || "Két tiền mặt (tên tự động)" : [form.bank_name, form.owner_name, form.account_number].join(" · ")}\n${stores.find(row => row.value === form.store_id)?.label}\nSố dư đầu kỳ: ${money(Number(form.opening_balance))}\n${form.status === "active" ? "Đang sử dụng" : "Ngừng sử dụng"}`} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); void write.save(input(), profile ? "update" : "create"); }} />}
     {write.exit && <ConfirmEdit title="Rời biểu mẫu tài khoản?" message="Thông tin chưa gửi sẽ mất. Yêu cầu đã gửi vẫn giữ mã trong Tài khoản để đối chiếu." confirmLabel="Rời biểu mẫu" onCancel={write.cancelExit} onConfirm={write.leave} busy={write.busy} />}

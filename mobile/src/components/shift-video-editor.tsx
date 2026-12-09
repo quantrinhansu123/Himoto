@@ -49,7 +49,7 @@ function VideoForm({ id, initialStage, initialCategory }: { id: string; initialS
     finally { pickingLock.current = false; if (alive.current) setPicking(false); }
   }
   const report = query.data, permissions = session!.user.permissions;
-  const writable = !!report && (stage === 'pgd' ? report.status === 'draft' && permissions.some(p => p === 'contracts.draft' || p === 'finance.write') : report.status === 'submitted' && report.audit?.status !== 'confirmed' && permissions.includes('shift.review'));
+  const writable = !!report && (stage === 'pgd' ? report.status === 'draft' && (session!.user.allStores || session!.user.storeId === report.payload.store_id) && permissions.some(p => p === 'contracts.draft' || p === 'finance.write') : report.status === 'submitted' && report.audit?.status !== 'confirmed' && permissions.includes('shift.review'));
   const count = report?.media?.filter(m => m.stage === stage && m.mime_type.startsWith('video/')).length || 0;
   const valid = ready && Number.isFinite(duration) && duration > 0 && duration <= MOBILE_SHIFT_VIDEO_SECONDS;
   const label = SHIFT_PHOTOS.find(([key]) => key === category)?.[1], stageLabel = stage === 'pgd' ? 'PGD kiểm kê' : 'KTNB đối soát';

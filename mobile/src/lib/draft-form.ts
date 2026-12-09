@@ -8,7 +8,143 @@ import type {
   MobileDraftVehicle,
 } from "@himoto/mobile-contract";
 import { validDraftTime } from "@himoto/mobile-draft-validation";
-import { addRentalMonths } from "../../../shared/rental-calendar";
+import { addRentalMonths, rentalBoundary, rentalLocalDate } from "../../../shared/rental-calendar";
+import { addRentalDays, rentalDayCount } from "../../../shared/rental-time";
+
+const DAY_MS = 86_400_000;
+const MAX_QUOTE_AMOUNT = 9_999_999_999_999;
+
+export type DraftBillingInterval = "day" | "week" | "month" | "custom";
+
+export function draftBillingInterval(name: string): DraftBillingInterval | null {
+  return name === "Theo tháng"
+    ? "month"
+    : name === "Theo tuần"
+      ? "week"
+      : name === "Theo ngày"
+        ? "day"
+        : name === "Tùy chọn"
+          ? "custom"
+          : null;
+}
+
+export function draftBillingUnitLabel(name: string): string {
+  const interval = draftBillingInterval(name);
+  return interval === "month"
+    ? "tháng"
+    : interval === "week"
+      ? "tuần"
+      : interval === "custom"
+        ? "kỳ đầu"
+        : "ngày";
+}
+
+/** Exact Web rentalPeriodCount (ceiling weeks / calendar-month ceiling). */
+export function draftRentalPeriodCount(
+  startValue: string,
+  endValue: string,
+  interval: DraftBillingInterval,
+): number {
+  const start = rentalLocalDate(startValue);
+  const end = rentalLocalDate(endValue);
+  if (!start || !end || end <= start || interval === "custom") return 0;
+  if (interval !== "month") {
+    return Math.ceil((end.getTime() - start.getTime()) / DAY_MS / (interval === "week" ? 7 : 1));
+  }
+  const months =
+    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+    end.getUTCMonth() -
+    start.getUTCMonth();
+  return Math.max(1, months + (rentalBoundary(start, interval, months) < end ? 1 : 0));
+}
+
+/** Exact Web rentalQuote pricing math. */
+export function draftRentalQuote(d: {
+  start_date: string;
+  end_date: string;
+  package_name: string;
+  unit_price: string;
+  vehicles: readonly { id?: unknown }[];
+  extra_charges?: readonly { amount?: string }[];
+}) {
+  const interval = draftBillingInterval(d.package_name);
+  const periods = interval ? draftRentalPeriodCount(d.start_date, d.end_date, interval) : 0;
+  const vehicleCount = new Set(
+    d.vehicles.map((v) => String(v.id ?? "").trim()).filter(Boolean),
+  ).size;
+  if (!periods || !/^\d+$/.test(d.unit_price)) return null;
+  const price = Number(d.unit_price);
+  if (!Number.isSafeInteger(price) || price > MAX_QUOTE_AMOUNT || vehicleCount > 50) return null;
+  let fees = 0;
+  for (const c of d.extra_charges || []) {
+    if (!c.amount) continue;
+    if (!/^\d+$/.test(c.amount)) return null;
+    fees += Number(c.amount);
+  }
+  const rental = periods * price;
+  const total = rental + fees;
+  if (!Number.isSafeInteger(total) || total > MAX_QUOTE_AMOUNT) return null;
+  return {
+    vehicle_count: vehicleCount,
+    period_count: periods,
+    unit_price: price,
+    rental_amount: rental,
+    extra_amount: fees,
+    total_amount: total,
+  };
+}
+
+/** Sync draft.total_amount reactively using Web's rentalQuote / reservation rule. */
+export function syncDraftQuoteTotal<T extends MobileContractFormInput>(
+  input: T,
+  editingIssued = false,
+): T {
+  if (editingIssued) return input;
+  const d = input.draft;
+  if (d.reservation) {
+    if (d.unit_price && /^\d+$/.test(d.unit_price) && (!d.total_amount || d.total_amount === "0")) {
+      return { ...input, draft: { ...d, total_amount: d.unit_price } };
+    }
+    return input;
+  }
+  const quote = draftRentalQuote(d);
+  if (!quote) return input;
+  const nextTotal = String(quote.total_amount);
+  if (d.total_amount === nextTotal) return input;
+  return { ...input, draft: { ...d, total_amount: nextTotal } };
+}
+
+/** Exact Web start_date shift: recalculates end_date from contract_type_months or current day span. */
+export function shiftDraftStartDate<T extends MobileContractFormInput>(
+  input: T,
+  nextStart: string,
+): T {
+  const beforeStart = input.draft.start_date;
+  const beforeEnd = input.draft.end_date;
+  const months = Number(input.draft.contract_type_months || 0);
+  const currentDays = rentalDayCount(beforeStart, beforeEnd);
+  let nextEnd = beforeEnd;
+  if (validDraftTime(nextStart)) {
+    if (Number.isInteger(months) && months > 0 && months <= 120) {
+      nextEnd = addRentalMonths(nextStart, months) || beforeEnd;
+    } else if (currentDays) {
+      nextEnd = addRentalDays(nextStart, currentDays) || beforeEnd;
+    }
+  }
+  return {
+    ...input,
+    draft: {
+      ...input.draft,
+      start_date: nextStart,
+      end_date: nextEnd,
+      vehicles: input.draft.vehicles.map((row) => ({
+        ...row,
+        rent_at: !row.rent_at || row.rent_at === beforeStart ? nextStart : row.rent_at,
+        return_at: !row.return_at || row.return_at === beforeEnd ? nextEnd : row.return_at,
+      })),
+    },
+  };
+}
 
 export const draftSteps = [
   "Hợp đồng & pháp lý",
@@ -72,11 +208,14 @@ export function chooseDraftType<T extends MobileContractFormInput>(
         : input.draft.vehicles,
       package_name: monthly
         ? "Theo tháng"
-        : ["Theo ngày", "Theo tuần"].includes(input.draft.package_name)
-          ? input.draft.package_name
-          : "Theo ngày",
+        : type.rentalType === "daily"
+          ? "Theo ngày"
+          : ["Theo ngày", "Theo tuần"].includes(input.draft.package_name)
+            ? input.draft.package_name
+            : "Theo ngày",
       ...(isOwnership
         ? {
+            tls_staff_id: "",
             ownership_term_months:
               mappedTerm ?? input.draft.ownership_term_months ?? ("custom" as const),
           }
@@ -122,6 +261,12 @@ export function chooseDraftCustomer<T extends MobileContractFormInput>(
       ...input.draft,
       customer_id: customer.id,
       customer_lookup: "",
+      ...(!input.draft.store_id && customer.storeId
+        ? {
+            store_id: String(customer.storeId),
+            customer_source_url: customer.storeName || input.draft.customer_source_url,
+          }
+        : {}),
       customer: { ...customer.details },
       relatives: customer.relatives.map((row) => ({
         ...row,

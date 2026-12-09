@@ -82,7 +82,7 @@ function List({ source }: { source: string }) {
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-          <Chip label="Tất cả" selected={status === ''} onPress={() => { setStatus(''); setPage(1); }} />
+          <Chip label="Tất cả" count={query.data?.scopeCount} selected={status === ''} onPress={() => { setStatus(''); setPage(1); }} />
           {BATTERY_STATUSES.map(s => (
             <Chip
               key={s.value}
@@ -120,6 +120,9 @@ function List({ source }: { source: string }) {
                 </View>
                 <View style={{ gap: 2 }}>
                   <KeyValueRow label="Pin / Biển số" value={[r.battery_name, r.vehicle_license].filter(Boolean).join(' · ')} />
+                  {!!r.customer_phone && <KeyValueRow label="SĐT khách" value={r.customer_phone} />}
+                  <KeyValueRow label="Thời hạn" value={`${r.starts_at ? r.starts_at.replace('T', ' ') : '—'} → ${r.ends_at ? r.ends_at.replace('T', ' ') : '—'}`} />
+                  {!!r.vehicle_contract_code && <KeyValueRow label="HĐ xe liên kết" value={r.vehicle_contract_code} />}
                   <KeyValueRow label="Cơ sở" value={r.store_name} />
                   <KeyValueRow label="Giá thuê" strong value={r.rent_price === null ? 'Chưa ghi' : `${money(r.rent_price)} / ${r.price_unit}`} />
                 </View>

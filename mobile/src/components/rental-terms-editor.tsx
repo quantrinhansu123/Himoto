@@ -22,10 +22,10 @@ export function RentalTermsEditor({ id }: { id: string }) {
   const [reload, setReload] = useState(false), [exit, setExit] = useState<(() => void) | null>(null);
   const disablePrevention = usePreventRemove(write.busy || dirty && !write.proof, ({ repeat }) => setExit(() => repeat));
   const profile = write.query.data?.profile, text = { color: theme.text, fontSize: 16, lineHeight: 24 }, muted = { color: theme.muted, fontSize: 14, lineHeight: 22 };
-  return <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
+  return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <Stack.Screen options={{ title: 'Sửa tiền / ngày thuê' }} />
 
-    <KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
+    <KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
       {!!write.error && <InlineError message={write.error} />}{!!write.notice && <Text accessibilityLiveRegion="polite" style={muted}>{write.notice}</Text>}
       {write.query.isPending && <StateView title="Đang tải tiền / ngày thuê" loading />}
       {write.query.isError && <StateView title="Chưa tải được tiền / ngày thuê" message={(write.query.error as Error).message} retry={() => void write.query.refetch()} />}
@@ -64,7 +64,7 @@ function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { i
   const nextTotalNum = input && /^\d+$/.test(input.total_amount) ? Number(input.total_amount) : null;
   const overpaidAfterEdit = nextTotalNum !== null && (initial.paid_amount ?? 0) > nextTotalNum;
   function change(next: MobileRentalTermsInput) { if (!disabled) { setInput(next); onDirty(JSON.stringify(next) !== JSON.stringify(defaults(initial, next.item_id))); setError(''); } }
-  function choose(id: number) { setInput(defaults(initial, id)); onDirty(false); setError(''); }
+  function choose(id: number) { setDaysDraft(null); setInput(defaults(initial, id)); onDirty(false); setError(''); }
   function review() {
     Keyboard.dismiss(); if (!input || !line) return;
     if (!validDraftTime(input.start_at) || !validDraftTime(input.end_at) || Date.parse(`${input.end_at}+07:00`) <= Date.parse(`${input.start_at}+07:00`)) { setError('Nhập thời gian hợp lệ; hẹn trả phải sau ngày nhận xe.'); return; }
@@ -82,10 +82,10 @@ function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { i
       <Card style={{ gap: 16 }}><Text style={text}>{line.license || `Xe #${line.vehicle_id}`}{line.completed_at ? ` · Đã trả thực tế ${dateTime(line.completed_at)}` : ' · Chưa ghi trả xe'}</Text>
         <RentalDateTime label="nhận xe cần sửa" value={input.start_at} disabled={disabled || !editTime} onChange={start_at => { setDaysDraft(null); change({ ...input, start_at }); }} />
         <RentalDateTime label="hẹn trả cần sửa" value={input.end_at} disabled={disabled || !editTime} onChange={end_at => { setDaysDraft(null); change({ ...input, end_at }); }} />
-        <FormField label="Số ngày thuê" value={days} keyboardType="number-pad" maxLength={4} editable={!disabled && editTime} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(input.start_at, v.trim()); if (nextEnd) { setDaysDraft(null); change({ ...input, end_at: nextEnd }); } }} hint="Nhập số ngày để tự tính lại hạn trả xe." />
-        {!editTime && <Text style={muted}>Chỉ quản trị viên được điều chỉnh ngày nhận và hẹn trả trên hợp đồng đã phát hành.</Text>}
-        <FormField label="Đơn giá dòng xe (VND)" value={input.unit_price} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={unit_price => change({ ...input, unit_price })} hint="Để trống để giữ đơn giá cũ; 0 là sửa đơn giá về 0." />
-        <FormField label="Tổng tiền hợp đồng sau sửa (VND)" value={input.total_amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={total_amount => change({ ...input, total_amount })} hint={money(Number(input.total_amount || 0))} />
+        <FormField label="Số ngày thuê" value={days} keyboardType="number-pad" maxLength={4} editable={!disabled && editTime} onChangeText={v => { const cleaned = v.replace(/\D/g, ''); setDaysDraft(cleaned); const nextEnd = addRentalDays(input.start_at, cleaned); if (nextEnd) { setDaysDraft(null); change({ ...input, end_at: nextEnd }); } }} hint="Nhập số ngày để tự tính lại hạn trả xe." />
+        {!editTime && <Text style={muted}>Chỉ quản lý được sửa thời gian thuê trên hợp đồng đã phát hành.</Text>}
+        <FormField label="Đơn giá dòng xe (VND)" value={input.unit_price} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={unit_price => change({ ...input, unit_price: unit_price.replace(/\D/g, '') })} hint="Để trống để giữ đơn giá cũ; 0 là sửa đơn giá về 0." />
+        <FormField label="Tổng tiền hợp đồng sau sửa (VND)" value={input.total_amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={total_amount => change({ ...input, total_amount: total_amount.replace(/\D/g, '') })} hint={money(Number(input.total_amount || 0))} />
         {overpaidAfterEdit && (
           <InfoBanner
             tone="warning"

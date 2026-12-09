@@ -10,8 +10,12 @@ import type {
 import { useTheme, money, dateTime } from "@/theme";
 import { draftWindowDifferences } from "@himoto/mobile-draft-validation";
 import { staffRoles, hasSalesCommissionRole } from "../../../shared/staff-positions";
-import { rentalDayCount } from "../../../shared/rental-time";
-import { emptyDraftVehicle, type DraftErrors } from "@/lib/draft-form";
+import {
+  draftBillingUnitLabel,
+  draftRentalQuote,
+  emptyDraftVehicle,
+  type DraftErrors,
+} from "@/lib/draft-form";
 import { Card, Button, Chip } from "./ui";
 import { CheckboxField, FormField, ChoiceField } from "./form-fields";
 import { DateField } from "./date-field";
@@ -136,18 +140,29 @@ export function DraftPeople<T extends MobileContractFormInput>({
   const salesFollowsSource = useRef(
     !d.sales_staff_id && !d.sales_staff_name?.trim() && !d.tls_staff_id,
   );
-  const commissionStaff = staff.filter((row) => {
-    if (/^tls$/i.test(row.name.trim())) return false;
-    if (String(row.id) === d.sales_staff_id || String(row.id) === d.tls_staff_id) return true;
-    const roles = staffRoles(row.position);
-    return (
-      hasSalesCommissionRole(row.position) ||
-      roles.includes("TPKD") ||
-      roles.includes("TLS") ||
-      row.roles.includes("telesales") ||
-      row.roles.includes("sales")
-    );
-  });
+  const commissionStaff = staff
+    .filter((row) => {
+      if (/^tls$/i.test(row.name.trim())) return false;
+      if (String(row.id) === d.sales_staff_id || String(row.id) === d.tls_staff_id) return true;
+      const roles = staffRoles(row.position);
+      return (
+        hasSalesCommissionRole(row.position) ||
+        roles.includes("TPKD") ||
+        roles.includes("TLS") ||
+        row.roles.includes("telesales") ||
+        row.roles.includes("sales")
+      );
+    })
+    .sort((a, b) => {
+      const rank = (row: MobileDraftStaff) => {
+        const roles = staffRoles(row.position);
+        const sales = hasSalesCommissionRole(row.position) || row.roles.includes("sales");
+        if ((roles.includes("TLS") || row.roles.includes("telesales")) && !sales) return 0;
+        if (roles.includes("TPKD")) return 1;
+        return 2;
+      };
+      return rank(a) - rank(b) || a.name.localeCompare(b.name, "vi");
+    });
   const sourceStaff = staff.filter(
     (row) =>
       !/^tls$/i.test(row.name.trim()) &&
@@ -179,10 +194,10 @@ export function DraftPeople<T extends MobileContractFormInput>({
     const partial =
       needle.length >= 2
         ? commissionStaff.filter((row) =>
-            [row.name, row.sourceLabel || ""].some((label) =>
-              normalizeKey(label).includes(needle),
-            ),
-          )
+          [row.name, row.sourceLabel || ""].some((label) =>
+            normalizeKey(label).includes(needle),
+          ),
+        )
         : [];
     const matched =
       exact.length === 1
@@ -190,24 +205,26 @@ export function DraftPeople<T extends MobileContractFormInput>({
         : exact.length === 0 && partial.length === 1
           ? partial[0]
           : undefined;
-    const sales = matched?.roles.includes("sales");
-    const tls = matched?.roles.includes("telesales") && !sales;
+    const sales = Boolean(
+      matched && (hasSalesCommissionRole(matched.position) || matched.roles.includes("sales")),
+    );
+    const tls = Boolean(matched && isPureTls(matched));
     set({
       customer_source: tls ? "TLS" : value,
       ...(salesFollowsSource.current
         ? matched
           ? sales
             ? {
-                sales_staff_id: String(matched.id),
-                sales_staff_name: matched.name,
-                tls_staff_id: "",
-              }
+              sales_staff_id: String(matched.id),
+              sales_staff_name: matched.name,
+              tls_staff_id: "",
+            }
             : tls
               ? {
-                  sales_staff_id: "",
-                  sales_staff_name: "",
-                  tls_staff_id: String(matched.id),
-                }
+                sales_staff_id: "",
+                sales_staff_name: "",
+                tls_staff_id: String(matched.id),
+              }
               : {}
           : { sales_staff_id: "", sales_staff_name: "", tls_staff_id: "" }
         : {}),
@@ -226,8 +243,8 @@ export function DraftPeople<T extends MobileContractFormInput>({
   const salesValue = d.tls_staff_id
     ? "TLS"
     : d.sales_staff_name ||
-      staff.find((row) => String(row.id) === d.sales_staff_id)?.name ||
-      "";
+    staff.find((row) => String(row.id) === d.sales_staff_id)?.name ||
+    "";
 
   function changeSalesText(value: string) {
     const needle = normalizeKey(value);
@@ -236,12 +253,11 @@ export function DraftPeople<T extends MobileContractFormInput>({
       set({ sales_staff_id: "", sales_staff_name: "", tls_staff_id: "" });
       return;
     }
-    if (needle === "tls") {
-      const firstTls = commissionStaff.find(isPureTls);
+    if (["tls", "telesale", "telesales"].includes(needle)) {
       set({
         sales_staff_id: "",
         sales_staff_name: "",
-        tls_staff_id: firstTls ? String(firstTls.id) : "",
+        tls_staff_id: "",
         customer_source: "TLS",
       });
       return;
@@ -269,19 +285,29 @@ export function DraftPeople<T extends MobileContractFormInput>({
   }
 
   const salesPickerChoices = (() => {
-    const seen = new Set<string>();
+    let addedTls = false;
+    const nameCounts = new Map<string, number>();
+    for (const row of commissionStaff) {
+      if (!isPureTls(row)) {
+        const key = normalizeKey(row.name);
+        nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+      }
+    }
     const list: { value: string; label: string }[] = [
       { value: "", label: "Chưa ghi nhận" },
     ];
     for (const row of commissionStaff) {
       if (isPureTls(row)) {
-        if (!seen.has("TLS")) {
-          seen.add("TLS");
+        if (!addedTls) {
+          addedTls = true;
           list.push({ value: "TLS", label: "TLS" });
         }
-      } else if (!seen.has(row.name)) {
-        seen.add(row.name);
-        list.push({ value: String(row.id), label: row.name });
+      } else {
+        const dup = (nameCounts.get(normalizeKey(row.name)) || 0) > 1;
+        list.push({
+          value: String(row.id),
+          label: dup ? `${row.name} · #${row.id}` : row.name,
+        });
       }
     }
     if (
@@ -354,7 +380,10 @@ export function DraftPeople<T extends MobileContractFormInput>({
             searchable
             choices={sourcePickerChoices}
             onChange={(val) => {
-              if (!val) return;
+              if (!val) {
+                changeSource("");
+                return;
+              }
               if (!val.startsWith("staff:")) {
                 changeSource(val);
                 return;
@@ -400,11 +429,10 @@ export function DraftPeople<T extends MobileContractFormInput>({
               return;
             }
             if (val === "TLS") {
-              const firstTls = commissionStaff.find(isPureTls);
               set({
                 sales_staff_id: "",
                 sales_staff_name: "",
-                tls_staff_id: firstTls ? String(firstTls.id) : "",
+                tls_staff_id: "",
                 customer_source: "TLS",
               });
               return;
@@ -486,10 +514,12 @@ export function DraftParty<T extends MobileContractFormInput>({
   licensePhotos,
   identityPhotos,
   allowCustomerTypeEdit = true,
+  editingIssued = false,
 }: Props<T> & {
   licensePhotos?: ReactNode;
   identityPhotos?: ReactNode;
   allowCustomerTypeEdit?: boolean;
+  editingIssued?: boolean;
 }) {
   const theme = useTheme();
   const d = input.draft;
@@ -589,6 +619,7 @@ export function DraftParty<T extends MobileContractFormInput>({
               onChangeText={(value) => set("contact_detail", value)}
               editable={!disabled}
               maxLength={1000}
+              error={errors.contact_detail}
             />
           </View>
         )}
@@ -603,7 +634,7 @@ export function DraftParty<T extends MobileContractFormInput>({
           error={errors.name}
         />
         <FormField
-          label={foreign ? "Số điện thoại quốc tế (nếu có)" : `SĐT${requirements.phone ? " · cần khi in" : ""}`}
+          label={foreign ? "SĐT quốc tế (nếu có)" : "SĐT"}
           value={customer.phone}
           onChangeText={(value) => set("phone", value)}
           editable={!disabled}
@@ -613,28 +644,29 @@ export function DraftParty<T extends MobileContractFormInput>({
           error={errors.phone}
         />
         <FormField
-          label={`${foreign ? "Hộ chiếu / Giấy tờ quốc tế" : "Số CMTND/CCCD"}${requirements.id_card ? " · cần khi in" : ""}`}
+          label={foreign ? "Hộ chiếu / Giấy tờ quốc tế" : "Số CMTND/CCCD"}
           value={customer.id_card}
           onChangeText={(value) => set("id_card", value)}
-          editable={!disabled}
+          editable={!disabled && (editingIssued || !d.customer_id)}
           autoComplete="off"
           autoCapitalize="characters"
           maxLength={100}
           error={errors.id_card}
         />
         <DateField
-          label={foreign ? "Ngày cấp giấy tờ" : "Ngày cấp CCCD"}
+          label="Ngày cấp CCCD"
           value={customer.id_card_issued_on}
           onChange={(value) => set("id_card_issued_on", value)}
           disabled={disabled}
           error={errors.id_card_issued_on}
         />
         <FormField
-          label={foreign ? "Nơi cấp giấy tờ" : "Nơi cấp CCCD"}
+          label="Nơi cấp CCCD"
           value={customer.id_card_issued_by}
           onChangeText={(value) => set("id_card_issued_by", value)}
           editable={!disabled}
           maxLength={255}
+          error={errors.id_card_issued_by}
         />
         <FormField
           label="Số giấy phép lái xe"
@@ -643,6 +675,7 @@ export function DraftParty<T extends MobileContractFormInput>({
           editable={!disabled}
           autoComplete="off"
           maxLength={100}
+          error={errors.driver_license_number}
         />
       </Card>
 
@@ -657,32 +690,15 @@ export function DraftParty<T extends MobileContractFormInput>({
           error={errors.driver_license_issued_on}
         />
         <FormField
-          label={`Nơi ở hiện tại${requirements.address && !foreign ? " · cần khi in" : ""}`}
+          label="Nơi ở hiện tại"
           value={customer.address}
           onChangeText={(value) => set("address", value)}
           editable={!disabled}
           autoComplete="off"
           multiline
           maxLength={4000}
+          hint="Ghi số nhà, phường/xã, quận/huyện."
           error={errors.address}
-        />
-        <FormField
-          label="Email"
-          value={customer.email}
-          onChangeText={(value) => set("email", value)}
-          editable={!disabled}
-          autoComplete="off"
-          autoCapitalize="none"
-          keyboardType="email-address"
-          maxLength={254}
-          error={errors.email}
-        />
-        <DateField
-          label="Ngày sinh"
-          value={customer.birthday}
-          onChange={(value) => set("birthday", value)}
-          disabled={disabled}
-          error={errors.birthday}
         />
       </Card>
 
@@ -720,6 +736,7 @@ export function DraftParty<T extends MobileContractFormInput>({
               editable={!disabled}
               onChangeText={(value) => relative(index, "relationship", value)}
               maxLength={200}
+              error={errors[`relative_${index}_relationship`]}
             />
             <FormField
               label={`SĐT người thân ${index + 1}`}
@@ -728,11 +745,14 @@ export function DraftParty<T extends MobileContractFormInput>({
               onChangeText={(value) => relative(index, "phone", value)}
               keyboardType="phone-pad"
               maxLength={50}
+              error={errors[`relative_${index}_phone`]}
             />
           </View>
         ))}
         <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
-          Thông tin chỉnh tại đây dùng cho hợp đồng và bản in, không ghi đè hồ sơ khách hàng đã có.
+          {d.reservation
+            ? "Giữ xe đặt cọc: có thể lưu hồ sơ nhanh chỉ với tên khách; bổ sung CCCD, GPLX và người thân khi giao xe."
+            : "Thông tin chỉnh tại đây dùng cho hợp đồng và bản in, không ghi đè hồ sơ khách hàng đã có."}
         </Text>
       </Card>
     </View>
@@ -1047,8 +1067,7 @@ export function DraftFees<T extends MobileContractFormInput>({
     value: MobileContractDraft[K],
   ) => change({ ...input, draft: { ...d, [key]: value } });
 
-  const vehicleCount = Math.max(1, d.vehicles.filter((v) => v.id).length);
-  const days = Number(rentalDayCount(d.start_date, d.end_date) || "0");
+  const vehicleCount = d.vehicles.length;
   const unitPriceNum = /^\d+$/.test(d.unit_price) ? Number(d.unit_price) : 0;
   const extraChargesSum = (d.extra_charges || []).reduce(
     (sum, item) => sum + (/^\d+$/.test(item.amount) ? Number(item.amount) : 0),
@@ -1058,46 +1077,42 @@ export function DraftFees<T extends MobileContractFormInput>({
   const depositAmountNum = /^\d+$/.test(d.deposit_amount) ? Number(d.deposit_amount) : 0;
   const rentalBaseNum = Math.max(totalAmountNum - extraChargesSum, 0);
 
-  const unitLabel =
-    d.package_name === "Theo tháng"
-      ? "tháng"
-      : d.package_name === "Theo tuần"
-        ? "tuần"
-        : "ngày";
-  const periodCount =
-    days > 0
-      ? d.package_name === "Theo tháng"
-        ? Math.max(1, Math.round((days / 30) * 100) / 100)
-        : d.package_name === "Theo tuần"
-          ? Math.max(1, Math.round((days / 7) * 100) / 100)
-          : days
-      : 0;
-  const suggestedBase =
-    unitPriceNum > 0 && days > 0 && d.package_name !== "Tùy chọn"
-      ? d.package_name === "Theo tháng"
-        ? Math.round((unitPriceNum * days) / 30)
-        : d.package_name === "Theo tuần"
-          ? Math.round((unitPriceNum * days) / 7)
-          : unitPriceNum * days
-      : 0;
+  const unitLabel = draftBillingUnitLabel(d.package_name);
+  const quote = draftRentalQuote(d);
+  const periodCount = quote?.period_count ?? 0;
+  const suggestedBase = quote?.rental_amount ?? 0;
+  const totalQuotedLocked =
+    !editingIssued && !d.reservation && d.package_name !== "Tùy chọn" && quote !== null;
+
+  function defaultChargeMethod(): "cash" | "transfer" | "company_transfer" {
+    const raw = (d.payment_method || "").toLowerCase();
+    if (raw.includes("công ty") || raw.includes("company")) return "company_transfer";
+    if (raw.includes("tiền mặt") || raw.includes("cash")) return "cash";
+    return "transfer";
+  }
 
   function applyUnitAndPackage(nextPackage: string, nextUnitPrice: string) {
-    const unitNum = /^\d+$/.test(nextUnitPrice) ? Number(nextUnitPrice) : 0;
-    const base =
-      !editingIssued && !d.reservation && unitNum > 0 && days > 0 && nextPackage !== "Tùy chọn"
-        ? nextPackage === "Theo tháng"
-          ? Math.round((unitNum * days) / 30)
-          : nextPackage === "Theo tuần"
-            ? Math.round((unitNum * days) / 7)
-            : unitNum * days
-        : null;
+    const nextDraft = {
+      ...d,
+      package_name: nextPackage,
+      unit_price: nextUnitPrice,
+    };
+    let nextTotal = d.total_amount;
+    if (!editingIssued) {
+      if (d.reservation) {
+        if (nextUnitPrice && /^\d+$/.test(nextUnitPrice) && (!d.total_amount || d.total_amount === "0")) {
+          nextTotal = nextUnitPrice;
+        }
+      } else {
+        const nextQuote = draftRentalQuote(nextDraft);
+        if (nextQuote) nextTotal = String(nextQuote.total_amount);
+      }
+    }
     change({
       ...input,
       draft: {
-        ...d,
-        package_name: nextPackage,
-        unit_price: nextUnitPrice,
-        ...(base !== null ? { total_amount: String(base + extraChargesSum) } : {}),
+        ...nextDraft,
+        total_amount: nextTotal,
       },
     });
   }
@@ -1183,9 +1198,9 @@ export function DraftFees<T extends MobileContractFormInput>({
             { value: "Theo tháng", label: "1 tháng" },
             ...(d.package_name === "Tùy chọn"
               ? [{ value: "Tùy chọn", label: "Tùy chọn" }]
-              : [{ value: "Tùy chọn", label: "Tùy chọn" }]),
+              : []),
             ...(!["Theo ngày", "Theo tuần", "Theo tháng", "Tùy chọn"].includes(d.package_name) &&
-            d.package_name
+              d.package_name
               ? [{ value: d.package_name, label: d.package_name }]
               : []),
           ]}
@@ -1295,6 +1310,7 @@ export function DraftFees<T extends MobileContractFormInput>({
               value={row.name}
               editable={!disabled}
               maxLength={100}
+              error={errors[`charge_${index}_name`]}
               onChangeText={(value) =>
                 changeCharges(
                   (d.extra_charges || []).map((item, i) =>
@@ -1330,9 +1346,9 @@ export function DraftFees<T extends MobileContractFormInput>({
                   (d.extra_charges || []).map((item, i) =>
                     i === index
                       ? {
-                          ...item,
-                          method: value as "cash" | "transfer" | "company_transfer",
-                        }
+                        ...item,
+                        method: value as "cash" | "transfer" | "company_transfer",
+                      }
                       : item,
                   ),
                 )
@@ -1340,6 +1356,9 @@ export function DraftFees<T extends MobileContractFormInput>({
             />
           </View>
         ))}
+        {!!errors.extra_charges && (
+          <Text style={{ color: theme.danger, fontSize: 13 }}>{errors.extra_charges}</Text>
+        )}
         <Button
           size="sm"
           secondary
@@ -1349,7 +1368,7 @@ export function DraftFees<T extends MobileContractFormInput>({
           onPress={() =>
             changeCharges([
               ...(d.extra_charges || []),
-              { name: "", amount: "", method: "transfer" },
+              { name: "", amount: "", method: defaultChargeMethod() },
             ])
           }
         />
@@ -1360,7 +1379,7 @@ export function DraftFees<T extends MobileContractFormInput>({
           label="Tổng tiền thuê và phí khác (VNĐ)"
           value={d.total_amount}
           onChange={(value) => set("total_amount", value)}
-          disabled={disabled}
+          disabled={disabled || totalQuotedLocked}
           error={errors.total_amount}
         />
         <MoneyField
@@ -1390,22 +1409,22 @@ export function DraftFees<T extends MobileContractFormInput>({
         input.rental_type === "ownership" ||
         input.rental_type === "ownership_cd" ||
         !!d.custom_installments?.length) && (
-        <Disclosure
-          title="Kỳ đóng tiền"
-          initial={!!d.custom_installments?.length}
-        >
-          <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
-            Lịch riêng đã lưu: {d.custom_installments?.length || 0} kỳ.
-          </Text>
-          <Button
-            size="sm"
-            secondary
-            label="Chỉnh lịch đóng tiền"
-            disabled={disabled}
-            onPress={() => setSchedule(true)}
-          />
-        </Disclosure>
-      )}
+          <Disclosure
+            title="Kỳ đóng tiền"
+            initial={!!d.custom_installments?.length}
+          >
+            <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+              Lịch riêng đã lưu: {d.custom_installments?.length || 0} kỳ.
+            </Text>
+            <Button
+              size="sm"
+              secondary
+              label="Chỉnh lịch đóng tiền"
+              disabled={disabled}
+              onPress={() => setSchedule(true)}
+            />
+          </Disclosure>
+        )}
 
       {evidencePhotos}
 
@@ -1427,13 +1446,14 @@ export function DraftSigning<T extends MobileContractFormInput>({
   input,
   change,
   disabled,
-  errors,
   editingIssued = false,
   customerFound = true,
+  representativeName,
   evidencePhotos,
 }: Props<T> & {
   editingIssued?: boolean;
   customerFound?: boolean;
+  representativeName?: string;
   evidencePhotos?: ReactNode;
 }) {
   const d = input.draft;
@@ -1468,7 +1488,7 @@ export function DraftSigning<T extends MobileContractFormInput>({
         <FormField
           label="Người ký Bên A (Himoto)"
           placeholder="Theo đại diện đã chọn"
-          value={d.staff_name}
+          value={d.staff_name || representativeName || ""}
           editable={!disabled && editingIssued}
           onChangeText={(staff_name) =>
             change({ ...input, draft: { ...d, staff_id: "", staff_name } })
@@ -1487,13 +1507,6 @@ export function DraftSigning<T extends MobileContractFormInput>({
             })
           }
           maxLength={200}
-        />
-        <DateField
-          label="Ngày ủy quyền"
-          value={d.authorization_date}
-          onChange={(value) => set("authorization_date", value)}
-          disabled={disabled}
-          error={errors.authorization_date}
         />
         <FormField
           label="Ghi chú hợp đồng"

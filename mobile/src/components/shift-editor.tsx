@@ -15,6 +15,7 @@ import { Button, Card, InlineError } from "./ui";
 import { SHIFT_REPORT_TABS } from "../../../shared/shift-report-workflow";
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { ConfirmEdit } from "./editor-sheet";
+import { ShiftGpsAlerts } from "./shift-gps-alerts";
 import { ApiError } from '@/lib/api';
 import { compareShiftStock, unexplainedShiftStock, isShiftStockDay } from '../../../shared/shift-stock-check';
 import { blankEndShiftFields, restoreShiftDraft, serializeShiftDraft, shiftFormIssues, type ShiftFormIssue } from '../../../shared/shift-report-fields';
@@ -56,7 +57,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
   const { api, session } = useSession(), theme = useTheme();
   const [originalPayload] = useState(() => record?.payload);
   const [input, setInput] = useState<ShiftInput>(() => {
-    if (record) return restoreShiftDraft({ ...record.payload, summary: record.payload.summary || emptyShiftSummary(), rented_batteries: record.payload.rented_batteries ?? 0 });
+    if (record) return restoreShiftDraft({ ...record.payload, summary: record.payload.summary || emptyShiftSummary(), rented_batteries: record.payload.rented_batteries ?? 0, daily_vehicles: record.payload.daily_vehicles ?? 0, monthly_vehicles: record.payload.monthly_vehicles ?? 0, other_vehicles: record.payload.other_vehicles ?? 0 });
     const selected = Number(initialStore);
     const value = blank(
       options.stores.some(s => s.id === selected) && (session!.user.allStores || selected === session!.user.storeId)
@@ -80,7 +81,11 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const disablePrevention = usePreventRemove(!leaving && (JSON.stringify(input) !== baseline || busy || pending), ({ repeat }) => { if (!busy) setExit(() => repeat); });
   const update = <K extends keyof ShiftInput>(key: K, value: ShiftInput[K]) => {
-    if (key === "store_id" || key === "date") { setDuplicate(false); setStockIssue(""); }
+    if (key === "store_id" || key === "date") {
+      setDuplicate(false);
+      setStockIssue("");
+      started.current.clear();
+    }
     setInput(previous => ({ ...previous, [key]: value, ...(key === "store_id" || key === "date" ? { summary: emptyShiftSummary(), ownership_report: previous.ownership_report || key === "store_id" && options.stores.find(s => s.id === value)?.kind === "lease_to_own" ? blankOwnershipReport() : undefined } : {}) }));
   };
 
@@ -115,16 +120,21 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
   }
 
   const fillRef = useRef(fill); useEffect(() => { fillRef.current = fill; });
+  const hasOwnershipReport = Boolean(input.ownership_report);
   useEffect(() => {
     if (record || !input.store_id || !input.date || pending) return;
-    const stamp = `${input.store_id}:${input.date}`;
-    if (started.current.has(stamp)) return;
-    started.current.add(stamp);
+    const summaryStamp = `${input.store_id}:${input.date}:summary`;
+    const ownershipStamp = `${input.store_id}:${input.date}:ownership`;
+    const needSummary = !started.current.has(summaryStamp);
+    const needOwnership = hasOwnershipReport && !started.current.has(ownershipStamp);
+    if (!needSummary && !needOwnership) return;
+    if (needSummary) started.current.add(summaryStamp);
+    if (needOwnership) started.current.add(ownershipStamp);
     void (async () => {
-      await fillRef.current("summary");
-      if (input.ownership_report) await fillRef.current("ownership");
+      if (needSummary) await fillRef.current("summary");
+      if (needOwnership) await fillRef.current("ownership");
     })();
-  }, [record, input.store_id, input.date, input.ownership_report, pending]);
+  }, [record, input.store_id, input.date, hasOwnershipReport, pending]);
 
   const transferStamp = `${input.store_id}:${input.date}`;
   const autofilledTransfers = filled.transfers?.store_id === input.store_id && filled.transfers.date === input.date ? filled.transfers.transfers : undefined;
@@ -163,7 +173,8 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
   const issues = [...fieldIssues, ...stockMissing];
   const savePayload = () => parseShiftInput(endShift ? serializeShiftDraft(input, stockPhotosRequired, session!.user.name || "") : input);
 
-  function review(status: "draft" | "submitted", category?: "vehicles" | "batteries" | "cash" | "personal" | "company" | "door") {
+  async function review(status: "draft" | "submitted", category?: "vehicles" | "batteries" | "cash" | "personal" | "company" | "door") {
+    if (running.current) return;
     setError("");
     setEvidence(category);
     try {
@@ -175,6 +186,26 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
       if (status === "submitted" && !endShift) {
         if (!input.electricity_off) throw Error("Xác nhận đã tắt thiết bị điện trước khi chốt.");
         if (input.ownership_report) validateOwnershipSubmission(input.ownership_report);
+      }
+      if (status === "submitted" && record && stockPhotosRequired && api) {
+        running.current = true; setBusy(true);
+        try {
+          const stock = await api.shiftStock(record.id);
+          if (!alive.current) return;
+          const comparison = compareShiftStock(stock.expected, stock.captures);
+          const missing = unexplainedShiftStock(comparison.missing, input.external_vehicles);
+          const { unexpected } = comparison;
+          if (missing.length || unexpected.length) {
+            const missingPlates = missing.slice(0, 6).map(m => m.license).filter(Boolean).join(", ");
+            const suffix = missing.length > 6 ? ` (+${missing.length - 6} xe)` : "";
+            setStockIssue(`Còn ${missing.length} xe thiếu ảnh chưa giải trình${missingPlates ? ` (${missingPlates}${suffix})` : ""} và ${unexpected.length} xe lệch kho. Ghi biển số và lý do ở mục xe giữ bên ngoài hoặc bổ sung ảnh.`);
+            return;
+          }
+          setStockIssue("");
+        } finally {
+          running.current = false;
+          if (alive.current) setBusy(false);
+        }
       }
       setConfirm(status);
     } catch (cause) { setError((cause as Error).message); }
@@ -225,7 +256,9 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
         const missing = unexplainedShiftStock(comparison.missing, input.external_vehicles);
         const { unexpected } = comparison;
         if (missing.length || unexpected.length) {
-          setStockIssue(`Còn ${missing.length} xe thiếu ảnh chưa giải trình và ${unexpected.length} xe lệch kho. Ghi biển số và lý do ở mục xe giữ bên ngoài hoặc bổ sung ảnh.`);
+          const missingPlates = missing.slice(0, 6).map(m => m.license).filter(Boolean).join(", ");
+          const suffix = missing.length > 6 ? ` (+${missing.length - 6} xe)` : "";
+          setStockIssue(`Còn ${missing.length} xe thiếu ảnh chưa giải trình${missingPlates ? ` (${missingPlates}${suffix})` : ""} và ${unexpected.length} xe lệch kho. Ghi biển số và lý do ở mục xe giữ bên ngoài hoặc bổ sung ảnh.`);
           return;
         }
         setStockIssue("");
@@ -274,6 +307,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
   const typeLabel = shiftReportTypeLabel(input.report_type);
 
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+    <ShiftGpsAlerts alerts={record?.gps_alerts} />
     <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>{`BÁO CÁO ${typeLabel.toUpperCase()}${input.date ? " - NGÀY " + input.date.split("-").reverse().join("/") : ""}`}</Text>
     <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>Loại báo cáo: {typeLabel} · Bản nháp · {stockPhotosRequired ? "Xe thiếu ảnh cần ghi biển số và lý do ở mục xe giữ bên ngoài" : "Ảnh đính kèm không bắt buộc"}</Text>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{tabs.map(item => <Pressable key={item.value} accessibilityRole="tab" accessibilityLabel={item.label} accessibilityState={{ selected: tab === item.value, disabled: busy || pending }} disabled={busy || pending} onPress={() => setTab(item.value)} style={{ minHeight: 48, paddingHorizontal: 14, justifyContent: "center", borderWidth: 1, borderRadius: 10, borderColor: tab === item.value ? theme.primary : theme.controlBorder, backgroundColor: tab === item.value ? theme.tint : theme.surface }}><Text style={{ color: tab === item.value ? theme.primary : theme.text, fontWeight: "600" }}>{item.label}</Text></Pressable>)}</ScrollView>
@@ -310,9 +344,11 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
           <Button secondary label={inventoryDetailOpen ? "Ẩn chi tiết đối chiếu xe" : "Chi tiết đối chiếu xe"} onPress={() => setInventoryDetailOpen(open => !open)} />
           {inventoryDetailOpen && <Card style={{ gap: 8 }}>
             <Text style={{ color: theme.text, fontWeight: "700" }}>Đối chiếu hợp đồng và xe</Text>
+            {!!inventoryFilled.read_at && <Text style={{ color: theme.muted, fontSize: 12.5 }}>Đọc DB lúc: {new Date(inventoryFilled.read_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</Text>}
+            <Text style={{ color: theme.text, lineHeight: 22 }}>Thuê ngày: {inventoryFilled.inventory.daily_vehicles} · Thuê tháng: {inventoryFilled.inventory.monthly_vehicles} · Xe khác/sở hữu: {inventoryFilled.inventory.other_vehicles}</Text>
             <Text style={{ color: theme.text, lineHeight: 22 }}>Xe đang thuê: {inventoryFilled.inventory.active_vehicles} · HĐ đang thuê: {inventoryFilled.inventory.active_contracts}</Text>
             <Text style={{ color: theme.text, lineHeight: 22 }}>HĐ mở trong ngày: {inventoryFilled.inventory.started_contracts} · Xe trong HĐ mở: {inventoryFilled.inventory.started_vehicles}</Text>
-            <Text style={{ color: theme.text, lineHeight: 22 }}>Xe lưu kho gợi ý: {inventoryFilled.inventory.stock_vehicles} · Dòng thiếu xe: {inventoryFilled.inventory.missing_vehicle_lines} · Xe trùng HĐ: {inventoryFilled.inventory.duplicate_vehicles}</Text>
+            <Text style={{ color: theme.text, lineHeight: 22 }}>Xe lưu kho gợi ý: {inventoryFilled.inventory.stock_vehicles} (thô: {inventoryFilled.inventory.ready_vehicles_raw} · xung đột: {inventoryFilled.inventory.ready_conflicts}) · Dòng thiếu xe: {inventoryFilled.inventory.missing_vehicle_lines} · Xe trùng HĐ: {inventoryFilled.inventory.duplicate_vehicles}</Text>
             {!!inventoryFilled.inventory.issues?.length && (
               <View style={{ gap: 6, paddingTop: 4 }}>
                 <Text style={{ color: theme.warning, fontWeight: "700" }}>Cảnh báo lệch xe / hợp đồng ({inventoryFilled.inventory.issues.length}):</Text>
@@ -329,7 +365,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
             {[...inventoryFilled.sources, ...inventoryFilled.notices].map((text, index) => <Text key={index} style={{ color: theme.muted, lineHeight: 22 }}>{text}</Text>)}
           </Card>}
         </View>}
-        {(input.external_vehicles || []).map((row, index) => <Card key={index} style={{ gap: 10 }}><FormField label={`Biển số xe bên ngoài ${index + 1}`} value={row.plate} editable={!busy && !pending} onChangeText={v => update("external_vehicles", input.external_vehicles!.map((r, i) => i === index ? { ...r, plate: v } : r))} /><FormField label={`Lý do xe bên ngoài ${index + 1}`} value={row.reason} editable={!busy && !pending} onChangeText={v => update("external_vehicles", input.external_vehicles!.map((r, i) => i === index ? { ...r, reason: v } : r))} /><Button secondary label={`Bỏ xe bên ngoài ${index + 1}`} disabled={busy || pending} onPress={() => update("external_vehicles", input.external_vehicles!.filter((_, i) => i !== index))} /></Card>)}
+        {(input.external_vehicles || []).map((row, index) => <Card key={index} style={{ gap: 10 }}><FormField label={`Biển số xe bên ngoài ${index + 1}`} value={row.plate} editable={!busy && !pending} maxLength={30} autoCapitalize="characters" onChangeText={v => update("external_vehicles", input.external_vehicles!.map((r, i) => i === index ? { ...r, plate: v } : r))} /><FormField label={`Lý do xe bên ngoài ${index + 1}`} value={row.reason} editable={!busy && !pending} maxLength={500} onChangeText={v => update("external_vehicles", input.external_vehicles!.map((r, i) => i === index ? { ...r, reason: v } : r))} /><Button secondary label={`Bỏ xe bên ngoài ${index + 1}`} disabled={busy || pending} onPress={() => update("external_vehicles", input.external_vehicles!.filter((_, i) => i !== index))} /></Card>)}
         <Button secondary label="Thêm xe giữ bên ngoài" disabled={busy || pending || (input.external_vehicles?.length || 0) >= 100} onPress={() => update("external_vehicles", [...input.external_vehicles || [], { plate: "", reason: "" }])} />
       </Card></View>
       <View onLayout={event => inventoryLayout("batteries", event.nativeEvent.layout.y)}><Card style={{ gap: 16 }}>
@@ -362,7 +398,23 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
         </View>
       </Card></View>
     </>}
-    {tab === "summary" && <Card style={{ gap: 16 }}>{SHIFT_SUMMARY_FIELDS.map(([key, label, currency]) => <View key={key} style={{ gap: 5 }}><ShiftNumberField label={label} nullable={endShift} value={input.summary?.[key] ?? 0} disabled={busy || pending} onChange={value => update("summary", { ...input.summary || emptyShiftSummary(), [key]: value ?? NaN })} />{currency && <Text style={{ color: theme.muted }}>{money(Number.isFinite(input.summary?.[key]) ? input.summary![key] : null)}</Text>}</View>)}</Card>}
+    {tab === "summary" && <>
+      {[
+        { title: "Hợp đồng trong ngày", rows: SHIFT_SUMMARY_FIELDS.slice(0, 4) },
+        { title: "Thu trong ngày", rows: SHIFT_SUMMARY_FIELDS.slice(4, 8) },
+        { title: "Chi & điều chỉnh", rows: SHIFT_SUMMARY_FIELDS.slice(8) },
+      ].map(section => (
+        <Card key={section.title} style={{ gap: 14 }}>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "700" }}>{section.title}</Text>
+          {section.rows.map(([key, label, currency]) => (
+            <View key={key} style={{ gap: 5 }}>
+              <ShiftNumberField label={label} nullable={endShift} value={input.summary?.[key] ?? 0} disabled={busy || pending} onChange={value => update("summary", { ...input.summary || emptyShiftSummary(), [key]: value ?? NaN })} />
+              {currency && <Text style={{ color: theme.muted }}>{money(Number.isFinite(input.summary?.[key]) ? input.summary![key] : null)}</Text>}
+            </View>
+          ))}
+        </Card>
+      ))}
+    </>}
     {tab === "accounts" && <Card style={{ gap: 16 }}>
       <View style={{ gap: 6 }}>
         {n("cash", "Tiền mặt thực tế (đồng)")}
@@ -402,13 +454,16 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
       {input.ownership_report && <>
         <Card style={{ gap: 8 }}>
           <Text style={{ color: theme.text, fontWeight: "700", fontSize: 16 }}>Đối chiếu tài khoản & sổ thuê sở hữu</Text>
-          <Text style={{ color: theme.text }}>TK THU trên App: {money(input.ownership_report.thu_balance)} · Đối chiếu: {reconciliation(input.ownership_report.values.thu_actual, input.ownership_report.thu_balance)}</Text>
-          <Text style={{ color: theme.text }}>TK CTY trên App: {money(input.ownership_report.company_balance)} · Đối chiếu: {reconciliation(input.ownership_report.values.company_actual, input.ownership_report.company_balance)}</Text>
+          <Text style={{ color: theme.text }}>TK THU trên App: {input.ownership_report.thu_balance === null ? "Chưa có tài khoản được phân công" : money(input.ownership_report.thu_balance)} · Đối chiếu: {reconciliation(input.ownership_report.values.thu_actual, input.ownership_report.thu_balance)}</Text>
+          <Text style={{ color: theme.text }}>TK CTY trên App: {input.ownership_report.company_balance === null ? "Chưa có tài khoản được phân công" : money(input.ownership_report.company_balance)} · Đối chiếu: {reconciliation(input.ownership_report.values.company_actual, input.ownership_report.company_balance)}</Text>
           <Text style={{ color: theme.text }}>Tổng thu ngày trên App: {money(input.ownership_report.app.income_day)} · Đối chiếu sổ: {reconciliation(input.ownership_report.values.book_income, input.ownership_report.app.income_day)}</Text>
           {!!input.ownership_report.read_at && <Text style={{ color: theme.muted, fontSize: 13 }}>Đọc số liệu App lúc: {new Date(input.ownership_report.read_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</Text>}
           {input.ownership_report.sources.map((src, idx) => <Text key={idx} style={{ color: theme.muted, fontSize: 12.5 }}>{src}</Text>)}
         </Card>
-        {OWNERSHIP_REPORT_GROUPS.map(group => <Card key={group.title} style={{ gap: 15 }}><Text style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>{group.title}</Text>{group.fields.map(([key, label]) => <View key={key} style={{ gap: 5 }}><ShiftNumberField label={label} nullable signed={['rental_day', 'revenue_month', 'battery_rental_day', 'battery_revenue_month'].includes(key)} value={input.ownership_report!.values[key]} disabled={busy || pending} onChange={v => update("ownership_report", { ...input.ownership_report!, values: { ...input.ownership_report!.values, [key]: v }, manual: [...new Set([...input.ownership_report!.manual, key])] })} /><Text style={{ color: theme.muted }}>App: {input.ownership_report!.app[key] === null ? "Chưa có nguồn" : input.ownership_report!.app[key]?.toLocaleString("vi-VN")}{input.ownership_report!.manual.includes(key) ? " · Đã nhập tay" : ""}</Text></View>)}</Card>)}
+        {OWNERSHIP_REPORT_GROUPS.map((group, groupIndex) => {
+          const isMoneyGroup = groupIndex > 0;
+          return <Card key={group.title} style={{ gap: 15 }}><Text style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>{group.title}</Text>{group.fields.map(([key, label]) => <View key={key} style={{ gap: 5 }}><ShiftNumberField label={isMoneyGroup ? `${label} (đồng)` : label} nullable signed={['rental_day', 'revenue_month', 'battery_rental_day', 'battery_revenue_month'].includes(key)} value={input.ownership_report!.values[key]} disabled={busy || pending} onChange={v => update("ownership_report", { ...input.ownership_report!, values: { ...input.ownership_report!.values, [key]: v }, manual: [...new Set([...input.ownership_report!.manual, key])] })} /><Text style={{ color: theme.muted }}>App: {input.ownership_report!.app[key] === null ? "Chưa có nguồn" : isMoneyGroup ? money(input.ownership_report!.app[key]) : input.ownership_report!.app[key]?.toLocaleString("vi-VN")}{input.ownership_report!.manual.includes(key) ? " · Đã nhập tay" : ""}</Text></View>)}</Card>;
+        })}
         <Card style={{ gap: 8 }}>
           <Text style={{ color: theme.text, fontWeight: "700", fontSize: 16 }}>Xem trước tin báo cáo Telegram</Text>
           <Text selectable style={{ color: theme.text, fontSize: 13.5, lineHeight: 21 }}>{ownershipReportText(input.date, input.ownership_report, input.transfers)}</Text>
@@ -417,7 +472,7 @@ export function ShiftEditor({ record, options, initialStore, initialReportType =
       </>}
       <Text style={{ color: theme.muted, lineHeight: 24 }}>Khi chốt kèm báo cáo thuê sở hữu, hệ thống lấy lại số liệu app và tạo báo cáo gửi Telegram theo cấu hình server. Giữ nguyên số kiểm kê thực tế đã nhập.</Text>
     </>}
-    {tab !== "inventory" && <Button secondary label="Tự điền từ DB" loading={busy} disabled={pending || !input.store_id || !input.date} onPress={() => { void fill(tab as ShiftAutofillSection); }} />}
+    {tab !== "inventory" && (tab !== "ownership" || Boolean(input.ownership_report)) && <Button secondary label="Tự điền từ DB" loading={busy} disabled={pending || !input.store_id || !input.date} onPress={() => { void fill(tab as ShiftAutofillSection); }} />}
     {tab !== "inventory" && sectionFilled && sectionFilled.store_id === input.store_id && sectionFilled.date === input.date && <Card style={{ gap: 8 }}>{[...sectionFilled.sources, ...sectionFilled.notices].map((text, index) => <Text key={index} style={{ color: theme.muted, lineHeight: 24 }}>{text}</Text>)}</Card>}
     {!!error && <InlineError message={error} />}
     {duplicate && <Button secondary label="Mở báo cáo đã có" loading={busy} onPress={() => { void openExisting(); }} />}

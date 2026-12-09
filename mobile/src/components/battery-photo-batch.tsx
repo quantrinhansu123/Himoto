@@ -19,6 +19,6 @@ export function BatteryPhotoBatch({id,eventKey,title,queueId,allowSave=true,onPe
       upload:async(row,_attempt,bytes)=>{await api!.saveBatteryMedia(id,eventKey,row.id,bytes,row.key);},
     }} nextSlot={rows=>`battery-${rows.length+1}`} onPendingChange={value=>{setPending(value);onPendingChange?.(value);}} onSaved={()=>{void query.refetch();void cache.invalidateQueries({queryKey:['battery-telegram']});}}/>
     <Button secondary label="Tải lại ảnh của lượt pin" loading={query.isFetching} onPress={()=>{void query.refetch();}}/>
-    <BatteryTelegramStatus id={id} requestKey={eventKey} disabled={pending||!allowSave} title={query.data?.action==='renew'?'Telegram gia hạn pin':query.data?.action==='collect_renewal'?'Telegram thu nợ gia hạn pin':eventKey==='rental'?'Telegram thuê pin / sạc':'Telegram trả pin / sạc'}/>
+    <BatteryTelegramStatus id={id} requestKey={eventKey} disabled={pending||!allowSave} title={query.data?.action==='renew'?'Telegram gia hạn pin':query.data?.action==='collect_renewal'?'Telegram thu nợ gia hạn pin':query.data?.action==='return'?'Telegram trả pin / sạc':eventKey==='rental'?'Telegram thuê pin / sạc':'Telegram thao tác pin / sạc'}/>
   </View>;
 }

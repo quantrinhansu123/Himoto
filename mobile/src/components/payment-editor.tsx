@@ -202,10 +202,13 @@ function PaymentForm({
   });
 
   const data = query.data;
+  const availablePurposes = (data?.purposes ?? []).filter(
+    (p) => !backfill || p !== "renewal",
+  );
   const selected: MobilePaymentPurpose =
-    purpose && (!data || data.purposes.includes(purpose))
+    purpose && (!data || availablePurposes.includes(purpose))
       ? purpose
-      : data?.purposes[0] ?? "debt";
+      : availablePurposes[0] ?? "debt";
   const isRefund = isRefundPurpose(selected);
   const effectiveAmount = amountTouched
     ? amount
@@ -245,13 +248,16 @@ function PaymentForm({
     !!action.key ||
     !action.checked ||
     !!action.receipt;
+  const defaultNoteForPurpose = (p: MobilePaymentPurpose, code: string) => {
+    if (p === "debt") return `Thanh toán cho hợp đồng ${code}`;
+    if (p === "deposit") return `Thu cọc hợp đồng_${code}`;
+    if (p === "renewal") return `Gia hạn hợp đồng_${code}`;
+    if (p === "deposit_refund") return `Hoàn cọc hợp đồng_${code}`;
+    if (p === "rental_refund") return `Hoàn tiền thuê hợp đồng_${code}`;
+    return `${PAYMENT_PURPOSE_LABELS[p]} · ${code}`;
+  };
   const effectiveNote =
-    note ??
-    (backfill
-      ? ""
-      : data
-        ? `${PAYMENT_PURPOSE_LABELS[selected]} · ${data.code}`
-        : "");
+    note ?? (backfill ? "" : data ? defaultNoteForPurpose(selected, data.code) : "");
   const available = data?.accounts.filter((row) => row.method === method) ?? [];
   const effectiveAccount =
     account || (available.length === 1 ? `${method}:${available[0].id}` : "");
@@ -521,7 +527,8 @@ function PaymentForm({
                     locked ||
                     query.isError ||
                     query.isFetching ||
-                    data.purposes.length === 0
+                    availablePurposes.length === 0 ||
+                    (backfill && !backfillConfirmed)
                   }
                   onPress={() => review(Date.now())}
                 />
@@ -562,9 +569,23 @@ function PaymentForm({
 
         <Card style={{ gap: 6, padding: 14 }}>
           <KeyValueRow
-            label="Tiền thuê hợp đồng"
+            label={data.billing ? "Tiền thuê và phí đã đến hạn" : "Tiền thuê hợp đồng"}
             value={money(data.totalAmount)}
           />
+          {data.billing && (
+            <>
+              <KeyValueRow
+                label="Kỳ đóng tiền sở hữu"
+                value={`${data.billing.paidPeriods}/${data.billing.periodCount} kỳ · Tổng dự kiến ${money(data.billing.expectedTotal)}`}
+              />
+              {data.billing.nextDueAt && (
+                <KeyValueRow
+                  label="Kỳ đóng tiếp theo"
+                  value={data.billing.nextDueAt.replace("T", " ")}
+                />
+              )}
+            </>
+          )}
           <KeyValueRow
             label="Đã thu tiền thuê"
             value={money(data.rentalPaid)}
@@ -628,7 +649,23 @@ function PaymentForm({
                 }
               />
             </View>
-            {session?.user.permissions.includes("contracts.settle") && (
+            {!isRefund && (
+              <Button
+                size="sm"
+                secondary
+                label="Ảnh hợp đồng đã ký & bill chuyển khoản"
+                onPress={() =>
+                  router.push({
+                    pathname: "/record-media/[entity]/[id]",
+                    params: { entity: "contracts", id, kind: "rental", referenceId: id },
+                  })
+                }
+              />
+            )}
+            {!backfill &&
+              swapId === undefined &&
+              session?.user.permissions.includes("contracts.settle") &&
+              (session.user.allStores || data.storeId === session.user.storeId) && (
               <Button
                 size="sm"
                 secondary
@@ -661,25 +698,28 @@ function PaymentForm({
           <InlineError message="Chưa cập nhật được số liệu. Nội dung đang nhập vẫn được giữ; tải lại trước khi xác nhận." />
         )}
 
-        {data.purposes.length > 0 ? (
+        {availablePurposes.length > 0 ? (
           <Card style={{ gap: 14 }}>
-            <ChoiceField
-              label="Nghiệp vụ thu/chi"
-              value={selected}
-              disabled={locked}
-              choices={data.purposes.map((value) => ({
-                value,
-                label: PAYMENT_PURPOSE_LABELS[value],
-              }))}
-              onChange={(value) => {
-                setPurpose(value as MobilePaymentPurpose);
-                setAmount("");
-                setAmountTouched(false);
-                setRenewalPicks(null);
-                setRenewalDays("1");
-                setLocalError("");
-              }}
-            />
+            {(swapId === undefined || availablePurposes.length > 1) && (
+              <ChoiceField
+                label="Nghiệp vụ thu/chi"
+                value={selected}
+                disabled={locked}
+                choices={availablePurposes.map((value) => ({
+                  value,
+                  label: PAYMENT_PURPOSE_LABELS[value],
+                }))}
+                onChange={(value) => {
+                  setPurpose(value as MobilePaymentPurpose);
+                  setAmount("");
+                  setAmountTouched(false);
+                  setNote(null);
+                  setRenewalPicks(null);
+                  setRenewalDays("1");
+                  setLocalError("");
+                }}
+              />
+            )}
             {selected === "extra" && (
               <InfoBanner
                 tone="warning"
@@ -711,18 +751,36 @@ function PaymentForm({
                 }
                 value={effectiveAmount}
                 onChangeText={(value) => {
-                  setAmount(value);
+                  setAmount(value.replace(/\D/g, ""));
                   setAmountTouched(true);
                   setLocalError("");
                 }}
                 editable={!locked}
                 keyboardType="number-pad"
-                maxLength={20}
+                maxLength={13}
                 hint={
                   /^[1-9]\d{0,12}$/.test(effectiveAmount)
                     ? `Số tiền: ${money(Number(effectiveAmount))}`
                     : "Nhập số tiền nguyên bằng VND."
                 }
+              />
+            )}
+            <RentalDateTime
+              label="thực thu/chi"
+              value={paidAt}
+              disabled={locked}
+              onChange={(value) => {
+                setPaidAt(value);
+                setLocalError("");
+              }}
+            />
+            {backfill && (
+              <CheckboxField
+                label="Xác nhận tiền đã thực thu hoặc thực chi"
+                hint="Chỉ tích xác nhận khi giao dịch thu/chi lịch sử này đã thực tế phát sinh."
+                checked={backfillConfirmed}
+                disabled={locked}
+                onChange={setBackfillConfirmed}
               />
             )}
             <ChoiceField
@@ -763,24 +821,6 @@ function PaymentForm({
                 message="Chưa có tài khoản hoạt động phù hợp với hình thức và cơ sở này."
               />
             )}
-            {backfill && (
-              <CheckboxField
-                label="Xác nhận tiền đã thực thu hoặc thực chi"
-                hint="Chỉ tích xác nhận khi giao dịch thu/chi lịch sử này đã thực tế phát sinh."
-                checked={backfillConfirmed}
-                disabled={locked}
-                onChange={setBackfillConfirmed}
-              />
-            )}
-            <RentalDateTime
-              label="thực thu/chi"
-              value={paidAt}
-              disabled={locked}
-              onChange={(value) => {
-                setPaidAt(value);
-                setLocalError("");
-              }}
-            />
             <FormField
               label="Nội dung thu/chi"
               value={effectiveNote}

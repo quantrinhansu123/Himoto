@@ -21,6 +21,9 @@ export function ShiftEvidence({report,initialCategory,initialStage='pgd',onChang
   const legacy=(report.legacy_photos||[]).filter(slot=>stage==='pgd'&&slot===category);
   const media=(report.media||[]).filter(m=>m.stage===stage&&m.category===category);
   const photoCount=legacy.length+media.filter(m=>m.mime_type.startsWith('image/')).length;
+  const videoCount=media.filter(m=>m.mime_type.startsWith('video/')).length;
+  const stagePhotoCount=(report.legacy_photos||[]).filter(()=>stage==='pgd').length+(report.media||[]).filter(m=>m.stage===stage&&m.mime_type.startsWith('image/')).length;
+  const photoLimitReached=stagePhotoCount>=60;
   async function remove(){if(!api||!session||!deleting||busy)return;const file=report.media?.find(m=>m.id===deleting);if(!file)return;setBusy(true);setError('');setDeleting(null);const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=`shift.media:${report.id}`;
     try{const intent=await pendingWrites.reserveExclusive(scope,operation,[operation,`shift.update:${report.id}`,`shift.audit:${report.id}`],()=>uuid.v4().toLowerCase());if(!intent.created)throw Error('Còn thao tác báo cáo ca chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc.');await api.deleteShiftMedia(report.id,file.id,file.stage,file.category,report.revision,intent.key);const proof=await api.shiftResult(intent.key);if(proof.receipt.id!==report.id)throw Error('Phiếu không khớp báo cáo.');await pendingWrites.complete(scope,operation,intent.key);onChanged();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   return <View style={{gap:14}}><Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'800'}}>Minh chứng PGD / KTNB</Text>
@@ -33,16 +36,17 @@ export function ShiftEvidence({report,initialCategory,initialStage='pgd',onChang
       })}
     </View>
     <Text style={{color:theme.text,fontSize:14.5,fontWeight:'700'}}>{categoryLabel(category,SHIFT_PHOTOS.find(([v])=>v===category)?.[1]||category)}</Text>
-    <KeyValueRow label="Số lượng ảnh mục này" value={photoCount? `${photoCount} ảnh đã lưu` : 'Chưa có ảnh trong mục này'} emphasize={photoCount>0} />
+    <KeyValueRow label="Số lượng minh chứng mục này" value={photoCount||videoCount ? [photoCount?`${photoCount} ảnh`:'',videoCount?`${videoCount} video`:''].filter(Boolean).join(' · ') + ' đã lưu' : 'Chưa có ảnh/video trong mục này'} emphasize={photoCount>0||videoCount>0} />
+    {photoLimitReached&&writable&&<InlineError message="Phần này đã đạt tối đa 60 ảnh minh chứng. Xóa bớt ảnh cũ nếu cần thêm ảnh mới."/>}
     {!writable&&<Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>{stage==='pgd'&&report.status==='submitted'
       ?(report.payload.report_type??'end_shift')==='end_shift'?'Báo cáo đã chốt. Mở lại báo cáo để bổ sung ảnh PGD.':'Báo cáo đã chốt. Ảnh PGD đang ở chế độ xem.'
       :stage==='audit'&&report.status==='draft'?'Chốt báo cáo trước khi thêm minh chứng KTNB.':'Tài khoản hoặc trạng thái hiện tại chỉ cho phép xem minh chứng.'}</Text>}
     <CollapsibleList key={batchKey} title="Minh chứng đã lưu" count={legacy.length+media.length}
       summary={`${legacy.length+media.length} tệp`} collapse={legacy.length+media.length>2}>
     {legacy.map(slot=><BillPhoto key={slot} context="minh chứng ca" label={`Ảnh cũ · ${slot}`} source={api!.shiftMediaSource(report.id,slot,true)}/>)}
-    {media.map(m=><Card key={m.id} style={{gap:12}}><Text style={{color:theme.text,fontWeight:'700'}}>{m.filename}</Text>{m.mime_type.startsWith('image/')?<BillPhoto context="minh chứng ca" label={m.filename} source={api!.shiftMediaSource(report.id,m.id)}/>:m.mime_type==='video/mp4'?<RecordVideoPlayer source={api!.shiftVideoSource(report.id,m.id,report.revision)} label={`Video ca · ${m.filename}`}/>:<Text style={{color:theme.muted}}>Video cũ chưa có bản MP4.</Text>}{writable&&<Button size="sm" secondary danger label={`Xóa minh chứng ca · ${m.filename}`} disabled={busy} onPress={()=>setDeleting(m.id)}/>}</Card>)}
+    {media.map(m=><Card key={m.id} style={{gap:12}}><Text style={{color:theme.text,fontWeight:'700'}}>{m.filename}</Text>{m.mime_type.startsWith('image/')?<BillPhoto context="minh chứng ca" label={m.filename} source={api!.shiftMediaSource(report.id,m.id)}/>:m.mime_type.startsWith('video/')?<RecordVideoPlayer source={api!.shiftVideoSource(report.id,m.id,report.revision)} label={`Video ca · ${m.filename}`}/>:<Text style={{color:theme.muted}}>Tệp đính kèm không hỗ trợ xem trực tiếp.</Text>}{writable&&<Button size="sm" secondary danger label={`Xóa minh chứng ca · ${m.filename}`} disabled={busy} onPress={()=>setDeleting(m.id)}/>}</Card>)}
     </CollapsibleList>
-    <PhotoBatch key={batchKey} cameraOnly captureGps disabled={!writable||busy} adapter={{identity:`shift:${report.id}:${stage}:${category}`,label:'Bộ ảnh minh chứng ca',operation:`shift.media:${report.id}`,conflicts:[`shift.media:${report.id}`,`shift.update:${report.id}`,`shift.audit:${report.id}`],
+    <PhotoBatch key={batchKey} cameraOnly captureGps disabled={!writable||busy||photoLimitReached} adapter={{identity:`shift:${report.id}:${stage}:${category}`,label:'Bộ ảnh minh chứng ca',operation:`shift.media:${report.id}`,conflicts:[`shift.media:${report.id}`,`shift.update:${report.id}`,`shift.audit:${report.id}`],
       prepare:async()=>{if(latestRevision.current.key!==batchKey||latestRevision.current.revision===null)latestRevision.current={key:batchKey,revision:(await api!.shift(String(report.id))).revision};return{revision:latestRevision.current.revision,stage,category};},
       upload:async(row,attempt,bytes)=>{const info=attempt as {revision:number;stage:'pgd'|'audit';category:string};const saved=await api!.saveShiftMedia(report.id,row.id,info.stage,info.category,info.revision,bytes,row.key,row.gps??null);latestRevision.current={key:batchKey,revision:saved.revision};const proof=await api!.shiftResult(row.key);if(proof.receipt.id!==report.id)throw Error('Phiếu minh chứng không khớp báo cáo gốc.');},
     }} nextSlot={rows=>`${category}-${rows.length+1}`} onSaved={onChanged}/>

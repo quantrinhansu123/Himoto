@@ -2,7 +2,7 @@ import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { Text, type ScrollViewInstance, type TextInputInstance } from "react-native";
+import { Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { STORE_KINDS, MOBILE_STORE_STATUSES, validateStoreCreation, validateStoreEdits, type StoreCreation, type MobileStoreProfile, type MobileStoreManagers } from "../../../shared/mobile-stores";
 import { useSession } from "@/providers/session";
@@ -29,7 +29,13 @@ function StoreForm({ profile, managers }: { profile: MobileStoreProfile | null; 
     if (Object.keys(next).length) { scroll.current?.scrollTo({ y: 0 }); requestAnimationFrame(() => inputs.current[Object.keys(next)[0]]?.focus()); return; }
     setConfirm(true);
   }
-  return <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 24 + insets.bottom, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+  return <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 24 + insets.bottom, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}
+      footer={<View style={{ padding: 14, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}>
+        <View style={{ maxWidth: 724, width: "100%", alignSelf: "center", flexDirection: "row", gap: 10 }}>
+          <Button equalWidth secondary label="Hủy" disabled={write.busy} onPress={() => router.back()} />
+          <Button equalWidth label={profile ? "Rà soát và lưu cơ sở" : "Rà soát và tạo cơ sở"} loading={write.busy || write.checking} disabled={write.pending} onPress={review} />
+        </View>
+      </View>}>
       <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>{profile ? "Chỉnh sửa cơ sở" : "Thêm cơ sở"}</Text>
       {!!Object.keys(errors).length && <InlineError message="Kiểm tra các trường được đánh dấu trước khi lưu cơ sở." />}
       {write.pending && <InlineError message="Cơ sở còn yêu cầu chưa rõ kết quả. Mở Tài khoản để đối chiếu trước khi lưu tiếp." />}
@@ -38,13 +44,12 @@ function StoreForm({ profile, managers }: { profile: MobileStoreProfile | null; 
       <Card style={{ gap: 16 }}>
         {profile ? <Text style={{ color: theme.muted }}>{profile.code} · {STORE_KINDS.find(row => row.value === profile.kind)?.label || profile.kind}</Text> : <>
           <FormField label="Mã cơ sở" value={form.code} onChangeText={value => change("code", value)} editable={!locked} maxLength={191} autoCapitalize="characters" error={errors.code} hint="Để trống để tạo mã tự động. Dùng chữ không dấu, số, dấu - hoặc _." inputRef={value => { inputs.current.code = value; }} />
-          <ChoiceField label="Loại cơ sở" value={form.kind} choices={STORE_KINDS} onChange={value => change("kind", value)} disabled={locked} error={errors.kind} />
+          <ChoiceField label="Loại cơ sở *" value={form.kind} choices={STORE_KINDS} onChange={value => change("kind", value)} disabled={locked} error={errors.kind} />
         </>}
-        {([{ key: "name", label: "Tên cơ sở", required: true }, { key: "phone", label: "Số điện thoại" }, { key: "address", label: "Địa chỉ" }] as const).map(field => <FormField key={field.key} label={field.label} value={form[field.key]} onChangeText={value => change(field.key, value)} editable={!locked} maxLength={255} keyboardType={field.key === "phone" ? "phone-pad" : "default"} autoCapitalize={field.key === "phone" ? "none" : "sentences"} error={errors[field.key]} inputRef={value => { inputs.current[field.key] = value; }} />)}
+        {([{ key: "name", label: "Tên cơ sở *" }, { key: "phone", label: "Số điện thoại" }, { key: "address", label: "Địa chỉ" }] as const).map(field => <FormField key={field.key} label={field.label} value={form[field.key]} onChangeText={value => change(field.key, value)} editable={!locked} maxLength={255} keyboardType={field.key === "phone" ? "phone-pad" : "default"} autoCapitalize={field.key === "phone" ? "none" : "sentences"} error={errors[field.key]} inputRef={value => { inputs.current[field.key] = value; }} />)}
         <ChoiceField label="Người phụ trách cơ sở" value={form.user_id === null ? "" : String(form.user_id)} choices={choices} onChange={value => change("user_id", value ? Number(value) : null)} searchable disabled={locked} error={errors.user_id} />
-        <ChoiceField label="Trạng thái cơ sở" value={form.status} choices={MOBILE_STORE_STATUSES} onChange={value => change("status", value)} disabled={locked} error={errors.status} />
+        <ChoiceField label="Trạng thái cơ sở *" value={form.status} choices={MOBILE_STORE_STATUSES} onChange={value => change("status", value)} disabled={locked} error={errors.status} />
       </Card>
-      <Button label={profile ? "Rà soát và lưu cơ sở" : "Rà soát và tạo cơ sở"} loading={write.busy || write.checking} disabled={write.pending} onPress={review} />
     </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title={profile ? "Lưu thay đổi cơ sở?" : "Tạo cơ sở?"} message={`${form.name.trim()}\n${MOBILE_STORE_STATUSES.find(row => row.value === form.status)?.label}\nPhụ trách: ${choices.find(row => row.value === (form.user_id === null ? "" : String(form.user_id)))?.label}`} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); void write.save(profile ? { ...details(), revision: profile.revision } : creation()); }} />}
     {write.exit && <ConfirmEdit title="Rời biểu mẫu cơ sở?" message="Thông tin chưa gửi trong biểu mẫu sẽ mất. Yêu cầu đã gửi vẫn giữ mã để đối chiếu trong Tài khoản." confirmLabel="Rời biểu mẫu" onCancel={write.cancelExit} onConfirm={write.leave} busy={write.busy} />}

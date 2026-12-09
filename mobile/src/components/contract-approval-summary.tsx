@@ -12,7 +12,7 @@ export function ContractApprovalSummary({ id }: { id: string }) {
   if (query.isPending) return <Text style={{ color: theme.muted }}>Đang kiểm tra điều kiện duyệt hợp đồng…</Text>;
   if (query.isError) return <Card style={{ gap: 12 }}><InlineError message="Chưa kiểm tra được trạng thái duyệt hợp đồng." /><Button secondary label="Kiểm tra lại trạng thái duyệt" onPress={() => void query.refetch()} /></Card>;
   const state = query.data.approval;
-  if (!state) return null;
+  if (!state || state.status === 'cancelled') return null;
   return <Card style={{ gap: 10 }}>
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>Duyệt thuê sở hữu</Text>

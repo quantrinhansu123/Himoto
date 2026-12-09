@@ -8,8 +8,8 @@ import { pendingWrites } from "@/lib/pending-writes";
 import { useTheme } from "@/theme";
 import { Button,Card,InfoBanner,InlineError,KeyValueRow,StateView,StatusBadge } from "@/components/ui";
 import { ShiftSummary } from "@/components/shift-summary";
-type EvidenceCategory = "batteries" | "cash" | "personal" | "company" | "door";
-const EVIDENCE_CATEGORIES: readonly EvidenceCategory[] = ["batteries", "cash", "personal", "company", "door"];
+type EvidenceCategory = "vehicles" | "batteries" | "cash" | "personal" | "company" | "door";
+const EVIDENCE_CATEGORIES: readonly EvidenceCategory[] = ["vehicles", "batteries", "cash", "personal", "company", "door"];
 function Result({requestKey,evidence}:{requestKey:string;evidence?:EvidenceCategory}){
   const{api,session}=useSession(),theme=useTheme(),cache=useQueryClient(),[busy,setBusy]=useState(false),[error,setError]=useState("");const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const query=useQuery({queryKey:["shift-result",session!.user.id,requestKey],queryFn:({signal})=>api!.shiftResult(requestKey,signal),retry:false});

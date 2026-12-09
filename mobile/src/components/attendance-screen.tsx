@@ -14,6 +14,7 @@ import { Button, Card, Chip, InfoBanner, InlineError, KeyValueRow, PaginationBar
 import { ChoiceField, FormField } from '@/components/form-fields';
 import { DateField } from '@/components/date-field';
 import { ConfirmEdit, EditorSheet } from '@/components/editor-sheet';
+import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 import { ApiError } from '@/lib/api';
 import { captureAttendancePhoto, locateAttendance } from '@/lib/attendance-capture';
 import { haptics } from '@/lib/haptics';
@@ -60,6 +61,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
   const [deleting, setDeleting] = useState<AttendanceEntry | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const query = useQuery({ queryKey: ['attendance', session!.user.id, session!.user.storeId, session!.user.permissions.join(','), canReviewOther, historyOnly, from, to, historyStore, page], queryFn: async ({ signal }) => historyOnly ? api!.attendance(new URLSearchParams({ from, to, store: historyStore, page: String(page) }).toString(), signal) : { ...await api!.attendanceOverview(signal), rows: [] as AttendanceEntry[], total: 0, page: 1 }, enabled: !!api && (!historyOnly || from <= to) });
   const { server_now: serverNow } = query.data ?? {};
   const { dataUpdatedAt, refetch } = query;
@@ -353,7 +355,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
           <StatusBadge status={row.clock_out_at ? 'completed' : 'active'} label={row.clock_out_at ? 'Đã ra ca' : 'Đang trong ca'} />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-          <Text style={{ color: theme.muted, fontSize: 12.5 }}>{row.store_name || 'Chưa có cơ sở'}</Text>
+          <Text style={{ color: theme.muted, fontSize: 12.5 }}>{row.store_name || 'Chưa có cơ sở'} · #{row.id}</Text>
           {row.can_manage && (row.in_gps_alert || row.out_gps_alert) && (
             <StatusBadge status="overdue" label="Lệch vị trí GPS (>200m)" />
           )}
@@ -361,11 +363,19 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
         <View style={{ gap: 2 }}>
           <KeyValueRow label="Vào ca" value={dateTime(row.clock_in_at)} />
           {!!row.in_location?.note && <KeyValueRow label="Ghi chú vào ca" value={row.in_location.note} />}
-          <KeyValueRow label="Ra ca" value={row.clock_out_at ? dateTime(row.clock_out_at) : 'Chưa chấm ra'} />
+          <KeyValueRow label="Ra ca" value={row.clock_out_at ? dateTime(row.clock_out_at) : 'Chưa chấm công ra'} />
           {!!row.out_location?.note && <KeyValueRow label="Ghi chú ra ca" value={row.out_location.note} />}
-          <KeyValueRow label="Ca đăng ký" value={`${row.shift_name === 'O' ? 'Nghỉ' : row.shift_name || 'Chưa đăng ký'}${row.scheduled_in && row.scheduled_out ? ` (${dateTime(row.scheduled_in)} → ${dateTime(row.scheduled_out)})` : ''}`} />
-          {row.late_minutes !== null && <KeyValueRow label="Trễ / sớm" valueColor={row.late_minutes ? theme.warning : theme.success} value={`${row.late_minutes ? `Muộn ${row.late_minutes}p` : 'Đúng giờ'}${row.early_leave_minutes ? ` · Sớm ${row.early_leave_minutes}p` : ''}`} />}
-          <KeyValueRow label="Công thực tế" strong value={`${row.earned_credit != null ? row.earned_credit.toLocaleString('vi-VN', { maximumFractionDigits: 4 }) : row.credit_on_other_row ? 'Gộp cùng ca' : row.standard_credit == null ? 'Chưa đăng ký ca' : 'Chưa chốt'}${typeof row.standard_credit === 'number' ? ` / ${row.standard_credit.toLocaleString('vi-VN')}` : ''}`} />
+          <KeyValueRow label="Ca đăng ký" value={`${row.shift_name === 'O' ? 'Ngày nghỉ (O)' : row.shift_name || 'Chưa đăng ký'}${row.scheduled_in && row.scheduled_out ? ` (${dateTime(row.scheduled_in)} → ${dateTime(row.scheduled_out)})` : ''}`} />
+          {row.shift_name === 'O' ? (
+            <KeyValueRow label="Trễ / sớm" value="Ngày nghỉ" />
+          ) : row.late_minutes !== null && (
+            <KeyValueRow
+              label="Trễ / sớm"
+              valueColor={row.late_minutes > 0 || (row.early_leave_minutes ?? 0) > 0 ? theme.warning : theme.success}
+              value={`${row.late_minutes ? `Muộn ${row.late_minutes}p` : 'Đúng giờ'} · ${!row.clock_out_at ? 'Chưa chấm công ra' : row.early_leave_minutes ? `Sớm ${row.early_leave_minutes}p` : 'Đủ giờ'}`}
+            />
+          )}
+          <KeyValueRow label="Công thực tế" strong value={`${row.earned_credit != null ? row.earned_credit.toLocaleString('vi-VN', { maximumFractionDigits: 4 }) : row.credit_on_other_row ? 'Tổng hợp cùng ca' : row.standard_credit == null ? 'Chưa đăng ký ca' : 'Chưa chốt'}${typeof row.standard_credit === 'number' ? ` / ${row.standard_credit.toLocaleString('vi-VN')}` : ''}`} />
         </View>
         <View style={{ gap: 8, paddingTop: 2 }}>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -388,7 +398,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
           )}
           {row.clock_out_at && row.has_out_photo === false && copy('Không có ảnh ra ca.')}
         </View>}
-        {evidence === String(row.id) && (['in', 'out'] as const).map(side => { const hasSide = side === 'in' || Boolean(row.clock_out_at); if (!hasSide) return null; const loc = side === 'in' ? row.in_location : row.out_location; const nearest = side === 'in' ? row.in_nearest_store : row.out_nearest_store; const hasPhoto = side === 'in' || row.has_out_photo !== false; const photoSource = hasPhoto ? api!.supportPhoto('attendance', String(row.id), side) : null; return <View key={side} style={{ gap: 8 }}><Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>{side === 'in' ? 'Ảnh vào ca' : 'Ảnh ra ca'}</Text>{photoSource ? <Image cachePolicy="memory" source={{ ...photoSource, cacheKey: JSON.stringify([session!.user.id, session!.user.storeId, session!.user.allStores, session!.sessionId || session!.expiresAt, photoSource.uri]) }} style={{ width: '100%', aspectRatio: 4 / 3, borderRadius: 10 }} contentFit="contain" accessibilityLabel={`Ảnh ${side === 'in' ? 'vào' : 'ra'} ca #${row.id}`} /> : copy('Chưa có ảnh chấm công.')}{loc ? <>{nearest ? <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Cơ sở gần nhất: {nearest.store_name} · {Math.round(nearest.distance_m).toLocaleString('vi-VN')} m</Text> : nearest === null ? copy('Chưa có cơ sở được cấu hình tọa độ để đối chiếu.') : null}{!!loc.note && copy(`Ghi chú: ${loc.note}`)}{copy(`GPS ${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)} · sai số ${Math.round(loc.accuracy)} m`)}<Button size="sm" secondary label="Mở vị trí trên Google Maps" onPress={() => void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${loc.latitude},${loc.longitude}`)}`)} /></> : copy('Chưa ghi nhận GPS')}</View>; })}
+        {evidence === String(row.id) && (['in', 'out'] as const).map(side => { const hasSide = side === 'in' || Boolean(row.clock_out_at); if (!hasSide) return null; const loc = side === 'in' ? row.in_location : row.out_location; const nearest = side === 'in' ? row.in_nearest_store : row.out_nearest_store; const hasPhoto = side === 'in' || row.has_out_photo !== false; const photoSource = hasPhoto ? api!.supportPhoto('attendance', String(row.id), side) : null; const imgKey = `${row.id}:${side}`; return <View key={side} style={{ gap: 8 }}><Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>{side === 'in' ? 'Ảnh vào ca' : 'Ảnh ra ca'}</Text>{photoSource && !brokenImages[imgKey] ? <Image cachePolicy="memory" source={{ ...photoSource, cacheKey: JSON.stringify([session!.user.id, session!.user.storeId, session!.user.allStores, session!.sessionId || session!.expiresAt, photoSource.uri]) }} onError={() => setBrokenImages(prev => ({ ...prev, [imgKey]: true }))} style={{ width: '100%', aspectRatio: 4 / 3, borderRadius: 10 }} contentFit="contain" accessibilityLabel={`Ảnh ${side === 'in' ? 'vào' : 'ra'} ca #${row.id}`} /> : copy(brokenImages[imgKey] ? 'Không tải được ảnh chấm công.' : 'Chưa có ảnh chấm công.')}{loc ? <>{nearest ? <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Cơ sở gần nhất: {nearest.store_name} · {Math.round(nearest.distance_m).toLocaleString('vi-VN')} m</Text> : nearest === null ? copy('Chưa có cơ sở được cấu hình tọa độ để đối chiếu.') : null}{!!loc.note && copy(`Ghi chú: ${loc.note}`)}{copy(`GPS ${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)} · sai số ${Math.round(loc.accuracy)} m`)}<Button size="sm" secondary label="Mở vị trí trên Google Maps" onPress={() => void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${loc.latitude},${loc.longitude}`)}`)} /></> : copy('Chưa ghi nhận GPS')}</View>; })}
       </Card>}
       ListEmptyComponent={historyOnly && !query.isPending && !query.isError ? <StateView title="Chưa có chấm công" message="Không có lượt chấm công trong khoảng ngày đã chọn." /> : undefined}
       ListFooterComponent={historyOnly && query.data && query.data.total > 50 ? <PaginationBar page={query.data.page} pages={Math.max(1, Math.ceil(query.data.total / 50))} total={query.data.total} unit="lượt" disabled={query.isFetching} onChange={nextPage => { setPage(nextPage); listRef.current?.scrollToOffset({ offset: 0, animated: true }); }} /> : undefined} />
@@ -404,7 +414,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
       />
     )}
     {action && <EditorSheet title={action === 'in' ? 'Chấm công vào ca' : 'Chấm công ra ca'} onClose={() => { if (!busy) { clockSessionRef.current++; initialLocationRef.current = null; setLocating(false); setAction(null); if (!pending) { photo?.dispose(); setPhoto(null); setLocation(null); } } }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
+      <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
         {copy(locating ? 'Đang tự động lấy vị trí GPS… Nếu thiết bị hỏi quyền vị trí, hãy chọn Cho phép. Bạn có thể chụp ảnh ngay trong lúc chờ.' : 'Chụp ảnh hiện tại để xác nhận chấm công. Vị trí gần nhất (trong 60 giây) sẽ được dùng ngay khi xác nhận.')}
         {(pending?.photo || photo) && <Image cachePolicy="none" source={{ uri: (pending?.photo || photo)!.uri }} style={{ width: '100%', aspectRatio: 4 / 3, borderRadius: 12 }} contentFit="contain" accessibilityLabel="Ảnh chấm công vừa chụp" />}
         <Button secondary label={photo ? 'Chụp lại ảnh' : 'Chụp ảnh'} disabled={busy || !!pending} onPress={() => { void run(async () => { const controller = new AbortController(); camera.current = controller; const next = await captureAttendancePhoto(controller.signal); if (next) { if (!alive.current) { next.dispose(); return; } photo?.dispose(); setPhoto(next); } }); }} />
@@ -424,10 +434,10 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
           )}
         </View>}
         {pending && copy('Ảnh và mã chấm công đã được giữ trên máy. Bấm thử lại sẽ tự đối chiếu với máy chủ trước khi gửi.')}
-        <Button label={locating && busy ? 'Đang lấy vị trí GPS…' : busy ? 'Đang gửi chấm công…' : pending ? 'Thử lại gửi chấm công' : action === 'in' ? 'Xác nhận vào ca' : 'Xác nhận ra ca'} disabled={!pending && !photo} loading={busy} onPress={() => { void run(save); }} />
+        <Button label={locating ? 'Đang lấy vị trí GPS…' : busy ? 'Đang gửi chấm công…' : pending ? 'Thử lại gửi chấm công' : action === 'in' ? 'Xác nhận vào ca' : 'Xác nhận ra ca'} disabled={(!pending && !photo) || locating} loading={busy} onPress={() => { void run(save); }} />
         {pending && <Button secondary label="Đối chiếu lần chấm đang chờ" disabled={busy} onPress={() => { void run(resolve); }} />}
         {!pending && !photo && copy('Chụp ảnh hiện tại để bật nút xác nhận chấm công.')}
-      </ScrollView>
+      </KeyboardFormScrollView>
     </EditorSheet>}
   </>;
 }

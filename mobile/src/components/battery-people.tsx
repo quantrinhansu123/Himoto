@@ -23,7 +23,7 @@ export function BatteryCustomerPicker({value,onChange,disabled}:{value:BatteryCu
   useEffect(()=>{
     if(skipInitial.current){skipInitial.current=false;return;}
     const digits=input.replace(/\D/g,'');
-    if(!allowed||disabled||digits.length<9||digits.length>13)return;
+    if(!allowed||latest.current.disabled||digits.length<9||digits.length>13)return;
     const snapshot=batteryCustomerSnapshot(latest.current.value),controller=new AbortController(),timer=setTimeout(()=>{
       setState('loading');setError('');setKept(false);setMatches([]);setHasMore(false);
       void api!.draftCustomer({query:digits},controller.signal).then(result=>{
@@ -36,7 +36,7 @@ export function BatteryCustomerPicker({value,onChange,disabled}:{value:BatteryCu
       }).catch(cause=>{if(!controller.signal.aborted){setError((cause as Error).message);setState('error');}});
     },350);
     return()=>{clearTimeout(timer);controller.abort();};
-  },[api,input,retry,allowed,disabled]);
+  },[api,input,retry,allowed]);
   if(!allowed)return <Text style={{color:theme.muted,lineHeight:24}}>Tài khoản chưa có quyền tra cứu khách hàng. Nhập thông tin bên thuê trực tiếp.</Text>;
   function choose(person:MobileDraftCustomer){if(disabled)return;onChange(batteryCustomerValues(person.id,person.details));setMatches([]);setHasMore(false);setKept(false);setState('found');}
   return <View style={{gap:14}}><FormField label="Tra cứu CCCD hoặc SĐT khách thuê pin" value={input} onChangeText={next=>{setInput(next);setState('idle');setMatches([]);setHasMore(false);setKept(false);setError('');}} editable={!disabled} keyboardType="number-pad" maxLength={32} hint="Nhập đủ 9–13 số để tra cứu chính xác trên tất cả cơ sở."/>

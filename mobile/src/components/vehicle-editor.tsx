@@ -141,7 +141,7 @@ function VehicleForm({
         editable={!locked}
         maxLength={isMoney ? max + 4 : max}
         keyboardType={"numeric" in field || isMoney ? "number-pad" : "default"}
-        autoCapitalize={key === "license" ? "characters" : "none"}
+        autoCapitalize={key === "license" || key === "chassis" || key === "engine" ? "characters" : "none"}
         error={errors[key]}
         inputRef={(value) => {
           inputs.current[key] = value;
@@ -202,7 +202,7 @@ function VehicleForm({
             {profile ? "Chỉnh sửa xe" : "Thêm xe"}
           </Text>
           <Text style={{ color: theme.muted, fontSize: 13 }}>
-            {profile ? `${profile.values.license} · ${profile.values.name}` : "Lưu trực tiếp vào hệ thống"}
+            {profile ? `#${profile.id} · ${profile.values.license} · ${profile.values.name}` : "Lưu trực tiếp vào hệ thống"}
           </Text>
         </View>
 
@@ -229,16 +229,13 @@ function VehicleForm({
               year: form.year,
             }}
             disabled={write.busy || write.pending || write.checking}
-            onApply={(values) => {
+            onApply={(values, appliedKeys) => {
               setForm((current) => ({ ...current, ...values }));
-              setErrors((current) => ({
-                ...current,
-                license: undefined,
-                chassis: undefined,
-                engine: undefined,
-                color: undefined,
-                year: undefined,
-              }));
+              setErrors((current) => {
+                const next = { ...current };
+                for (const key of appliedKeys) next[key] = undefined;
+                return next;
+              });
             }}
           />
         )}

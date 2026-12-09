@@ -65,21 +65,24 @@ export function ShiftReopen({report}:{report:ShiftReport}){
     {!!(error||query.error?.message)&&<InlineError message={error||query.error!.message}/>}
     {query.isError&&<Button size="sm" secondary label="Kiểm tra lại trạng thái mở báo cáo" onPress={()=>{void query.refetch();}}/>}
     {!!state?.blocked_reason&&state.status==="submitted"&&<Text style={{color:theme.muted,fontSize:13}}>{state.blocked_reason}</Text>}
-    {waiting&&<Text style={{color:theme.muted,fontSize:13}}>Đang thu hồi Telegram. Ứng dụng sẽ cập nhật khi báo cáo trở về bản nháp.</Text>}
+    {waiting&&<View style={{gap:8}}>
+      <Text style={{color:theme.muted,fontSize:13}}>Đang thu hồi Telegram. Ứng dụng sẽ cập nhật khi báo cáo trở về bản nháp.</Text>
+      <Button size="sm" secondary label="Kiểm tra tiến độ" loading={query.isFetching} onPress={()=>{void query.refetch();}}/>
+    </View>}
     {canResume&&!state?.blocked_reason&&<Button size="sm" secondary label="Tiếp tục yêu cầu thu hồi" loading={busy} onPress={()=>{void submit(true);}}/>}
     {request?.state==="failed"&&<InlineError message={request.error||"Chưa thu hồi được Telegram. Kiểm tra tiến độ rồi thử lại."}/>}
     {state?.status==="submitted"&&!state.blocked_reason&&!waiting&&(!open
       ?<Button size="sm" secondary label="Thu hồi Telegram và mở lại báo cáo" onPress={()=>{setReason(request?.reason??"");setManual(false);setOpen(true);}}/>
       :<>
         {needsCheck&&<Text style={{color:theme.muted,fontSize:13}}>Telegram chưa trả kết quả gửi. Kiểm tra nhóm trước khi mở lại để tránh gửi trùng.</Text>}
-        <FormField label="Lý do mở lại báo cáo" value={reason} onChangeText={setReason} editable={!busy} multiline maxLength={500}/>
+        <FormField label="Lý do mở lại báo cáo" placeholder="VD: Bổ sung ảnh kiểm kê xe, cập nhật số liệu tiền…" value={reason} onChangeText={setReason} editable={!busy} multiline maxLength={500}/>
         {state.can_manual&&<ChoiceField label={needsCheck?"Kiểm tra nhóm Telegram":"Cách thu hồi Telegram"} value={manual?"manual":"automatic"} choices={[
           {value:"automatic",label:needsCheck?"Chưa kiểm tra":"Hệ thống thu hồi tin"},
           {value:"manual",label:SHIFT_REOPEN_TELEGRAM_CHECK},
         ]} disabled={busy} onChange={v=>setManual(v==="manual")}/>}
         <View style={{flexDirection:"row",gap:8}}>
           <Button size="sm" equalWidth label={needsCheck?"Mở lại báo cáo":"Xác nhận mở lại"} loading={busy} disabled={!reason.trim()||needsCheck&&!manual}
-            onPress={()=>{if(needsCheck)void submit();else setConfirm(true);}}/>
+            onPress={()=>{setConfirm(true);}}/>
           <Button size="sm" equalWidth secondary label="Đóng phần mở lại" disabled={busy} onPress={()=>{setOpen(false);setManual(false);}}/>
         </View>
       </>)}

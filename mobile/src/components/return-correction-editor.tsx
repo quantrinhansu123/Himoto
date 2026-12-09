@@ -18,6 +18,7 @@ import { ConfirmEdit } from './editor-sheet';
 const local = (stamp: string) => new Date(Date.parse(stamp) + 7 * 3600000).toISOString().slice(0, 16);
 export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initialItem?: string }) {
   const [page, setPage] = useState(1), [anchor, setAnchor] = useState(initialItem ?? ''), [dirty, setDirty] = useState(false), [version, setVersion] = useState(0);
+  const [mediaLineId, setMediaLineId] = useState('');
   const write = useReturnCorrectionWrite(id, page), { api, session } = useSession(), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
   const [confirm, setConfirm] = useState<MobileReturnCorrectionInput | null>(null), [exit, setExit] = useState<(() => void) | null>(null), [switchTo, setSwitchTo] = useState(''), [reload, setReload] = useState(false);
   const disablePrevention = usePreventRemove(write.busy || dirty && !write.proof, ({ repeat }) => setExit(() => repeat));
@@ -42,7 +43,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
             <Text style={text}>Hợp đồng #{write.proof.receipt.id} · phiên bản ghi nhận {write.proof.receipt.revision}.</Text>
             <Text style={muted}>Mở hợp đồng để xem hồ sơ hiện tại. Lịch sử giữ lần sửa và các phiếu đã thay thế.</Text>
             <Button label="Đã kiểm tra, mở hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention)} />
-            <Button secondary label="Gửi Telegram trả xe" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention, () => router.replace({ pathname: '/contract-telegram/[id]', params: { id, eventKind: 'return', ...(itemId ? { returnItemId: itemId } : {}) } }))} />
+            <Button secondary label="Gửi Telegram trả xe" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention, () => router.replace({ pathname: '/contract-telegram/[id]', params: { id, eventKind: 'return', ...(data?.eventKey ? { event: data.eventKey } : {}), ...(itemId ? { returnItemId: itemId } : {}) } }))} />
           </> : <><Text style={text}>Mở kết quả đã ghi hoặc khóa mã chưa ghi trước khi cho lưu lại.</Text><Button label="Đối chiếu sửa hồ sơ trả xe" loading={write.busy} onPress={() => void write.resolve()} /></>}
         </Card>}
         {options && !write.key && <>
@@ -57,11 +58,21 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
         {data && !write.key && <Card style={{ gap: 10 }}>
           {data.allReturned !== false && <Button secondary label="Bổ sung hoàn cọc" disabled={disabled || dirty}
             onPress={() => router.push({ pathname: '/deposit-refund/[id]/[itemId]', params: { id, itemId, event: data.eventKey } })} />}
-          <Button secondary label="Ảnh và video lượt trả" disabled={disabled || dirty}
-            onPress={() => router.push({ pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id, kind: 'return', referenceId: String(data.lines[0]?.id || itemId) } })} />
+          {data.lines.length > 1 && <ChoiceField
+            label="Xe cần xem / sửa ảnh lượt trả"
+            value={data.lines.some(l => String(l.id) === mediaLineId) ? mediaLineId : String(data.lines[0]?.id || itemId)}
+            choices={data.lines.map(l => ({ value: String(l.id), label: `${l.license || l.name} · lượt #${l.id}` }))}
+            disabled={disabled}
+            onChange={setMediaLineId}
+          />}
+          <Button secondary label="Ảnh và video lượt trả" disabled={disabled}
+            onPress={() => {
+              const targetRef = data.lines.some(l => String(l.id) === mediaLineId) ? mediaLineId : String(data.lines[0]?.id || itemId);
+              router.push({ pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id, kind: 'return', referenceId: targetRef } });
+            }} />
           <Button secondary label="Kiểm tra và gửi Telegram trả xe" disabled={disabled || dirty}
             onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, event: data.eventKey, eventKind: 'return', returnItemId: itemId } })} />
-          {dirty && <Text style={muted}>Lưu các thay đổi của lượt trả để mở những thao tác trên.</Text>}
+          {dirty && <Text style={muted}>Lưu các thay đổi của lượt trả trước khi bổ sung hoàn cọc hoặc gửi Telegram.</Text>}
         </Card>}
         {data && <ReturnCorrectionForm key={`${data.anchorItemId}:${version}`} initial={data} disabled={disabled || !!data.blockedReason} onDirty={() => { setDirty(true); if (!anchor) setAnchor(itemId); }} onReview={setConfirm} />}
         {data && !write.key && <Button secondary label="Tải hồ sơ lượt trả mới nhất" disabled={write.busy || profile.isFetching} onPress={() => setReload(true)} />}
@@ -108,10 +119,10 @@ function ReturnCorrectionForm({ initial, disabled, onDirty, onReview }: { initia
     {line && vehicle && <Card style={{ gap: 16 }}>
       <Text accessibilityRole="header" style={{ ...text, fontSize: 20, fontWeight: '700' }}>{vehicle.license || vehicle.name}</Text><Text style={muted}>Hẹn trả: {dateTime(vehicle.scheduledReturnAt || '')}{vehicle.reconciled ? ' · ngày thu hồi cũ chưa được đối chiếu.' : ''}</Text>
       <RentalDateTime label="trả xe thực tế cần sửa" value={line.returned_at} disabled={disabled} onChange={returned_at => updateLine({ returned_at })} />
-      <FormField label="Phí trễ thực tế (VND)" value={line.fee_override || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={fee_override => updateLine({ fee_override })} />
-      <FormField label="Phí sửa chữa thực tế (VND)" value={line.repair_fee || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={repair_fee => updateLine({ repair_fee })} />
-      <FormField label="Giảm tiền thuê trả sớm (VND)" value={line.early_discount || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={early_discount => updateLine({ early_discount })} />
-      <FormField label="Đơn giá trễ mỗi giờ (VND)" value={line.hourly_rate} keyboardType="number-pad" maxLength={7} editable={!disabled} onChangeText={hourly_rate => updateLine({ hourly_rate })} />
+      <FormField label="Phí trễ thực tế (VND)" value={line.fee_override || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={fee_override => updateLine({ fee_override: fee_override.replace(/\D/g, '') })} />
+      <FormField label="Phí sửa chữa thực tế (VND)" value={line.repair_fee || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={repair_fee => updateLine({ repair_fee: repair_fee.replace(/\D/g, '') })} />
+      <FormField label="Giảm tiền thuê trả sớm (VND)" value={line.early_discount || ''} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={early_discount => updateLine({ early_discount: early_discount.replace(/\D/g, '') })} />
+      <FormField label="Đơn giá trễ mỗi giờ (VND)" value={line.hourly_rate} keyboardType="number-pad" maxLength={7} editable={!disabled} onChangeText={hourly_rate => updateLine({ hourly_rate: hourly_rate.replace(/\D/g, '') })} />
       <FormField label="Nội dung sửa chữa lượt trả" value={line.repair_note || ''} multiline maxLength={1000} editable={!disabled} onChangeText={repair_note => updateLine({ repair_note })} />
     </Card>}
     <Card style={{ gap: 16 }}>
@@ -119,9 +130,10 @@ function ReturnCorrectionForm({ initial, disabled, onDirty, onReview }: { initia
       {rows.length > 0 && <ChoiceField label="Khoản thu / hoàn cần sửa" value={String(rowKey)} choices={rows.map((r, i) => ({ value: String(r.key), label: `Khoản ${i + 1} · ${labels[r.kind]} · ${money(Number(r.amount || 0))}` }))} disabled={disabled} onChange={v => setRowKey(Number(v))} />}
       {row && <>
         <ChoiceField label="Loại khoản thu / hoàn" value={row.kind} choices={Object.entries(labels).filter(([kind]) => kind !== 'rental_refund' || kind === row.kind || !rows.some(r => r.kind === kind)).map(([value, label]) => ({ value, label }))} disabled={disabled} onChange={v => updateRow({ kind: v as Kind })} />
-        <FormField label="Số tiền thực tế khoản thu / hoàn (VND)" value={row.amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={amount => updateRow({ amount })} />
-        <ChoiceField label="Hình thức khoản thu / hoàn" value={row.method} choices={[{ value: 'cash', label: 'Tiền mặt' }, { value: 'transfer', label: 'CK tài khoản cá nhân' }, { value: 'company_transfer', label: 'CK tài khoản công ty' }]} disabled={disabled} onChange={v => updateRow({ method: v as Row['method'], account_id: 0 })} />
+        <FormField label="Số tiền thực tế khoản thu / hoàn (VND)" value={row.amount} keyboardType="number-pad" maxLength={13} editable={!disabled} onChangeText={amount => updateRow({ amount: amount.replace(/\D/g, '') })} />
+        <ChoiceField label="Hình thức khoản thu / hoàn" value={row.method} choices={[{ value: 'cash', label: 'Tiền mặt' }, { value: 'transfer', label: 'CK tài khoản cá nhân' }, { value: 'company_transfer', label: 'CK tài khoản công ty' }]} disabled={disabled} onChange={v => { const nextAccounts = initial.accounts.filter(a => a.method === v); updateRow({ method: v as Row['method'], account_id: nextAccounts.length === 1 ? nextAccounts[0].id : 0 }); }} />
         <ChoiceField label="Tài khoản / két khoản thu / hoàn" value={String(row.account_id || '')} searchable choices={[{ value: '', label: 'Chọn tài khoản / két' }, ...initial.accounts.filter(a => a.method === row.method).map(a => ({ value: String(a.id), label: a.label }))]} disabled={disabled} onChange={v => updateRow({ account_id: Number(v) })} />
+        {initial.accounts.filter(a => a.method === row.method).length === 0 && <InlineError message="Chưa có tài khoản / két hoạt động phù hợp với hình thức này." />}
         <RentalDateTime label="thực tế thu / hoàn khoản đang sửa" value={row.paid_at} disabled={disabled} onChange={paid_at => updateRow({ paid_at })} />
         {row.kind === 'rental_refund' && row.method !== 'cash' && <>
           <FormField label="Ngân hàng người nhận hoàn" value={row.recipient_bank || ''} maxLength={150} editable={!disabled} onChangeText={recipient_bank => updateRow({ recipient_bank })} />

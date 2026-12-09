@@ -105,7 +105,7 @@ function PreparationForm({ id }: { id: string }) {
       const match = data.accounts.find((a) => a.method === method);
       return match ? `${match.method}:${match.id}` : "";
     };
-    const paidAt = historicalReceiptTime(data.startsAt);
+    const paidAt = reserving ? now() : historicalReceiptTime(data.startsAt);
     const next: CollectionRow[] = [];
     const rentalRemain = data.totalAmount != null && data.rentalPaid != null ? Math.max(0, data.totalAmount - data.rentalPaid) : 0;
     const depositRemain = data.depositAmount != null ? Math.max(0, data.depositAmount - data.depositPaid) : 0;
@@ -121,7 +121,7 @@ function PreparationForm({ id }: { id: string }) {
         paidAt,
       });
     }
-    if (!data.reservation && depositRemain > 0) {
+    if (!reserving && depositRemain > 0) {
       const method = methodFromText(data.expectedDepositMethod);
       next.push({
         key: 2,
@@ -392,9 +392,13 @@ function PreparationForm({ id }: { id: string }) {
                 </CollapsibleList>
                 {text(`${dateTime(data.startsAt)} → ${dateTime(data.endsAt)}`)}
                 {text(
-                  `Tiền thuê: ${money(data.totalAmount)} · Đã thu: ${money(data.rentalPaid)}`,
+                  `Tiền thuê: ${money(data.totalAmount)} · Đã thu: ${money(data.rentalPaid)}${
+                    handover && data.totalAmount != null && data.rentalPaid != null
+                      ? ` · Còn lại: ${money(Math.max(0, data.totalAmount - data.rentalPaid))}`
+                      : ""
+                  }`,
                 )}
-                {!reserving &&
+                {!reserving && !handover &&
                   text(
                     `Cọc thế chấp: ${money(data.depositAmount)} · Đã thu: ${money(data.depositPaid)}`,
                   )}
@@ -460,6 +464,7 @@ function PreparationForm({ id }: { id: string }) {
                   ]}
                   onChange={(value) => {
                     setMode(value as "rental" | "reservation");
+                    setCustomRows(null);
                     setAck(false);
                     setLocalError("");
                     action.clearError();
@@ -520,22 +525,48 @@ function PreparationForm({ id }: { id: string }) {
                 />
               )}
               {active && (
-                <Button
-                  secondary
-                  label="Tải lại thông tin hợp đồng"
-                  disabled={disabled}
-                  onPress={() => {
-                    if (dirty) setReload(true);
-                    else refresh();
-                  }}
-                />
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Button
+                    size="sm"
+                    equalWidth
+                    secondary
+                    label="Ảnh & video giao xe"
+                    disabled={disabled}
+                    onPress={() =>
+                      router.push({
+                        pathname: "/record-media/[entity]/[id]",
+                        params: {
+                          entity: "contracts",
+                          id,
+                          kind: handover ? "handover" : "rental",
+                          referenceId: id,
+                        },
+                      })
+                    }
+                  />
+                  <Button
+                    size="sm"
+                    equalWidth
+                    secondary
+                    label="Tải lại hợp đồng"
+                    disabled={disabled}
+                    onPress={() => {
+                      if (dirty) setReload(true);
+                      else refresh();
+                    }}
+                  />
+                </View>
               )}
               {active &&
                 !handover &&
                 heading(`Các khoản thực nhận (${rows.length})`)}
             </View>
           }
-          renderItem={({ item, index }) => (
+          renderItem={({ item, index }) => {
+            const methodAccounts = data.accounts.filter((account) => account.method === item.method);
+            const today = now().slice(0, 10);
+            const isBackdated = !!item.paidAt && item.paidAt.slice(0, 10) < today;
+            return (
             <Card style={{ gap: 14 }}>
               {heading(`Khoản ${index + 1}`)}
               <ChoiceField
@@ -560,10 +591,11 @@ function PreparationForm({ id }: { id: string }) {
               <FormField
                 label={`Số tiền khoản ${index + 1} (VND)`}
                 value={item.amount}
-                onChangeText={(value) => update(item.key, { amount: value })}
+                onChangeText={(value) => update(item.key, { amount: value.replace(/\D/g, "") })}
                 keyboardType="number-pad"
                 editable={!disabled}
                 maxLength={13}
+                hint={validAmount(item.amount) ? `Số tiền: ${money(Number(item.amount))}` : undefined}
               />
               <ChoiceField
                 label={`Hình thức khoản ${index + 1}`}
@@ -574,32 +606,45 @@ function PreparationForm({ id }: { id: string }) {
                   { value: "cash", label: "Tiền mặt" },
                 ]}
                 disabled={disabled}
-                onChange={(value) =>
+                onChange={(value) => {
+                  const nextMethod = value as CollectionRow["method"];
+                  const matching = data.accounts.filter((a) => a.method === nextMethod);
                   update(item.key, {
-                    method: value as CollectionRow["method"],
-                    account: "",
-                  })
-                }
+                    method: nextMethod,
+                    account: matching.length === 1 ? `${nextMethod}:${matching[0].id}` : "",
+                  });
+                }}
               />
+              {item.method === "transfer" && (
+                <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+                  Chuyển khoản cá nhân ghi vào tài khoản ngân hàng của cơ sở.
+                </Text>
+              )}
               <ChoiceField
                 label={`Tài khoản nhận khoản ${index + 1}`}
                 value={item.account}
-                choices={data.accounts
-                  .filter((account) => account.method === item.method)
-                  .map((account) => ({
-                    value: `${account.method}:${account.id}`,
-                    label: account.label,
-                  }))}
+                choices={methodAccounts.map((account) => ({
+                  value: `${account.method}:${account.id}`,
+                  label: account.label,
+                }))}
                 disabled={disabled}
                 searchable
                 onChange={(value) => update(item.key, { account: value })}
               />
+              {methodAccounts.length === 0 && (
+                <InlineError message="Chưa có tài khoản / két hoạt động phù hợp với hình thức này." />
+              )}
               <RentalDateTime
                 label={`nhận tiền khoản ${index + 1}`}
                 value={item.paidAt}
                 onChange={(value) => update(item.key, { paidAt: value })}
                 disabled={disabled}
               />
+              {isBackdated && (
+                <Text style={{ color: theme.warning, fontSize: 12.5, lineHeight: 18 }}>
+                  Ngày nhận tiền ({item.paidAt.slice(0, 10)}) trước hôm nay — doanh thu sẽ ghi vào ngày thực thu này.
+                </Text>
+              )}
               <Button
                 secondary
                 label={`Bỏ khoản thu ${index + 1}`}
@@ -609,25 +654,28 @@ function PreparationForm({ id }: { id: string }) {
                 }
               />
             </Card>
-          )}
+            );
+          }}
           ListFooterComponent={
             active && !handover ? (
               <View style={{ gap: 14 }}>
                 <Button
                   secondary
                   label="Thêm khoản thực nhận"
-                  disabled={disabled || rows.length >= 100}
+                  disabled={disabled || rows.length >= 20}
                   onPress={() => {
                     const key = ++serial.current;
+                    const defaultMethod: CollectionRow["method"] = "transfer";
+                    const matching = data.accounts.filter((a) => a.method === defaultMethod);
                     setRows((old) => [
                       ...old,
                       {
                         key,
                         purpose: "rental",
                         amount: "",
-                        method: "transfer",
-                        account: "",
-                        paidAt: historicalReceiptTime(data.startsAt) || now(),
+                        method: defaultMethod,
+                        account: matching.length === 1 ? `${defaultMethod}:${matching[0].id}` : "",
+                        paidAt: reserving ? now() : historicalReceiptTime(data.startsAt) || now(),
                       },
                     ]);
                   }}

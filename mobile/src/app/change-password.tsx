@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import {
   Pressable,
   Text,
@@ -21,6 +21,7 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { KeyboardFormScrollView } from "@/components/keyboard-form-scroll-view";
+import { KeyboardScrollContext } from "@/components/form-fields";
 import { ConfirmEdit } from "@/components/editor-sheet";
 import { validateNewPassword } from "../../../shared/mobile-managed-accounts";
 
@@ -44,6 +45,7 @@ function PasswordInput({
   placeholder?: string;
 }) {
   const theme = useTheme();
+  const scrollIntoView = useContext(KeyboardScrollContext);
   return (
     <View style={{ gap: 5 }}>
       <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>
@@ -73,6 +75,7 @@ function PasswordInput({
           editable={editable}
           placeholder={placeholder}
           placeholderTextColor={theme.muted}
+          onFocus={(event) => scrollIntoView?.(event.target)}
           style={{
             flex: 1,
             color: theme.text,
@@ -158,13 +161,14 @@ function Form() {
     setBusy(true);
     setConfirm(false);
     setError("");
+    const scope = {
+      origin: api.origin,
+      userId: session.user.id,
+      storeId: session.user.allStores ? null : session.user.storeId,
+      allStores: session.user.allStores,
+    };
+    let activeKey = "";
     try {
-      const scope = {
-        origin: api.origin,
-        userId: session.user.id,
-        storeId: session.user.allStores ? null : session.user.storeId,
-        allStores: session.user.allStores,
-      };
       const intent = await pendingWrites.reserveExclusive(
         scope,
         "account.change-password",
@@ -177,15 +181,25 @@ function Form() {
         throw Error(
           "Còn lần đổi mật khẩu chưa đối chiếu. Đăng nhập lại và kiểm tra mã gốc trong Tài khoản.",
         );
+      activeKey = intent.key;
       setLeaving(true);
       prevent();
       await api.changeOwnPassword({ current, password, confirmation }, intent.key);
+      activeKey = "";
       if (!alive.current) return;
       setCurrent("");
       setPassword("");
       setConfirmation("");
       setKey(intent.key);
     } catch (cause) {
+      const status = typeof (cause as { status?: unknown })?.status === "number" ? (cause as { status: number }).status : 0;
+      if (activeKey && status >= 400 && status < 500) {
+        const resolved = await api.resolveWrite(activeKey, "account.change-password").catch(() => null);
+        if (resolved && resolved.status === "cancelled") {
+          await pendingWrites.complete(scope, "account.change-password", activeKey).catch(() => {});
+          if (alive.current) setPending(false);
+        }
+      }
       if (alive.current) {
         setLeaving(false);
         setError((cause as Error).message);
@@ -282,11 +296,11 @@ function Form() {
               <InfoBanner
                 tone="info"
                 title="Quy tắc mật khẩu"
-                message="Ít nhất 8 ký tự, không quá 72 byte và phải khác mật khẩu hiện tại. Sau khi đổi, mọi phiên cũ sẽ đăng xuất."
+                message="Ít nhất 8 ký tự, không quá 72 byte và phải khác mật khẩu hiện tại. Sau khi đổi, mọi phiên cũ sẽ đăng xuất. Mật khẩu mới được lưu mã hóa để quản trị viên cấp trên có thể hỗ trợ khôi phục khi cần."
               />
               <Card style={{ gap: 12 }}>
                 <PasswordInput
-                  label="Mật khẩu hiện tại"
+                  label="Mật khẩu hiện tại *"
                   value={current}
                   onChangeText={setCurrent}
                   shown={showCurrent}
@@ -295,29 +309,39 @@ function Form() {
                   editable={!busy && !pending}
                 />
                 <PasswordInput
-                  label="Mật khẩu mới"
+                  label="Mật khẩu mới *"
                   value={password}
                   onChangeText={setPassword}
                   shown={showNew}
                   onToggleShown={() => setShowNew((v) => !v)}
-                  maxLength={128}
+                  maxLength={72}
                   editable={!busy && !pending}
                 />
                 <PasswordInput
-                  label="Nhập lại mật khẩu mới"
+                  label="Nhập lại mật khẩu mới *"
                   value={confirmation}
                   onChangeText={setConfirmation}
                   shown={showConfirm}
                   onToggleShown={() => setShowConfirm((v) => !v)}
-                  maxLength={128}
+                  maxLength={72}
                   editable={!busy && !pending}
                 />
-                <Button
-                  label="Rà soát đổi mật khẩu"
-                  loading={busy}
-                  disabled={pending}
-                  onPress={review}
-                />
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  <Button
+                    equalWidth
+                    secondary
+                    label="Hủy"
+                    disabled={busy}
+                    onPress={() => router.back()}
+                  />
+                  <Button
+                    equalWidth
+                    label="Rà soát đổi mật khẩu"
+                    loading={busy}
+                    disabled={pending}
+                    onPress={review}
+                  />
+                </View>
               </Card>
             </>
           )}

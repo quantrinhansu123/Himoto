@@ -91,9 +91,14 @@ export function ManagedAccountForm({
 
   function selectRole(nextRole: AccessRole) {
     setForm((p) => {
-      const next = changeManagedAccountRole(p, nextRole);
+      const currentStore = options.stores.find((s) => s.id === p.store_id);
+      const effectiveRole: AccessRole =
+        nextRole === 'branch_manager' && currentStore?.kind === 'lease_to_own'
+          ? 'ownership_manager'
+          : nextRole;
+      const next = changeManagedAccountRole(p, effectiveRole);
       if (scoped) return { ...next, scope_all: false, store_id: session!.user.storeId };
-      if (nextRole === 'ownership_manager') {
+      if (effectiveRole === 'ownership_manager') {
         const leaseStore = options.stores.find((s) => s.id === next.store_id && s.kind === 'lease_to_own')
           ?? options.stores.find((s) => s.kind === 'lease_to_own');
         return { ...next, scope_all: false, store_id: leaseStore?.id ?? null };
@@ -115,6 +120,9 @@ export function ManagedAccountForm({
         nextRole = 'branch_manager';
         nextPermissions = [...ACCESS_ROLES.branch_manager.permissions];
       }
+      if (value === 'all' && nextRole === 'accounting') {
+        nextPermissions = nextPermissions.filter((perm) => perm !== 'revenue.read');
+      }
       return {
         ...p,
         access_role: nextRole,
@@ -135,9 +143,19 @@ export function ManagedAccountForm({
       return {...p,scope_all:false,store_id:p.store_id&&grants[p.store_id]?p.store_id:Number(Object.keys(grants)[0])||null,store_grants:grants};
     });
   }
+  function normalizedPayload(): ManagedAccountInput {
+    const syncedPermissions = (form.store_id && form.store_grants?.[String(form.store_id)]) || form.permissions;
+    return {
+      ...form,
+      permissions: syncedPermissions,
+      ...(isAdminActor && !form.scope_all && form.access_role !== 'admin' && form.access_role !== 'telesale_queue'
+        ? { scope_all_revenue: Boolean(form.scope_all_revenue) }
+        : { scope_all_revenue: false }),
+    };
+  }
   function review() {
     try {
-      parseAccountValues(form, !record);
+      parseAccountValues(normalizedPayload(), !record);
       setError('');
       setConfirm(true);
     } catch (cause) {
@@ -193,7 +211,7 @@ export function ManagedAccountForm({
       setPending(true);
       const result = await api.saveManagedAccount(
         record ? String(record.id) : null,
-        { ...form, ...(record ? { revision: record.revision } : {}) },
+        { ...normalizedPayload(), ...(record ? { revision: record.revision } : {}) },
         intent.key,
       );
       await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
@@ -310,6 +328,14 @@ export function ManagedAccountForm({
                 })}
                 </CollapsibleList>
               </View>}
+              {isAdminActor && !form.scope_all && form.access_role !== 'admin' && form.access_role !== 'telesale_queue' && (
+                <CheckboxField
+                  label="Cấp thêm quyền xem doanh thu tất cả cơ sở"
+                  checked={Boolean(form.scope_all_revenue)}
+                  disabled={busy || pending}
+                  onChange={(checked) => update('scope_all_revenue', checked)}
+                />
+              )}
               <CheckboxField
                 label="Cho phép tài khoản đăng nhập"
                 checked={form.enabled}
@@ -331,8 +357,13 @@ export function ManagedAccountForm({
                 {selectedPermCount}/{displayedPermissions.length} quyền
               </Text>
               {!!grantSelection&&<ChoiceField label="Đang chỉnh quyền của cơ sở" value={grantSelection}
-                choices={availableStores.filter(s=>grantIds.includes(String(s.id))).map(s=>({value:String(s.id),label:s.name}))}
+                choices={grantableStores.filter(s=>grantIds.includes(String(s.id))).map(s=>({value:String(s.id),label:s.name}))}
                 disabled={busy||pending} onChange={setGrantStore}/>}
+              {restrictedCallRole && (
+                <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
+                  Vai trò Telesale chỉ gọi theo danh sách: mặc định có quyền Gọi khách hàng (calls.work) và tùy chọn cấp thêm quyền nhắc nợ đến hạn (calls.due). Không kế thừa quyền xem danh mục khách, xe hoặc hợp đồng.
+                </Text>
+              )}
               {grantIds.length>1&&<Button secondary label="Áp bộ quyền này cho tất cả cơ sở đã chọn" disabled={busy||pending}
                 onPress={()=>update('store_grants',Object.fromEntries(grantIds.map(id=>[id,permissions])))}/>}
               {ACCOUNT_PERMISSION_GROUPS.map((g) => {
@@ -394,7 +425,10 @@ export function ManagedAccountForm({
             </>
           )}
           {!!error && <InlineError message={error} />}
-          <Button label="Rà soát lưu tài khoản" loading={busy} disabled={pending} onPress={review} />
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button equalWidth secondary label="Hủy" disabled={busy} onPress={() => router.back()} />
+            <Button equalWidth label="Rà soát lưu tài khoản" loading={busy} disabled={pending} onPress={review} />
+          </View>
           {pending && !busy && (
             <Button
               secondary

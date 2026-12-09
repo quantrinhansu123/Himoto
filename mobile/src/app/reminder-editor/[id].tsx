@@ -24,12 +24,25 @@ function Editor({id}:{id:string}) {
   async function send() {
     if(!api||!session||running.current||attempted||!content.trim())return;running.current=true;setBusy(true);setConfirm(false);setError("");
     const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=reminderOperation(context.id);
+    let activeKey="";
     try{
       const intent=await pendingWrites.reserveExclusive(scope,operation,[operation],()=>uuid.v4().toLowerCase());if(!alive.current)return;
       setAttempted(true);if(!intent.created)throw Error("Còn lần gửi chưa đối chiếu. Mở Tài khoản để kiểm tra mã gốc trước khi tạo lần mới.");
+      activeKey=intent.key;
       await api.sendReminder({order_id:context.id,revision:context.revision,amount:context.amount,phone:context.phone,message:content},intent.key);if(!alive.current)return;
+      activeKey="";
       router.replace({pathname:"/reminder-result/[key]",params:{key:intent.key}});
-    }catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy(false);}
+    }catch(cause){
+      const status=typeof (cause as {status?:unknown})?.status==="number"?(cause as {status:number}).status:0;
+      if(activeKey&&status>=400&&status<500){
+        const resolved=await api.resolveWrite(activeKey,operation).catch(()=>null);
+        if(resolved&&resolved.status==="cancelled"){
+          await pendingWrites.complete(scope,operation,activeKey).catch(()=>{});
+          if(alive.current)setAttempted(false);
+        }
+      }
+      if(alive.current)setError((cause as Error).message);
+    }finally{running.current=false;if(alive.current)setBusy(false);}
   }
   return <SafeAreaView edges={["left","right","bottom"]} style={{flex:1,backgroundColor:theme.background}}><KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:40,gap:14,maxWidth:760,width:"100%",alignSelf:"center"}}>
     <Card style={{gap:10}}><Text style={{color:theme.text,fontSize:18,fontWeight:"800"}}>{context.code} · {context.customer_name}</Text><View style={{gap:2}}><KeyValueRow label="Cơ sở" value={context.store_name} /><KeyValueRow label="Công nợ nhắc" value={money(context.amount)} emphasize valueColor={theme.danger} /><KeyValueRow label="Số Zalo" value={context.phone} selectable emphasize /></View><Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>Số điện thoại lấy từ hồ sơ khách của hợp đồng. Cập nhật hồ sơ khách nếu cần đổi số. Hợp đồng thuê sở hữu chỉ nhắc khoản đã đến hạn.</Text></Card>

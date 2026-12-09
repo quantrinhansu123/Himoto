@@ -36,7 +36,7 @@ function ApprovalForm({ id }: { id: string }) {
     } });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
   const state = proof?.approval || query.data?.context?.approval || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context']]) void cache.invalidateQueries({ queryKey }); }
+  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval']]) void cache.invalidateQueries({ queryKey }); }
   async function save() {
     if (!api || !scope || !state?.can_approve || query.isError || key || running.current) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setConfirm(false); setError('');

@@ -70,12 +70,15 @@ function TransferShell({
   initialStore: string;
 }) {
   const [picked, setPicked] = useState<MobileFleetVehicle | null>(null);
+  const [note, setNote] = useState('');
   const activeId = fixedId ?? (picked ? String(picked.id) : null);
 
   if (!activeId) {
     return (
       <EmptyTransferForm
         initialStore={initialStore}
+        note={note}
+        onChangeNote={setNote}
         onPick={(vehicle) => setPicked(vehicle)}
       />
     );
@@ -89,6 +92,8 @@ function TransferShell({
       initialSummary={picked}
       eventId={eventId}
       initialStore={initialStore}
+      note={note}
+      onChangeNote={setNote}
       onChangeVehicle={(vehicle) => setPicked(vehicle)}
     />
   );
@@ -96,15 +101,18 @@ function TransferShell({
 
 function EmptyTransferForm({
   initialStore,
+  note,
+  onChangeNote,
   onPick,
 }: {
   initialStore: string;
+  note: string;
+  onChangeNote: (value: string) => void;
   onPick: (vehicle: MobileFleetVehicle) => void;
 }) {
   const { session } = useSession();
   const theme = useTheme();
   const [openedAt] = useState(() => new Date().toISOString());
-  const [note, setNote] = useState('');
   const [error, setError] = useState('');
 
   return (
@@ -173,7 +181,7 @@ function EmptyTransferForm({
           </Text>
           <FormField label="Ngày giờ" value={dateTime(openedAt)} editable={false} />
           <FormField label="Người nhập" value={session?.user.name || '—'} editable={false} />
-          <FormField label="Ghi chú" value={note} onChangeText={setNote} maxLength={500} multiline />
+          <FormField label="Ghi chú" value={note} onChangeText={onChangeNote} maxLength={500} multiline />
         </Card>
       </KeyboardFormScrollView>
     </SafeAreaView>
@@ -186,6 +194,8 @@ function ActiveTransferForm({
   initialSummary,
   eventId,
   initialStore,
+  note,
+  onChangeNote,
   onChangeVehicle,
 }: {
   id: string;
@@ -193,6 +203,8 @@ function ActiveTransferForm({
   initialSummary: MobileFleetVehicle | null;
   eventId?: string;
   initialStore: string;
+  note: string;
+  onChangeNote: (value: string) => void;
   onChangeVehicle: (vehicle: MobileFleetVehicle) => void;
 }) {
   const { api, session } = useSession();
@@ -205,7 +217,6 @@ function ActiveTransferForm({
     eventId ? 'receive' : null,
   );
   const [destinationId, setDestinationId] = useState('');
-  const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [resolving, setResolving] = useState<TransferPending | null>(null);
@@ -315,7 +326,7 @@ function ActiveTransferForm({
   const currentStoreName = vehicle?.storeName ?? initialSummary?.storeName ?? '';
   const hasLinkedRental =
     currentStatus === 'using' ||
-    (initialSummary ? !initialSummary.available && initialSummary.status === 'ready' : false);
+    (initialSummary ? !initialSummary.available && currentStatus === 'ready' : false);
 
   async function handleSubmit() {
     if (!api || !data || locked || running.current) return;
@@ -580,6 +591,13 @@ function ActiveTransferForm({
 
           {action === 'receive' || action === 'reject' || action === 'cancel' ? (
             <>
+              {!!data?.transfer && (
+                <View style={{ padding: 10, borderRadius: 10, backgroundColor: theme.tint, borderWidth: 1, borderColor: theme.primary }}>
+                  <Text style={{ color: theme.primary, fontSize: 14, fontWeight: '700' }}>
+                    Tuyến điều chuyển: {data.transfer.fromStoreName || 'Chưa rõ CS đi'} → {data.transfer.toStoreName || currentStoreName || 'Chưa rõ CS đến'}
+                  </Text>
+                </View>
+              )}
               <FormField
                 label="Cơ sở chuyển đi"
                 value={data?.transfer?.fromStoreName || ''}
@@ -631,7 +649,7 @@ function ActiveTransferForm({
           <FormField
             label="Ghi chú"
             value={note}
-            onChangeText={setNote}
+            onChangeText={onChangeNote}
             maxLength={500}
             multiline
             editable={!locked}

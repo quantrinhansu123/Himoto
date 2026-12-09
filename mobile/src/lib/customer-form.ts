@@ -3,10 +3,10 @@ import type {
   MobileCustomerProfile,
 } from "@himoto/mobile-contract";
 export const customerStatuses = [
-  { value: "draft", label: "Chưa hoàn tất" },
   { value: "active", label: "Bình thường" },
   { value: "warning", label: "Cần lưu ý" },
   { value: "blacklist", label: "Blacklist (khách nợ xấu)" },
+  { value: "draft", label: "Chưa hoàn tất" },
 ] as const;
 export function emptyCustomer(storeId: number | null, incomplete = false): MobileCustomerInput {
   return {
@@ -85,8 +85,8 @@ export function customerErrors(
   if (
     value.relatives.some(
       (relative) =>
-        (!relative.name.trim() && (relative.relationship || relative.phone)) ||
-        (relative.phone &&
+        (!relative.name.trim() && (relative.relationship.trim() || relative.phone.trim())) ||
+        (relative.phone.trim() &&
           !/^\+?\d{9,13}$/.test(relative.phone.replace(/[\s.()-]/g, ""))),
     )
   )

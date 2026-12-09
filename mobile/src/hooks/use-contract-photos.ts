@@ -113,7 +113,8 @@ export function useContractPhotos({
     if (
       !api ||
       !session ||
-      !session.user.permissions.includes('customers.write') ||
+      (!session.user.permissions.includes('customers.write') &&
+        !session.user.permissions.includes('contracts.draft')) ||
       !getCust.current ||
       !applyCust.current
     ) {
@@ -138,7 +139,10 @@ export function useContractPhotos({
     setError('');
     setNotice('Đang đọc giấy tờ bằng AI… Anh/chị vẫn có thể nhập thông tin.');
     try {
-      const expected = /^[A-Z0-9-]{3,100}$/i.test(before.id_card) ? before.id_card : '';
+      const expected =
+        kind === 'cccd_back' && /^[A-Z0-9-]{3,100}$/i.test(before.id_card)
+          ? before.id_card
+          : '';
       const bytes = await row.photo.bytes();
       const result = await api.customerOcr(
         kind,
@@ -181,7 +185,14 @@ export function useContractPhotos({
       await readCustomerPhoto(row);
       return;
     }
-    if (!api || !session || !session.user.permissions.includes('customers.write')) return;
+    if (
+      !api ||
+      !session ||
+      (!session.user.permissions.includes('contracts.draft') &&
+        !session.user.permissions.includes('customers.write'))
+    ) {
+      return;
+    }
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -350,10 +361,13 @@ export function useContractPhotos({
       if (added.length) {
         setNotice(`Đã chọn ${added.length} ảnh. Có thể chọn thêm hoặc bỏ từng ảnh trước khi lưu.`);
       }
-      const firstOcr = added.find((row) =>
+      const ocrRows = added.filter((row) =>
         ['customer-id-front', 'customer-id-back', 'driver-license'].includes(photoBaseSlot(row.slot)),
       );
-      if (firstOcr) void read(firstOcr);
+      for (const ocrRow of ocrRows) {
+        if (!alive.current || at !== token.current) break;
+        await read(ocrRow);
+      }
     } catch (cause) {
       if (alive.current && !controller.signal.aborted && at === token.current) {
         setError((cause as Error).message);

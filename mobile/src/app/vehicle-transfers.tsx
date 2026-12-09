@@ -34,7 +34,8 @@ function TransferHistory() {
   const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem điều chuyển" />;
   const stores = workspace.data?.stores.map(row => ({ value: String(row.id), label: row.name })) || [];
-  const filterCount = Number(store !== "all") + Number(!!fromStore) + Number(!!toStore) + Number(!!action);
+  const today = dutyToday();
+  const filterCount = Number(store !== "all") + Number(!!fromStore) + Number(!!toStore) + Number(from !== today || to !== today);
   function change(setter: (value: string) => void, value: string) { setter(value); setPage(1); }
 
   return (
@@ -104,7 +105,9 @@ function TransferHistory() {
         </View>}
         renderItem={({ item }) => <Card style={{ gap: 8, padding: 13 }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>{item.license || item.vehicle_name}</Text>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>
+              {item.license && item.vehicle_name ? `${item.license} · ${item.vehicle_name}` : item.license || item.vehicle_name}
+            </Text>
             <StatusBadge status={actionBadgeStatus(item.action)} label={item.label} />
           </View>
           <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: "700" }}>{item.from_store || "Chưa rõ CS đi"} → {item.to_store || "Chưa rõ CS đến"}</Text>
@@ -116,7 +119,9 @@ function TransferHistory() {
           <VehicleChanges changes={item.changes} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
             <Button size="sm" equalWidth secondary label="Mở hồ sơ xe" onPress={() => router.push({ pathname: "/vehicle/[id]", params: { id: String(item.vehicle_id) } })} />
-            <Button size="sm" equalWidth secondary label="Điều chuyển" onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id: String(item.vehicle_id) } })} />
+            {session!.user.permissions.some(p => p === "vehicles.transfer" || p === "vehicles.receive") && (
+              <Button size="sm" equalWidth secondary label="Điều chuyển" onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id: String(item.vehicle_id) } })} />
+            )}
             {(item.action === 'transfer' || item.action === 'receive') && (
               <Button size="sm" equalWidth secondary label="Telegram" onPress={() => router.push({ pathname: '/transfer-telegram/[id]/[eventId]', params: { id: String(item.vehicle_id), eventId: String(item.id) } })} />
             )}
