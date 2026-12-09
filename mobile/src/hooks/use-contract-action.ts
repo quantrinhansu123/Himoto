@@ -148,6 +148,9 @@ export function useContractAction(id: string, dirty: boolean) {
       reservedKey = key;
       const result = await api.contractAction(id, action, input, key);
       await pendingWrites.complete(scope, operation, key).catch(() => {});
+      for (const queryKey of [["record"], ["catalogue"], ["overview"], ["finance"], ["contract-history"]]) {
+        void cache.invalidateQueries({ queryKey });
+      }
       if (alive.current && current === token.current) {
         setSaved(true);
         setReceipt({ value: result, action, operation, key });

@@ -1019,6 +1019,42 @@ export function CatalogueScreen({
           {!!customerId && <Text style={{ color: theme.text, fontSize: 14 }}>Hợp đồng của khách: {customerName || `#${customerId}`}</Text>}
           {kind === 'contracts' && statistics.isError && <Button label="Tải lại số lượng theo trạng thái" secondary loading={statistics.isFetching} onPress={() => void statistics.refetch()} />}
 
+          {kind === "contracts" && (() => {
+            const contractSummary = statistics.data?.summary ?? query.data?.pages[0]?.summary;
+            if (!contractSummary) return null;
+            return (
+              <Card style={{ padding: 12, gap: 6 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                  <View style={{ minWidth: 96, flex: 1 }}>
+                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Tổng hợp đồng</Text>
+                    <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
+                      {contractSummary.contractCount.toLocaleString("vi-VN")}
+                      {contractSummary.blacklistCount > 0 ? ` · ${contractSummary.blacklistCount} BL` : ""}
+                    </Text>
+                  </View>
+                  <View style={{ minWidth: 110, flex: 1 }}>
+                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Tổng giá trị</Text>
+                    <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
+                      {money(contractSummary.totalAmount)}
+                    </Text>
+                  </View>
+                  <View style={{ minWidth: 110, flex: 1 }}>
+                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Còn phải thu</Text>
+                    <Text style={{ color: (contractSummary.receivableAmount ?? 0) > 0 ? theme.warning : theme.text, fontSize: 14.5, fontWeight: "800" }}>
+                      {money(contractSummary.receivableAmount)}
+                    </Text>
+                  </View>
+                  <View style={{ minWidth: 110, flex: 1 }}>
+                    <Text style={{ color: theme.muted, fontSize: 11.5 }}>Công nợ xấu</Text>
+                    <Text style={{ color: (contractSummary.badDebtAmount ?? 0) > 0 ? theme.danger : theme.text, fontSize: 14.5, fontWeight: "800" }}>
+                      {money(contractSummary.badDebtAmount)}
+                    </Text>
+                  </View>
+                </View>
+              </Card>
+            );
+          })()}
+
           {kind === "contracts" && !scope && (statistics.data?.dueCount || 0) > 0 && (
             <Pressable
               accessibilityRole="button"

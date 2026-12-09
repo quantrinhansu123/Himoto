@@ -291,7 +291,6 @@ function PaymentForm({
 
   const credited = debtPaidBaseline !== null &&
     Math.max(data?.rentalPaid ?? 0, qrQuery.data?.paid ?? 0) > debtPaidBaseline;
-  const debtWriteBlocked = selected === "debt" && (debtQrRequested || credited);
   const qrAccount = available.find(row => String(row.id) === chosenAccountId);
   let qrUrl: string | undefined;
   let qrMemo: string | undefined;
@@ -308,21 +307,31 @@ function PaymentForm({
           qrMemo = qr.memo;
         }
       } else if (qrAccount && (selected === "renewal" || effectiveAmount)) {
-        const amount = selected === "renewal"
-          ? String(paymentRenewalTotal(paymentRenewalLines(data, picks, renewalDays)))
-          : effectiveAmount;
-        const qr = transferQr({
-          bank_name: qrAccount.bankName,
-          account_number: qrAccount.accountNumber?.replace(/\s/g, ""),
-          owner_name: qrAccount.ownerName,
-        }, { amount, note: defaultNoteForPurpose(selected, data.code) }, data.code);
-        qrUrl = qr.url;
-        qrMemo = qr.content;
+        let amount = effectiveAmount;
+        if (selected === "renewal") {
+          try {
+            const total = paymentRenewalTotal(paymentRenewalLines(data, picks, renewalDays));
+            amount = total > 0 ? String(total) : "";
+          } catch {
+            amount = "";
+          }
+        }
+        if (amount) {
+          const qr = transferQr({
+            bank_name: qrAccount.bankName,
+            account_number: qrAccount.accountNumber?.replace(/\s/g, ""),
+            owner_name: qrAccount.ownerName,
+          }, { amount, note: defaultNoteForPurpose(selected, data.code) }, data.code);
+          qrUrl = qr.url;
+          qrMemo = qr.content;
+        }
       }
     } catch (cause) {
       qrError = (cause as Error).message;
     }
   }
+  const debtQrActive = debtQrEnabled && !qrQuery.isError && qrQuery.data?.configured !== false && Boolean(qrUrl || qrQuery.isFetching);
+  const debtWriteBlocked = selected === "debt" && (credited || debtQrActive);
   function review(at: number) {
     Keyboard.dismiss();
     setLocalError("");
@@ -778,6 +787,8 @@ function PaymentForm({
                   setNote(null);
                   setRenewalPicks(null);
                   setRenewalDays("1");
+                  setDebtQrRequested(false);
+                  setDebtPaidBaseline(null);
                   setLocalError("");
                 }}
               />
@@ -860,6 +871,8 @@ function PaymentForm({
               onChange={(value) => {
                 setMethod(value as MobileCollectionMethod);
                 setAccount("");
+                setDebtQrRequested(false);
+                setDebtPaidBaseline(null);
                 setLocalError("");
               }}
             />
@@ -880,6 +893,8 @@ function PaymentForm({
               }))}
               onChange={(value) => {
                 setAccount(value);
+                setDebtQrRequested(false);
+                setDebtPaidBaseline(null);
                 setLocalError("");
               }}
               searchable
@@ -903,7 +918,7 @@ function PaymentForm({
               <InfoBanner message={qrQuery.data.configurationMessage || 'Tài khoản nhận chưa có cấu hình QR.'} />
             )}
             {selected === "debt" && credited && <InfoBanner tone="success" message="Hệ thống đã cập nhật khoản tiền thuê. Mở Thu / Chi để đối chiếu khoản vừa nhận." />}
-            {selected === "debt" && !credited && debtQrRequested &&
+            {selected === "debt" && !credited && debtQrActive &&
               <InfoBanner message="SePay tự ghi khoản thu khi tiền về. Kiểm tra trạng thái ở đây hoặc trong Thu / Chi." />}
             {qrError && <InlineError message={qrError} />}
             {qrUrl && (
@@ -922,7 +937,9 @@ function PaymentForm({
                 />
               </View>
             )}
-            {debtQrEnabled && <Button
+            {debtQrEnabled && !credited && (
+              <View style={{ gap: 8 }}>
+                <Button
                   size="sm"
                   secondary
                   label="Kiểm tra tiền về SePay ngay"
@@ -931,7 +948,19 @@ function PaymentForm({
                     void qrQuery.refetch();
                     void query.refetch();
                   }}
-                />}
+                />
+                <Button
+                  size="sm"
+                  secondary
+                  label="Đóng mã QR để ghi nhận thủ công"
+                  disabled={locked}
+                  onPress={() => {
+                    setDebtQrRequested(false);
+                    setDebtPaidBaseline(null);
+                  }}
+                />
+              </View>
+            )}
             <FormField
               label="Nội dung thu/chi"
               value={effectiveNote}

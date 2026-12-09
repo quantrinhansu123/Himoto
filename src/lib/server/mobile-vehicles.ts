@@ -2,6 +2,7 @@ import "server-only";
 import type { NextRequest } from "next/server";
 import type { PoolClient } from "pg";
 import type { SessionUser } from "./management-session";
+import { formatDateTime } from "@/lib/formatters";
 import { hasPermission } from "@/lib/management/permissions";
 import { VEHICLE_STATUSES, VEHICLE_TYPES } from "@/lib/management/config";
 import { withMobileData } from "./mobile-context";
@@ -218,9 +219,10 @@ export async function exportMobileVehicleHistory(user: SessionUser, rawId: strin
   const {action, search} = vehicleHistoryFilters(params);
   return transaction(user, false, async client => {
     const events = await filteredVehicleHistory(client, id, action, search);
-    return mobileFilteredWorkbook(`himoto-lich-su-xe-${id}`, ["Thời điểm", "Sự kiện", "Tên xe", "Biển số", "Cơ sở phụ trách", "Cơ sở hưởng lợi", "Vị trí", "Người thực hiện", "Ghi chú", "Thay đổi"],
-      events.map(r => [r.at, r.label, r.vehicle_name, r.license, r.responsible_store, r.beneficiary_store, r.location, r.actor, r.note,
-        (r.changes || []).map(change => `${change.label}: ${change.from ?? '—'} → ${change.to ?? '—'}`).join("\n")]));
+    return mobileFilteredWorkbook(`himoto-lich-su-xe-${id}`, ["Hành động", "Tên xe", "Biển số", "Vị trí", "Cơ sở phụ trách", "Cơ sở sử dụng xe", "Nội dung thao tác", "Ngày giờ", "Người thao tác"],
+      events.map(r => [r.label, r.vehicle_name, r.license, r.location, r.responsible_store, r.beneficiary_store,
+        [(r.changes || []).map(change => `${change.label}: ${change.from || '—'} → ${change.to || '—'}`).join("\n"), r.note].filter(Boolean).join("\n"),
+        formatDateTime(r.at || ""), r.actor]));
   });
 }
 export async function readMobileVehicleHistory(user: SessionUser, rawId: string, params: URLSearchParams): Promise<MobileVehicleHistory> {
@@ -259,5 +261,5 @@ export async function readMobileTransferHistory(user: SessionUser, params: URLSe
       ...(row.telegram_event_id ? { telegram_event_id: row.telegram_event_id } : {}),
       changes: row.changes.map(change => ({ field: change.field, label: change.label, from: change.from, to: change.to })),
     })), total: data.total, scopeCount: data.scopeCount, page: data.page, pages, size: data.size, from: query.from, to: query.to };
-  });
+  }, 'fleet_read');
 }

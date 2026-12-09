@@ -12,8 +12,8 @@ import {ConfirmEdit} from './editor-sheet';
 
 export function SwapRecovery({id,receiptKey}:{id:string;receiptKey?:string}) {
   const {api,session}=useSession();
-  if(!/^[1-9]\d{0,14}$/.test(id)||!api||!session||!session.user.permissions.includes('contracts.read')||!session.user.permissions.includes('contracts.return'))
-    return <StateView title="Không thể mở phiếu đổi xe" message="Kiểm tra hợp đồng và quyền trả/đổi xe của tài khoản."/>;
+  if(!/^[1-9]\d{0,14}$/.test(id)||!api||!session||!session.user.permissions.includes('contracts.read')||!session.user.permissions.includes('contracts.return')||!session.user.permissions.includes('vehicles.read'))
+    return <StateView title="Không thể mở phiếu đổi xe" message="Kiểm tra hợp đồng và quyền xem đội xe, trả/đổi xe của tài khoản."/>;
   return <Recovery key={[api.origin,session.token,session.user.id,session.user.storeId,session.user.allStores,session.user.permissions.join(',')].join('|')} id={id} receiptKey={receiptKey}/>;
 }
 function Recovery({id,receiptKey}:{id:string;receiptKey?:string}) {

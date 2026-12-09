@@ -1170,21 +1170,24 @@ export default function CallQueueScreen() {
                       </Text>
                       <View style={styles.chipWrap}>
                         <Pressable
+                          disabled={callDetailsLocked}
                           onPress={() => patchForm({ nextCallAt: plusHoursIso(2) })}
-                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background, opacity: callDetailsLocked ? 0.5 : 1 }]}
                         >
                           <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '700' }}>+2 giờ</Text>
                         </Pressable>
                         <Pressable
+                          disabled={callDetailsLocked}
                           onPress={() => patchForm({ nextCallAt: tomorrowMorningIso() })}
-                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background, opacity: callDetailsLocked ? 0.5 : 1 }]}
                         >
                           <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '700' }}>9h ngày mai</Text>
                         </Pressable>
                         {draft.nextCallAt && (
                           <Pressable
+                            disabled={callDetailsLocked}
                             onPress={() => patchForm({ nextCallAt: null })}
-                            style={[styles.outcomeChip, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}
+                            style={[styles.outcomeChip, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', opacity: callDetailsLocked ? 0.5 : 1 }]}
                           >
                             <Text style={{ color: '#B91C1C', fontSize: 12.5, fontWeight: '700' }}>Xóa hẹn</Text>
                           </Pressable>
@@ -1194,7 +1197,7 @@ export default function CallQueueScreen() {
                         label="hẹn gọi lại"
                         value={isoToVnLocal(draft.nextCallAt)}
                         onChange={(val) => patchForm({ nextCallAt: vnLocalToIso(val) })}
-                        disabled={saveBusy || voiceBusy}
+                        disabled={callDetailsLocked}
                       />
                     </View>
 
@@ -1202,7 +1205,7 @@ export default function CallQueueScreen() {
                     <FormField
                       label="Ghi chú cuộc gọi"
                       value={draft.note}
-                      editable={!draft.savedLogId && !saveBusy && !voiceBusy}
+                      editable={!callDetailsLocked}
                       onChangeText={(value) => patchForm({ note: value })}
                       multiline
                       maxLength={2000}

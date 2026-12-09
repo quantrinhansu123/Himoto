@@ -11,7 +11,7 @@ import { pendingContractPhotoLabel } from '@/lib/contract-photo-label';
 import type { useContractPhotos } from '@/hooks/use-contract-photos';
 import { useSession } from '@/providers/session';
 import { pendingWrites } from '@/lib/pending-writes';
-import { releasePendingOnRejection } from '@/lib/write-error';
+import { isDefiniteClientRejection, releasePendingOnRejection } from '@/lib/write-error';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { uploadSignedRecordVideo } from '@/lib/record-video';
 import { isDirectVideoCandidate, putDirectRecordVideo } from '@/lib/direct-record-video';
@@ -426,7 +426,14 @@ export function ContractPhotoSave({
         await finishPhotos();
       }
     } catch (cause) {
-      const released = await releasePendingOnRejection(scope, operation, activePhotoKey, cause);
+      let released = false;
+      if (activePhotoKey && isDefiniteClientRejection(cause)) {
+        if (docs.current.work) {
+          released = await docs.current.work.cancel(activePhotoKey).then(() => true, () => false);
+        } else {
+          released = await releasePendingOnRejection(scope, operation, activePhotoKey, cause);
+        }
+      }
       if (current(at)) {
         if (released) {
           attempt.current = null;

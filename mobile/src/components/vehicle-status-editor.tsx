@@ -10,6 +10,7 @@ import {
 } from '../../../shared/mobile-vehicle-status';
 import type { MobileFleetVehicle } from '../../../shared/mobile-fleet-inventory';
 import { useSession } from '@/providers/session';
+import { useWorkspace } from '@/hooks/use-workspace';
 import { useVehicleStatusWrite } from '@/hooks/use-vehicle-status-write';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { dateTime, statuses, useTheme } from '@/theme';
@@ -91,9 +92,12 @@ function EmptyStatusForm({
   onPick: (vehicle: MobileFleetVehicle) => void;
 }) {
   const { session } = useSession();
+  const workspace = useWorkspace();
   const theme = useTheme();
   const [openedAt] = useState(() => new Date().toISOString());
-  const restrictStore = session && !session.user.allStores && session.user.storeId ? String(session.user.storeId) : '';
+  const homeStoreName = workspace.data?.stores.find((s) => s.id === session?.user.storeId)?.name ?? '';
+  const isOwnershipStore = homeStoreName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().includes('thue so huu');
+  const restrictStore = session && !session.user.allStores && session.user.storeId && !isOwnershipStore ? String(session.user.storeId) : '';
 
   return (
     <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -188,10 +192,13 @@ function ActiveStatusForm({
   onChangeVehicle: (vehicle: MobileFleetVehicle) => void;
 }) {
   const { api, session } = useSession();
+  const workspace = useWorkspace();
   const theme = useTheme();
   const reduced = useReducedMotion();
   const scroll = useRef<ScrollViewInstance>(null);
-  const restrictStore = session && !session.user.allStores && session.user.storeId ? String(session.user.storeId) : '';
+  const homeStoreName = workspace.data?.stores.find((s) => s.id === session?.user.storeId)?.name ?? '';
+  const isOwnershipStore = homeStoreName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().includes('thue so huu');
+  const restrictStore = session && !session.user.allStores && session.user.storeId && !isOwnershipStore ? String(session.user.storeId) : '';
 
   const [openedAt] = useState(() => new Date().toISOString());
   const [customStatus, setCustomStatus] = useState<string | null>(null);

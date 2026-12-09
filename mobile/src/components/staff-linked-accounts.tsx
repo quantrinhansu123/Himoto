@@ -101,8 +101,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
       try {
         validateNewPassword(password);
       } catch (cause) {
-        if (!isDefiniteClientRejection(cause)) setUncertainAccount(editing.id);
-      setSaveError((cause as Error).message);
+        setSaveError((cause as Error).message);
         return;
       }
       if (password !== confirmation) {

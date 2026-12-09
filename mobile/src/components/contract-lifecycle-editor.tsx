@@ -192,6 +192,6 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
       {!!error && <InlineError message={error} />}
       <Button danger={selectedAction.action === 'mark_bad_debt'} label={selectedAction.action === 'mark_bad_debt' ? 'Xác nhận chuyển sang Nợ xấu' : 'Kiểm tra thao tác tình trạng'} disabled={disabled || !selectedAction.enabled} onPress={review} />
     </View>}
-    {picker && inventory.data && <DraftVehiclePicker lifecycleId={id} stores={inventory.data.stores} initialStore="" selectedIds={vehicles.map(v => v.id)} onClose={() => setPicker(false)} onPick={v => { changed(() => { setVehicles(rows => rows.some(r => r.id === v.id) ? rows : [...rows, v]); }); setPicker(false); }} />}
+    {picker && inventory.data && <DraftVehiclePicker lifecycleId={id} stores={inventory.data.stores} initialStore="" monthly={context.ownership} rentalWindow={validDraftTime(at) && validDraftTime(resumeEnd) && resumeEnd > at ? { startsAt: at, endsAt: resumeEnd } : undefined} selectedIds={vehicles.map(v => v.id)} onClose={() => setPicker(false)} onPick={v => { changed(() => { setVehicles(rows => rows.some(r => r.id === v.id) ? rows : [...rows, v]); }); setPicker(false); }} />}
   </Card>;
 }

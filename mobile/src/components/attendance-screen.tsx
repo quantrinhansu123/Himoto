@@ -364,7 +364,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
             <Button size="sm" label="Chấm công" disabled={busy} onPress={() => router.push('/attendance')} />
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            <Chip label={filtersOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'} selected={filtersOpen || store !== defaultHistoryStore} icon={<SlidersHorizontal size={14} color={filtersOpen || store !== defaultHistoryStore ? theme.primary : theme.text} />} onPress={() => setFiltersOpen(v => !v)} />
+            <Chip label={filtersOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'} selected={filtersOpen || (canReviewOther && historyStore !== defaultHistoryStore)} icon={<SlidersHorizontal size={14} color={filtersOpen || (canReviewOther && historyStore !== defaultHistoryStore) ? theme.primary : theme.text} />} onPress={() => setFiltersOpen(v => !v)} />
             <Chip label="Tháng này" disabled={query.isFetching} onPress={() => { const current = dutyToday(); setFrom(current.slice(0, 7) + '-01'); setTo(current); setPage(1); }} />
             <Chip label="Hôm nay" disabled={query.isFetching} onPress={() => { const current = dutyToday(); setFrom(current); setTo(current); setPage(1); }} />
           </ScrollView>

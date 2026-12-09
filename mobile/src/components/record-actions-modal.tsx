@@ -726,7 +726,13 @@ export function RecordActionsModal({
         }),
     });
 
-    if (has("customers.write")) {
+    const canOperateCustomer = Boolean(
+      session?.user.allStores ||
+      session?.user.allStoreOperations ||
+      !record.storeId ||
+      record.storeId === session?.user.storeId,
+    );
+    if (has("customers.write") && canOperateCustomer) {
       actions.push({
         id: "edit",
         label: "Chỉnh sửa",

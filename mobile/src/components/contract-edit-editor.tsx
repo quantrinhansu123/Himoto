@@ -173,7 +173,8 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
     setConfirm(true);
   }
 
-  const contractNumberError = d ? validateContractNumber(d.contract_number) : '';
+  const keepEmptyReservationCode = profile?.input.status === 'deposit_contract' && !d?.contract_number.trim();
+  const contractNumberError = d && !keepEmptyReservationCode ? validateContractNumber(d.contract_number) : '';
   const resolvedRepName = d ? (d.staff_name || staff.data?.rows.find(r => String(r.id) === d.staff_id)?.name || '') : '';
   const statusChoices = [
     ...issuedContractStatuses.map(status => ({ value: status, label: contextualStatusLabel('contracts', status) || status })),

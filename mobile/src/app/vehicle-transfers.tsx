@@ -7,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Search, SlidersHorizontal, X } from "lucide-react-native";
 import { dutyToday } from "../../../shared/mobile-duty-roster";
 import { useSession } from "@/providers/session";
+import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
@@ -21,8 +22,14 @@ const actionBadgeStatus = (action: string) =>
 
 function TransferHistory() {
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
+  const canReadAll = Boolean(session?.user.allStores || session?.user.allStoresRead);
+  const defaultStore = canReadAll ? "all" : String(session?.user.storeId || "all");
+  const { selectedStore: globalStore } = useGlobalBranch(defaultStore);
+  const initialStore = canReadAll ? (globalStore || defaultStore) : defaultStore;
   const [from, setFrom] = useState(dutyToday), [to, setTo] = useState(dutyToday), [page, setPage] = useState(1);
-  const [store, setStore] = useState(() => session?.user.storeId ? String(session.user.storeId) : "all"), [fromStore, setFromStore] = useState(""), [toStore, setToStore] = useState(""), [action, setAction] = useState("");
+  const [storeOverride, setStoreOverride] = useState<string | null>(null), [fromStore, setFromStore] = useState(""), [toStore, setToStore] = useState(""), [action, setAction] = useState("");
+  const store = storeOverride ?? initialStore;
+  const setStore = (value: string) => setStoreOverride(value);
   const [input, setInput] = useState(""), [filters, setFilters] = useState(false), search = useDebouncedValue(input);
   const listRef = useRef<FlatList<NonNullable<typeof query.data>["rows"][number]>>(null);
   const validDates = !!from && !!to && from <= to, allowed = session!.user.permissions.includes("vehicles.read");
@@ -35,7 +42,7 @@ function TransferHistory() {
   if (!allowed) return <StateView title="Không có quyền xem điều chuyển" />;
   const stores = workspace.data?.stores.map(row => ({ value: String(row.id), label: row.name })) || [];
   const today = dutyToday();
-  const filterCount = Number(store !== "all") + Number(!!fromStore) + Number(!!toStore) + Number(from !== today || to !== today);
+  const filterCount = Number(store !== initialStore) + Number(!!fromStore) + Number(!!toStore) + Number(from !== today || to !== today);
   function change(setter: (value: string) => void, value: string) { setter(value); setPage(1); }
 
   return (
@@ -97,7 +104,7 @@ function TransferHistory() {
             <ChoiceField label="Cơ sở chuyển đi" value={fromStore} choices={[{ value: "", label: "Tất cả cơ sở đi" }, ...stores]} onChange={value => change(setFromStore, value)} searchable />
             <ChoiceField label="Cơ sở nhận đến" value={toStore} choices={[{ value: "", label: "Tất cả cơ sở đến" }, ...stores]} onChange={value => change(setToStore, value)} searchable />
             <FilteredListExport kind="transfers" filters={new URLSearchParams({ from, to, store, from_store: fromStore, to_store: toStore, action, search }).toString()} disabled={!validDates || query.isFetching || query.isError || !query.data?.total || input !== search} />
-            <Button size="sm" secondary label="Đặt lại bộ lọc" onPress={() => { setFrom(dutyToday()); setTo(dutyToday()); setStore("all"); setFromStore(""); setToStore(""); setAction(""); setInput(""); setPage(1); }} />
+            <Button size="sm" secondary label="Đặt lại bộ lọc" onPress={() => { setFrom(dutyToday()); setTo(dutyToday()); setStoreOverride(null); setFromStore(""); setToStore(""); setAction(""); setInput(""); setPage(1); }} />
           </Card>}
           {!validDates && <InlineError message="Chọn đủ ngày; ngày kết thúc phải từ ngày bắt đầu trở đi." />}
           {workspace.isError && <><InlineError message="Chưa tải được danh sách cơ sở." /><Button size="sm" secondary label="Tải lại cơ sở" onPress={() => { void workspace.refetch(); }} /></>}

@@ -1050,7 +1050,7 @@ export function ContractDetailView({
                   onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "profile" } })}
                 />
               )}
-              {isOwnership && (
+              {issued && isOwnership && permissions.includes("contracts.draft") && ["admin", "ownership_manager", "ownership_staff"].includes(session?.user.role || "") && (
                 <Button
                   size="sm"
                   secondary
@@ -1058,7 +1058,7 @@ export function ContractDetailView({
                   onPress={() => router.push({ pathname: "/ownership-terms/[id]", params: { id } })}
                 />
               )}
-              {status !== "draft" && permissions.includes("contracts.return") && (
+              {issued && permissions.includes("contracts.return") && (
                 <Button
                   size="sm"
                   secondary
@@ -1168,7 +1168,7 @@ export function ContractDetailView({
                 <Button
                   size="sm"
                   secondary
-                  label={detail?.customer.id && permissions.includes('customers.read') ? 'Giấy tờ và CCCD khách hàng' : 'Giấy tờ trong hợp đồng'}
+                  label={detail?.customer.id && permissions.includes('customers.read') ? 'Giấy tờ và CCCD khách hàng' : 'Giấy tờ và CCCD trong hợp đồng'}
                   icon={<FileText size={14} color={theme.text} />}
                   onPress={() =>
                     router.push({

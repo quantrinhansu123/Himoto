@@ -121,11 +121,13 @@ function CustomerForm({
   profile,
   createFlow,
   editFlow,
+  inline,
 }: {
   id: string | null;
   profile?: MobileCustomerProfile;
   createFlow?: CreateCustomerFlow;
   editFlow?: EditCustomerFlow;
+  inline?: boolean;
 }) {
   const theme = useTheme(),
     reducedMotion = useReducedMotion(),
@@ -578,7 +580,7 @@ function CustomerForm({
   }
   const disabled = busy || checking || !!receipt || !!documentStage || !allowed;
   const stores = (workspace.data?.stores || []).filter(
-    (store) => session?.user.allStores || store.id === session?.user.storeId || store.id === profile?.store_id || session?.user.allowedStores?.some(allowed => allowed.id === store.id),
+    (store) => session?.user.allStores || (id !== null && session?.user.allStoreOperations) || store.id === session?.user.storeId || store.id === profile?.store_id,
   );
   const effectiveStoreId = form.store_id || (id === null ? (stores[0]?.id ?? 0) : 0);
   const foreign = form.customer_type === "foreign";
@@ -1012,15 +1014,8 @@ function CustomerForm({
           ))}
         </Card>
       </KeyboardFormScrollView>
-      {(exitAction || reloadConfirm) && (
-        <Modal
-          transparent
-          animationType={reducedMotion ? "none" : "fade"}
-          onRequestClose={() => {
-            setExitAction(null);
-            setReloadConfirm(false);
-          }}
-        >
+      {(exitAction || reloadConfirm) && (() => {
+        const dialogBox = (
           <View
             style={{
               flex: 1,
@@ -1028,6 +1023,9 @@ function CustomerForm({
               alignItems: "center",
               justifyContent: "center",
               padding: 24,
+              ...(createFlow || editFlow
+                ? { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 50 }
+                : {}),
             }}
           >
             <Card style={{ gap: 16, maxWidth: 440, width: "100%" }}>
@@ -1075,8 +1073,20 @@ function CustomerForm({
               )}
             </Card>
           </View>
-        </Modal>
-      )}
+        );
+        return createFlow || editFlow ? dialogBox : (
+          <Modal
+            transparent
+            animationType={reducedMotion ? "none" : "fade"}
+            onRequestClose={() => {
+              setExitAction(null);
+              setReloadConfirm(false);
+            }}
+          >
+            {dialogBox}
+          </Modal>
+        );
+      })()}
     </SafeAreaView>
   );
   const body = !allowed ? <SafeAreaView style={{ flex: 1, backgroundColor: theme.background, padding: 20, gap: 20 }}>
@@ -1091,14 +1101,16 @@ function CustomerForm({
         photos.clear();await stage.complete();
         if(alive.current){setDocumentStage(null);setShowDocumentSave(false);}
       }}/>
-  ) : <>
-    {viewingMatch ? <CustomerMatchDetails match={viewingMatch} busy={busy || checking} error={error} onClose={closeMatch}
+  ) : editingMatch ? (
+    <CustomerForm key={editingMatch.match.customer.id} id={String(editingMatch.match.customer.id)} profile={editingMatch.profile}
+      inline={Boolean(createFlow || editFlow)}
+      editFlow={{ onClose: () => setEditingMatch(null), onSaved: editedExisting }} />
+  ) : viewingMatch ? (
+    <CustomerMatchDetails match={viewingMatch} busy={busy || checking} error={error} onClose={closeMatch}
       onUse={usedExisting ? undefined : () => { void selectExisting(viewingMatch); }}
-      onEdit={usedExisting ? undefined : () => { void selectExisting(viewingMatch, true); }} /> : content}
-    {editingMatch && <CustomerForm key={editingMatch.match.customer.id} id={String(editingMatch.match.customer.id)} profile={editingMatch.profile}
-      editFlow={{ onClose: () => setEditingMatch(null), onSaved: editedExisting }} />}
-  </>;
-  return createFlow || editFlow ? (
+      onEdit={usedExisting ? undefined : () => { void selectExisting(viewingMatch, true); }} />
+  ) : content;
+  return (createFlow || editFlow) && !inline ? (
     <Modal animationType={reducedMotion ? "none" : "slide"} onRequestClose={requestClose}>
       {body}
     </Modal>

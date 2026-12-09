@@ -16,8 +16,8 @@ import { CollapsibleList } from './collapsible-list';
 
 export function SwapEditor({id}:{id:string}) {
   const {session,api}=useSession();
-  if(!api||!session||!/^[1-9]\d{0,14}$/.test(id)||!session.user.permissions.includes('contracts.read')||!session.user.permissions.includes('contracts.return'))
-    return <StateView title="Không mở được đổi xe" message="Tài khoản cần quyền xem hợp đồng và trả/đổi xe."/>;
+  if(!api||!session||!/^[1-9]\d{0,14}$/.test(id)||!session.user.permissions.includes('contracts.read')||!session.user.permissions.includes('contracts.return')||!session.user.permissions.includes('vehicles.read'))
+    return <StateView title="Không mở được đổi xe" message="Tài khoản cần quyền xem hợp đồng, trả/đổi xe và xem đội xe."/>;
   return <SwapForm key={[api.origin,session.token,session.user.storeId,session.user.allStores,session.user.permissions.join(','),id].join(':')} id={id}/>;
 }
 function SwapForm({id}:{id:string}) {

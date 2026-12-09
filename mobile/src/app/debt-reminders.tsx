@@ -97,9 +97,9 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
             accessibilityRole="button"
             accessibilityLabel="Chọn cơ sở và xuất Excel"
             onPress={() => setFiltersOpen(v => !v)}
-            style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || store !== "all" ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || store !== "all" ? theme.tint : theme.surface, alignItems: "center", justifyContent: "center" }}
+            style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || store !== defaultStore ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || store !== defaultStore ? theme.tint : theme.surface, alignItems: "center", justifyContent: "center" }}
           >
-            <SlidersHorizontal size={18} color={filtersOpen || store !== "all" ? theme.primary : theme.text} />
+            <SlidersHorizontal size={18} color={filtersOpen || store !== defaultStore ? theme.primary : theme.text} />
           </Pressable>
         </View>
         {filtersOpen && (

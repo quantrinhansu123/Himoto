@@ -145,7 +145,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
         : data?.stores.find(s => String(s.id) === store)?.name || 'Cơ sở đã chọn';
 
   const pullRefresh = usePullToRefresh(() => reload());
-  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><FlatList data={staff} keyExtractor={person => String(person.id)} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={5} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} colors={[theme.primary]} />}
+  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}><FlatList data={staff} keyExtractor={person => String(person.id)} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={5} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} colors={[theme.primary]} />}
     ListHeaderComponent={<View style={{ gap: 10 }}>
       {/* Compact Month Stepper Bar */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 11, padding: 6 }}>
@@ -190,8 +190,8 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
           <ChevronLeft size={17} color={theme.text} />
         </Pressable>
         <View style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 6 }}>
+            <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700', flexShrink: 1 }}>
               {weekdayLabel(selectedDay)} · {selectedDay.split('-').reverse().join('/')}
             </Text>
             {data && (

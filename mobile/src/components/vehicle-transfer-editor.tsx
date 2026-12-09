@@ -213,9 +213,7 @@ function ActiveTransferForm({
   const scroll = useRef<ScrollViewInstance>(null);
 
   const [openedAt] = useState(() => new Date().toISOString());
-  const [selectedAction, setSelectedAction] = useState<MobileVehicleTransferAction | null>(
-    eventId ? 'receive' : null,
-  );
+  const [selectedAction, setSelectedAction] = useState<MobileVehicleTransferAction | null>(null);
   const [destinationId, setDestinationId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -248,7 +246,7 @@ function ActiveTransferForm({
   const currentStatus = vehicle?.status ?? initialSummary?.status ?? '';
 
   const availableActions = (data?.actions ?? []).filter(
-    (gate) => !eventId || gate.action === 'receive' || gate.action === 'reject',
+    (gate) => !eventId || gate.action !== 'transfer',
   );
   const defaultAction: MobileVehicleTransferAction = (() => {
     if (eventId) {

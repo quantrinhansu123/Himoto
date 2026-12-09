@@ -23,7 +23,7 @@ function Organization(){
   const query=useQuery({queryKey:['staff-organization',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,session!.user.allStoresRead,store,search,departed],queryFn:({signal})=>api!.staffOrganization(new URLSearchParams({store,search,departed:departed?'1':'0'}).toString(),signal)});
   const pullRefresh=usePullToRefresh(()=>query.refetch());
   const sections=(query.data?.sections||[]).map(section=>({...section,data:section.people}));
-  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><SectionList sections={sections} keyExtractor={person=>String(person.id)} stickySectionHeadersEnabled={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:40,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}}
+  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><SectionList sections={sections} keyExtractor={(person,index)=>`${person.id}-${index}`} stickySectionHeadersEnabled={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:40,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}}
     refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary}/>}
     ListHeaderComponent={<View style={{gap:12}}><Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>Theo bộ phận và cơ sở. Chọn nhân sự để xem hồ sơ hoặc chỉnh sửa theo quyền.</Text>
       <FormField label="Tìm nhân sự trên sơ đồ" value={input} onChangeText={setInput} maxLength={120}/>

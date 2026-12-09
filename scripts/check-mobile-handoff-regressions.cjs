@@ -21,6 +21,7 @@ const deps = {
   '@/theme': { useTheme: () => primitive, dateTime: String, money: String }, './ui': { Button: 'Button', Card: 'Card', InfoBanner: 'InfoBanner', InlineError: 'InlineError', KeyValueRow: 'KeyValueRow', StateView: 'StateView', StatusBadge: 'StatusBadge' },
   './editor-sheet': { ConfirmEdit: 'ConfirmEdit' },
   '../../../shared/rental-time': domain(path.resolve('shared/rental-time')),
+  '../../../shared/payment-methods': domain(path.resolve('shared/payment-methods')),
   './section-tabs': { SectionTabs: 'SectionTabs' }, './contract-approval-summary': { ContractApprovalSummary: 'Approval' }, './contract-photos-tab': { ContractPhotosTab: 'ContractPhotosTab' }, './collapsible-list': { CollapsibleList: 'CollapsibleList' }, './form-fields': { ChoiceField: 'ChoiceField' }, './print-paper': { PrintPaper: 'PrintPaper' },
   '@tanstack/react-query': { useQuery: ({ queryKey } = {}) => ({ data: queryKey?.[0] === 'contract-detail' ? undefined : document }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
   'expo-file-system': { File: class {}, Paths: { cache: { uri: 'file:///cache/' } } }, expo: { uuid: {} },

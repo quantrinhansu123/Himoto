@@ -35,15 +35,15 @@ async function device(db:PoolClient,id:number,lock=false):Promise<MobileGpsMappi
 }
 function mapVehicle(r:Record<string,unknown>):MobileGpsMappingVehicle {return{id:Number(r.id),revision:String(r.revision),license:label(r.license),name:label(r.name),storeName:label(r.store_name)};}
 const vehicleSql='SELECT v.id,v.xmin::text AS revision,v.license,v.name,s.store_name FROM himoto.vehicles v LEFT JOIN himoto.stores s ON s.id=COALESCE(v.current_store_id,v.store_id)';
-async function vehicle(db:PoolClient,id:number|null,lock=false) {
+async function vehicle(db:PoolClient,id:number|null,lock=false,allowDeleted=false) {
   if(id===null)return null;
-  const r=(await db.query(vehicleSql+' WHERE v.id=$1 AND v.deleted_at IS NULL'+(lock?' FOR SHARE OF v':''),[id])).rows[0];
+  const r=(await db.query(vehicleSql+' WHERE v.id=$1'+(allowDeleted?'':' AND v.deleted_at IS NULL')+(lock?' FOR SHARE OF v':''),[id])).rows[0];
   if(!r)throw conflict();return mapVehicle(r);
 }
 export async function readMobileGpsMapping(user:SessionUser,raw:string) {
   const id=parseId(raw);
   return transaction(user,false,async db=>{
-    const d=await device(db,id),result={device:d,vehicle:await vehicle(db,d.vehicleId),snapshot:snapshot(d),observedAt:new Date().toISOString()};
+    const d=await device(db,id),result={device:d,vehicle:await vehicle(db,d.vehicleId,false,true),snapshot:snapshot(d),observedAt:new Date().toISOString()};
     if(!isGpsMappingPreparation(result))throw invalid();return result;
   });
 }
@@ -74,7 +74,7 @@ export async function recordMobileGpsMapping(user:SessionUser,raw:string,request
   return transaction(user,true,async db=>{
     const written=await idempotentMobileWrite(db,user.id,key,gpsMappingOperation(id),input,async()=>{
       const d=await device(db,id,true);if(snapshot(d)!==input.snapshot)throw conflict();
-      const before=await vehicle(db,d.vehicleId),after=await vehicle(db,input.vehicleId,true);
+      const before=await vehicle(db,d.vehicleId,false,true),after=await vehicle(db,input.vehicleId,true,false);
       if(after&&after.revision!==input.vehicleRevision)throw conflict();
       if(!(await writeGpsMapping(db,id,input.vehicleId)).rowCount)throw conflict();
       const revision=String((await db.query('SELECT xmin::text AS revision FROM himoto.gps_devices WHERE id=$1',[id])).rows[0]?.revision);

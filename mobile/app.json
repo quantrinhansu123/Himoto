@@ -25,7 +25,8 @@
       },
       "package": "vn.himoto.staff",
       "versionCode": 14,
-      "allowBackup": false
+      "allowBackup": false,
+      "softwareKeyboardLayoutMode": "resize"
     },
     "runtimeVersion": {
       "policy": "appVersion"

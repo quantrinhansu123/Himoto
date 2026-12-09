@@ -1488,7 +1488,7 @@ function DraftForm({
                     vehicles={d.vehicles}
                     disabled={disabled}
                     mode="license"
-                    canOcr={canWriteCustomers}
+                    canOcr={canWriteCustomers || Boolean(session?.user.permissions.includes("contracts.draft"))}
                   />
                 ) : undefined
               }
@@ -1500,7 +1500,7 @@ function DraftForm({
                     disabled={disabled}
                     mode="customer"
                     foreign={d.customer.customer_type === "foreign"}
-                    canOcr={canWriteCustomers}
+                    canOcr={canWriteCustomers || Boolean(session?.user.permissions.includes("contracts.draft"))}
                   />
                 ) : undefined
               }
