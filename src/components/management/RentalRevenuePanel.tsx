@@ -92,7 +92,7 @@ export function RentalRevenuePanel({
               <h2>Doanh thu</h2>
               <p>Theo ngày thu/hoàn trong kỳ · Gồm cả HĐ bắt đầu trước kỳ</p>
             </div>
-            <strong data-revenue-total>{ready ? formatMoney(report!.total.revenue) : '—'}</strong>
+            <strong data-revenue-total>{ready ? formatMoney(report!.revenue_with_outside) : '—'}</strong>
           </div>
           <dl className="mg-rental-revenue-formula">
             {labels.map(([key, label]) => (
@@ -101,10 +101,12 @@ export function RentalRevenuePanel({
                 <dd data-revenue={key}>{ready ? formatMoney(report!.total[key]) : '—'}</dd>
               </div>
             ))}
+            <div><dt>+ Thu ngoài của khách</dt><dd data-revenue="outside">{ready ? formatMoney(report!.outside_income) : '—'}</dd></div>
+            <div><dt>Doanh thu thuê xe (KPI)</dt><dd>{ready ? formatMoney(report!.total.revenue) : '—'}</dd></div>
           </dl>
           {loading ? <p className="mg-rental-revenue-note" role="status">Đang tải doanh thu…</p>
             : error ? <p className="mg-field-error" role="alert" style={{ margin: '0 16px 12px' }}>{error}</p>
-            : <p className="mg-rental-revenue-note">Doanh thu thuê xe = tiền thuê + gia hạn + phí quá hạn − tiền thuê đã hoàn, theo ngày thu/hoàn thực tế. Phí gia hạn được ghi cho người gia hạn khi xác định được từ hồ sơ. Phí quá hạn và kỳ gia hạn cũ chưa rõ người thực hiện được ghi cho Công ty.</p>}
+            : <p className="mg-rental-revenue-note">Doanh thu thực thu gồm doanh thu thuê xe và các phiếu thu ngoài đã duyệt. Phí gia hạn được ghi cho người gia hạn khi xác định được từ hồ sơ. Phí quá hạn và kỳ gia hạn cũ chưa rõ người thực hiện được ghi cho Công ty.</p>}
         </article>
 
         <article className="mg-data-panel mg-revenue-card" aria-label="Phí khác của Công ty">

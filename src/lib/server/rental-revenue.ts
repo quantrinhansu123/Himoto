@@ -37,7 +37,8 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
     CASE WHEN t.type='out' THEN CASE WHEN t.name='order:rental_refund' THEN 'early'
       WHEN t.name='order:deposit_refund' OR t.name='order:deposit_offset' OR t.name LIKE 'order:complete:%' THEN 'excluded' ELSE 'unclassified' END
     WHEN ${depositReceiptSql()} THEN 'excluded'
-    WHEN t.name IN('order:return_repair','order:extra','order:outside','order:vat','order:tax') THEN 'company_fee'
+    WHEN t.name='order:outside' THEN 'outside'
+    WHEN t.name IN('order:return_repair','order:extra','order:vat','order:tax') THEN 'company_fee'
     WHEN t.name='order:return_late' THEN 'late'
     WHEN ${renewalReceiptSql()} THEN 'renewal'
     WHEN t.name LIKE 'order:rental_fees%' OR t.name='order:payment' THEN 'rental'
@@ -52,7 +53,7 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
     OVER(PARTITION BY order_id ORDER BY created_at,id ROWS UNBOUNDED PRECEDING) AS regular_total FROM classified
 )
 `;
-export const RENTAL_REVENUE_SQL=`${RENTAL_REVENUE_CTE}SELECT to_char(a.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD') AS day,category,
+const rentalRevenueSql=(storeVisibility:string)=>`${RENTAL_REVENUE_CTE}SELECT to_char(a.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD') AS day,category,
   CASE WHEN category='renewal' THEN CASE renewal_payment.renewal_payload #>> '{revenue_source,id}'
     WHEN '0' THEN 'store' ELSE COALESCE(renewal_payment.renewal_payload #>> '{revenue_source,id}',renewing_staff.id::text,'user:'||renewing_user.id) END
     WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_id END AS staff_id,
@@ -68,12 +69,13 @@ LEFT JOIN himoto.users renewing_user ON renewing_user.id=CASE
 LEFT JOIN LATERAL (SELECT sp.id,sp.full_name FROM himoto.staff_profiles sp WHERE sp.user_id=renewing_user.id
   ORDER BY (sp.store_id=a.store_id) DESC NULLS LAST,(sp.status='active') DESC NULLS LAST,sp.id LIMIT 1) renewing_staff ON true
 WHERE a.created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AND category<>'excluded'
-  AND ($3::bigint IS NULL OR a.store_id=$3)
+  AND ($3::bigint IS NULL OR a.store_id=$3) AND ${storeVisibility}
 UNION ALL
 SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD'),'company_fee',NULL,NULL,
   LEAST(regular_total,initial_fees)-LEAST(regular_total-value,initial_fees)
-FROM allocated WHERE category='rental' AND created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-  AND ($3::bigint IS NULL OR store_id=$3)`;
+FROM allocated a WHERE category='rental' AND created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+  AND ($3::bigint IS NULL OR a.store_id=$3) AND ${storeVisibility}`;
+export const RENTAL_REVENUE_SQL=rentalRevenueSql('TRUE');
 /** Revenue follows approved receipts, including contracts that started before the report period. */
 export async function rentalRevenue(
   db:Pick<PoolClient,'query'>,
@@ -89,6 +91,6 @@ export async function rentalRevenue(
           AND ($3::bigint IS NULL OR store_id=$3)
           AND ${nonDemoStoreIdSql('store_id', store)}`,[from,to,store??null]);
   if(!relevant.rows.length)return summarizeRentalRevenue([]);
-  const result=await db.query(RENTAL_REVENUE_SQL,[from,to,store??null,relevant.rows.map(row=>String(row.order_id))]);
+  const result=await db.query(rentalRevenueSql(nonDemoStoreIdSql('a.store_id',store)),[from,to,store??null,relevant.rows.map(row=>String(row.order_id))]);
   return summarizeRentalRevenue(result.rows as RevenueReceipt[]);
 }
