@@ -105,13 +105,17 @@ export async function readRegistrationRange(db: Database, from: string, to: stri
     }));
   return { from, to, locked_weeks, week_states, grants, staff: staff.rows.map(p => ({ id: Number(p.id), name: String(p.full_name), position: String(p.position || ''), store_id: p.store_id == null ? null : Number(p.store_id), store_name: String(p.store_name || 'Chưa có cơ sở'), status: String(p.status) })), registrations: registrations.rows.map(map), stores: stores.rows.map(s => ({ id: Number(s.id), name: String(s.store_name) })) };
 }
-export async function saveRegistration(db: Database, actorId: number, raw: unknown, self = false) {
+/**
+ * `self`: nhân viên tự sửa, bị chặn khi tuần khóa.
+ * `bypassLock`: HCNS sửa trực tiếp hoặc ca được duyệt qua yêu cầu đổi ca; không cần grant. Mọi thay đổi vẫn ghi lịch sử và người thực hiện.
+ */
+export async function saveRegistration(db: Database, actorId: number, raw: unknown, self = false, bypassLock = false) {
   const input = parseRegistration(raw);
   if (!Number.isSafeInteger(actorId) || actorId <= 0) throw new DutyError('Người thực hiện không hợp lệ.');
   await lockRegistrationWeekTransaction(db, weekStart(input.work_date), true);
   let grantId: string | undefined;
-  if ((await lockedRegistrationWeeks(db, input.work_date, input.work_date)).length) {
-    if (self) throw new DutyError('Tuần đã khóa. HCNS chỉ điều chỉnh sau xác nhận quản lý từ group vận hành.',409);
+  if (!bypassLock && (await lockedRegistrationWeeks(db, input.work_date, input.work_date)).length) {
+    if (self) throw new DutyError('Tuần đã khóa. Gửi yêu cầu đổi ca để trưởng phòng giao dịch hoặc HCNS phê duyệt.',409);
     const grant = await db.query(`SELECT id::text FROM himoto.staff_shift_registration_grants
       WHERE staff_id=$1 AND store_id=$2 AND week_start=$3::date AND (work_date IS NULL OR work_date=$4::date)
       AND used_at IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp()

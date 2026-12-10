@@ -177,6 +177,18 @@ export function canConfigureAttendance(account: PermissionAccount | null | undef
 export function canManageShiftRegistration(account: PermissionAccount | null | undefined) {
   return account?.has_hr_position === true || hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage');
 }
+/** HCNS / admin duyệt mọi cơ sở; quản lý cơ sở (trưởng phòng giao dịch) chỉ duyệt nhân viên cơ sở của mình. */
+export function canApproveShiftChange(account: PermissionAccount | null | undefined) {
+  if (!account) return false;
+  if (canManageShiftRegistration(account)) return true;
+  return (account.access_role ?? account.role) === 'branch_manager' && Number(account.store_id) > 0 && hasPermission(account,'hr.write');
+}
+/** Trả về phạm vi duyệt: 'all' hoặc mã cơ sở; null nếu không có quyền duyệt. */
+export function shiftChangeApprovalScope(account: PermissionAccount | null | undefined): 'all' | number | null {
+  if (!account || !canApproveShiftChange(account)) return null;
+  if (isAdminAccount(account) || canLockShiftRegistration(account) || account.scope_all === true) return 'all';
+  return Number(account.store_id) > 0 ? Number(account.store_id) : null;
+}
 export function canLockShiftRegistration(account: PermissionAccount | null | undefined) {
   return isAdminAccount(account) || (account?.scope_all === true && (hasHrWriteRole(account) || hasPermission(account,'shift_registration.manage')));
 }

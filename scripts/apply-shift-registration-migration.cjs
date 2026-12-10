@@ -11,6 +11,7 @@ async function main() {
     await client.query(fs.readFileSync(path.resolve('docs/sql/2026-11-14-shift-registrations.sql'), 'utf8'));
     await client.query(fs.readFileSync(path.resolve('docs/sql/2026-11-20-shift-registration-week-locks.sql'), 'utf8'));
     await client.query(fs.readFileSync(path.resolve('docs/sql/2026-12-01-shift-registration-window.sql'), 'utf8'));
+    await client.query(fs.readFileSync(path.resolve('docs/sql/2026-12-10-shift-change-requests.sql'), 'utf8'));
     const result = await client.query('SELECT count(*)::int AS registrations FROM himoto.staff_shift_registrations');
     console.log(JSON.stringify({ migration: 'applied', ...result.rows[0] }));
   } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }

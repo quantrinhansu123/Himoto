@@ -11,6 +11,7 @@ import { DutyError } from './duty-roster';
 import { manageRegistrationGrant, parseRegistration, readRegistrationMonth, readRegistrationRange, saveRegistration, setRegistrationWeekLock } from './shift-registration';
 import { notifyShiftRegistrationUpdated } from './mobile-notification-events';
 import { readSelfRegistrationWeek, saveSelfRegistrationWeek } from './self-shift-registration';
+import { createShiftChangeRequest, decideShiftChangeRequest, listShiftChangeRequests } from './shift-change-requests';
 import { dutyAddDays, dutyToday, dutyWeekStart } from '../../../shared/mobile-duty-roster';
 
 async function transaction<T>(user: SessionUser, self: boolean, write: boolean, run: (db: PoolClient) => Promise<T>, updateLock = false, grantAction = false) {
@@ -67,8 +68,25 @@ export async function mobileShiftRegistration(user: SessionUser, request: NextRe
 function saveScopedRegistration(db: PoolClient,user:SessionUser,body:unknown,storeScope?:number) {
   const input = parseRegistration(body);
   if (storeScope && input.store_id !== storeScope) throw new MobileError('Cơ sở nằm ngoài phạm vi quản lý.',403,'FORBIDDEN');
-  return saveRegistration(db,user.id,input);
+  return saveRegistration(db,user.id,input,false,true);
 }
 export function readMobileRegistrationRange(user:SessionUser,from:string,to:string){
   return transaction(user,false,false,db=>readRegistrationRange(db,from,to,canManageShiftRegistration(user)?undefined:user.id,registrationStore(user)));
+}
+export async function mobileShiftChangeRequests(user: SessionUser, request: NextRequest) {
+  const write = request.method !== 'GET', params = request.nextUrl.searchParams;
+  if ([...params.keys()].some(k => write || !['status','from','to'].includes(k) || params.getAll(k).length !== 1)) throw new MobileError('Bộ lọc yêu cầu đổi ca không hợp lệ.');
+  const body = write ? await mobileBody(request, 4096) : null;
+  const applied: { registration?: { staff_id: number; store_id: number; work_date: string; shift_code: string | null; revision: string } } = {};
+  const result = await transaction(user, true, write, async db => {
+    if (request.method === 'POST') return createShiftChangeRequest(db, user, body);
+    if (request.method === 'PATCH') {
+      const decided = await decideShiftChangeRequest(db, user, body);
+      if ('registration' in decided) applied.registration = decided.registration;
+      return decided;
+    }
+    return listShiftChangeRequests(db, user, { status: params.get('status'), from: params.get('from'), to: params.get('to') });
+  });
+  if (applied.registration) { const reg = applied.registration; notifyShiftRegistrationUpdated({ staffId: reg.staff_id, storeId: reg.store_id, workDate: reg.work_date, shiftCode: reg.shift_code, revision: reg.revision, actorId: user.id }); }
+  return result;
 }
