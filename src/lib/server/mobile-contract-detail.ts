@@ -54,9 +54,9 @@ export async function readMobileContractDetail(
 
       const history = row.status !== "draft" ? await readContractHistory(client, id) : null;
       const batteryCountRes = await client.query(
-        "SELECT count(*)::int AS count FROM himoto.management_battery_contracts WHERE vehicle_contract_id=$1 AND deleted_at IS NULL",
+        "SELECT count(*)::int AS count FROM himoto.battery_contracts WHERE vehicle_contract_id=$1 AND deleted_at IS NULL",
         [id],
-      ).catch(() => ({ rows: [{ count: 0 }] }));
+      );
       const ownershipTerms =
         row.status !== "draft" && ["ownership", "ownership_cd"].includes(text(row.rental_type))
           ? await readOwnershipTerms(client, id, user).catch(() => null)

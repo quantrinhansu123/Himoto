@@ -58,6 +58,7 @@ export function createOfflineTransport(store: OfflineStore, scope: string, activ
           if (cached && validate(cached.data)) {
             offlineStatus.servedCache(cached.savedAt); return cached.data;
           }
+          if (error instanceof ApiError && error.status > 0) throw error;
           const maxAge = path.split('?')[0] === '/gps/devices' ? '5 phút' : '24 giờ';
           throw new ApiError(`Chưa có dữ liệu này được lưu trên máy hoặc dữ liệu đã quá ${maxAge}. Kết nối mạng để tải lần đầu; bản đang soạn vẫn được giữ.`, 0, 'OFFLINE_CACHE_MISS');
         }

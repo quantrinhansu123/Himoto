@@ -82,7 +82,7 @@ export async function readMobileLifecycleInventory(user: SessionUser, value: str
   if (search.length > 120 || store && !/^[1-9]\d{0,14}$/.test(store) || !/^[1-9]\d{0,3}$/.test(page)) throw new MobileError('Bộ lọc kho xe chưa hợp lệ.');
   return transaction(user, undefined, async client => {
     await visible(client, id);
-    const rows = (await client.query(`SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price,v.monthly_price
+    const rows = (await client.query(`SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price,NULL::numeric AS monthly_price
       FROM himoto.vehicle_inventory() stock JOIN himoto.vehicles v ON v.id=stock.id
       WHERE stock.store_id>0 AND v.deleted_at IS NULL AND ($1::bigint IS NULL OR stock.store_id=$1)
         AND ($2='' OR stock.name ILIKE $3 OR stock.license ILIKE $3)

@@ -386,7 +386,16 @@ export function DraftVehiclePicker({
   // Match Web VehiclePicker: typing >= 2 chars searches across all stores so plates at other branches are found immediately.
   const effectiveStore = settled.trim().length >= 2 ? "" : store;
   const query = useInfiniteQuery({
-    queryKey: ["draft-vehicle-picker", session?.user.id, lifecycleId, effectiveStore, settled, rentalWindow],
+    queryKey: [
+      "draft-vehicle-picker",
+      session?.user.id,
+      lifecycleId,
+      effectiveStore,
+      settled,
+      rentalWindow?.startsAt ?? "",
+      rentalWindow?.endsAt ?? "",
+      rentalWindow?.draftId ?? null,
+    ],
     initialPageParam: 1,
     enabled: !!api,
     gcTime: 0,
@@ -401,7 +410,10 @@ export function DraftVehiclePicker({
       );
       const conflicts = !historical && rentalWindow && inventory.rows.length &&
         validDraftTime(rentalWindow.startsAt) && validDraftTime(rentalWindow.endsAt) && rentalWindow.endsAt > rentalWindow.startsAt
-        ? await api!.draftAvailability({ ...rentalWindow, vehicleIds: inventory.rows.map(row => Number(row.vehicle.id)) }, signal)
+        ? await api!.draftAvailability({ ...rentalWindow, vehicleIds: inventory.rows.map(row => Number(row.vehicle.id)) }, signal).catch((cause) => {
+            if (signal?.aborted) throw cause;
+            return null;
+          })
         : null;
       const blocked = new Set(conflicts?.vehicles.filter(row => row.hasHardBlocker).map(row => row.id));
       return {...inventory, rows: inventory.rows.map(row => ({...row, rentalConflict: blocked.has(Number(row.vehicle.id))}))};
