@@ -8,14 +8,14 @@ import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
 import { money, useTheme } from "@/theme";
 import { Button, Card, InfoBanner, InlineError, KeyValueRow, StatusBadge } from "./ui";
-import { ConfirmEdit, EditorSheet } from "./editor-sheet";
+import { EditorSheet } from "./editor-sheet";
 type Item = { id: number; context?: DebtReminderContext; error?: string; status?: ReminderStatus; key?: string };
 export function ReminderBatch({ ids, onClose, onSent, onOpenHistory }: { ids: number[]; onClose: () => void; onSent: () => void; onOpenHistory?: () => void }) {
-  const { api, session } = useSession(), theme = useTheme(), [items, setItems] = useState<Item[]>(() => ids.map(id => ({ id }))), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [sendingId, setSendingId] = useState<number | null>(null), [done, setDone] = useState(false), [confirm, setConfirm] = useState(false), [error, setError] = useState(""); const running = useRef(false), alive = useRef(true);
+  const { api, session } = useSession(), theme = useTheme(), [items, setItems] = useState<Item[]>(() => ids.map(id => ({ id }))), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [sendingId, setSendingId] = useState<number | null>(null), [done, setDone] = useState(false), [error, setError] = useState(""); const running = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; const controller = new AbortController(); void Promise.all(ids.map(async id => { try { const context = await api!.reminderContext(String(id), controller.signal); if (alive.current) setItems(previous => previous.map(row => row.id === id ? { id, context } : row)); } catch (cause) { if (alive.current) setItems(previous => previous.map(row => row.id === id ? { id, error: (cause as Error).message } : row)); } })).finally(() => { if (alive.current) setLoading(false); }); return () => { alive.current = false; controller.abort(); }; }, [api, ids]);
   const ready = items.filter((row): row is Item & { context: DebtReminderContext } => !!row.context && !row.key);
   async function sendAll() {
-    if (!api || !session || running.current || loading || done || !ready.length) return; running.current = true; setBusy(true); setConfirm(false); setError("");
+    if (!api || !session || running.current || loading || done || !ready.length) return; running.current = true; setBusy(true); setError("");
     const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores };
     let anySent = false;
     try {
@@ -50,14 +50,13 @@ export function ReminderBatch({ ids, onClose, onSent, onOpenHistory }: { ids: nu
   const pendingCount = items.filter(i => i.status === "pending" || i.status === "unknown").length;
   const errorCount = items.filter(i => Boolean(i.error) || i.status === "failed").length;
   const processedCount = items.filter(i => Boolean(i.status) || Boolean(i.error)).length;
-  return <EditorSheet title="Rà soát nhắc nợ hàng loạt" onClose={() => { if (!busy) onClose(); }}><ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
-    <Text style={{ color: theme.muted, lineHeight: 24 }}>Mỗi hợp đồng gửi nội dung mẫu đến số điện thoại trong hồ sơ khách. Khoản chưa đến hạn và số không hợp lệ bị bỏ qua. Rà từng số tiền, số điện thoại và nội dung trước khi xác nhận.</Text>
+  return <EditorSheet title="Gửi nhắc nợ hàng loạt" onClose={() => { if (!busy) onClose(); }}><ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
+    <Text style={{ color: theme.muted, lineHeight: 24 }}>Mỗi hợp đồng gửi nội dung mẫu đến số điện thoại trong hồ sơ khách. Khoản chưa đến hạn và số không hợp lệ bị bỏ qua.</Text>
     {done && <InfoBanner tone={errorCount > 0 ? "warning" : "success"} title={`Đã xử lý ${processedCount}/${items.length} lượt gửi`} message={`Đã tiếp nhận: ${acceptedCount} · Chờ đối chiếu: ${pendingCount} · Lỗi / bỏ qua: ${errorCount}.`} />}
     {items.map(item => <Card key={item.id} style={{ gap: 8 }}><View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}><Text style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>{item.context?.code || `Hợp đồng #${item.id}`}</Text>{sendingId === item.id && !item.status && !item.error ? <StatusBadge status="pending" label="Đang gửi…" /> : item.status && <StatusBadge status={item.status === "accepted" ? "completed" : item.status === "failed" ? "danger" : "pending"} label={REMINDER_STATUS_LABELS[item.status]} />}</View>{item.context && <><KeyValueRow label="Khách hàng" value={`${item.context.customer_name} · ${item.context.phone}`} /><KeyValueRow label="Khoản đến hạn" value={money(item.context.amount)} emphasize valueColor={theme.warning} /><Text selectable style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>{item.context.message}</Text></>}{item.error && <InlineError message={item.error} />}{item.status && <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>{reminderResultMessage(item.status)}</Text>}{item.key && <><KeyValueRow label="Mã lần gửi" value={item.key} selectable />{!busy && (item.status === "unknown" || item.status === "pending" || item.error) && <Button size="sm" secondary label={`Đối chiếu nhắc nợ · ${item.context?.code || item.id}`} onPress={() => { onClose(); router.push("/(tabs)/account"); }} />}</>}</Card>)}
     {!!error && <InlineError message={error} />}{loading && <Text style={{ color: theme.muted }}>Đang lấy công nợ và nội dung hiện tại…</Text>}
-    {!done && <Button label={`Gửi nhắc nợ cho ${ready.length} hợp đồng đã rà soát`} loading={busy} disabled={loading || !ready.length} onPress={() => setConfirm(true)} />}
+    {!done && <Button label={`Gửi nhắc nợ (${ready.length} hợp đồng)`} loading={busy} disabled={loading || !ready.length} onPress={() => { void sendAll(); }} />}
     {done && <Button secondary label="Mở lịch sử và đối chiếu nhắc nợ" onPress={() => { if (onOpenHistory) onOpenHistory(); else { onClose(); router.replace("/debt-reminders"); } }} />}
-    <Button secondary label="Đóng rà soát nhắc nợ" disabled={busy} onPress={onClose} />
-    {confirm && <ConfirmEdit title={`Gửi Zalo cho ${ready.length} hợp đồng?`} message="Gửi lần lượt nội dung mẫu và số tiền đã rà soát ở trên. Giữ riêng từng kết quả chưa rõ để đối chiếu, tiếp tục các hợp đồng còn lại. Không tự gửi lại tin." confirmLabel="Xác nhận gửi các tin nhắc nợ" onCancel={() => setConfirm(false)} onConfirm={() => { void sendAll(); }} />}
+    <Button secondary label="Đóng" disabled={busy} onPress={onClose} />
   </ScrollView></EditorSheet>;
 }

@@ -6,7 +6,9 @@ import type {MobileReturnRecordInput} from '../../../shared/mobile-return-write'
 import {pendingWrites} from '@/lib/pending-writes';
 import {releasePendingOnRejection} from '@/lib/write-error';
 import {contractReturnOperations,lookupContractReturnPending} from '@/lib/contract-return-pending';
+import {haptics} from '@/lib/haptics';
 import {useSession} from '@/providers/session';
+import {toast} from '@/components/toast';
 
 export function useReturnWrite(id:string,dirty:boolean) {
   const {api,session}=useSession(),cache=useQueryClient(),operation='return.record:'+id;
@@ -48,7 +50,17 @@ export function useReturnWrite(id:string,dirty:boolean) {
       reservedKey=pending.key;
       await api.recordReturn(id,input,pending.key);
       await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
-      if(alive.current)openReceipt(pending.key);
+      if(alive.current){
+        invalidate();
+        disablePrevention();
+        haptics.success();
+        toast.success('Đã ghi nhận trả xe — kiểm tra ảnh cuối cùng để gửi Telegram.');
+        const firstItemId = input.items?.[0]?.item_id;
+        router.replace({
+          pathname:'/contract-telegram/[id]',
+          params:{id, eventKind:'return', ...(firstItemId ? { returnItemId: String(firstItemId) } : {})},
+        });
+      }
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
       if(alive.current)setError((cause as Error).message);

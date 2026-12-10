@@ -4,7 +4,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {router} from 'expo-router';
 import * as Linking from 'expo-linking';
 import {useQuery} from '@tanstack/react-query';
-import {isMobileMediaIdentity,matchesMobileMediaTarget,type MobileMediaEntity,type MobileMediaIdentity,type MobileMediaSlotInfo,type MobileMediaSlot,type MobileRecordMedia,type MobileMediaTargets} from '../../../shared/mobile-record-media';
+import {isMobileMediaIdentity,matchesMobileMediaTarget,type MobileMediaEntity,type MobileMediaIdentity,type MobileMediaSlot,type MobileRecordMedia,type MobileMediaTargets} from '../../../shared/mobile-record-media';
 import {useSession} from '@/providers/session';
 import {useRecordMediaWrite} from '@/hooks/use-record-media-write';
 import {useReducedMotion} from '@/hooks/use-reduced-motion';
@@ -27,9 +27,8 @@ export function RecordMediaEditor({entity,id,kind,referenceId}:{entity:string;id
 function MediaForm({entity,id,initial}:{entity:MobileMediaEntity;id:string;initial:MobileMediaIdentity|null}) {
   const {api,session}=useSession(),theme=useTheme(),reduced=useReducedMotion(),scroll=useRef<ScrollViewInstance>(null);
   const [target,setTarget]=useState<MobileMediaIdentity|null>(initial),[targetPage,setTargetPage]=useState(1),[page,setPage]=useState(1),[historyTargets,setHistoryTargets]=useState(false);
-  const [slot,setSlot]=useState<string|null>(null),[sheet,setSheet]=useState(false),[review,setReview]=useState<MobileMediaSlotInfo|null>(null),[confirm,setConfirm]=useState(false),[resolving,setResolving]=useState(false);
-  const [photo,setPhoto]=useState<RecordMediaPhoto|null>(null),[picking,setPicking]=useState(false),[error,setError]=useState(''),[currentReady,setCurrentReady]=useState<string|null>(null),[selectedReady,setSelectedReady]=useState(false);
-  const [imageEpoch,setImageEpoch]=useState(0),[discard,setDiscard]=useState<(()=>void)|null>(null);
+  const [slot,setSlot]=useState<string|null>(null),[sheet,setSheet]=useState(false),[resolving,setResolving]=useState(false);
+  const [photo,setPhoto]=useState<RecordMediaPhoto|null>(null),[picking,setPicking]=useState(false),[error,setError]=useState(''),[imageEpoch,setImageEpoch]=useState(0),[discard,setDiscard]=useState<(()=>void)|null>(null);
   const [batch,setBatch]=useState(false);
   const alive=useRef(true),pickerBusy=useRef(false),controller=useRef<AbortController|null>(null),local=useRef<RecordMediaPhoto|null>(null);
   const [previousGallery,setPreviousGallery]=useState<MobileRecordMedia|undefined>(undefined),[previousTargets,setPreviousTargets]=useState<MobileMediaTargets|undefined>(undefined);
@@ -54,17 +53,17 @@ function MediaForm({entity,id,initial}:{entity:MobileMediaEntity;id:string;initi
   const locked=write.busy||picking||!write.checked||!!write.key;
   function choose(value:string){
     if(target?.entity==='contracts'&&/-video-[1-3]$/.test(value)){setSheet(false);router.push({pathname:'/record-video/[id]',params:{id,kind:target.kind,referenceId:String(target.referenceId),slot:value}});return;}
-    setSlot(value);setBatch(true);setSheet(false);setReview(null);setCurrentReady(null);setError('');top();
+    setSlot(value);setBatch(true);setSheet(false);setError('');top();
   }
-  function clearPhoto(){local.current?.dispose();local.current=null;setPhoto(null);setSelectedReady(false);}
-  function changeSlot(){const change=()=>{clearPhoto();setSlot(null);setReview(null);setError('');top();};if(photo)setDiscard(()=>change);else change();}
+  function clearPhoto(){local.current?.dispose();local.current=null;setPhoto(null);}
+  function changeSlot(){const change=()=>{clearPhoto();setSlot(null);setError('');top();};if(photo)setDiscard(()=>change);else change();}
   async function pick(camera:boolean){
     if(locked||pickerBusy.current||!canUpload)return;
     pickerBusy.current=true;setPicking(true);setError('');const abort=new AbortController();controller.current=abort;
     try{
       const prepared=await selectRecordMediaPhoto(camera,abort.signal);
       if(!prepared)return;if(!alive.current){prepared.dispose();return;}
-      local.current?.dispose();local.current=prepared;setPhoto(prepared);setSelectedReady(false);setReview(null);
+      local.current?.dispose();local.current=prepared;setPhoto(prepared);
     }catch(cause){if(alive.current&&!abort.signal.aborted)setError((cause as Error).message);}
     finally{pickerBusy.current=false;if(alive.current)setPicking(false);}
   }
@@ -72,9 +71,7 @@ function MediaForm({entity,id,initial}:{entity:MobileMediaEntity;id:string;initi
   const overlays=<>
     {write.exit&&<ConfirmEdit title={write.busy?'Đang lưu ảnh':'Rời ảnh hồ sơ?'} busy={write.busy} message={write.busy?'Chờ máy chủ xác nhận kết quả.':'Ảnh chưa gửi sẽ cần chọn lại. Mã đã gửi vẫn được giữ để đối chiếu.'} confirmLabel="Rời ảnh hồ sơ" onCancel={write.dismissExit} onConfirm={write.leave}/>}
     {discard&&<ConfirmEdit title="Chọn mục ảnh khác?" message="Ảnh đang chọn chưa được lưu. Chọn mục khác sẽ bỏ ảnh này khỏi biểu mẫu." confirmLabel="Bỏ ảnh chưa lưu" onCancel={()=>setDiscard(null)} onConfirm={()=>{const change=discard;setDiscard(null);change();}}/>}
-    {resolving&&<ConfirmEdit title="Đối chiếu lưu ảnh?" message="Nếu đã lưu, mở đúng phiếu gốc. Nếu chưa lưu, khóa mã cũ trước khi cho phép lưu ảnh mới." confirmLabel="Đối chiếu với máy chủ" onCancel={()=>setResolving(false)} onConfirm={()=>{setResolving(false);void write.resolve().then(cancelled=>{if(cancelled&&alive.current){setReview(null);top();}});}}/>}
-    {confirm&&review&&<ConfirmEdit title={review.photo?'Thay ảnh trong hồ sơ?':'Lưu ảnh vào hồ sơ?'} message={review.target.label+' · '+review.label+'. '+(review.photo?'Ảnh hiện tại tại mục này sẽ được thay bằng ảnh đã rà soát.':'Ảnh được gắn vào đúng lượt ghi nhận đã chọn.')+' Thao tác này không ghi trả/đổi/chuyển xe hoặc tiền.'}
-      confirmLabel="Xác nhận lưu ảnh hồ sơ" onCancel={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);if(photo)void write.submit(review,photo);}}/>}
+    {resolving&&<ConfirmEdit title="Đối chiếu lưu ảnh?" message="Nếu đã lưu, mở đúng phiếu gốc. Nếu chưa lưu, khóa mã cũ trước khi cho phép lưu ảnh mới." confirmLabel="Đối chiếu với máy chủ" onCancel={()=>setResolving(false)} onConfirm={()=>{setResolving(false);void write.resolve().then(cancelled=>{if(cancelled&&alive.current){top();}});}}/>}
     {sheet&&galleryData&&<EditorSheet title="Chọn mục ảnh" onClose={()=>setSheet(false)}>
       <FlatList data={galleryData.slots} keyExtractor={row=>row.slot} contentContainerStyle={{padding:18,gap:10}} renderItem={({item}:{item:MobileMediaSlot})=><Pressable accessibilityRole="button" accessibilityLabel={'Chọn mục '+item.label}
         onPress={()=>choose(item.slot)}
@@ -153,41 +150,30 @@ function MediaForm({entity,id,initial}:{entity:MobileMediaEntity;id:string;initi
     {info.isError&&<InlineError message={info.error.message}/>}<Button label="Tải lại ô ảnh" loading={info.isFetching} onPress={()=>{void info.refetch();}}/>
     <Button label="Chọn mục ảnh khác" secondary onPress={changeSlot}/></>);
   if(batch&&canUpload)return frame(<><Text accessibilityRole="header" style={{color:theme.text,fontSize:20,fontWeight:'800'}}>{data.target.label} · {data.label}</Text><RecordPhotoBatch key={JSON.stringify([target,slot])} target={target} slot={slot}/><Button secondary label="Xem hoặc xóa ảnh đã lưu tại mục này" onPress={()=>setBatch(false)}/><Button secondary label="Chọn mục ảnh khác" onPress={changeSlot}/></>);
-  if(review)return frame(<>
-    <Card style={{gap:12}}>
-      <Text accessibilityRole="header" style={{color:theme.text,fontSize:20,fontWeight:'800'}}>Rà soát ảnh trước khi lưu</Text>
-      <Text style={{color:theme.text,fontSize:18,fontWeight:'700'}}>{review.target.label}</Text>
-      <Text style={{color:theme.text,fontSize:16,lineHeight:23}}>{review.label}</Text>
-      {photo&&<BillPhoto key={photo.uri} context="hồ sơ" source={{uri:photo.uri}} label="Ảnh hồ sơ sẽ lưu" onReady={setSelectedReady}/>}
-      <Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{review.photo?'Ảnh mới sẽ thay ảnh đang lưu trong mục này.':'Bổ sung ảnh mới vào mục đã chọn.'} Không ghi nhận trả xe, đổi xe, điều chuyển hoặc khoản thu/hoàn.</Text>
-    </Card>{messages}
-    <Button label="Lưu ảnh hồ sơ" disabled={locked||!canUpload||!photo||!selectedReady} loading={write.busy} onPress={()=>setConfirm(true)}/>
-    <Button label="Sửa ảnh đã chọn" secondary disabled={locked} onPress={()=>{setReview(null);top();}}/>
-  </>);
   return frame(<>
     <Text accessibilityRole="header" style={{color:theme.text,fontSize:20,fontWeight:'800'}}>{data.target.label}</Text>{messages}
     <Text style={{color:theme.text,fontSize:17,fontWeight:'700'}}>{data.label}</Text>
     {info.isError&&<InlineError message="Chưa cập nhật được ô ảnh. Ảnh đang chọn được giữ; tải lại trước khi lưu."/>}
     <Card style={{gap:12}}>
       <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Ảnh hiện tại</Text>
-      {data.photo?.readable&&data.photo.kind==='image'?<BillPhoto key={data.photo.revision+':'+imageEpoch} context="hồ sơ" source={api!.recordMediaImageSource(data.target,data.photo)} label="Ảnh hồ sơ hiện tại" onReady={ready=>setCurrentReady(ready?data.photo!.revision:null)}/>:
+      {data.photo?.readable&&data.photo.kind==='image'?<BillPhoto key={data.photo.revision+':'+imageEpoch} context="hồ sơ" source={api!.recordMediaImageSource(data.target,data.photo)} label="Ảnh hồ sơ hiện tại"/>:
         <Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{data.photo?.blockedReason||'Ô này chưa có ảnh.'}</Text>}
       {data.photo&&data.nextSlot&&<Button secondary label="Thêm ảnh cùng mục, giữ ảnh hiện tại" disabled={locked||!canUpload||info.isFetching||info.isError} onPress={()=>choose(data.nextSlot!)}/>}
     </Card>
     {data.photo&&canMutate&&<Button secondary danger label="Xóa tệp khỏi hồ sơ" disabled={locked||!!photo||info.isFetching||info.isError} onPress={()=>router.push({pathname:'/media-delete/[entity]/[id]',params:{entity,id,kind:data.target.kind,referenceId:String(data.target.referenceId),slot:data.slot}})}/>}
-    {!canUpload&&<View style={{gap:8}}><Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{canMutate&&/-video-[1-3]$/.test(data.slot)?'Mục video sử dụng luồng tải video tối đa 45 MB / 60 giây.':canMutate?'Chưa thể tải ảnh tại mục này. Có thể rà soát thông tin để xóa tệp đã có.':'Anh/chị chỉ được xem giấy tờ của hồ sơ này.'}</Text>{canMutate&&entity==='contracts'&&/-video-[1-3]$/.test(data.slot)&&<Button label="Mở màn tải video (tối đa 60s / 45 MB)" disabled={locked} onPress={()=>router.push({pathname:'/record-video/[id]',params:{id,kind:data.target.kind,referenceId:String(data.target.referenceId),slot:data.slot}})} />}</View>}
+    {!canUpload&&<View style={{gap:8}}><Text style={{color:theme.muted,fontSize:14,lineHeight:21}}>{canMutate&&/-video-[1-3]$/.test(data.slot)?'Mục video sử dụng luồng tải video tối đa 45 MB / 60 giây.':canMutate?'Chưa thể tải ảnh tại mục này.':'Anh/chị chỉ được xem giấy tờ của hồ sơ này.'}</Text>{canMutate&&entity==='contracts'&&/-video-[1-3]$/.test(data.slot)&&<Button label="Mở màn tải video (tối đa 60s / 45 MB)" disabled={locked} onPress={()=>router.push({pathname:'/record-video/[id]',params:{id,kind:data.target.kind,referenceId:String(data.target.referenceId),slot:data.slot}})} />}</View>}
     {canUpload&&<Card style={{gap:12}}>
       <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Ảnh sẽ lưu</Text>
-      {photo&&<><BillPhoto key={photo.uri} context="hồ sơ" source={{uri:photo.uri}} label="Ảnh hồ sơ đang chọn" onReady={setSelectedReady}/><Text style={{color:theme.muted,fontSize:13.5}}>{photo.width} × {photo.height} · {Math.ceil(photo.size/1024)} KB</Text></>}
+      {photo&&<><BillPhoto key={photo.uri} context="hồ sơ" source={{uri:photo.uri}} label="Ảnh hồ sơ đang chọn"/><Text style={{color:theme.muted,fontSize:13.5}}>{photo.width} × {photo.height} · {Math.ceil(photo.size/1024)} KB</Text></>}
       <View style={{flexDirection:'row',gap:10}}>
         <Button size="sm" equalWidth label="Chọn nhiều ảnh hồ sơ" secondary loading={picking} disabled={locked} onPress={()=>setBatch(true)}/>
         <Button size="sm" equalWidth label="Chụp ảnh hồ sơ" secondary disabled={locked||Platform.OS==='web'} onPress={()=>{void pick(true);}}/>
       </View>
       {!!error&&Platform.OS!=='web'&&<Button size="sm" label="Mở cài đặt quyền camera" secondary disabled={locked} onPress={()=>{void Linking.openSettings().catch(()=>{if(alive.current)setError('Mở Cài đặt điện thoại để kiểm tra quyền Camera của Himoto.');});}}/>}
     </Card>}
-    {canUpload&&<Button label="Rà soát ảnh hồ sơ" disabled={locked||!photo||!selectedReady||info.isFetching||info.isError||!!data.photo&&(!data.photo.readable||currentReady!==data.photo.revision)} onPress={()=>{setSelectedReady(false);setReview(data);top();}}/>}
+    {canUpload&&<Button label={data.photo?'Thay ảnh hồ sơ':'Lưu ảnh hồ sơ'} loading={write.busy} disabled={locked||!photo||info.isFetching||info.isError} onPress={()=>{if(photo)void write.submit(data,photo);}}/>}
     <View style={{flexDirection:'row',gap:10}}>
-      <Button size="sm" equalWidth label="Tải lại ô ảnh" secondary loading={info.isFetching} disabled={locked} onPress={()=>{setReview(null);setCurrentReady(null);setImageEpoch(e=>e+1);void info.refetch();}}/>
+      <Button size="sm" equalWidth label="Tải lại ô ảnh" secondary loading={info.isFetching} disabled={locked} onPress={()=>{setImageEpoch(e=>e+1);void info.refetch();}}/>
       <Button size="sm" equalWidth label="Chọn mục ảnh khác" secondary disabled={locked} onPress={changeSlot}/>
     </View>
   </>);

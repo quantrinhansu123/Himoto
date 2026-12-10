@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
-import { router } from 'expo-router';
 import { uuid } from 'expo';
+import { router } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, ImagePlus, RotateCcw, Trash2 } from 'lucide-react-native';
+import { Camera, ImagePlus, RotateCcw } from 'lucide-react-native';
 import {
   VEHICLE_OCR_FIELDS,
   mergeVehicleOcr,
   type VehicleOcrValues,
 } from '../../../shared/mobile-vehicle-ocr';
 import { VEHICLE_DOCUMENT_SLOTS } from '../../../shared/vehicle-profile-fields';
-import { mediaOperation, type MobileMediaSlotInfo } from '../../../shared/mobile-record-media';
+import { mediaOperation, type MobileMediaPhoto, type MobileMediaSlotInfo } from '../../../shared/mobile-record-media';
 import { mediaMutationOperations } from '../../../shared/mobile-media-delete';
 import { nextPhotoInGroup, photoBaseSlot } from '../../../shared/photo-slot-groups';
 import { stagedPhotoWork, stagedPhotoIdentity, discardStagedPhotos } from '@/lib/staged-photo-work';
 import { openPhotoBatchStore } from '@/lib/photo-batch-store';
 import { savePhotoBatch, type BatchPhoto, type PhotoBatchAdapter, type PhotoBatchStore } from '@/lib/photo-batch';
 import { selectRecordMediaPhotos, type RecordMediaPhoto } from '@/lib/record-media-photo';
+import { haptics } from '@/lib/haptics';
 import { pendingWrites } from '@/lib/pending-writes';
 import { useSession } from '@/providers/session';
 import { useTheme } from '@/theme';
 import { Button, Card, InlineError } from './ui';
-import { BillPhoto } from './bill-photo';
+import { BillPhoto, PhotoGrid, PhotoGridCell } from './bill-photo';
+import { ConfirmEdit } from './editor-sheet';
+import { toast } from './toast';
 
 const OCR_LABELS: Record<keyof VehicleOcrValues, string> = {
   license: 'biển số',
@@ -31,7 +34,7 @@ const OCR_LABELS: Record<keyof VehicleOcrValues, string> = {
   year: 'năm sản xuất',
 };
 
-function StagedPreview({ row, store }: { row: BatchPhoto; store: PhotoBatchStore }) {
+function StagedPreview({ row, store, label, onDelete, deleteDisabled }: { row: BatchPhoto; store: PhotoBatchStore; label: string; onDelete?: () => void; deleteDisabled?: boolean }) {
   const [photo, setPhoto] = useState<RecordMediaPhoto | null>(null);
   useEffect(() => {
     let alive = true;
@@ -50,7 +53,7 @@ function StagedPreview({ row, store }: { row: BatchPhoto; store: PhotoBatchStore
     };
   }, [store, row]);
   if (!photo) return null;
-  return <BillPhoto source={{ uri: photo.uri }} label={`Ảnh ${row.slot}`} context="hồ sơ xe" />;
+  return <BillPhoto compact source={{ uri: photo.uri }} label={label} caption={label} context="hồ sơ xe" onDelete={onDelete} deleteDisabled={deleteDisabled} />;
 }
 
 export function VehicleRegistrationOcr({
@@ -69,6 +72,8 @@ export function VehicleRegistrationOcr({
   const { api, session } = useSession();
   const theme = useTheme();
   const cache = useQueryClient();
+  const [deleteSavedTarget, setDeleteSavedTarget] = useState<MobileMediaPhoto | null>(null);
+  const [deletingSaved, setDeletingSaved] = useState(false);
 
   const scope = useMemo(
     () =>
@@ -583,84 +588,78 @@ export function VehicleRegistrationOcr({
               </View>
             )}
 
-            {savedTarget &&
-              slotSaved.map((photo) => (
-                <View
-                  key={`saved-${photo.slot}`}
-                  style={{
-                    gap: 6,
-                    padding: 10,
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: theme.border,
-                    backgroundColor: theme.background,
-                  }}
-                >
-                  <BillPhoto
-                    context="hồ sơ xe"
-                    source={api!.recordMediaImageSource(savedTarget, photo)}
-                    label={photo.label || label}
-                  />
-                  <Text style={{ color: theme.success, fontSize: 12.5, fontWeight: '600' }}>
-                    Đã lưu trong hồ sơ xe
-                  </Text>
-                  {vehicleId !== undefined && (
-                    <Button
-                      size="sm"
-                      secondary
-                      danger
-                      icon={<Trash2 size={14} color={theme.danger} />}
-                      label="Xóa ảnh đã lưu"
-                      disabled={blocked}
-                      onPress={() => router.push({ pathname: '/media-delete/[entity]/[id]', params: { entity: 'vehicles', id: String(vehicleId), kind: 'vehicle', referenceId: String(vehicleId), slot: photo.slot } })}
+            {savedTarget && slotSaved.length > 0 && (
+              <PhotoGrid>
+                {slotSaved.map((photo, idx) => (
+                  <PhotoGridCell key={`saved-${photo.slot}`}>
+                    <BillPhoto
+                      compact
+                      context="hồ sơ xe"
+                      previewSource={api!.recordMediaImageSource(savedTarget, photo, true)}
+                      source={api!.recordMediaImageSource(savedTarget, photo)}
+                      label={photo.label || `${label} ${idx + 1}`}
+                      caption={`Đã lưu ${idx + 1}`}
+                      onDelete={vehicleId !== undefined ? () => setDeleteSavedTarget(photo) : undefined}
+                      deleteDisabled={blocked || deletingSaved}
                     />
-                  )}
-                </View>
-              ))}
+                  </PhotoGridCell>
+                ))}
+              </PhotoGrid>
+            )}
 
-            {store &&
-              slotRows.map((row, index) => (
-                <View
-                  key={row.id}
-                  style={{
-                    gap: 8,
-                    padding: 10,
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: theme.border,
-                    backgroundColor: theme.background,
-                  }}
-                >
-                  <StagedPreview row={row} store={store} />
-                  <Text style={{ color: theme.muted, fontSize: 12.5 }}>
-                    {label} · ảnh mới {index + 1} ·{' '}
-                    {row.state === 'saved'
-                      ? 'Đã lưu'
-                      : row.error
-                        ? 'Lỗi tải lên'
-                        : vehicleId === undefined
-                          ? 'Sẽ lưu cùng xe khi bấm Thêm xe'
-                          : 'Đang lưu…'}
-                  </Text>
-                  {!!row.error && <InlineError message={row.error} />}
-                  {row.state !== 'saved' && row.attempt === null && (
-                    <Button
-                      size="sm"
-                      secondary
-                      danger
-                      icon={<Trash2 size={14} color={theme.danger} />}
-                      label="Bỏ ảnh"
-                      disabled={blocked}
-                      onPress={() => {
-                        void removeStaged(row);
-                      }}
+            {store && slotRows.length > 0 && (
+              <PhotoGrid>
+                {slotRows.map((row, index) => (
+                  <PhotoGridCell key={row.id}>
+                    <StagedPreview
+                      row={row}
+                      store={store}
+                      label={`Mới ${index + 1}`}
+                      onDelete={row.state !== 'saved' && row.attempt === null ? () => { void removeStaged(row); } : undefined}
+                      deleteDisabled={blocked}
                     />
-                  )}
-                </View>
-              ))}
+                    {!!row.error && <InlineError message={row.error} />}
+                  </PhotoGridCell>
+                ))}
+              </PhotoGrid>
+            )}
           </View>
         );
       })}
+      {deleteSavedTarget && vehicleId !== undefined && (
+        <ConfirmEdit
+          title="Xóa ảnh giấy tờ xe đã lưu?"
+          message={`Xóa "${deleteSavedTarget.label}" khỏi hồ sơ xe #${vehicleId}?`}
+          confirmLabel="Xóa ảnh"
+          busy={deletingSaved}
+          onCancel={() => setDeleteSavedTarget(null)}
+          onConfirm={() => {
+            const targetPhoto = deleteSavedTarget;
+            setDeleteSavedTarget(null);
+            if (!api) return;
+            setDeletingSaved(true);
+            void (async () => {
+              try {
+                const info = await api.mediaSlotInfo(
+                  { entity: 'vehicles', id: vehicleId, kind: 'vehicle', referenceId: vehicleId },
+                  targetPhoto.slot,
+                );
+                if (info.photo) {
+                  await api.deleteRecordMedia(info, uuid.v4().toLowerCase());
+                }
+                haptics.success();
+                toast.success('Đã xóa ảnh giấy tờ xe.');
+                void cache.invalidateQueries({ queryKey: ['record-media'] });
+                void savedMedia.refetch();
+              } catch (cause) {
+                setError((cause as Error).message || 'Chưa xóa được ảnh.');
+              } finally {
+                setDeletingSaved(false);
+              }
+            })();
+          }}
+        />
+      )}
     </Card>
   );
 }

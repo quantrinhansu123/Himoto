@@ -5,9 +5,11 @@ import {useQueryClient} from '@tanstack/react-query';
 import {mediaOperation,type MobileMediaEntity,type MobileMediaSlotInfo} from '../../../shared/mobile-record-media';
 import {mediaMutationOperations} from '../../../shared/mobile-media-delete';
 import {useSession} from '@/providers/session';
+import {haptics} from '@/lib/haptics';
 import {pendingWrites} from '@/lib/pending-writes';
 import {releasePendingOnRejection} from '@/lib/write-error';
 import type {RecordMediaPhoto} from '@/lib/record-media-photo';
+import {toast} from '@/components/toast';
 
 export function useRecordMediaWrite(entity:MobileMediaEntity,id:string,dirty:boolean) {
   const {api,session}=useSession(),cache=useQueryClient();
@@ -57,8 +59,16 @@ export function useRecordMediaWrite(entity:MobileMediaEntity,id:string,dirty:boo
       const receipt=await api.uploadRecordMedia(info.target,info.slot,info.photo?.revision??null,bytes,pending);if(!current(at))return;
       if(receipt.actorId!==session!.user.id)throw Error('Phiếu không khớp người lưu. Giữ mã để đối chiếu.');
       await pendingWrites.complete(scope,operation,pending).catch(()=>{});
-      if(current(at))setKey(null);
-      void cache.invalidateQueries({queryKey:['record-media']});openReceipt();
+      if(current(at)){
+        setKey(null);
+        haptics.success();
+        toast.success('Đã lưu ảnh vào hồ sơ.');
+        void cache.invalidateQueries({queryKey:['record-media']});
+        void cache.invalidateQueries({queryKey:['telegram']});
+        setLeaving(true);
+        disable();
+        router.back();
+      }
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(current(at))setKey(null);}
       if(current(at))setError((cause as Error).message);

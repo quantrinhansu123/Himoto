@@ -6,6 +6,8 @@ import { router, usePreventRemove } from 'expo-router';
 import { uuid } from 'expo';
 import { Plus } from 'lucide-react-native';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
+import { toast } from '@/components/toast';
 import { pendingWrites } from '@/lib/pending-writes';
 import { releasePendingOnRejection } from '@/lib/write-error';
 import { useTheme } from '@/theme';
@@ -20,15 +22,15 @@ type SavePlan={editing:boolean;input:ContractTypeInput|{id:string;revision:strin
 export function ContractTypeManager({onClose,onCreated}:{onClose?:()=>void;onCreated?:(type:ContractType)=>void}){
   const{api,session}=useSession(),cache=useQueryClient(),theme=useTheme(),allowed=!!session?.user.permissions.includes('contracts.read'),canWrite=allowed&&session!.user.permissions.includes('settings.write')&&session!.user.permissions.includes('finance.write');
   const query=useQuery({queryKey:['contract-types',session?.user.id],queryFn:({signal})=>api!.contractTypes(signal),enabled:!!api&&allowed,retry:false});
-  const[editing,setEditing]=useState<ContractType|null>(null),[editor,setEditor]=useState(false),[label,setLabel]=useState(''),[billing,setBilling]=useState<ContractTypeInput['rental_type']>('daily'),[months,setMonths]=useState<number|null>(null),[search,setSearch]=useState(''),[status,setStatus]=useState(''),[plan,setPlan]=useState<SavePlan|null>(null),[busy,setBusy]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(''),[requestKey,setRequestKey]=useState(''),[exit,setExit]=useState<(()=>void)|null>(null),[leaving,setLeaving]=useState(false);
+  const[editing,setEditing]=useState<ContractType|null>(null),[editor,setEditor]=useState(false),[label,setLabel]=useState(''),[billing,setBilling]=useState<ContractTypeInput['rental_type']>('daily'),[months,setMonths]=useState<number|null>(null),[search,setSearch]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(''),[requestKey,setRequestKey]=useState(''),[exit,setExit]=useState<(()=>void)|null>(null),[leaving,setLeaving]=useState(false);
   const alive=useRef(true),running=useRef(false),scroll=useRef<ScrollViewInstance>(null);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const dirty=editor&&(label!==(editing?.label||'')||!editing&&(billing!=='daily'||months!==null));const prevent=usePreventRemove(!onClose&&!leaving&&(busy||pending||dirty),({repeat})=>{if(!busy)setExit(()=>repeat);});
-  function reset(){setLeaving(false);setEditor(false);setEditing(null);setLabel('');setBilling('daily');setMonths(null);setError('');setPlan(null);}
+  function reset(){setLeaving(false);setEditor(false);setEditing(null);setLabel('');setBilling('daily');setMonths(null);setError('');}
   function close(){if(busy)return;if(dirty||pending){setExit(()=>()=>onClose?.());return;}onClose?.();}
-  function review(){try{const input=editing?{id:editing.id,revision:editing.revision,label,active:editing.active}:{label,rental_type:billing,term_months:billing==='daily'?null:months,active:true};parseContractType(input,!!editing);setError('');setPlan({editing:!!editing,input});}catch(cause){setError((cause as Error).message);}}
-  async function save(){
-    if(!api||!session||!plan||running.current)return;
-    const next=plan;setPlan(null);running.current=true;setBusy(true);setError('');
+  function submit(){try{const input=editing?{id:editing.id,revision:editing.revision,label,active:editing.active}:{label,rental_type:billing,term_months:billing==='daily'?null:months,active:true};parseContractType(input,!!editing);setError('');void save({editing:!!editing,input});}catch(cause){setError((cause as Error).message);}}
+  async function save(next:SavePlan){
+    if(!api||!session||running.current)return;
+    running.current=true;setBusy(true);setError('');
     const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=next.editing?'ctype.update':'ctype.create';
     let reservedKey:string|null=null;
     try{
@@ -43,6 +45,8 @@ export function ContractTypeManager({onClose,onCreated}:{onClose?:()=>void;onCre
       if(!alive.current)return;
       setPending(false);
       reset();
+      haptics.success();
+      toast.success(next.editing?'Đã cập nhật loại hợp đồng.':'Đã thêm loại hợp đồng.');
       void cache.invalidateQueries({queryKey:['contract-types']});
       void cache.invalidateQueries({queryKey:['draft-options']});
       void query.refetch();
@@ -69,7 +73,7 @@ export function ContractTypeManager({onClose,onCreated}:{onClose?:()=>void;onCre
       </View>
     </View>
     {!!error && <InlineError message={error} />}{pending && !busy && <Button size="sm" secondary label="Đối chiếu loại hợp đồng trong Tài khoản" onPress={() => { setLeaving(true); prevent(); onClose?.(); router.push('/(tabs)/account'); }} />}
-    {editor && <Card style={{ gap: 12 }}><Text style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>{editing ? 'Đổi tên loại hợp đồng' : 'Thêm loại hợp đồng'}</Text><FormField label="Tên loại hợp đồng *" placeholder="Ví dụ: Thuê 24 tháng" value={label} onChangeText={setLabel} maxLength={80} editable={!busy && !pending} autoCapitalize="sentences" />{editing ? <><KeyValueRow label="Cách tính tiền" value={CONTRACT_TYPE_BILLING.find(t => t.value === editing.rental_type)?.label || 'Theo loại đã lưu'} /><KeyValueRow label="Thời hạn gợi ý" value={editing.term_months === null ? 'Không gợi ý' : `${editing.term_months} tháng`} /><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>Cách tính tiền giữ nguyên để bảo toàn hợp đồng cũ. Tạo loại mới nếu cần cách tính khác.</Text></> : <><ChoiceField label="Cách tính tiền *" value={billing} choices={[...CONTRACT_TYPE_BILLING]} disabled={busy || pending} onChange={v => { setBilling(v as ContractTypeInput['rental_type']); if (v === 'daily') setMonths(null); }} /><ShiftNumberField label="Thời hạn gợi ý (tháng)" value={months} nullable disabled={busy || pending || billing === 'daily'} onChange={setMonths} /><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>Không bắt buộc (1–120 tháng). Chỉ dùng cho hợp đồng tính theo tháng / thuê sở hữu.</Text></>}<View style={{ flexDirection: 'row', gap: 8 }}><Button size="sm" equalWidth secondary label="Hủy" disabled={busy || pending} onPress={() => { if (dirty) setExit(() => reset); else reset(); }} /><Button size="sm" equalWidth label={editing ? 'Lưu tên mới' : 'Thêm loại'} disabled={pending} loading={busy} onPress={review} /></View></Card>}
+    {editor && <Card style={{ gap: 12 }}><Text style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>{editing ? 'Đổi tên loại hợp đồng' : 'Thêm loại hợp đồng'}</Text><FormField label="Tên loại hợp đồng *" placeholder="Ví dụ: Thuê 24 tháng" value={label} onChangeText={setLabel} maxLength={80} editable={!busy && !pending} autoCapitalize="sentences" />{editing ? <><KeyValueRow label="Cách tính tiền" value={CONTRACT_TYPE_BILLING.find(t => t.value === editing.rental_type)?.label || 'Theo loại đã lưu'} /><KeyValueRow label="Thời hạn gợi ý" value={editing.term_months === null ? 'Không gợi ý' : `${editing.term_months} tháng`} /><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>Cách tính tiền giữ nguyên để bảo toàn hợp đồng cũ. Tạo loại mới nếu cần cách tính khác.</Text></> : <><ChoiceField label="Cách tính tiền *" value={billing} choices={[...CONTRACT_TYPE_BILLING]} disabled={busy || pending} onChange={v => { setBilling(v as ContractTypeInput['rental_type']); if (v === 'daily') setMonths(null); }} /><ShiftNumberField label="Thời hạn gợi ý (tháng)" value={months} nullable disabled={busy || pending || billing === 'daily'} onChange={setMonths} /><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>Không bắt buộc (1–120 tháng). Chỉ dùng cho hợp đồng tính theo tháng / thuê sở hữu.</Text></>}<View style={{ flexDirection: 'row', gap: 8 }}><Button size="sm" equalWidth secondary label="Hủy" disabled={busy || pending} onPress={() => { if (dirty) setExit(() => reset); else reset(); }} /><Button size="sm" equalWidth label={editing ? 'Lưu tên mới' : 'Thêm loại'} disabled={pending} loading={busy} onPress={submit} /></View></Card>}
     {!canWrite && <Text style={{ color: theme.muted, fontSize: 12.5 }}>Tài khoản chỉ có quyền xem danh mục. Chỉnh sửa cần quyền cấu hình và kế toán.</Text>}
     <FormField label="Tìm tên loại hợp đồng" value={search} onChangeText={setSearch} />
     <ChoiceField label="Trạng thái" value={status} choices={[{ value: '', label: 'Tất cả' }, { value: 'active', label: 'Đang dùng' }, { value: 'hidden', label: 'Đã ẩn' }]} onChange={setStatus} />
@@ -98,10 +102,10 @@ export function ContractTypeManager({onClose,onCreated}:{onClose?:()=>void;onCre
       </View>
       {canWrite && <View style={{ flexDirection: 'row', gap: 8, paddingTop: 2 }}>
         <Button size="sm" equalWidth secondary label="Đổi tên" disabled={busy || pending || editor} onPress={() => { setEditing(t); setLabel(t.label); setMonths(t.term_months); setEditor(true); setError(''); scroll.current?.scrollTo({ y: 0, animated: true }); }} />
-        <Button size="sm" equalWidth secondary label={t.active ? 'Ẩn loại' : 'Hiện lại'} disabled={busy || pending || editor} onPress={() => setPlan({ editing: true, input: { id: t.id, revision: t.revision, label: t.label, active: !t.active } })} />
+        <Button size="sm" equalWidth secondary label={t.active ? 'Ẩn loại' : 'Hiện lại'} disabled={busy || pending || editor} onPress={() => { void save({ editing: true, input: { id: t.id, revision: t.revision, label: t.label, active: !t.active } }); }} />
       </View>}
     </Card>)}
   </KeyboardFormScrollView>;
-  const body = <>{content}{plan && <ConfirmEdit title="Lưu loại hợp đồng?" message={`${plan.input.label}\n${'rental_type' in plan.input ? CONTRACT_TYPE_BILLING.find(t => t.value === ('rental_type' in plan.input ? plan.input.rental_type : ''))?.label || '' : plan.input.active ? 'Đang dùng' : 'Ẩn khỏi lựa chọn mới'}\nHợp đồng đã lưu giữ nguyên nội dung.`} confirmLabel="Xác nhận lưu loại hợp đồng" onCancel={() => setPlan(null)} onConfirm={() => { void save(); }} />}{exit && <ConfirmEdit title="Rời danh mục loại hợp đồng?" message={pending ? 'Mã gốc vẫn giữ trong Tài khoản để đối chiếu trước khi lưu tiếp.' : 'Thay đổi chưa lưu sẽ bị bỏ.'} confirmLabel="Rời phần sửa loại hợp đồng" onCancel={() => setExit(null)} onConfirm={() => { const repeat = exit; setExit(null); setLeaving(true); prevent(); repeat(); }} />}</>;
+  const body = <>{content}{exit && <ConfirmEdit title="Rời danh mục loại hợp đồng?" message={pending ? 'Mã gốc vẫn giữ trong Tài khoản để đối chiếu trước khi lưu tiếp.' : 'Thay đổi chưa lưu sẽ bị bỏ.'} confirmLabel="Rời phần sửa loại hợp đồng" onCancel={() => setExit(null)} onConfirm={() => { const repeat = exit; setExit(null); setLeaving(true); prevent(); repeat(); }} />}</>;
   return onClose ? <EditorSheet title="Quản lý loại hợp đồng" onClose={close}>{body}</EditorSheet> : body;
 }

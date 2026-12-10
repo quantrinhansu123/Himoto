@@ -3,7 +3,7 @@ import {uuid} from 'expo';
 import type {MobileCustomerInput} from '@himoto/mobile-contract';
 import {nextCustomerDocumentSlot,type CustomerOcrKind,type CustomerOcrFields} from '../../../shared/mobile-customer-ocr';
 import {useSession} from '@/providers/session';
-import {selectRecordMediaPhotos,type RecordMediaPhoto} from '@/lib/record-media-photo';
+import {selectRecordMediaPhoto,selectRecordMediaPhotos,type RecordMediaPhoto} from '@/lib/record-media-photo';
 import {selectCustomerDocumentBatch} from '@/lib/customer-document-picker';
 import {customerDocumentBody} from '@/lib/customer-document-body';
 
@@ -72,26 +72,44 @@ export function useCustomerDocuments(getForm:()=>MobileCustomerInput,onOcr:(fiel
     }catch(failure){if(alive.current&&!controller.signal.aborted&&epoch.current===at&&token.current===atToken){setSection(section,{error:(failure as Error).message,notice:'Ảnh được giữ. Thử đọc lại hoặc tiếp tục nhập bằng tay.'});}}
     finally{if(alive.current&&epoch.current===at)setSection(section,{reading:false});}
   }
-  async function pick(base:string,camera=false,many:boolean|'all'|'cccd'=false){
+  async function pick(base:string,camera=false,many:boolean|'all'|'cccd'|'license'=false){
     if(busy.current)return;
-    const section:SectionKey=base==='driver_license'?'license':'id';
+    const section:SectionKey=base==='driver_license'||many==='license'?'license':'id';
     busy.current=true;setPicking(true);setSection(section,{error:''});reader.current?.abort();epoch.current++;
     setSections(prev=>({id:{...prev.id,reading:false},license:{...prev.license,reading:false}}));
     const controller=new AbortController();picker.current=controller;const atToken=token.current;const added:CustomerDocumentPhoto[]=[];
     try{
-      if(many){
+      if(many==='all'||many==='cccd'||many===true){
         const slotPlan=many==='cccd'?['id_front','id_back']:['id_front','id_back','driver_license'];
+        const existingSlots=new Set(current.current.map(r=>r.slot));
+        const freeFirst=slotPlan.filter(s=>!existingSlots.has(s));
+        const orderedPlan=freeFirst.length?[...freeFirst,...slotPlan.filter(s=>existingSlots.has(s))]:slotPlan;
         await selectCustomerDocumentBatch(controller.signal,(photo,index)=>{
           if(!alive.current||token.current!==atToken){photo.dispose();return;}
-          added.push(append(photo,slotPlan[Math.min(index,slotPlan.length-1)]));
+          added.push(append(photo,orderedPlan[Math.min(index,orderedPlan.length-1)]));
+        });
+      }else if(many==='license'){
+        await selectRecordMediaPhotos(camera,controller.signal,photo=>{
+          if(!alive.current||token.current!==atToken){photo.dispose();return;}added.push(append(photo,'driver_license'));
         });
       }else{
-        await selectRecordMediaPhotos(camera,controller.signal,photo=>{
-          if(!alive.current||token.current!==atToken){photo.dispose();return;}added.push(append(photo,base));
-        });
+        const photo=await selectRecordMediaPhoto(camera,controller.signal);
+        if(photo){
+          if(!alive.current||token.current!==atToken){photo.dispose();}
+          else{added.push(append(photo,base));}
+        }
       }
     }catch(failure){if(alive.current&&!controller.signal.aborted&&token.current===atToken)setSection(section,{error:(failure as Error).message});}
-    finally{busy.current=false;if(alive.current){setPicking(false);if(token.current===atToken&&added.length)void read(added,Boolean(many));}}
+    finally{
+      busy.current=false;
+      if(alive.current){
+        setPicking(false);
+        if(token.current===atToken&&added.length){
+          const batchOcr=many==='all'||many==='cccd'||many===true;
+          void read(batchOcr?added:[added[0]],batchOcr);
+        }
+      }
+    }
   }
   function remove(id:string){skip();const row=current.current.find(row=>row.id===id);replace(current.current.filter(row=>row.id!==id));row?.photo.dispose();}
   function markSaved(id:string,customerId:number){replace(current.current.map(row=>row.id===id?{...row,savedTo:customerId}:row));}

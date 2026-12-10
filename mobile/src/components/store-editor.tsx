@@ -15,7 +15,7 @@ import { ConfirmEdit } from "./editor-sheet";
 function StoreForm({ profile, managers }: { profile: MobileStoreProfile | null; managers: MobileStoreManagers }) {
   const theme = useTheme(), insets = useSafeAreaInsets();
   const [initial] = useState(() => ({ name: profile?.name || "", phone: profile?.phone || "", address: profile?.address || "", status: profile?.status || "active", user_id: profile?.managerId ?? null, revision: profile?.revision || "", code: profile?.code || "", kind: profile?.kind || "physical" }));
-  const [form, setForm] = useState(initial), [errors, setErrors] = useState<Record<string, string>>({}), [confirm, setConfirm] = useState(false);
+  const [form, setForm] = useState(initial), [errors, setErrors] = useState<Record<string, string>>({});
   const scroll = useRef<ScrollViewInstance>(null), inputs = useRef<Record<string, TextInputInstance | null>>({});
   const dirty = Object.keys(form).some(key => form[key as keyof typeof form] !== initial[key as keyof typeof form]);
   const write = useStoreWrite(profile ? String(profile.id) : null, dirty), locked = write.busy || write.checking || write.pending;
@@ -24,16 +24,16 @@ function StoreForm({ profile, managers }: { profile: MobileStoreProfile | null; 
   const change = (key: keyof typeof form, value: string | number | null) => { setForm(current => ({ ...current, [key]: value })); setErrors(current => ({ ...current, [key]: "" })); };
   function details() { return { name: form.name.trim(), phone: form.phone.trim(), address: form.address.trim(), status: form.status, user_id: form.user_id }; }
   function creation(): StoreCreation { return { ...details(), code: form.code.trim().toUpperCase(), kind: form.kind }; }
-  function review() {
+  function submit() {
     const next = profile ? validateStoreEdits(details()) : validateStoreCreation(creation()); setErrors(next);
     if (Object.keys(next).length) { scroll.current?.scrollTo({ y: 0 }); requestAnimationFrame(() => inputs.current[Object.keys(next)[0]]?.focus()); return; }
-    setConfirm(true);
+    void write.save(profile ? { ...details(), revision: profile.revision } : creation());
   }
   return <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 24 + insets.bottom, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}
       footer={<View style={{ padding: 14, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}>
         <View style={{ maxWidth: 724, width: "100%", alignSelf: "center", flexDirection: "row", gap: 10 }}>
           <Button equalWidth secondary label="Hủy" disabled={write.busy} onPress={() => router.back()} />
-          <Button equalWidth label={profile ? "Rà soát và lưu cơ sở" : "Rà soát và tạo cơ sở"} loading={write.busy || write.checking} disabled={write.pending} onPress={review} />
+          <Button equalWidth label={profile ? "Lưu cơ sở" : "Tạo cơ sở"} loading={write.busy || write.checking} disabled={write.pending} onPress={submit} />
         </View>
       </View>}>
       <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>{profile ? "Chỉnh sửa cơ sở" : "Thêm cơ sở"}</Text>
@@ -51,7 +51,6 @@ function StoreForm({ profile, managers }: { profile: MobileStoreProfile | null; 
         <ChoiceField label="Trạng thái cơ sở *" value={form.status} choices={MOBILE_STORE_STATUSES} onChange={value => change("status", value)} disabled={locked} error={errors.status} />
       </Card>
     </KeyboardFormScrollView>
-    {confirm && <ConfirmEdit title={profile ? "Lưu thay đổi cơ sở?" : "Tạo cơ sở?"} message={`${form.name.trim()}\n${MOBILE_STORE_STATUSES.find(row => row.value === form.status)?.label}\nPhụ trách: ${choices.find(row => row.value === (form.user_id === null ? "" : String(form.user_id)))?.label}`} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); void write.save(profile ? { ...details(), revision: profile.revision } : creation()); }} />}
     {write.exit && <ConfirmEdit title="Rời biểu mẫu cơ sở?" message="Thông tin chưa gửi trong biểu mẫu sẽ mất. Yêu cầu đã gửi vẫn giữ mã để đối chiếu trong Tài khoản." confirmLabel="Rời biểu mẫu" onCancel={write.cancelExit} onConfirm={write.leave} busy={write.busy} />}
   </SafeAreaView>;
 }

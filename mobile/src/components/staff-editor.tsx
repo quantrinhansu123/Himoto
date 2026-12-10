@@ -19,7 +19,7 @@ import { StaffIssuedCredentials } from "./staff-issued-credentials";
 function StaffForm({ profile, options, defaultStore }: { profile: MobileStaffProfile | null; options: MobileStaffOptions; defaultStore: string }) {
   const { session } = useSession(), theme = useTheme(), insets = useSafeAreaInsets();
   const [initial] = useState(() => ({ name: profile?.name || "", phone: profile?.phone || "", email: profile?.email || "", position: profile?.position ? staffRoles(profile.position).join(" / ") : "", status: profile?.status || "active", store_id: profile ? profile.storeId === null ? "" : String(profile.storeId) : defaultStore, joined_at: "" }));
-  const [form, setForm] = useState(initial), [errors, setErrors] = useState<Record<string, string>>({}), [confirm, setConfirm] = useState(false);
+  const [form, setForm] = useState(initial), [errors, setErrors] = useState<Record<string, string>>({});
   const scroll = useRef<ScrollViewInstance>(null), inputs = useRef<Record<string, TextInputInstance | null>>({});
   const dirty = Object.keys(form).some(key => form[key as keyof typeof form] !== initial[key as keyof typeof form]);
   const write = useStaffWrite(profile ? String(profile.id) : null, dirty), locked = write.busy || write.checking || write.pending;
@@ -43,7 +43,7 @@ function StaffForm({ profile, options, defaultStore }: { profile: MobileStaffPro
   function input(): MobileStaffInput {
     return { ...staffProfileValues(form), ...(profile ? { revision: profile.revision } : { joined_at: form.joined_at }) };
   }
-  function review() {
+  function submit() {
     const next = validateStaffProfile(input());
     if (!session!.user.allStores && Number(form.store_id) !== session!.user.storeId) next.store_id = "Chọn cơ sở trong phạm vi tài khoản.";
     const hadLeader = profile ? staffRoles(profile.position).includes("Leader") : false;
@@ -53,13 +53,13 @@ function StaffForm({ profile, options, defaultStore }: { profile: MobileStaffPro
     }
     setErrors(next);
     if (Object.keys(next).length) { scroll.current?.scrollTo({ y: 0 }); requestAnimationFrame(() => inputs.current[Object.keys(next)[0]]?.focus()); return; }
-    setConfirm(true);
+    void write.save(input());
   }
   return <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 24 + insets.bottom, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}
       footer={<View style={{ padding: 14, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}>
         <View style={{ maxWidth: 724, width: "100%", alignSelf: "center", flexDirection: "row", gap: 10 }}>
           <Button equalWidth secondary label="Hủy" disabled={write.busy} onPress={() => router.back()} />
-          <Button equalWidth label={profile ? "Rà soát và lưu nhân sự" : "Rà soát và thêm nhân sự"} loading={write.busy || write.checking} disabled={write.pending} onPress={review} />
+          <Button equalWidth label={profile ? "Lưu nhân sự" : "Thêm nhân sự"} loading={write.busy || write.checking} disabled={write.pending} onPress={submit} />
         </View>
       </View>}>
       <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>{profile ? "Sửa nhân sự" : "Thêm nhân sự"}</Text>
@@ -99,7 +99,6 @@ function StaffForm({ profile, options, defaultStore }: { profile: MobileStaffPro
         {!profile && <DateField label="Ngày vào làm" value={form.joined_at} onChange={value => change("joined_at", value)} disabled={locked} error={errors.joined_at} />}
       </Card>
     </KeyboardFormScrollView>
-    {confirm && <ConfirmEdit title={profile ? "Lưu thay đổi nhân sự?" : "Thêm nhân sự?"} message={`${form.name.trim()}\n${form.phone.trim()}\n${input().position || "Chưa ghi chức vụ"}\n${stores.find(row => row.value === form.store_id)?.label}\n${STAFF_PROFILE_STATUSES.find(row => row.value === form.status)?.label}`} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); void write.save(input()); }} />}
     {write.issued && <StaffIssuedCredentials value={write.issued.value} onClose={write.closeIssued} />}
     {write.exit && <ConfirmEdit title="Rời biểu mẫu nhân sự?" message="Thông tin chưa gửi trong biểu mẫu sẽ mất. Yêu cầu đã gửi vẫn giữ mã để đối chiếu trong Tài khoản." confirmLabel="Rời biểu mẫu" onCancel={write.cancelExit} onConfirm={write.leave} busy={write.busy} />}
   </SafeAreaView>;

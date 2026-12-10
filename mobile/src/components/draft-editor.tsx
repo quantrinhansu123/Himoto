@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, Stack } from "expo-router";
+import { uuid } from "expo";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, Plus, Search, UserPlus } from "lucide-react-native";
 import type {
@@ -440,14 +441,15 @@ function DraftForm({
         setPhotoStage(true);
         return true;
       }
-      if (
-        inputRef.current.draft.customer_id &&
-        !work?.getHead()?.work.attempts.some(
-          (a) => a.kind === "copy" && a.state === "committed" && a.acknowledged,
-        )
-      ) {
-        setCopyStage(true);
-        return true;
+      if (inputRef.current.draft.customer_id && api) {
+        void api
+          .customerPhotoCopyReview(result.id)
+          .then((copyReview) =>
+            copyReview.missingCount > 0
+              ? api.copyCustomerPhotos(copyReview, uuid.v4().toLowerCase())
+              : undefined,
+          )
+          .catch(() => {});
       }
       return false;
     },
@@ -1375,8 +1377,16 @@ function DraftForm({
                       label={`${customer.details.name} · ${customer.details.phone || customer.details.id_card || customer.id}${customer.status === "blacklist" || customer.status === "bad_debt" ? " · [CẢNH BÁO NỢ XẤU]" : customer.status === "warning" ? " · [Cần lưu ý]" : ""}`}
                       disabled={disabled}
                       onPress={() => {
-                        setPendingCustomer(customer);
+                        setInput(chooseDraftCustomer(input, customer));
+                        setSelectedCustomerInfo({
+                          status: customer.status,
+                          storeId: customer.storeId,
+                          storeName: customer.storeName,
+                        });
+                        setPendingCustomer(null);
                         setSubmittedLookup("");
+                        setErrors({});
+                        write.clearError();
                       }}
                     />
                   ))}
@@ -1706,6 +1716,7 @@ function DraftForm({
                 target={{ entity: "contracts", id: Number(id), kind: "rental", referenceId: Number(id) }}
                 title="Ảnh & video đã lưu trong bản nháp"
                 description="Xem, bổ sung hoặc xóa trực tiếp ảnh/video đã lưu trên hệ thống của bản nháp này."
+                defaultCollapsed
                 disabled={disabled}
               />
             )}
@@ -1793,7 +1804,7 @@ function DraftForm({
 
       {customerCreate && (
         <CustomerCreateSheet
-          storeId={Number(d.store_id) || Number(d.vehicle_store_id) || session?.user.storeId || null}
+          storeId={Number(d.store_id) || session?.user.storeId || null}
           idCard={
             /^\d{9}$|^\d{12}$/.test(lookup.replace(/\s/g, ""))
               ? lookup.replace(/\s/g, "")
@@ -1842,11 +1853,15 @@ function DraftForm({
           onClose={() => setCustomerPicker(false)}
           onPick={(row) => {
             setCustomerPicker(false);
-            if (d.customer_id === row.id && !d.customer.name) {
-              change(chooseDraftCustomer(input, row));
-            } else {
-              setPendingCustomer(row);
-            }
+            change(chooseDraftCustomer(input, row));
+            setSelectedCustomerInfo({
+              status: row.status,
+              storeId: row.storeId,
+              storeName: row.storeName,
+            });
+            setPendingCustomer(null);
+            setErrors({});
+            write.clearError();
             scroll.current?.scrollTo({ y: 0, animated: false });
           }}
         />

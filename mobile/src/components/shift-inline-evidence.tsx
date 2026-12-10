@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as ImagePicker from "expo-image-picker";
 import { uuid } from "expo";
 import { Linking, Platform, Text, View } from "react-native";
@@ -14,7 +14,7 @@ import { prepareRecordMediaAsset, type RecordMediaPhoto } from "@/lib/record-med
 import { selectRecordVideo, uploadSignedRecordVideo, type RecordVideo } from "@/lib/record-video";
 import { isDirectVideoCandidate, putDirectRecordVideo } from "@/lib/direct-record-video";
 import { useTheme } from "@/theme";
-import { BillPhoto } from "./bill-photo";
+import { BillPhoto, PhotoGrid, PhotoGridCell } from "./bill-photo";
 import { RecordVideoPlayer } from "./record-video-player";
 import { Button, Card, InlineError, StatusBadge } from "./ui";
 
@@ -202,6 +202,8 @@ export function ShiftInlineEvidence({
   onAddItem,
   onRemovePending,
   onDeleteSaved,
+  onInvalidVideoChange,
+  onVideoInvalidChange,
 }: {
   slots: readonly ShiftEvidenceSlot[];
   reportId: number | null;
@@ -215,6 +217,8 @@ export function ShiftInlineEvidence({
   onAddItem: (item: PendingShiftMediaItem) => void;
   onRemovePending: (id: string) => void;
   onDeleteSaved?: (media: ShiftMedia) => void;
+  onInvalidVideoChange?: (hasInvalid: boolean) => void;
+  onVideoInvalidChange?: (itemId: string, invalid: boolean) => void;
 }) {
   const { api } = useSession();
   const theme = useTheme();
@@ -279,6 +283,11 @@ export function ShiftInlineEvidence({
 
   const videoControllerRef = useRef<AbortController | null>(null);
   const [invalidVideoIds, setInvalidVideoIds] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const activeIds = new Set(pendingItems.map((i) => i.id));
+    const hasInvalid = Object.keys(invalidVideoIds).some((key) => activeIds.has(key));
+    onInvalidVideoChange?.(hasInvalid);
+  }, [invalidVideoIds, pendingItems, onInvalidVideoChange]);
 
   async function captureVideo(slot: ShiftEvidenceSlot) {
     if (lock.current || disabled || readonly) return;
@@ -377,107 +386,133 @@ export function ShiftInlineEvidence({
               <Text style={{ color: theme.muted, fontSize: 13 }}>Chưa có minh chứng</Text>
             )}
 
-            {reportId !== null &&
-              api &&
-              slotLegacy.map((legacySlot) => (
-                <View key={`legacy:${legacySlot}`} style={{ gap: 6 }}>
-                  <BillPhoto
-                    context="minh chứng ca"
-                    label={`Ảnh đã lưu · ${label}`}
-                    source={api.shiftMediaSource(reportId, legacySlot, true)}
-                  />
-                </View>
-              ))}
-
-            {reportId !== null &&
-              api &&
-              slotSaved.map((file) => (
-                <View key={file.id} style={{ gap: 6, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 8 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600", flex: 1 }}>
-                      {file.filename || label}
-                    </Text>
-                    <StatusBadge tone="success" label="Đã lưu" />
-                  </View>
-                  {file.mime_type.startsWith("video/") ? (
-                    <RecordVideoPlayer
-                      source={api.shiftVideoSource(reportId, file.id, reportRevision ?? 1)}
-                      label={file.filename || label}
-                    />
-                  ) : (
-                    <BillPhoto
-                      context="minh chứng ca"
-                      label={file.filename || label}
-                      source={api.shiftMediaSource(reportId, file.id)}
-                    />
+            {(() => {
+              const savedImages = slotSaved.filter((f) => !f.mime_type.startsWith("video/"));
+              const savedVideos = slotSaved.filter((f) => f.mime_type.startsWith("video/"));
+              const pendingPhotos = slotPending.filter((i) => i.kind === "photo" && i.photo);
+              const pendingVideos = slotPending.filter((i) => i.kind === "video" && i.video);
+              const hasAnyThumb = (reportId !== null && api && (slotLegacy.length > 0 || savedImages.length > 0)) || pendingPhotos.length > 0;
+              return (
+                <>
+                  {hasAnyThumb && (
+                    <PhotoGrid>
+                      {reportId !== null && api && slotLegacy.map((legacySlot, idx) => (
+                        <PhotoGridCell key={`legacy:${legacySlot}`}>
+                          <BillPhoto
+                            compact
+                            context="minh chứng ca"
+                            label={`Ảnh đã lưu · ${label}`}
+                            caption={`Đã lưu ${idx + 1}`}
+                            source={api.shiftMediaSource(reportId, legacySlot, true)}
+                          />
+                        </PhotoGridCell>
+                      ))}
+                      {reportId !== null && api && savedImages.map((file, idx) => (
+                        <PhotoGridCell key={file.id}>
+                          <BillPhoto
+                            compact
+                            context="minh chứng ca"
+                            label={file.filename || label}
+                            caption={`Đã lưu ${idx + 1}`}
+                            source={api.shiftMediaSource(reportId, file.id)}
+                            onDelete={!readonly && onDeleteSaved ? () => onDeleteSaved(file) : undefined}
+                            deleteDisabled={disabled || anyBusy}
+                          />
+                        </PhotoGridCell>
+                      ))}
+                      {pendingPhotos.map((item, idx) => (
+                        <PhotoGridCell key={item.id}>
+                          <BillPhoto
+                            compact
+                            source={{ uri: item.photo!.uri }}
+                            label={item.filename}
+                            caption={`Chờ lưu ${idx + 1}`}
+                            context="minh chứng chưa lưu"
+                            onDelete={!readonly ? () => onRemovePending(item.id) : undefined}
+                            deleteDisabled={disabled || anyBusy}
+                          />
+                        </PhotoGridCell>
+                      ))}
+                    </PhotoGrid>
                   )}
-                  {!readonly && onDeleteSaved && (
-                    <Button
-                      size="sm"
-                      secondary
-                      danger
-                      icon={<Trash2 size={14} color={theme.danger} />}
-                      label="Xóa minh chứng"
-                      disabled={disabled || anyBusy}
-                      onPress={() => onDeleteSaved(file)}
-                    />
-                  )}
-                </View>
-              ))}
 
-            {slotPending.map((item) => (
-              <View key={item.id} style={{ gap: 6, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 8 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600", flex: 1 }}>
-                    {item.filename}
-                  </Text>
-                  <StatusBadge tone="warning" label="Chưa lưu" />
-                </View>
-                {item.kind === "photo" && item.photo && (
-                  <BillPhoto source={{ uri: item.photo.uri }} label={item.filename} context="minh chứng chưa lưu" />
-                )}
-                {item.kind === "video" && item.video && (
-                  <>
-                    <RecordVideoPlayer
-                      key={item.video.uri}
-                      source={{ uri: item.video.uri, useCaching: false }}
-                      label={item.filename}
-                      onReady={(ready, duration) => {
-                        if (!ready) return;
-                        if (!Number.isFinite(duration) || duration <= 0 || duration > MOBILE_SHIFT_VIDEO_SECONDS) {
-                          setInvalidVideoIds((cur) => ({
-                            ...cur,
-                            [item.id]: `Video dài quá ${MOBILE_SHIFT_VIDEO_SECONDS} giây hoặc không đọc được thời lượng. Vui lòng bỏ và quay lại video ngắn hơn.`,
-                          }));
-                        } else {
-                          setInvalidVideoIds((cur) => {
-                            if (!cur[item.id]) return cur;
-                            const next = { ...cur };
-                            delete next[item.id];
-                            return next;
-                          });
-                        }
-                      }}
-                    />
-                    {!!invalidVideoIds[item.id] && <InlineError message={invalidVideoIds[item.id]} />}
-                    <Text style={{ color: theme.muted, fontSize: 12.5 }}>
-                      {(item.video.size / 1024 / 1024).toFixed(1)} MB
-                      {item.video.duration ? ` · ${Math.ceil(item.video.duration)} giây` : ""}
-                    </Text>
-                  </>
-                )}
-                {!readonly && (
-                  <Button
-                    size="sm"
-                    secondary
-                    danger
-                    label="Bỏ tệp"
-                    disabled={disabled || anyBusy}
-                    onPress={() => onRemovePending(item.id)}
-                  />
-                )}
-              </View>
-            ))}
+                  {reportId !== null && api && savedVideos.map((file) => (
+                    <View key={file.id} style={{ gap: 6, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 8 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600", flex: 1 }}>
+                          {file.filename || label}
+                        </Text>
+                        <StatusBadge tone="success" label="Đã lưu" />
+                      </View>
+                      <RecordVideoPlayer
+                        source={api.shiftVideoSource(reportId, file.id, reportRevision ?? 1)}
+                        label={file.filename || label}
+                      />
+                      {!readonly && onDeleteSaved && (
+                        <Button
+                          size="sm"
+                          secondary
+                          danger
+                          icon={<Trash2 size={14} color={theme.danger} />}
+                          label="Xóa video"
+                          disabled={disabled || anyBusy}
+                          onPress={() => onDeleteSaved(file)}
+                        />
+                      )}
+                    </View>
+                  ))}
+
+                  {pendingVideos.map((item) => (
+                    <View key={item.id} style={{ gap: 6, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 8 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600", flex: 1 }}>
+                          {item.filename}
+                        </Text>
+                        <StatusBadge tone="warning" label="Chưa lưu" />
+                      </View>
+                      <RecordVideoPlayer
+                        key={item.video!.uri}
+                        source={{ uri: item.video!.uri, useCaching: false }}
+                        label={item.filename}
+                        onReady={(ready, duration) => {
+                          if (!ready) return;
+                          if (!Number.isFinite(duration) || duration <= 0 || duration > MOBILE_SHIFT_VIDEO_SECONDS) {
+                            onVideoInvalidChange?.(item.id, true);
+                            setInvalidVideoIds((cur) => ({
+                              ...cur,
+                              [item.id]: `Video dài quá ${MOBILE_SHIFT_VIDEO_SECONDS} giây hoặc không đọc được thời lượng. Vui lòng bỏ và quay lại video ngắn hơn.`,
+                            }));
+                          } else {
+                            onVideoInvalidChange?.(item.id, false);
+                            setInvalidVideoIds((cur) => {
+                              if (!cur[item.id]) return cur;
+                              const next = { ...cur };
+                              delete next[item.id];
+                              return next;
+                            });
+                          }
+                        }}
+                      />
+                      {!!invalidVideoIds[item.id] && <InlineError message={invalidVideoIds[item.id]} />}
+                      <Text style={{ color: theme.muted, fontSize: 12.5 }}>
+                        {(item.video!.size / 1024 / 1024).toFixed(1)} MB
+                        {item.video!.duration ? ` · ${Math.ceil(item.video!.duration)} giây` : ""}
+                      </Text>
+                      {!readonly && (
+                        <Button
+                          size="sm"
+                          secondary
+                          danger
+                          label="Bỏ video"
+                          disabled={disabled || anyBusy}
+                          onPress={() => onRemovePending(item.id)}
+                        />
+                      )}
+                    </View>
+                  ))}
+                </>
+              );
+            })()}
 
             {videoBusy && prepProgress !== null && (
               <View style={{ gap: 6 }}>

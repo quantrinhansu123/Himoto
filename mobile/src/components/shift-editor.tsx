@@ -26,6 +26,7 @@ import {
   type ShiftTransfer,
 } from "../../../shared/mobile-shift-reports";
 import { SHIFT_REPORT_TABS } from "../../../shared/shift-report-workflow";
+import { MOBILE_SHIFT_VIDEO_SECONDS } from "../../../shared/mobile-video";
 import { compareShiftStock, unexplainedShiftStock, isShiftStockDay } from "../../../shared/shift-stock-check";
 import {
   blankEndShiftFields,
@@ -182,6 +183,7 @@ export function ShiftEditor({
   const [issues, setIssues] = useState<ShiftFormIssue[]>([]);
   const [duplicate, setDuplicate] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<PendingShiftMediaItem[]>([]);
+  const [invalidVideoIds, setInvalidVideoIds] = useState<Record<string, boolean>>({});
   const [stockState, setStockState] = useState<{ hasPhoto: boolean; blocking: boolean }>({ hasPhoto: false, blocking: false });
   const pendingMediaRef = useRef<PendingShiftMediaItem[]>([]);
   const pendingPlanRef = useRef<SavePlan | null>(null);
@@ -510,6 +512,19 @@ export function ShiftEditor({
       setTab("inventory");
       setInventoryTab("vehicles");
       setError("Đang có ảnh biển số xe Lưu kho chưa gửi xong. Gửi hoặc hủy ảnh biển số trước khi lưu/chốt báo cáo.");
+      requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: true }));
+      return;
+    }
+    const invalidVideo = pendingMediaRef.current.find(
+      (item) =>
+        item.kind === "video" &&
+        (invalidVideoIds[item.id] ||
+          (typeof item.video?.duration === "number" && item.video.duration > MOBILE_SHIFT_VIDEO_SECONDS)),
+    );
+    if (invalidVideo) {
+      setError(
+        `Video minh chứng “${invalidVideo.filename}” vượt quá ${MOBILE_SHIFT_VIDEO_SECONDS} giây hoặc không đọc được thời lượng. Vui lòng bỏ video đó và quay lại trước khi lưu.`,
+      );
       requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: true }));
       return;
     }
@@ -876,6 +891,12 @@ export function ShiftEditor({
         setPendingMedia((prev) => [...prev, item]);
       }}
       onRemovePending={(itemId) => {
+        setInvalidVideoIds((prev) => {
+          if (!prev[itemId]) return prev;
+          const next = { ...prev };
+          delete next[itemId];
+          return next;
+        });
         setPendingMedia((prev) => {
           const target = prev.find((row) => row.id === itemId);
           target?.photo?.dispose();
@@ -884,6 +905,15 @@ export function ShiftEditor({
         });
       }}
       onDeleteSaved={(file) => setDeletingMedia(file)}
+      onVideoInvalidChange={(itemId, invalid) => {
+        setInvalidVideoIds((prev) => {
+          if (Boolean(prev[itemId]) === invalid) return prev;
+          const next = { ...prev };
+          if (invalid) next[itemId] = true;
+          else delete next[itemId];
+          return next;
+        });
+      }}
     />
   );
 

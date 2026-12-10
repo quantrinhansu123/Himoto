@@ -6,7 +6,6 @@ import { useSession } from "@/providers/session";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { dateTime,useTheme } from "@/theme";
 import { SHIFT_REOPEN_TELEGRAM_CHECK,type ShiftReopenInput,type ShiftReport } from "../../../shared/mobile-shift-reports";
-import { ConfirmEdit } from "./editor-sheet";
 import { ChoiceField,FormField } from "./form-fields";
 import { Button,Card,InlineError,KeyValueRow } from "./ui";
 
@@ -16,7 +15,7 @@ export function ShiftReopen({report}:{report:ShiftReport}){
   const id=String(report.id),userId=session!.user.id;
   const queryKey=["shift-reopen",userId,id];
   const [open,setOpen]=useState(false),[reason,setReason]=useState(""),[manual,setManual]=useState(false);
-  const [confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [busy,setBusy]=useState(false),[error,setError]=useState("");
   const last=useRef<ShiftReopenInput|null>(null),saving=useRef(false);
   const query=useQuery({
     queryKey,queryFn:({signal})=>api!.shiftReopenStatus(id,signal),enabled:active,retry:false,
@@ -46,7 +45,7 @@ export function ShiftReopen({report}:{report:ShiftReport}){
       ?previous:{request_id:uuid.v4().toLowerCase(),reason:text,revision:state.revision,manual:manualRetraction};
     last.current=input;
     saving.current=true;
-    setBusy(true);setConfirm(false);setError("");
+    setBusy(true);setError("");
     try{
       const result=await api.reopenShift(id,input);
       cache.setQueryData(queryKey,result);
@@ -82,11 +81,10 @@ export function ShiftReopen({report}:{report:ShiftReport}){
         ]} disabled={busy} onChange={v=>setManual(v==="manual")}/>}
         <View style={{flexDirection:"row",gap:8}}>
           <Button size="sm" equalWidth label={needsCheck?"Mở lại báo cáo":"Xác nhận mở lại"} loading={busy} disabled={!reason.trim()||needsCheck&&!manual}
-            onPress={()=>{setConfirm(true);}}/>
+            onPress={()=>{void submit();}}/>
           <Button size="sm" equalWidth secondary label="Đóng phần mở lại" disabled={busy} onPress={()=>{setOpen(false);setManual(false);}}/>
         </View>
       </>)}
     {state?.history.map(item=><KeyValueRow key={item.revision} label={`${dateTime(item.reopened_at)} · ${item.actor||"Nhân viên"}${item.manual_retraction?" (Thủ công)":""}`} value={item.reason}/>)}
-    {confirm&&<ConfirmEdit title="Thu hồi Telegram và mở lại báo cáo?" message={manual?"Đã xác nhận gỡ hết tin khỏi nhóm. Báo cáo trở về bản nháp để sửa và chốt lại.":"Hệ thống thu hồi tin Telegram đã gửi trước khi đưa báo cáo về bản nháp."} confirmLabel="Thu hồi và mở lại" onCancel={()=>setConfirm(false)} onConfirm={()=>{void submit();}}/>}
   </Card>;
 }

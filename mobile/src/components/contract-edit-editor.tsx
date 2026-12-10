@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router, usePreventRemove } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react-native';
-import type { MobileContractDraft, MobileDraftCustomer } from '@himoto/mobile-contract';
+import type { MobileContractDraft } from '@himoto/mobile-contract';
 import type { MobileContractEditInput } from '../../../shared/mobile-contract-edit';
 import { issuedContractStatuses } from '../../../shared/mobile-contract-edit';
 import { addRentalDays, rentalDayCount } from '../../../shared/rental-time';
@@ -42,9 +42,9 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
   const [profileBusy, setProfileBusy] = useState(false);
   const [daysDraft, setDaysDraft] = useState<string | null>(null);
   const [input, setInput] = useState<MobileContractEditInput | null>(null);
-  const [step, setStep] = useState(0), [confirm, setConfirm] = useState(false), [reload, setReload] = useState(false);
+  const [step, setStep] = useState(0);
   const [customerPicker, setCustomerPicker] = useState(false), [vehiclePickerIndex, setVehiclePickerIndex] = useState<number | null>(null), [customerCreate, setCustomerCreate] = useState(false);
-  const [pendingCustomer, setPendingCustomer] = useState<MobileDraftCustomer | null>(null), [localError, setLocalError] = useState('');
+  const [localError, setLocalError] = useState('');
   const [exit, setExit] = useState<(() => void) | null>(null);
   const [printHtml, setPrintHtml] = useState(''), [previewBusy, setPreviewBusy] = useState(false);
   const { api, session } = useSession(), scroll = useRef<ScrollViewInstance>(null);
@@ -68,7 +68,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
     staleTime: 60000,
     gcTime: 60000,
   });
-  const disabled = write.busy || profileBusy || !!write.key || !!pendingCustomer || customerCreate;
+  const disabled = write.busy || profileBusy || !!write.key || customerCreate;
 
   async function previewPrint() {
     if (!api || !value || previewBusy) return;
@@ -170,7 +170,8 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
       return;
     }
     setLocalError('');
-    setConfirm(true);
+    if (editMode === 'profile') void saveProfileOnly(value);
+    else void write.save(value);
   }
 
   const keepEmptyReservationCode = profile?.input.status === 'deposit_contract' && !d?.contract_number.trim();
@@ -407,6 +408,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   title="Ảnh giấy tờ khách hàng (CCCD / GPLX)"
                   slotFilter={s => isContractCustomerPhoto(s.slot)}
                   allowVideo={false}
+                  defaultCollapsed
                   disabled={disabled}
                 />
               </>
@@ -451,6 +453,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
                   title="Ảnh & video xe khi lập/giao hợp đồng"
                   slotFilter={s => isContractVehiclePhoto(s.slot)}
+                  defaultCollapsed
                   disabled={disabled}
                 />
               </>
@@ -484,6 +487,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                   title="Ảnh bộ hợp đồng đã ký & bill chuyển khoản"
                   slotFilter={s => isContractDocumentPhoto(s.slot)}
                   allowVideo={false}
+                  defaultCollapsed
                   disabled={disabled}
                 />
                 <DraftSection title="Kiểm tra trước khi lưu">
@@ -500,7 +504,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
               <Button size="sm" equalWidth secondary label="Ảnh & video hợp đồng" disabled={disabled} onPress={() => router.push({ pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id } })} />
               <Button size="sm" equalWidth secondary label="Gửi Telegram" disabled={disabled} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
             </View>
-            <Button size="sm" secondary label="Tải lại bản mới nhất" disabled={disabled || write.query.isFetching} onPress={() => setReload(true)} />
+            <Button size="sm" secondary label="Tải lại bản mới nhất" disabled={disabled || write.query.isFetching} onPress={() => { void write.query.refetch().then(result => { if (result.data?.profile) { setInput(result.data.profile.input); jump(0); } }); }} />
           </>
         )}
       </KeyboardFormScrollView>
@@ -545,29 +549,8 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
           )}
         </EditorSheet>
       )}
-      {confirm && value && (
-        <ConfirmEdit
-          title={editMode === 'profile' ? 'Lưu bổ sung hồ sơ hợp đồng?' : 'Ghi đè hợp đồng đã phát hành?'}
-          message={editMode === 'profile'
-            ? `${value.draft.contract_number || `Hợp đồng #${id}`}\n${value.draft.customer.name || 'Chưa nhập tên khách'}\n\nChỉ cập nhật thông tin hồ sơ khách hàng, người thân, nhân sự, tài sản thế chấp và ghi chú. Giữ nguyên tiền, kho xe và trạng thái duyệt thuê sở hữu.`
-            : `${value.draft.contract_number || `Hợp đồng #${id}`}\n${value.draft.customer.name || 'Chưa nhập tên khách'}\n${value.draft.vehicles.filter(v => v.id).map(v => `#${v.id} ${v.license}`).join('\n') || 'Không giữ xe nào'}\nTổng: ${money(Number(value.draft.total_amount || 0))}\nCọc: ${money(Number(value.draft.deposit_amount || 0))}\n\nNội dung cả 5 phần sẽ ghi đè bản mới nhất. Tiền thực nhận theo phiếu được giữ; xe/kho và lịch sử cập nhật theo quy trình web.`}
-          confirmLabel={editMode === 'profile' ? 'Xác nhận lưu bổ sung hồ sơ' : 'Xác nhận lưu hợp đồng'}
-          busy={write.busy || profileBusy}
-          onCancel={() => setConfirm(false)}
-          onConfirm={() => { setConfirm(false); if (editMode === 'profile') void saveProfileOnly(value); else void write.save(value); }}
-        />
-      )}
-      {pendingCustomer && value && (
-        <ConfirmEdit
-          title="Dùng hồ sơ khách đã chọn?"
-          message={`Thay thông tin khách và người thân bằng hồ sơ ${pendingCustomer.details.name}. Giấy tờ khách không tự sao chép khi sửa hợp đồng.`}
-          confirmLabel="Dùng hồ sơ khách"
-          onCancel={() => setPendingCustomer(null)}
-          onConfirm={() => { setInput(chooseDraftCustomer(value, pendingCustomer)); setPendingCustomer(null); }}
-        />
-      )}
-      {customerPicker && <DraftCustomerPicker onClose={() => setCustomerPicker(false)} onPick={row => { setCustomerPicker(false); setPendingCustomer(row); }} />}
-      {customerCreate && d && <CustomerCreateSheet storeId={Number(d.store_id) || null} foreign={d.customer.customer_type === 'foreign'} onClose={() => setCustomerCreate(false)} onPick={row => { setCustomerCreate(false); setPendingCustomer(row); }} />}
+      {customerPicker && <DraftCustomerPicker onClose={() => setCustomerPicker(false)} onPick={row => { setCustomerPicker(false); if (value) setInput(chooseDraftCustomer(value, row)); }} />}
+      {customerCreate && d && <CustomerCreateSheet storeId={Number(d.store_id) || null} foreign={d.customer.customer_type === 'foreign'} onClose={() => setCustomerCreate(false)} onPick={row => { setCustomerCreate(false); if (value) setInput(chooseDraftCustomer(value, row)); }} />}
       {vehiclePickerIndex !== null && options && d && value && (
         <DraftVehiclePicker
           stores={options.vehicleStores}
@@ -587,15 +570,6 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
             } catch (cause) { setLocalError((cause as Error).message); }
             setVehiclePickerIndex(null);
           }}
-        />
-      )}
-      {reload && (
-        <ConfirmEdit
-          title="Tải lại hợp đồng mới nhất?"
-          message="Nội dung đang sửa sẽ được thay bằng hồ sơ mới nhất trên máy chủ."
-          confirmLabel="Tải lại hợp đồng"
-          onCancel={() => setReload(false)}
-          onConfirm={() => { setReload(false); void write.query.refetch().then(result => { if (result.data?.profile) { setInput(result.data.profile.input); jump(0); } }); }}
         />
       )}
       {exit && (

@@ -58,6 +58,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
       </>}
       {itemId && profile.isPending && !write.key && <StateView title="Đang mở hồ sơ, nhóm xe và phiếu gốc" loading />}
       {profile.isError && !write.key && <><InlineError message={profile.error.message} /><Button secondary label="Tải lại hồ sơ lượt trả" onPress={() => void profile.refetch()} /></>}
+      {data && <ReturnCorrectionForm key={`${data.anchorItemId}:${version}`} initial={data} disabled={disabled || !!data.blockedReason} onDirty={() => { setDirty(true); if (!anchor) setAnchor(itemId); }} onReview={input => { if (!mediaBusy) void write.save(input); }} />}
       {data && !write.key && <Card style={{ gap: 10 }}>
         {data.allReturned !== false && <Button secondary label="Bổ sung hoàn cọc" disabled={disabled || dirty}
           onPress={() => router.push({ pathname: '/deposit-refund/[id]/[itemId]', params: { id, itemId, event: data.eventKey } })} />}
@@ -77,14 +78,14 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
             referenceId: Number(data.lines.some(l => String(l.id) === mediaLineId) ? mediaLineId : String(data.lines[0]?.id || itemId)),
           }}
           title="Ảnh & video lượt trả xe"
+          defaultCollapsed
           disabled={disabled}
         />
         <Button secondary label="Kiểm tra và gửi Telegram trả xe" disabled={disabled || dirty}
           onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, event: data.eventKey, eventKind: 'return', returnItemId: itemId } })} />
         {dirty && <Text style={muted}>Lưu các thay đổi của lượt trả trước khi bổ sung hoàn cọc hoặc gửi Telegram.</Text>}
       </Card>}
-      {data && <ReturnCorrectionForm key={`${data.anchorItemId}:${version}`} initial={data} disabled={disabled || !!data.blockedReason} onDirty={() => { setDirty(true); if (!anchor) setAnchor(itemId); }} onReview={setConfirm} />}
-      {data && !write.key && <Button secondary label="Tải hồ sơ lượt trả mới nhất" disabled={write.busy || profile.isFetching} onPress={() => setReload(true)} />}
+      {data && !write.key && <Button secondary label="Tải hồ sơ lượt trả mới nhất" disabled={write.busy || profile.isFetching} onPress={() => { void profile.refetch().then(result => { if (result.data) { setDirty(false); setVersion(v => v + 1); } }); }} />}
     </KeyboardFormScrollView>
     {confirm && <ConfirmEdit title="Thay thế quyết toán lượt trả đã ghi?" message={`${data?.code || `Hợp đồng #${id}`}\n${confirm.items.map(i => `Xe / lượt #${i.item_id} · trả ${dateTime(i.returned_at)} · phí trễ ${money(Number(i.fee_override || 0))} · sửa ${money(Number(i.repair_fee || 0))} · giảm sớm ${money(Number(i.early_discount || 0))}`).join('\n')}\nCác khoản thu: ${money(confirm.settlement.receipts.reduce((sum, r) => sum + Number(r.amount), 0))}\nHoàn tiền thuê: ${money(Number(confirm.settlement.rental_refund?.amount || 0))}\n\nHệ thống thay thế các phiếu thu và hoàn tiền thuê thuộc lượt này, đồng thời giữ lịch sử thay đổi.\nLý do: ${confirm.reason || 'Không nhập'}`} confirmLabel="Xác nhận sửa quyết toán lượt trả" busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); if (!mediaBusy) void write.save(input); }} />}
     {!!switchTo && <ConfirmEdit title="Đổi sang lượt trả khác?" message="Nội dung chưa gửi của lượt đang sửa sẽ mất." confirmLabel="Mở lượt trả đã chọn" onCancel={() => setSwitchTo('')} onConfirm={() => { acceptAnchor(switchTo); setSwitchTo(''); }} />}

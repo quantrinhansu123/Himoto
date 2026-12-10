@@ -6,7 +6,9 @@ import type {MobileRecoveryRecordInput} from '../../../shared/mobile-bad-debt-re
 import {pendingWrites} from '@/lib/pending-writes';
 import {releasePendingOnRejection} from '@/lib/write-error';
 import {contractReturnOperations,lookupContractReturnPending} from '@/lib/contract-return-pending';
+import {haptics} from '@/lib/haptics';
 import {useSession} from '@/providers/session';
+import {toast} from '@/components/toast';
 
 export function useRecoveryWrite(id:string,dirty:boolean) {
   const {api,session}=useSession(),cache=useQueryClient(),operation='return.recover:'+id;
@@ -45,7 +47,13 @@ export function useRecoveryWrite(id:string,dirty:boolean) {
       reservedKey=pending.key;
       await api.recordRecovery(id,input,pending.key);
       await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
-      if(alive.current)openReceipt(pending.key);
+      if(alive.current){
+        for(const queryKey of [['recovery-preparation'],['return-preparation'],['swap-preparation'],['record'],['catalogue'],['contract-history']])void cache.invalidateQueries({queryKey});
+        disablePrevention();
+        haptics.success();
+        toast.success('Đã ghi nhận thu hồi xe nợ xấu.');
+        router.dismissTo({pathname:'/record/[kind]/[id]',params:{kind:'contracts',id}});
+      }
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
       if(alive.current)setError((cause as Error).message);

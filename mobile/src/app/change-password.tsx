@@ -10,6 +10,8 @@ import { router, usePreventRemove } from "expo-router";
 import { uuid } from "expo";
 import { Eye, EyeOff, KeyRound } from "lucide-react-native";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
 import { useTheme } from "@/theme";
@@ -117,7 +119,6 @@ function Form() {
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -141,7 +142,7 @@ function Form() {
     },
   );
 
-  function review() {
+  function submit() {
     try {
       validateNewPassword(password);
       if (!current) throw Error("Nhập mật khẩu hiện tại.");
@@ -150,7 +151,7 @@ function Form() {
       if (current === password)
         throw Error("Mật khẩu mới cần khác mật khẩu hiện tại.");
       setError("");
-      setConfirm(true);
+      void save();
     } catch (cause) {
       setError((cause as Error).message);
     }
@@ -160,7 +161,6 @@ function Form() {
     if (!api || !session || running.current) return;
     running.current = true;
     setBusy(true);
-    setConfirm(false);
     setError("");
     const scope = {
       origin: api.origin,
@@ -193,6 +193,8 @@ function Form() {
       setCurrent("");
       setPassword("");
       setConfirmation("");
+      haptics.success();
+      toast.success("Đã đổi mật khẩu thành công.");
       setKey(intent.key);
     } catch (cause) {
       if (activeKey && await releasePendingOnRejection(scope, "account.change-password", activeKey, cause)) {
@@ -334,10 +336,10 @@ function Form() {
                   />
                   <Button
                     equalWidth
-                    label="Rà soát đổi mật khẩu"
+                    label="Đổi mật khẩu"
                     loading={busy}
                     disabled={pending}
-                    onPress={review}
+                    onPress={submit}
                   />
                 </View>
               </Card>
@@ -366,17 +368,6 @@ function Form() {
             />
           )}
 
-          {confirm && (
-            <ConfirmEdit
-              title="Đổi mật khẩu đăng nhập?"
-              message="Sau khi đổi, các phiên cũ hết hiệu lực. Bạn cần đăng nhập lại bằng mật khẩu mới."
-              confirmLabel="Xác nhận đổi mật khẩu"
-              onCancel={() => setConfirm(false)}
-              onConfirm={() => {
-                void save();
-              }}
-            />
-          )}
           {exit && (
             <ConfirmEdit
               title="Rời phần đổi mật khẩu?"

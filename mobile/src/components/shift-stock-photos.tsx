@@ -49,6 +49,7 @@ export function ShiftStockPhotos({
   const [showSaved, setShowSaved] = useState(!canWrite);
   const file = useRef<Photo | null>(null), controller = useRef<AbortController | null>(null);
   const attempt = useRef<{ key: string; revision: number } | null>(null);
+  const deleteAttempt = useRef<{ vehicleId: number; key: string; revision: number } | null>(null);
   const previewAnchorY = useRef(0);
   const captures = (canWrite ? query.data?.captures : undefined) ?? report.stock_captures ?? noCaptures;
   const comparison = query.data ? compareShiftStock(query.data.expected, captures) : null;
@@ -159,13 +160,24 @@ export function ShiftStockPhotos({
 
   async function removeCapture(target: ShiftStockCapture) {
     if (!api || !query.data) return;
+    if (!deleteAttempt.current || deleteAttempt.current.vehicleId !== target.vehicle.id) {
+      deleteAttempt.current = { vehicleId: target.vehicle.id, key: uuid.v4().toLowerCase(), revision: query.data.revision };
+    }
+    const currentDelete = deleteAttempt.current;
     try {
-      await api.deleteShiftStock(report.id, query.data.revision, uuid.v4().toLowerCase(), target.vehicle.id);
-    } finally {
+      await api.deleteShiftStock(report.id, currentDelete.revision, currentDelete.key, target.vehicle.id);
+      deleteAttempt.current = null;
+      setOpenId(null);
       await query.refetch();
       await refreshReport();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
+        deleteAttempt.current = null;
+        await query.refetch();
+        await refreshReport();
+      }
+      throw cause;
     }
-    setOpenId(null);
   }
 
   return <Card style={{gap:12}}>
@@ -185,7 +197,7 @@ export function ShiftStockPhotos({
         {!!comparison.missing.length && <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>
           Còn thiếu: {comparison.missing.map(vehicle=>vehicle.license || vehicle.name || `#${vehicle.id}`).join(', ')}
         </Text>}
-        {!!comparison.unexpected.length && <InlineError message={`Xe đã chụp lệch danh sách kho: ${comparison.unexpected.map(entry => entry.plate).join(', ')}.`} />}
+        {!!comparison.unexpected.length && <InlineError message={`Xe đã chụp lệch danh sách kho: ${comparison.unexpected.map(entry => entry.vehicle.license || entry.plate).join(', ')}.`} />}
       </>}
       <View style={{flexDirection:'row',gap:8}}>
         {query.data && query.data.expected.length > 0 && (

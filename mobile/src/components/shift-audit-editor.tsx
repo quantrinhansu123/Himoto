@@ -5,6 +5,8 @@ import { uuid } from "expo";
 import { Text, View } from "react-native";
 import { AUDIT_FIELDS, emptyAuditInput, parseAuditInput, auditComparisons, validateAuditConfirmation, type AuditInput, type ShiftMedia, type ShiftReport, type ShiftSnapshot } from "../../../shared/mobile-shift-reports";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { requireShiftPhotosSaved } from '@/lib/shift-photo-work';
 import { isDefiniteClientRejection } from '@/lib/write-error';
@@ -20,10 +22,12 @@ import { ShiftGpsAlerts } from './shift-gps-alerts';
 import { ShiftTelegramStatus } from './shift-telegram-status';
 import { ShiftInlineEvidence, disposePendingShiftMedia, uploadPendingShiftMediaItem, type PendingShiftMediaItem } from './shift-inline-evidence';
 import { SHIFT_PHOTOS } from "../../../shared/mobile-shift-reports";
+import { MOBILE_SHIFT_VIDEO_SECONDS } from "../../../shared/mobile-video";
 type AuditSavePlan = { status: "draft" | "confirmed"; key: string; auditRevision: number; reportRevision: number; fingerprint: string; input: AuditInput };
 export function ShiftAuditEditor({ report, snapshot, refreshingSnapshot = false, onRefresh, onReportChanged }: { report: ShiftReport; snapshot: ShiftSnapshot; refreshingSnapshot?: boolean; onRefresh: () => void; onReportChanged?: () => void }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient(), [input, setInput] = useState<AuditInput>(() => report.audit?.input || emptyAuditInput()), [part, setPart] = useState("counts"), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState(""), [confirm, setConfirm] = useState<"draft" | "confirmed" | null>(null), [deletingMedia, setDeletingMedia] = useState<ShiftMedia | null>(null), [exit, setExit] = useState<(() => void) | null>(null), [leaving, setLeaving] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<PendingShiftMediaItem[]>([]);
+  const [invalidVideoIds, setInvalidVideoIds] = useState<Record<string, boolean>>({});
   const [latestMedia, setLatestMedia] = useState<{ revision: number; media: ShiftMedia[] } | null>(null);
   const currentMedia = latestMedia && latestMedia.revision >= report.revision ? latestMedia : { revision: report.revision, media: report.media || [] };
   const { revision: liveRevision, media: liveMedia } = currentMedia;
@@ -34,7 +38,22 @@ export function ShiftAuditEditor({ report, snapshot, refreshingSnapshot = false,
   const prevent = usePreventRemove(!leaving && (busy || pending || baseline !== JSON.stringify(input) || pendingMedia.length > 0), ({ repeat }) => { if (!busy) setExit(() => repeat); });
   const readonly = !session!.user.permissions.includes("shift.review") || report.audit?.status === "confirmed", comparisons = auditComparisons(report.payload, input, snapshot);
   const update = (next: AuditInput) => setInput(next), format = (v: number | null, currency = false) => v === null ? "Chưa có" : Number.isNaN(v) ? "Chưa hợp lệ" : `${v.toLocaleString("vi-VN")}${currency ? " đ" : ""}`;
-  function review(status: "draft" | "confirmed") { try { const parsed = parseAuditInput(input); if (status === "confirmed") validateAuditConfirmation(report.payload, parsed, snapshot); setError(""); setConfirm(status); } catch (cause) { setError((cause as Error).message); } }
+  function findInvalidVideo() {
+    return pendingMediaRef.current.find(
+      (item) =>
+        item.kind === "video" &&
+        (invalidVideoIds[item.id] ||
+          (typeof item.video?.duration === "number" && item.video.duration > MOBILE_SHIFT_VIDEO_SECONDS)),
+    );
+  }
+  function review(status: "draft" | "confirmed") {
+    const badVideo = findInvalidVideo();
+    if (badVideo) {
+      setError(`Video minh chứng “${badVideo.filename}” vượt quá ${MOBILE_SHIFT_VIDEO_SECONDS} giây hoặc không hợp lệ. Vui lòng bỏ video đó trước khi lưu.`);
+      return;
+    }
+    try { const parsed = parseAuditInput(input); if (status === "confirmed") validateAuditConfirmation(report.payload, parsed, snapshot); setError(""); setConfirm(status); } catch (cause) { setError((cause as Error).message); }
+  }
   async function handleDeleteSavedMedia(file: ShiftMedia) {
     if (!api || !session || running.current || readonly) return;
     running.current = true; setBusy(true); setDeletingMedia(null); setError("");
@@ -50,8 +69,15 @@ export function ShiftAuditEditor({ report, snapshot, refreshingSnapshot = false,
       if (alive.current) setBusy(false);
     }
   }
-  async function save(retryExisting = false) {
-    if (!api || !session || running.current || (!confirm && !retryExisting) || readonly) return; running.current = true; setBusy(true); setError(""); const status = retryExisting && pendingPlanRef.current ? pendingPlanRef.current.status : confirm!; setConfirm(null);
+  async function save(retryExisting = false, directStatus?: 'draft' | 'confirmed') {
+    if (!api || !session || running.current || (!confirm && !directStatus && !retryExisting) || readonly) return;
+    const badVideo = findInvalidVideo();
+    if (badVideo) {
+      setConfirm(null);
+      setError(`Video minh chứng “${badVideo.filename}” vượt quá ${MOBILE_SHIFT_VIDEO_SECONDS} giây hoặc không hợp lệ. Vui lòng bỏ video đó trước khi lưu.`);
+      return;
+    }
+    running.current = true; setBusy(true); setError(""); const status = retryExisting && pendingPlanRef.current ? pendingPlanRef.current.status : (directStatus ?? confirm!); setConfirm(null);
     const operation = `shift.audit:${report.id}`, scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores };
     let reservedKey: string | undefined;
     let uploadedAny = false;
@@ -86,6 +112,8 @@ export function ShiftAuditEditor({ report, snapshot, refreshingSnapshot = false,
       void cache.invalidateQueries({ queryKey: ['shifts'] });
       void cache.invalidateQueries({ queryKey: ['shift'] });
       onReportChanged?.();
+      haptics.success();
+      toast.success(plan.status === "confirmed" ? "Đã xác nhận đối soát KTNB." : "Đã lưu nháp đối soát KTNB.");
       setLeaving(true); prevent();
       router.replace({ pathname: "/shift/[id]", params: { id: String(report.id) } });
     } catch (cause) {
@@ -142,8 +170,20 @@ export function ShiftAuditEditor({ report, snapshot, refreshingSnapshot = false,
         readonly={readonly}
         disabled={busy || pending}
         onAddItem={item => setPendingMedia(prev => [...prev, item])}
-        onRemovePending={id => setPendingMedia(prev => { const target = prev.find(r => r.id === id); target?.photo?.dispose(); target?.video?.dispose(); return prev.filter(r => r.id !== id); })}
+        onRemovePending={id => {
+          setInvalidVideoIds(prev => { if (!prev[id]) return prev; const next = { ...prev }; delete next[id]; return next; });
+          setPendingMedia(prev => { const target = prev.find(r => r.id === id); target?.photo?.dispose(); target?.video?.dispose(); return prev.filter(r => r.id !== id); });
+        }}
         onDeleteSaved={readonly ? undefined : (file) => setDeletingMedia(file)}
+        onVideoInvalidChange={(itemId, invalid) => {
+          setInvalidVideoIds(prev => {
+            if (Boolean(prev[itemId]) === invalid) return prev;
+            const next = { ...prev };
+            if (invalid) next[itemId] = true;
+            else delete next[itemId];
+            return next;
+          });
+        }}
       />
     </View>}
     <Card style={{ gap: 6, padding: 13 }}>
@@ -153,7 +193,7 @@ export function ShiftAuditEditor({ report, snapshot, refreshingSnapshot = false,
       <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{snapshot.accounts_note}</Text>
       <KeyValueRow label="Phiếu chưa phân loại" value={String(snapshot.unclassified_count ?? "Chưa có nguồn")} />
     </Card>
-    {!readonly && <><Button size="sm" secondary label="Lấy lại số liệu app cho KTNB" loading={refreshingSnapshot} disabled={busy || pending} onPress={onRefresh} /><View style={{ flexDirection: "row", gap: 8 }}><Button equalWidth secondary label="Lưu nháp KTNB" loading={busy} disabled={pending} onPress={() => review("draft")} /><Button equalWidth label="Rà soát xác nhận KTNB" loading={busy} disabled={pending} onPress={() => review("confirmed")} /></View></>}
+    {!readonly && <><Button size="sm" secondary label="Lấy lại số liệu app cho KTNB" loading={refreshingSnapshot} disabled={busy || pending} onPress={onRefresh} /><View style={{ flexDirection: "row", gap: 8 }}><Button equalWidth secondary label="Lưu nháp KTNB" loading={busy} disabled={pending} onPress={() => { setError(""); void save(false, "draft"); }} /><Button equalWidth label="Xác nhận đối soát KTNB" loading={busy} disabled={pending} onPress={() => review("confirmed")} /></View></>}
     {!!error && <InlineError message={error} />}
     {pending && !busy && <View style={{ gap: 8 }}>
       <Button label="Thử lại lưu KTNB" onPress={() => { if (pendingPlanRef.current) void save(true); }} />

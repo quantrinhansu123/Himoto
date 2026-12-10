@@ -10,7 +10,6 @@ import { releasePendingOnRejection } from '@/lib/write-error';
 import { useTheme } from '@/theme';
 import { accountWriteOperations, type ManagedAccount } from '../../../shared/mobile-managed-accounts';
 import { Button, Card, InfoBanner, InlineError } from './ui';
-import { ConfirmEdit } from './editor-sheet';
 import { FormField } from './form-fields';
 
 export function ManagedPasswordPanel({ record }: { record: ManagedAccount }) {
@@ -22,7 +21,6 @@ export function ManagedPasswordPanel({ record }: { record: ManagedAccount }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState('');
   const alive = useRef(true);
   const running = useRef(false);
@@ -66,7 +64,6 @@ export function ManagedPasswordPanel({ record }: { record: ManagedAccount }) {
   async function reveal() {
     if (!api || !session || running.current) return;
     running.current = true;
-    setConfirm(false);
     setBusy(true);
     setError('');
     setCopied(false);
@@ -170,7 +167,9 @@ export function ManagedPasswordPanel({ record }: { record: ManagedAccount }) {
           label="Xem mật khẩu đã lưu"
           loading={busy}
           disabled={!record.password_available}
-          onPress={() => setConfirm(true)}
+          onPress={() => {
+            void reveal();
+          }}
         />
       )}
       {!record.password_available && (
@@ -179,17 +178,6 @@ export function ManagedPasswordPanel({ record }: { record: ManagedAccount }) {
       {!!error && <InlineError message={error} />}
       {pending && !busy && (
         <Button size="sm" secondary label="Đối chiếu trong Tài khoản" onPress={() => router.push('/(tabs)/account')} />
-      )}
-      {confirm && (
-        <ConfirmEdit
-          title="Xem mật khẩu tài khoản?"
-          message={`${record.name} · ${record.login_name || record.email}\nLần xem được ghi vào lịch sử quyền truy cập.`}
-          confirmLabel="Xác nhận xem mật khẩu"
-          onCancel={() => setConfirm(false)}
-          onConfirm={() => {
-            void reveal();
-          }}
-        />
       )}
     </Card>
   );

@@ -1,17 +1,158 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Text,View} from 'react-native';
-import {useSession} from '@/providers/session';
-import {useTheme} from '@/theme';
-import {RecordPhotoBatch} from './record-photo-batch';
-import {InlineError} from './ui';
-type RefundRecipientFields={bank:string;recipientAccount:string;recipientName:string};
-export function RefundQrReader<T extends RefundRecipientFields>({id,itemId,value,onRead,onPendingChange}:{id:string;itemId:number;value:T;onRead:(fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>,before:T)=>void;onPendingChange:(pending:boolean)=>void}){
-  const{api}=useSession(),theme=useTheme(),[notice,setNotice]=useState(''),[error,setError]=useState('');
-  const epoch=useRef(0),current=useRef(value),latestRead=useRef(onRead);useLayoutEffect(()=>{current.current=value;latestRead.current=onRead;},[value,onRead]);const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
-  const pendingCallback=useRef(onPendingChange);useLayoutEffect(()=>{pendingCallback.current=onPendingChange;},[onPendingChange]);useEffect(()=>()=>pendingCallback.current(false),[]);
-  return <View style={{gap:12}}><Text style={{color:theme.text,fontWeight:'700'}}>Ảnh QR / tài khoản nhận hoàn</Text><Text style={{color:theme.muted,lineHeight:24}}>Chọn nhiều ảnh; ảnh đầu dùng đọc ngân hàng và tài khoản. Lưu bộ ảnh vào hồ sơ, rồi kiểm tra các ô người nhận trước khi xác nhận hoàn.</Text>
-    <RecordPhotoBatch target={{entity:'contracts',id:Number(id),kind:'return',referenceId:itemId}} slot={`return-${itemId}-document-2`} onPendingChange={onPendingChange} showTelegram={false} onPrepared={async(photo,index)=>{
-      if(index!==0)return;const at=++epoch.current,before={...current.current};setError('');setNotice('Đang đọc QR và thông tin tài khoản…');try{const result=await api!.refundQr(id,await photo.bytes());if(!alive.current||epoch.current!==at)return;latestRead.current(result.fields,before);setNotice(['Đã đọc ảnh. Kiểm tra ngân hàng, tài khoản và tên người nhận trước khi xác nhận.',...result.warnings].join('\n'));}catch(e){if(!alive.current||epoch.current!==at)return;setError((e as Error).message);setNotice('Ảnh được giữ. Có thể lưu ảnh và nhập người nhận bằng tay.');}
-    }}/>{!!notice&&<Text accessibilityLiveRegion="polite" style={{color:theme.muted,lineHeight:24}}>{notice}</Text>}{!!error&&<InlineError message={error}/>}
-  </View>;
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Platform, Text, View } from 'react-native';
+import { uuid } from 'expo';
+import { Camera, ImagePlus } from 'lucide-react-native';
+import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
+import { selectRecordMediaPhoto } from '@/lib/record-media-photo';
+import { useTheme } from '@/theme';
+import { Button, InlineError } from './ui';
+import { toast } from './toast';
+
+type RefundRecipientFields = { bank: string; recipientAccount: string; recipientName: string };
+
+/**
+ * 1-tap auto-uploading QR reader matching Web RefundQrUpload:
+ * captures or picks a QR image, saves it straight to `return-{itemId}-document-2`,
+ * and reads recipient bank/account/name via OCR in a single smooth action.
+ */
+export function RefundQrReader<T extends RefundRecipientFields>({
+  id,
+  itemId,
+  value,
+  onRead,
+  onPendingChange,
+}: {
+  id: string;
+  itemId: number;
+  value: T;
+  onRead: (
+    fields: Partial<Record<'recipient_bank' | 'recipient_account' | 'recipient_name', string>>,
+    before: T,
+  ) => void;
+  onPendingChange: (pending: boolean) => void;
+}) {
+  const { api } = useSession();
+  const theme = useTheme();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const epoch = useRef(0);
+  const current = useRef(value);
+  const latestRead = useRef(onRead);
+  useLayoutEffect(() => {
+    current.current = value;
+    latestRead.current = onRead;
+  }, [value, onRead]);
+  const alive = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+  const pendingCallback = useRef(onPendingChange);
+  useLayoutEffect(() => {
+    pendingCallback.current = onPendingChange;
+  }, [onPendingChange]);
+  useEffect(() => {
+    pendingCallback.current(busy);
+  }, [busy]);
+  useEffect(() => () => pendingCallback.current(false), []);
+
+  async function pickQr(camera: boolean) {
+    if (!api || busy) return;
+    const at = ++epoch.current;
+    const before = { ...current.current };
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy(true);
+    setError('');
+    setNotice('Đang chuẩn bị & đọc ảnh QR…');
+    let photo: Awaited<ReturnType<typeof selectRecordMediaPhoto>> = null;
+    try {
+      photo = await selectRecordMediaPhoto(camera, controller.signal);
+      if (!photo || !alive.current || epoch.current !== at) return;
+      const bytes = await photo.bytes();
+      if (!alive.current || epoch.current !== at) return;
+      const target = { entity: 'contracts' as const, id: Number(id), kind: 'return' as const, referenceId: itemId };
+      const slot = `return-${itemId}-document-2`;
+      const [info, ocrResult] = await Promise.all([
+        api.mediaSlotInfo(target, slot, controller.signal),
+        api.refundQr(id, bytes).catch((cause) => ({ error: cause as Error })),
+      ]);
+      if (!alive.current || epoch.current !== at) return;
+      let uploadSlot = info;
+      while (uploadSlot.photo && uploadSlot.nextSlot) {
+        uploadSlot = await api.mediaSlotInfo(target, uploadSlot.nextSlot, controller.signal);
+      }
+      if (uploadSlot.target.canWrite !== false) {
+        await api.uploadRecordMedia(
+          uploadSlot.target,
+          uploadSlot.slot,
+          uploadSlot.photo?.revision ?? null,
+          bytes,
+          uuid.v4().toLowerCase(),
+        );
+      }
+      if (!alive.current || epoch.current !== at) return;
+      if ('error' in ocrResult) {
+        setNotice('Đã lưu ảnh QR. Chưa đọc tự động được thông tin — nhập tay các ô bên dưới.');
+      } else {
+        latestRead.current(ocrResult.fields, before);
+        haptics.success();
+        toast.success('Đã lưu & đọc ảnh QR hoàn tiền.');
+        setNotice(
+          ['Đã lưu & đọc ảnh QR. Kiểm tra lại thông tin tài khoản bên dưới.', ...ocrResult.warnings].join('\n'),
+        );
+      }
+    } catch (cause) {
+      if (alive.current && !controller.signal.aborted && epoch.current === at) {
+        setError((cause as Error).message || 'Chưa tải được ảnh QR.');
+      }
+    } finally {
+      photo?.dispose();
+      if (alive.current && epoch.current === at) setBusy(false);
+    }
+  }
+
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>
+        Ảnh QR / tài khoản nhận hoàn
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {Platform.OS !== 'web' && (
+          <Button
+            size="sm"
+            equalWidth
+            secondary
+            icon={<Camera size={14} color={theme.text} />}
+            label="Chụp ảnh QR"
+            disabled={busy}
+            loading={busy}
+            onPress={() => { void pickQr(true); }}
+          />
+        )}
+        <Button
+          size="sm"
+          equalWidth
+          secondary
+          icon={<ImagePlus size={14} color={theme.text} />}
+          label="Tải ảnh QR để tự điền"
+          disabled={busy}
+          loading={busy && Platform.OS === 'web'}
+          onPress={() => { void pickQr(false); }}
+        />
+      </View>
+      {!!notice && (
+        <Text accessibilityLiveRegion="polite" style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+          {notice}
+        </Text>
+      )}
+      {!!error && <InlineError message={error} />}
+    </View>
+  );
 }

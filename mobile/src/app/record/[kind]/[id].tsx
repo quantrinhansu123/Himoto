@@ -14,7 +14,6 @@ import {
 import {
   Building2,
   FilePenLine,
-  FileText,
   Phone,
   ShieldBan,
   ShieldCheck,
@@ -357,23 +356,11 @@ function CustomerDetailScreen({
               </Card>
             )}
 
-            <Card style={{ gap: 9 }}>
-              <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "800" }}>
-                Giấy tờ & Quản lý
-              </Text>
-              <Button
-                size="sm"
-                secondary
-                label="Giấy tờ, CCCD & Ảnh khách hàng"
-                icon={<FileText size={15} color={theme.text} />}
-                onPress={() =>
-                  router.push({
-                    pathname: "/record-media/[entity]/[id]",
-                    params: { entity: "customers", id, kind: "customer", referenceId: id },
-                  })
-                }
-              />
-              {canDelete && (
+            {canDelete && (
+              <Card style={{ gap: 9 }}>
+                <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "800" }}>
+                  Quản lý hồ sơ
+                </Text>
                 <Button
                   size="sm"
                   danger
@@ -382,8 +369,8 @@ function CustomerDetailScreen({
                   icon={<Trash2 size={15} color={theme.danger} />}
                   onPress={() => setDeleteConfirm(true)}
                 />
-              )}
-            </Card>
+              </Card>
+            )}
           </>
         )}
 

@@ -37,8 +37,10 @@ import {
 import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
 import { ApiError } from "@/lib/api";
+import { haptics } from "@/lib/haptics";
 import { useTheme } from "@/theme";
 import { Button, Card, InlineError, StateView } from "./ui";
+import { toast } from "./toast";
 import { CheckboxField, ChoiceField, FormField } from "./form-fields";
 import { DateField } from "./date-field";
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
@@ -265,7 +267,7 @@ function CustomerForm({
     if (viewingMatch && !busy && !checking) { closeMatch(); return; }
     const flow = createFlow || editFlow;
     if (!flow) return;
-    if (dirty || busy || checking) setExitAction(() => flow.onClose);
+    if (busy || checking) setExitAction(() => flow.onClose);
     else flow.onClose();
   }
   async function lookupMatches(query: MobileCustomerMatchQuery = { id_card: form.id_card, phone: form.phone }) {
@@ -416,7 +418,8 @@ function CustomerForm({
     }
   }
   async function submit() {
-    if (!allowed || !api || !session || !scope || saving.current || checking || processingMatch.current || receipt||documentStage||photos.picking||photos.reading) return;
+    if (!allowed || !api || !session || !scope || saving.current || checking || processingMatch.current || receipt || documentStage || photos.picking) return;
+    if (photos.reading) photos.skip();
     const effectiveForm = { ...form, store_id: effectiveStoreId };
     const invalid = customerErrors(effectiveForm, id === null);
     setErrors(invalid);
@@ -436,7 +439,7 @@ function CustomerForm({
     const cleanedRelatives = effectiveForm.relatives.filter(
       (r) => r.name.trim() || r.relationship.trim() || r.phone.trim(),
     );
-    const allowIncomplete = Boolean((createFlow?.startDraft || profile?.status === "draft") && effectiveForm.status === "draft");
+    const allowIncomplete = effectiveForm.status === "draft";
     let reservedKey = "";
     try {
       const key = await pendingWrites.reserve(scope, operation, () =>
@@ -454,16 +457,20 @@ function CustomerForm({
         },
         key,
       );
-      if(photos.getPhotos().length){
-        if(!alive.current||token.current!==submittedToken)return;
-        setReceipt(result);void queryClient.invalidateQueries({queryKey:['catalogue']});
-        await afterDocuments(result,()=>openConfirmedReceipt(result));return;
+      if (photos.getPhotos().length) {
+        if (!alive.current || token.current !== submittedToken) return;
+        setReceipt(result);
+        void queryClient.invalidateQueries({ queryKey: ['catalogue'] });
+        await afterDocuments(result, () => openConfirmedReceipt(result));
+        return;
       }
       if (editFlow) {
         if (!alive.current || token.current !== submittedToken) return;
         setReceipt(result);
         await pendingWrites.complete(scope, operation, key);
         void queryClient.invalidateQueries({ queryKey: ["catalogue"] });
+        haptics.success();
+        toast.success("Đã cập nhật hồ sơ khách hàng.");
         await editFlow.onSaved(result);
         return;
       }
@@ -471,11 +478,15 @@ function CustomerForm({
         if (!alive.current || token.current !== submittedToken) return;
         setReceipt(result);
         void queryClient.invalidateQueries({ queryKey: ["catalogue"] });
+        haptics.success();
+        toast.success("Đã tạo hồ sơ khách hàng.");
         await selectSavedCustomer(result);
         return;
       }
       await pendingWrites.complete(scope, operation, key).catch(() => {}); // Receipt remains recoverable if secure cleanup fails.
       if (!alive.current || token.current !== submittedToken) return;
+      haptics.success();
+      toast.success(id ? "Đã lưu thay đổi khách hàng." : "Đã tạo hồ sơ khách hàng.");
       setSaved(true);
       disablePrevention();
       for (const queryKey of [
@@ -582,7 +593,9 @@ function CustomerForm({
   const stores = (workspace.data?.stores || []).filter(
     (store) => session?.user.allStores || (id !== null && session?.user.allStoreOperations) || store.id === session?.user.storeId || store.id === profile?.store_id,
   );
-  const effectiveStoreId = form.store_id || (id === null ? (stores[0]?.id ?? 0) : 0);
+  const effectiveStoreId = id === null
+    ? (stores.some((s) => s.id === form.store_id) ? form.store_id : (stores[0]?.id ?? 0))
+    : (form.store_id || 0);
   const foreign = form.customer_type === "foreign";
   const incomplete = form.status === "draft";
   const relativeSlots = [0, 1].map(
@@ -666,7 +679,7 @@ function CustomerForm({
                 icon={<Check size={16} color={theme.primaryText} />}
                 label={id ? "Lưu thay đổi" : "Lưu khách hàng"}
                 loading={busy}
-                disabled={!pendingChecked || checking || !!receipt || !!documentStage || photos.picking || photos.reading || !allowed}
+                disabled={!pendingChecked || checking || !!receipt || !!documentStage || photos.picking || !allowed}
                 onPress={() => {
                   void submit();
                 }}
@@ -967,7 +980,7 @@ function CustomerForm({
           <ChoiceField
             label="Trạng thái hồ sơ *"
             value={form.status}
-            choices={customerStatuses.filter((item) => item.value !== "draft" || Boolean(createFlow?.startDraft) || profile?.status === "draft")}
+            choices={customerStatuses.filter((item) => item.value !== "draft" || Boolean(createFlow) || id === null || profile?.status === "draft")}
             disabled={disabled}
             onChange={(value) =>
               update("status", value as MobileCustomerInput["status"])

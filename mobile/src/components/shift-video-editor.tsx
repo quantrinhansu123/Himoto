@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
-import { SHIFT_PHOTOS, type MobileShiftVideoReview } from '../../../shared/mobile-shift-reports';
+import { SHIFT_PHOTOS } from '../../../shared/mobile-shift-reports';
 import { MOBILE_SHIFT_VIDEO_SECONDS } from '../../../shared/mobile-video';
 import { useSession } from '@/providers/session';
 import { useShiftVideoWrite } from '@/hooks/use-shift-video-write';
@@ -28,7 +28,7 @@ function VideoForm({ id, initialStage, initialCategory }: { id: string; initialS
   const [stage, setStage] = useState(initialStage), [category, setCategory] = useState(initialCategory);
   const [video, setVideo] = useState<RecordVideo | null>(null), [videoGps, setVideoGps] = useState<AttendanceLocation | null>(null), [picking, setPicking] = useState(false), [ready, setReady] = useState(false), [duration, setDuration] = useState(0), [error, setError] = useState('');
   const [preparationProgress, setPreparationProgress] = useState<number | null>(null), [cancelling, setCancelling] = useState(false);
-  const [review, setReview] = useState<MobileShiftVideoReview | null>(null), [resolving, setResolving] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const alive = useRef(true), local = useRef<RecordVideo | null>(null), picker = useRef<AbortController | null>(null), pickingLock = useRef(false);
   const write = useShiftVideoWrite(id, !!video || picking), locked = write.busy || !!write.key || !write.checked || picking;
   const query = useQuery({ queryKey: ['shift', 'video', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], queryFn: ({ signal }) => api!.shift(id, signal), enabled: write.checked && !write.key, staleTime: 0, gcTime: 0, retry: false, refetchOnReconnect: false, refetchOnWindowFocus: false });
@@ -52,7 +52,7 @@ function VideoForm({ id, initialStage, initialCategory }: { id: string; initialS
   const writable = !!report && (stage === 'pgd' ? report.status === 'draft' && (session!.user.allStores || session!.user.storeId === report.payload.store_id) && permissions.some(p => p === 'contracts.draft' || p === 'finance.write') : report.status === 'submitted' && report.audit?.status !== 'confirmed' && permissions.includes('shift.review'));
   const count = report?.media?.filter(m => m.stage === stage && m.mime_type.startsWith('video/')).length || 0;
   const valid = ready && Number.isFinite(duration) && duration > 0 && duration <= MOBILE_SHIFT_VIDEO_SECONDS;
-  const label = SHIFT_PHOTOS.find(([key]) => key === category)?.[1], stageLabel = stage === 'pgd' ? 'PGD kiểm kê' : 'KTNB đối soát';
+  const stageLabel = stage === 'pgd' ? 'PGD kiểm kê' : 'KTNB đối soát';
   const text = { color: theme.muted, fontSize: 16, lineHeight: 25 };
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <ScrollView contentContainerStyle={{ padding: 20, gap: 18, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
@@ -88,13 +88,12 @@ function VideoForm({ id, initialStage, initialCategory }: { id: string; initialS
             <Button label="Quay video trực tiếp" secondary loading={picking} disabled={locked || !writable || count >= 3 || Platform.OS === 'web'} onPress={() => void pick(true)} />
             {video && <Button size="sm" danger label="Bỏ video ca chưa lưu" secondary disabled={locked} onPress={() => { local.current?.dispose(); local.current = null; setVideo(null); setVideoGps(null); setReady(false); setDuration(0); setError(''); }} />}
           </Card>
-          <Button label="Rà soát và lưu video ca" disabled={locked || !video || !valid || !writable || count >= 3 || query.isFetching || query.isError} onPress={() => setReview({ revision: report.revision, stage, category })} />
+          <Button label="Lưu video ca" loading={write.busy} disabled={locked || !video || !valid || !writable || count >= 3 || query.isFetching || query.isError} onPress={() => { if (video) void write.submit({ revision: report.revision, stage, category }, video, videoGps); }} />
         </>}
-        <Button label="Tải lại báo cáo để rà soát video" secondary loading={query.isFetching} disabled={locked} onPress={() => void query.refetch()} />
+        <Button label="Tải lại báo cáo" secondary loading={query.isFetching} disabled={locked} onPress={() => void query.refetch()} />
         {!write.checked && <Button label="Đọc lại mã lưu video ca" secondary loading={write.busy} onPress={() => void write.check()} />}
       </>}
     </ScrollView>
-    {review && video && report && <ConfirmEdit title="Lưu video vào báo cáo ca?" message={`${report.store_name} · ${report.payload.date}\n${stageLabel} · ${label}\n${Math.ceil(duration)} giây · ${(video.size / 1024 / 1024).toFixed(1)} MB\nThêm video thứ ${count + 1}/3 của phần này. Báo cáo phải còn đúng phiên bản ${review.revision}.`} confirmLabel="Xác nhận lưu video ca" onCancel={() => setReview(null)} onConfirm={() => { setReview(null); void write.submit(review, video, videoGps); }} />}
     {resolving && <ConfirmEdit title="Đối chiếu lưu video ca?" message="Nếu đã lưu, mở xác nhận gốc. Nếu chưa lưu, máy chủ khóa mã cũ. Video đã chọn được giữ để rà soát và gửi lại." confirmLabel="Đối chiếu với máy chủ" onCancel={() => setResolving(false)} onConfirm={() => { setResolving(false); void write.resolve().then(cancelled => { if (cancelled && alive.current) void query.refetch(); }); }} />}
     {write.exit && <ConfirmEdit title="Rời video ca?" busy={write.busy || picking} message={write.busy ? 'Đang xử lý video. Chờ xác nhận kết quả.' : 'Video chưa lưu sẽ cần chọn lại. Mã đã gửi vẫn được giữ để đối chiếu trong Tài khoản.'} confirmLabel="Rời video ca" onCancel={write.dismissExit} onConfirm={write.leave} />}
   </SafeAreaView>;

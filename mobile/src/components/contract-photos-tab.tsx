@@ -1,18 +1,27 @@
 import React, { useState } from "react";
 import { Text, View } from "react-native";
 import { router } from "expo-router";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { uuid } from "expo";
 import { Camera, Film, RefreshCw, Trash2 } from "lucide-react-native";
+import type { MobileMediaPhoto, MobileMediaTarget } from "../../../shared/mobile-record-media";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
 import { dateTime, useTheme } from "@/theme";
-import { BillPhoto } from "./bill-photo";
+import { BillPhoto, PhotoGrid, PhotoGridCell } from "./bill-photo";
+import { ConfirmEdit } from "./editor-sheet";
+import { toast } from "./toast";
 import { Button, Card, InlineError, SkeletonList, StatusBadge } from "./ui";
 import { CollapsibleList } from "./collapsible-list";
 
 export function ContractPhotosTab({ id }: { id: string }) {
   const { api, session } = useSession();
   const theme = useTheme();
+  const cache = useQueryClient();
   const [historyMode, setHistoryMode] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ target: MobileMediaTarget; photo: MobileMediaPhoto } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const scope = [session?.user.id, session?.user.storeId, session?.user.allStores];
 
@@ -52,9 +61,36 @@ export function ContractPhotosTab({ id }: { id: string }) {
     targetsQuery.isFetching || galleryQueries.some((q) => q.isFetching);
 
   function refreshAll() {
+    setDeleteError("");
     void targetsQuery.refetch();
     for (const q of galleryQueries) {
       void q.refetch();
+    }
+  }
+
+  async function confirmInlineDelete() {
+    if (!api || !deleteTarget || deleting) return;
+    const item = deleteTarget;
+    setDeleteTarget(null);
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      const info = await api.mediaSlotInfo(
+        { entity: item.target.entity, id: item.target.id, kind: item.target.kind, referenceId: item.target.referenceId },
+        item.photo.slot,
+      );
+      if (info.photo) {
+        await api.deleteRecordMedia(info, uuid.v4().toLowerCase());
+      }
+      haptics.success();
+      toast.success("Đã xóa tệp khỏi hợp đồng.");
+      void cache.invalidateQueries({ queryKey: ["record-media"] });
+      void cache.invalidateQueries({ queryKey: ["telegram"] });
+      refreshAll();
+    } catch (cause) {
+      setDeleteError((cause as Error).message || "Chưa xóa được tệp.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -196,110 +232,94 @@ export function ContractPhotosTab({ id }: { id: string }) {
               </Text>
             )}
 
-            {gallery && <CollapsibleList title="Tệp đã lưu" count={photos.length}
-              summary={`${photos.length} tệp`} collapse={photos.length > 2}>
-              {photos.map((photo) => (
-                <View
-                  key={photo.slot}
-                  style={{
-                    gap: 8,
-                    borderTopWidth: 1,
-                    borderTopColor: theme.border,
-                    paddingTop: 10,
-                  }}
-                >
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
-                    <Text
+            {gallery && photos.length > 0 && (() => {
+              const imageRows = photos.filter((p) => p.kind === "image");
+              const videoRows = photos.filter((p) => p.kind !== "image");
+              const canDelete = gallery.target.canWrite !== false;
+              return (
+                <View style={{ gap: 10 }}>
+                  {!!deleteError && <InlineError message={deleteError} />}
+                  {imageRows.length > 0 && (
+                    <PhotoGrid>
+                      {imageRows.map((photo) => (
+                        <PhotoGridCell key={photo.slot}>
+                          {photo.readable && api ? (
+                            <BillPhoto
+                              compact
+                              context="hồ sơ"
+                              previewSource={api.recordMediaImageSource(gallery.target, photo, true)}
+                              source={api.recordMediaImageSource(gallery.target, photo)}
+                              label={photo.label}
+                              caption={photo.label}
+                              onDelete={canDelete ? () => setDeleteTarget({ target: gallery.target, photo }) : undefined}
+                              deleteDisabled={deleting}
+                            />
+                          ) : (
+                            <View style={{ padding: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.background, aspectRatio: 1, justifyContent: "center" }}>
+                              <Text style={{ color: theme.muted, fontSize: 11, textAlign: "center" }} numberOfLines={3}>
+                                {photo.blockedReason || photo.label}
+                              </Text>
+                            </View>
+                          )}
+                        </PhotoGridCell>
+                      ))}
+                    </PhotoGrid>
+                  )}
+                  {videoRows.map((photo) => (
+                    <View
+                      key={photo.slot}
                       style={{
-                        color: theme.text,
-                        fontSize: 14.5,
-                        fontWeight: "700",
-                        flex: 1,
+                        gap: 8,
+                        borderTopWidth: 1,
+                        borderTopColor: theme.border,
+                        paddingTop: 10,
                       }}
                     >
-                      {photo.label}
-                    </Text>
-                    <Text style={{ color: theme.muted, fontSize: 12 }}>
-                      {dateTime(photo.updatedAt)}
-                      {photo.kind === "video"
-                        ? " · Video"
-                        : photo.bytes
-                          ? ` · ${Math.ceil(photo.bytes / 1024)} KB`
-                          : ""}
-                    </Text>
-                  </View>
-
-                  {!!photo.blockedReason && (
-                    <Text style={{ color: theme.muted, fontSize: 13 }}>
-                      {photo.blockedReason}
-                    </Text>
-                  )}
-
-                  {photo.readable && photo.kind === "image" && api && (
-                    <BillPhoto
-                      context="hồ sơ"
-                      previewSource={api.recordMediaImageSource(
-                        gallery.target,
-                        photo,
-                        true,
-                      )}
-                      source={api.recordMediaImageSource(gallery.target, photo)}
-                      label={photo.label}
-                    />
-                  )}
-
-                  {photo.kind === "video" && (
-                    <Button
-                      size="sm"
-                      secondary
-                      icon={<Film size={14} color={theme.text} />}
-                      label={`Xem / quản lý video · ${photo.label}`}
-                      onPress={() =>
-                        router.push({
-                          pathname: "/record-video/[id]",
-                          params: {
-                            id,
-                            kind: target.kind,
-                            referenceId: String(target.referenceId),
-                            slot: photo.slot,
-                          },
-                        })
-                      }
-                    />
-                  )}
-
-                  <View style={{ flexDirection: "row", gap: 8 }}>
-                    <Button
-                      size="sm"
-                      equalWidth
-                      secondary
-                      danger
-                      icon={<Trash2 size={14} color={theme.danger} />}
-                      label="Xóa tệp"
-                      onPress={() =>
-                        router.push({
-                          pathname: "/media-delete/[entity]/[id]",
-                          params: {
-                            entity: "contracts",
-                            id,
-                            kind: target.kind,
-                            referenceId: String(target.referenceId),
-                            slot: photo.slot,
-                          },
-                        })
-                      }
-                    />
-                  </View>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <Text style={{ color: theme.text, fontSize: 14, fontWeight: "700", flex: 1 }}>
+                          {photo.label}
+                        </Text>
+                        <Text style={{ color: theme.muted, fontSize: 12 }}>
+                          {dateTime(photo.updatedAt)} · Video
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        <Button
+                          size="sm"
+                          equalWidth
+                          secondary
+                          icon={<Film size={14} color={theme.text} />}
+                          label="Xem video"
+                          onPress={() =>
+                            router.push({
+                              pathname: "/record-video/[id]",
+                              params: {
+                                id,
+                                kind: target.kind,
+                                referenceId: String(target.referenceId),
+                                slot: photo.slot,
+                              },
+                            })
+                          }
+                        />
+                        {canDelete && (
+                          <Button
+                            size="sm"
+                            equalWidth
+                            secondary
+                            danger
+                            icon={<Trash2 size={14} color={theme.danger} />}
+                            label="Xóa"
+                            disabled={deleting}
+                            onPress={() => setDeleteTarget({ target: gallery.target, photo })}
+                          />
+                        )}
+                      </View>
+                    </View>
+                  ))}
                 </View>
-              ))}
-            </CollapsibleList>}
+              );
+            })()}
 
             <View
               style={{
@@ -329,6 +349,18 @@ export function ContractPhotosTab({ id }: { id: string }) {
         );
       })}
       </CollapsibleList>
+      {deleteTarget && (
+        <ConfirmEdit
+          title="Xóa tệp đã lưu?"
+          message={`Xóa "${deleteTarget.photo.label}" khỏi hợp đồng? Hành động này không hoàn tác được.`}
+          confirmLabel="Xóa tệp"
+          busy={deleting}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            void confirmInlineDelete();
+          }}
+        />
+      )}
     </View>
   );
 }

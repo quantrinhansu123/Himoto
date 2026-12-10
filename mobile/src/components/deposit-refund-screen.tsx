@@ -329,7 +329,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
             Keyboard.dismiss();
             const message = validate();
             setError(message);
-            if (!message) setConfirm(true);
+            if (!message) void save();
             else scroll.current?.scrollToEnd({ animated: true });
           }} />
         </Card>}

@@ -8,13 +8,15 @@ import { REGISTRATION_SHIFTS, registrationDates, registrationMonthRange, registr
 import { dutyToday, dutyWeekStart, dutyAddDays } from '../../../shared/mobile-duty-roster';
 import { shiftCreditLabel } from '../../../shared/attendance-shifts';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { isDefiniteClientRejection } from '@/lib/write-error';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
 import { Button, Card, InfoBanner, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import { ChoiceField, FormField } from '@/components/form-fields';
-import { ConfirmEdit, EditorSheet } from '@/components/editor-sheet';
+import { EditorSheet } from '@/components/editor-sheet';
+import { toast } from '@/components/toast';
 import { DateField } from '@/components/date-field';
 import { FilteredListExport } from '@/components/filtered-list-export';
 import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
@@ -38,7 +40,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
   const startDay = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : dutyToday();
   const [month, setMonth] = useState(() => startDay.slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(() => canManageShiftRegistration(session!.user) ? initialStaff ?? '' : ''), [day, setDay] = useState(startDay);
   const [range,setRange]=useState(()=>registrationMonthRange(startDay.slice(0, 7))),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
-  const [pending, setPending] = useState<{ input: RegistrationInput; staff: RegisteredStaff } | null>(null), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reason,setReason]=useState(''),[confirmedBy,setConfirmedBy]=useState(''),[channel,setChannel]=useState(''),[note,setNote]=useState('');
   const [lockWeekOverride, setLockWeekOverride] = useState('');
   const [grantTarget,setGrantTarget]=useState<{staff:RegisteredStaff;date:string;week:string}|null>(null);
@@ -109,12 +111,15 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
   function moveMonth(delta: number) { const [year, value] = month.split('-').map(Number); const next = new Date(Date.UTC(year, value - 1 + delta, 1)).toISOString().slice(0, 7); if (next >= '2000-01' && next <= '2100-12') chooseMonth(next); }
   function applyRange(extend=false){try{registrationDates(from,to);const next=extend?{from:from<range.from?from:range.from,to:to>range.to?to:range.to}:{from,to};registrationDates(next.from,next.to);setRange(next);setFrom(next.from);setTo(next.to);setFilterError('');}catch(cause){setFilterError((cause as Error).message);}}
   async function reload() { if (running.current) return; const result = await query.refetch(); if (!result.isError) { setUncertain(false); setError(''); } }
-  async function save() {
-    if (!pending || running.current) return;
-    running.current = true; setBusy(true); setError(''); setNotice(''); const plan = pending; setPending(null);
+  async function save(plan: { staff: RegisteredStaff; input: RegistrationInput }) {
+    if (running.current) return;
+    running.current = true; setBusy(true); setError(''); setNotice('');
     try {
       await api!.saveRegistration(plan.input); await query.refetch(); void cache.invalidateQueries({ queryKey: ['self-shift-registration'] });
-      setNotice(`Đã lưu ca ${plan.input.shift_code || 'Chưa đăng ký'} cho ${plan.staff.name} (${plan.input.work_date.split('-').reverse().join('/')}).`);
+      const msg = `Đã lưu ca ${plan.input.shift_code || 'Chưa đăng ký'} cho ${plan.staff.name} (${plan.input.work_date.split('-').reverse().join('/')}).`;
+      setNotice(msg);
+      haptics.success();
+      toast.success(msg);
     } catch (cause) {
       if (!isDefiniteClientRejection(cause)) {
         setError((cause as Error).message + ' Làm mới bảng để đối chiếu trước khi đăng ký tiếp.');
@@ -339,7 +344,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
           </View>
           <StatusBadge status={row?.shift_code ? 'active' : 'pending'} label={`${shiftCreditLabel(creditsByStaff.get(person.id) || 0)} công`} />
         </View>
-        <ChoiceField label={`Ca ngày ${selectedDay.split('-').reverse().join('/')}`} value={row?.shift_code || ''} searchable disabled={!writable || locked || !person.store_id || person.status !== 'active' || needsGrant} choices={shiftChoices} onChange={code => { if (code !== (row?.shift_code || '') && person.store_id) setPending({ staff: person, input: { staff_id: person.id, store_id: person.store_id, work_date: selectedDay, shift_code: code || null, revision: row?.revision || null } }); }} />
+        <ChoiceField label={`Ca ngày ${selectedDay.split('-').reverse().join('/')}`} value={row?.shift_code || ''} searchable disabled={!writable || locked || !person.store_id || person.status !== 'active' || needsGrant} choices={shiftChoices} onChange={code => { if (code !== (row?.shift_code || '') && person.store_id) void save({ staff: person, input: { staff_id: person.id, store_id: person.store_id, work_date: selectedDay, shift_code: code || null, revision: row?.revision || null } }); }} />
         {writable && weekLocked && !needsGrant && person.store_id && person.status === 'active' && <Text style={{ color: theme.success, fontSize: 12.5, lineHeight: 18 }}>Đã có xác nhận quản lý cho ngày này — chọn ca để dùng một lần.</Text>}
         {writable && needsGrant && person.store_id && person.status === 'active' && <Button size="sm" secondary label="Ghi nhận xác nhận quản lý" disabled={locked} onPress={() => { setGrantError(''); setConfirmedBy(''); setChannel(''); setNote(''); setGrantTarget({ staff: person, date: selectedDay, week: selectedWeek }); }} />}
         {!person.store_id && <Text style={{ color: theme.muted, fontSize: 12.5 }}>Cần gán cơ sở trong hồ sơ nhân viên trước khi đăng ký.</Text>}
@@ -363,7 +368,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
         'Đây là chú thích quy định; hệ thống không tự duyệt công hoặc áp dụng giới hạn lương. Tổng công trên bảng chỉ tính ca đã lưu trong khoảng ngày đang hiển thị.',
       ].map(text=><Text key={text} style={{color:theme.muted,lineHeight:23}}>{text}</Text>)}
     </Card>}
-  />{pending && <ConfirmEdit title="Lưu đăng ký ca?" message={`${pending.staff.name} · ${pending.input.work_date.split('-').reverse().join('/')}\n${pending.input.shift_code || 'Chưa đăng ký'}`} confirmLabel="Lưu đăng ký ca" onCancel={() => setPending(null)} onConfirm={() => void save()} />}
+  />
     {grantTarget && <EditorSheet title="Ghi nhận xác nhận quản lý" onClose={() => { if (!busy) { setGrantTarget(null); setGrantError(''); } }}>
       <KeyboardFormScrollView inModal contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
         <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{grantTarget.staff.name} · {grantTarget.staff.store_name}</Text>

@@ -28,6 +28,8 @@ import {
 } from "@/lib/payment-renewal-form";
 import { PaymentRenewalFields } from "./payment-renewal-fields";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "./toast";
 import { usePaymentWrite } from "@/hooks/use-payment-write";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -380,7 +382,7 @@ function PaymentForm({
       const impact = paymentImpact(data, selected, Number(recordedAmount));
       if (impact.totalAfter !== null && impact.totalAfter > 9_999_999_999_999)
         throw Error("Tổng hợp đồng sau thu vượt giới hạn lưu trữ.");
-      setConfirm({
+      const input: MobilePaymentInput = {
         revision: data.revision,
         expected_total: data.totalAmount,
         expected_remaining: data.rentalRemaining,
@@ -393,11 +395,23 @@ function PaymentForm({
         ...(swapId===undefined?{}:{vehicle_swap_id:swapId}),
         ...(lines ? { items: lines } : {}),
         ...(impact.overpayment ? { acknowledge_overpayment: true } : {}),
-      });
+      };
+      if (input.purpose === 'debt' && debtWriteBlocked) return;
+      setSavedPurpose(input.purpose);
+      void action.submit(input);
     } catch (cause) {
       setLocalError((cause as Error).message);
     }
   }
+
+  const autoCompletedRef = useRef(false);
+  useEffect(() => {
+    if (!action.receipt || autoCompletedRef.current) return;
+    autoCompletedRef.current = true;
+    haptics.success();
+    toast.success("Đã ghi nhận phiếu thu/chi.");
+    void action.openReceipt();
+  }, [action]);
 
   if (action.receipt) {
     const showPostSaveVat =
@@ -720,19 +734,6 @@ function PaymentForm({
                 }
               />
             </View>
-            {!isRefund && (
-              <Button
-                size="sm"
-                secondary
-                label="Ảnh hợp đồng đã ký & bill chuyển khoản"
-                onPress={() =>
-                  router.push({
-                    pathname: "/record-media/[entity]/[id]",
-                    params: { entity: "contracts", id, kind: "rental", referenceId: id },
-                  })
-                }
-              />
-            )}
             {!backfill &&
               swapId === undefined &&
               session?.user.permissions.includes("contracts.settle") &&
@@ -983,6 +984,7 @@ function PaymentForm({
             title="Ảnh hợp đồng đã ký & bill chuyển khoản"
             slotFilter={(s) => isContractDocumentPhoto(s.slot)}
             allowVideo={false}
+            defaultCollapsed
             disabled={locked}
           />
         )}

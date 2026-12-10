@@ -4,8 +4,10 @@ import { uuid } from 'expo';
 import { router } from 'expo-router';
 import type { MobileOwnershipTermsInput, MobileOwnershipTermsResult } from '../../../shared/mobile-ownership-terms';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { pendingWrites } from '@/lib/pending-writes';
 import { releasePendingOnRejection } from '@/lib/write-error';
+import { toast } from '@/components/toast';
 
 export function useOwnershipTermsWrite(id: string) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `contract.ownership_terms:${id}`;
@@ -40,7 +42,14 @@ export function useOwnershipTermsWrite(id: string) {
       reservedKey = reserved.key;
       const found = await api.saveOwnershipTerms(id, input, reserved.key);
       await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
-      if (active(version)) { setReceipt(found); invalidate(); }
+      if (active(version)) {
+        setPending(null);
+        setReceipt(found);
+        invalidate();
+        haptics.success();
+        toast.success('Đã lưu thời hạn & mức đóng sở hữu.');
+        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+      }
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
         if (active(version)) setPending(null);

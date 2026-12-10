@@ -44,7 +44,7 @@ function RecoveryForm({id}:{id:string}) {
     const avail=d.items.rows.filter(r=>r.available);
     if(d.items.total===1&&avail.length===1){
       autoPicked.current=true;
-      const timer=setTimeout(()=>{setAutoPickedItemId(avail[0].id);setSelection(prev=>prev??{order:d,item:avail[0]});},0);
+      const timer=setTimeout(()=>{setAutoPickedItemId(avail[0].id);setSelection(prev=>prev??{order:d,item:avail[0]});setStep(prev=>prev===0?1:prev);},0);
       return ()=>clearTimeout(timer);
     }
   },[query.data,selection]);
@@ -130,7 +130,7 @@ function RecoveryForm({id}:{id:string}) {
           <Button size="sm" equalWidth label="Trang xe thu hồi tiếp" secondary disabled={locked||query.isFetching||!data||page>=data.items.pages} onPress={()=>{setPage(p=>p+1);top();}}/>
         </View>
       </>}
-      <Button label="Tải lại xe cần thu hồi" secondary loading={query.isFetching} disabled={locked} onPress={()=>selection?setReload(true):void query.refetch()}/>
+      <Button label="Tải lại xe cần thu hồi" secondary loading={query.isFetching} disabled={locked} onPress={refresh}/>
       <Button label="Nhập ngày thu hồi" disabled={locked||!selection||query.isFetching||query.isError} onPress={()=>{setStep(1);top();}}/>
     </Card>}
     {step===1&&selection&&<Card style={{gap:14}}>
@@ -145,10 +145,10 @@ function RecoveryForm({id}:{id:string}) {
         <Button size="sm" secondary label="Đặt giờ hiện tại" disabled={locked} onPress={()=>{setRecoveredAt(returnLocalTime());clearReview();}}/>
       </View>
       <FormField label="Ghi chú thu hồi" hint="Tối đa 1.000 ký tự" value={note} onChangeText={v=>{setNote(v);clearReview();}} editable={!locked} multiline maxLength={1000}/>
-      <Button label="Rà soát thu hồi xe" loading={previewing} disabled={locked} onPress={()=>{void preview();}}/>
+      <Button label="Tiếp tục: Xem trước thu hồi" loading={previewing} disabled={locked} onPress={()=>{void preview();}}/>
       <View style={{flexDirection:'row',gap:10}}>
         <Button size="sm" equalWidth label="Chọn lại xe thu hồi" secondary disabled={locked} onPress={()=>{clearReview();setStep(0);top();}}/>
-        <Button size="sm" equalWidth label="Tải lại xe cần thu hồi" secondary disabled={locked} onPress={()=>setReload(true)}/>
+        <Button size="sm" equalWidth label="Tải lại xe cần thu hồi" secondary disabled={locked} onPress={refresh}/>
       </View>
     </Card>}
     {step===2&&review&&input&&<>
@@ -176,10 +176,10 @@ function RecoveryForm({id}:{id:string}) {
         </View>
         <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>Thu hồi xe không xóa khoản nợ và không phát sinh thu/hoàn tiền. Xe chỉ sẵn sàng bàn giao tiếp khi đáp ứng tình trạng kho hiện tại.</Text>
       </Card>
-      <Button label="Ghi thu hồi xe nợ xấu" disabled={locked} onPress={()=>setConfirm(true)}/>
+      <Button label="Ghi thu hồi xe nợ xấu" loading={action.busy} disabled={locked} onPress={()=>{void action.submit({...input,review_snapshot:review.snapshot});}}/>
       <View style={{flexDirection:'row',gap:10}}>
         <Button size="sm" equalWidth label="Sửa ngày hoặc ghi chú thu hồi" secondary disabled={locked} onPress={()=>{clearReview();setStep(1);top();}}/>
-        <Button size="sm" equalWidth label="Tải lại xe cần thu hồi" secondary disabled={locked} onPress={()=>setReload(true)}/>
+        <Button size="sm" equalWidth label="Tải lại xe cần thu hồi" secondary disabled={locked} onPress={refresh}/>
       </View>
     </>}
     <Button secondary label="Gửi Telegram hợp đồng" disabled={action.busy} onPress={()=>router.push({pathname:'/contract-telegram/[id]',params:{id,eventKind:'return'}})}/>

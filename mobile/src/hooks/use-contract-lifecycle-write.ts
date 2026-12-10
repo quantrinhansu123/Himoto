@@ -4,8 +4,10 @@ import { uuid } from 'expo';
 import { router } from 'expo-router';
 import { mobileLifecycleActions, type MobileLifecycleInput, type MobileLifecycleResult } from '../../../shared/mobile-contract-lifecycle';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { pendingWrites } from '@/lib/pending-writes';
 import { releasePendingOnRejection } from '@/lib/write-error';
+import { toast } from '@/components/toast';
 
 export function useContractLifecycleWrite(id: string) {
   const { api, session } = useSession(), cache = useQueryClient();
@@ -44,7 +46,14 @@ export function useContractLifecycleWrite(id: string) {
       reservedEntry = { key: reserved.key, operation: reserved.operation };
       const found = await api.saveContractLifecycle(id, input, reserved.key);
       await pendingWrites.complete(scope, reserved.operation, reserved.key).catch(() => {});
-      if (active(version)) { setReceipt(found); invalidate(); }
+      if (active(version)) {
+        setPending(null);
+        setReceipt(found);
+        invalidate();
+        haptics.success();
+        toast.success('Đã cập nhật tình trạng hợp đồng.');
+        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+      }
     } catch (cause) {
       if (reservedEntry && await releasePendingOnRejection(scope, reservedEntry.operation, reservedEntry.key, cause)) {
         if (active(version)) setPending(null);

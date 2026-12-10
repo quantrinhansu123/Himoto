@@ -20,7 +20,7 @@ export function RecordVideoEditor({id,kind,referenceId,slot}:{id:string;kind:str
 }
 function VideoForm({target,slot}:{target:MobileMediaIdentity;slot:string}) {
   const {api,session}=useSession(),theme=useTheme();
-  const [video,setVideo]=useState<RecordVideo|null>(null),[picking,setPicking]=useState(false),[ready,setReady]=useState(false),[duration,setDuration]=useState(0),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[resolving,setResolving]=useState(false),[epoch,setEpoch]=useState(0);
+  const [video,setVideo]=useState<RecordVideo|null>(null),[picking,setPicking]=useState(false),[ready,setReady]=useState(false),[duration,setDuration]=useState(0),[error,setError]=useState(''),[resolving,setResolving]=useState(false),[epoch,setEpoch]=useState(0);
   const [preparationProgress,setPreparationProgress]=useState<number|null>(null),[cancelling,setCancelling]=useState(false);
   const alive=useRef(true),local=useRef<RecordVideo|null>(null),picker=useRef<AbortController|null>(null),pickingLock=useRef(false);
   const write=useRecordVideoWrite(target.id,!!video||picking),locked=write.busy||!!write.key||!write.checked||picking;
@@ -60,13 +60,12 @@ function VideoForm({target,slot}:{target:MobileMediaIdentity;slot:string}) {
             </View>
           </Card>
           <Text style={text}>{data.photo?'Video đã chọn sẽ thay tệp hiện tại tại đúng mục này.':'Video được gắn vào đúng lượt ghi nhận đang mở.'}</Text>
-          <Button label={data.photo?'Rà soát và thay video':'Rà soát và lưu video'} disabled={locked||!video||!valid||info.isFetching||info.isError} onPress={()=>setConfirm(true)}/>
+          <Button label={data.photo?'Thay video':'Lưu video'} loading={write.busy} disabled={locked||!video||!valid||info.isFetching||info.isError} onPress={()=>{if(video)void write.submit(data,video);}}/>
         </>}
         <Button label="Tải lại mục video" secondary loading={info.isFetching} disabled={locked} onPress={()=>{setEpoch(e=>e+1);void info.refetch();}}/>
         {!write.checked&&<Button label="Đọc lại mã lưu video" secondary loading={write.busy} onPress={()=>void write.check()}/>}
       </>}
     </ScrollView>
-    {confirm&&data&&video&&<ConfirmEdit title={data.photo?'Thay video trong hồ sơ?':'Lưu video vào hồ sơ?'} message={`${data.target.label} · ${data.label}. ${(video.size/1024/1024).toFixed(1)} MB · ${Math.ceil(duration)} giây.${data.photo?' Tệp hiện tại tại mục này sẽ được thay.':''}`} confirmLabel="Xác nhận lưu video" onCancel={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);void write.submit(data,video);}}/>}
     {resolving&&<ConfirmEdit title="Đối chiếu lưu video?" message="Nếu đã lưu, mở phiếu gốc. Nếu chưa lưu, khóa mã cũ trước khi cho phép gửi lại." confirmLabel="Đối chiếu với máy chủ" onCancel={()=>setResolving(false)} onConfirm={()=>{setResolving(false);void write.resolve().then(cancelled=>{if(cancelled&&alive.current)void info.refetch();});}}/>}
     {write.exit&&<ConfirmEdit title="Rời video hồ sơ?" busy={write.busy||picking} message={write.busy?'Đang xử lý video. Chờ xác nhận kết quả.':'Video chưa gửi sẽ cần chọn lại. Mã đã gửi vẫn được giữ để đối chiếu.'} confirmLabel="Rời video hồ sơ" onCancel={write.dismissExit} onConfirm={write.leave}/>}
   </SafeAreaView>;

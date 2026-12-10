@@ -6,15 +6,16 @@ import { Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { reminderOperation } from "../../../../shared/mobile-debt-reminders";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
 import { money, useTheme } from "@/theme";
 import { FormField } from "@/components/form-fields";
 import { KeyboardFormScrollView } from "@/components/keyboard-form-scroll-view";
 import { Button, Card, InlineError, KeyValueRow, StateView } from "@/components/ui";
-import { ConfirmEdit } from "@/components/editor-sheet";
 function Editor({ id }: { id: string }) {
-  const { api, session } = useSession(), theme = useTheme(), [message, setMessage] = useState<string | null>(null), [busy, setBusy] = useState(false), [attempted, setAttempted] = useState(false), [error, setError] = useState(""), [confirm, setConfirm] = useState(false);
+  const { api, session } = useSession(), theme = useTheme(), [message, setMessage] = useState<string | null>(null), [busy, setBusy] = useState(false), [attempted, setAttempted] = useState(false), [error, setError] = useState("");
   const running = useRef(false), alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const allowed = session!.user.permissions.includes("contracts.read") && session!.user.permissions.some(p => p === "contracts.draft" || p === "finance.write");
   const query = useQuery({ queryKey: ["reminder-context", session!.user.id, id], queryFn: ({ signal }) => api!.reminderContext(id, signal), enabled: allowed, retry: false });
@@ -23,7 +24,7 @@ function Editor({ id }: { id: string }) {
   if (query.isError) return <StateView title="Chưa thể soạn nhắc nợ" message={query.error.message} retry={() => { void query.refetch(); }} />;
   const context = query.data, content = message ?? context.message;
   async function send() {
-    if (!api || !session || running.current || attempted || !content.trim()) return; running.current = true; setBusy(true); setConfirm(false); setError("");
+    if (!api || !session || running.current || attempted || !content.trim()) return; running.current = true; setBusy(true); setError("");
     const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores }, operation = reminderOperation(context.id);
     let activeKey = "";
     try {
@@ -34,6 +35,8 @@ function Editor({ id }: { id: string }) {
       await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
       if (!alive.current) return;
       activeKey = "";
+      haptics.success();
+      toast.success("Đã gửi tin nhắc nợ Zalo.");
       router.replace({ pathname: "/reminder-result/[key]", params: { key: intent.key } });
     } catch (cause) {
       if (activeKey && await releasePendingOnRejection(scope, operation, activeKey, cause)) {
@@ -48,9 +51,8 @@ function Editor({ id }: { id: string }) {
     {!attempted && <Button size="sm" secondary label="Dùng nội dung nhắc nợ mẫu" onPress={() => setMessage(context.message)} />}
     <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>Bấm gửi sẽ chuyển nội dung tới hệ thống gửi Zalo. “Webhook đã tiếp nhận” chưa xác nhận khách đã nhận hoặc đọc tin.</Text>
     {!!error && <InlineError message={error} />}
-    {!attempted && <Button label="Rà soát và gửi Zalo" loading={busy} disabled={!content.trim() || content.trim().length > 4000} onPress={() => setConfirm(true)} />}
+    {!attempted && <Button label="Gửi nhắc nợ Zalo" loading={busy} disabled={!content.trim() || content.trim().length > 4000} onPress={() => { void send(); }} />}
     {attempted && !busy && <Button label="Mở Tài khoản để đối chiếu nhắc nợ" onPress={() => router.push("/(tabs)/account")} />}
-    {confirm && <ConfirmEdit title="Gửi nhắc nợ qua Zalo?" message={`${context.code} · ${context.phone} · ${money(context.amount)}\n\n${content}`} confirmLabel="Xác nhận gửi Zalo" onCancel={() => setConfirm(false)} onConfirm={() => { void send(); }} />}
   </KeyboardFormScrollView></SafeAreaView>;
 }
 export default function Route() {

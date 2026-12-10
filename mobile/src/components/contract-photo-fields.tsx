@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { Camera, Film, ImagePlus, RotateCcw, Trash2, Video } from 'lucide-react-native';
 import type { MobileDraftVehicle } from '@himoto/mobile-contract';
@@ -12,9 +11,8 @@ import { photoBaseSlot } from '../../../shared/photo-slot-groups';
 import { pendingContractPhotoLabel } from '@/lib/contract-photo-label';
 import { useTheme } from '@/theme';
 import { Button, Card, InlineError } from './ui';
-import { BillPhoto } from './bill-photo';
+import { BillPhoto, PhotoGrid, PhotoGridCell } from './bill-photo';
 import { ChoiceField } from './form-fields';
-import { ConfirmEdit } from './editor-sheet';
 
 export type ContractPhotoMode = 'customer' | 'license' | 'plates' | 'vehicle' | 'evidence';
 
@@ -48,7 +46,6 @@ export function ContractPhotoFields({
   hint?: string;
 }) {
   const theme = useTheme();
-  const [removing, setRemoving] = useState<{ kind: 'photo' | 'video'; id: string } | null>(null);
   const resolvedMode: ContractPhotoMode = mode ?? (plates ? 'plates' : 'evidence');
   const locked = disabled || photos.picking || photos.pickingVideo;
 
@@ -257,70 +254,59 @@ export function ContractPhotoFields({
                 }}
               />
             </View>
-            {slotRows.map((row, index) => {
-              const rowLabel = pendingContractPhotoLabel(row.slot, vehicles);
-              return (
-                <View
-                  key={row.id}
-                  style={{
-                    gap: 8,
-                    padding: 10,
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: theme.border,
-                    backgroundColor: theme.background,
-                  }}
-                >
-                  <BillPhoto
-                    context="hợp đồng"
-                    source={{ uri: row.photo.uri }}
-                    label={`${slot.label} · ảnh ${index + 1}`}
-                  />
-                  <Text style={{ color: theme.muted, fontSize: 12.5 }}>
-                    {rowLabel} · {row.photo.width} × {row.photo.height} ·{' '}
-                    {Math.ceil(row.photo.size / 1024)} KB
-                  </Text>
-                  {resolvedMode === 'plates' && vehicles.some((v) => v.id) && (
-                    <ChoiceField
-                      label={`Gắn xe cho ảnh ${index + 1}`}
-                      value={photoBaseSlot(row.slot).replace('plate-', '')}
-                      choices={vehicles
-                        .filter((v) => v.id)
-                        .map((v) => ({ value: v.id, label: v.license || v.name }))}
-                      disabled={locked || photos.reading}
-                      onChange={(vehicleId) => {
-                        void photos.bind(row.id, vehicleId);
-                      }}
+            {slotRows.length > 0 && (
+              <PhotoGrid>
+                {slotRows.map((row, index) => (
+                  <PhotoGridCell key={row.id}>
+                    <BillPhoto
+                      compact
+                      context="hợp đồng"
+                      source={{ uri: row.photo.uri }}
+                      label={`${slot.label} · ảnh ${index + 1}`}
+                      caption={slotRows.length > 1 ? `Ảnh ${index + 1}` : slot.label}
+                      onDelete={() => { void photos.remove(row.id); }}
+                      deleteDisabled={locked}
                     />
-                  )}
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    {showOcrFeedback && canOcr && (
-                      <Button
-                        size="sm"
-                        equalWidth
-                        secondary
-                        icon={<RotateCcw size={14} color={theme.text} />}
-                        label="Đọc lại AI"
-                        disabled={locked || photos.reading}
-                        onPress={() => {
-                          void photos.read(row);
-                        }}
-                      />
-                    )}
-                    <Button
-                      size="sm"
-                      equalWidth
-                      secondary
-                      danger
-                      icon={<Trash2 size={14} color={theme.danger} />}
-                      label="Bỏ ảnh"
-                      disabled={locked || photos.reading}
-                      onPress={() => setRemoving({ kind: 'photo', id: row.id })}
-                    />
-                  </View>
-                </View>
-              );
-            })}
+                  </PhotoGridCell>
+                ))}
+              </PhotoGrid>
+            )}
+            {slotRows.length > 0 && (resolvedMode === 'plates' || (showOcrFeedback && canOcr)) && (
+              <View style={{ gap: 8 }}>
+                {slotRows.map((row, index) => {
+                  const rowLabel = pendingContractPhotoLabel(row.slot, vehicles);
+                  return (
+                    <View key={`ctrl:${row.id}`} style={{ gap: 6 }}>
+                      {resolvedMode === 'plates' && vehicles.some((v) => v.id) && (
+                        <ChoiceField
+                          label={`Gắn xe cho ${rowLabel}`}
+                          value={photoBaseSlot(row.slot).replace('plate-', '')}
+                          choices={vehicles
+                            .filter((v) => v.id)
+                            .map((v) => ({ value: v.id, label: v.license || v.name }))}
+                          disabled={locked || photos.reading}
+                          onChange={(vehicleId) => {
+                            void photos.bind(row.id, vehicleId);
+                          }}
+                        />
+                      )}
+                      {showOcrFeedback && canOcr && (
+                        <Button
+                          size="sm"
+                          secondary
+                          icon={<RotateCcw size={14} color={theme.text} />}
+                          label={slotRows.length > 1 ? `Đọc lại AI · ảnh ${index + 1}` : 'Đọc lại AI'}
+                          disabled={locked || photos.reading}
+                          onPress={() => {
+                            void photos.read(row);
+                          }}
+                        />
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
           </View>
         );
       })}
@@ -363,7 +349,7 @@ export function ContractPhotoFields({
                       icon={<Trash2 size={14} color={theme.danger} />}
                       label="Bỏ video"
                       disabled={locked}
-                      onPress={() => setRemoving({ kind: 'video', id: vid.id })}
+                      onPress={() => { void photos.removeVideo(vid.id); }}
                     />
                   </>
                 ) : (
@@ -398,20 +384,6 @@ export function ContractPhotoFields({
             );
           })}
         </View>
-      )}
-
-      {removing && (
-        <ConfirmEdit
-          title={removing.kind === 'video' ? 'Bỏ video khỏi bản nháp?' : 'Bỏ ảnh khỏi bản nháp?'}
-          message="Tệp chưa tải sẽ được bỏ khỏi form. Tệp gốc trên thiết bị được giữ nguyên."
-          confirmLabel="Bỏ tệp này"
-          onCancel={() => setRemoving(null)}
-          onConfirm={() => {
-            if (removing.kind === 'video') void photos.removeVideo(removing.id);
-            else void photos.remove(removing.id);
-            setRemoving(null);
-          }}
-        />
       )}
     </Card>
   );

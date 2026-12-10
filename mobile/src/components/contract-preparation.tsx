@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FlatList,
   Keyboard,
@@ -10,14 +10,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, Stack } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
-import type {
-  MobileContractIssueInput,
-  MobileInitialCollection,
-} from "@himoto/mobile-contract";
+import type { MobileInitialCollection } from "@himoto/mobile-contract";
 import { validDraftTime } from "@himoto/mobile-draft-validation";
 import { historicalReceiptTime } from "../../../shared/rental-time";
 import { useSession } from "@/providers/session";
 import { useContractAction } from "@/hooks/use-contract-action";
+import { haptics } from "@/lib/haptics";
 import { formatMoneyDigits } from "@/lib/write-error";
 import { useTheme, money, dateTime } from "@/theme";
 import { Button, Card, InlineError, StateView, StatusBadge } from "./ui";
@@ -27,6 +25,7 @@ import { useSafeHeaderHeight } from "./keyboard-form-scroll-view";
 import { ConfirmEdit } from "./editor-sheet";
 import { CollapsibleList } from "./collapsible-list";
 import { InlineRecordMedia } from "./inline-record-media";
+import { toast } from "./toast";
 type CollectionRow = {
   key: number;
   purpose: "deposit" | "rental";
@@ -68,12 +67,9 @@ function PreparationForm({ id }: { id: string }) {
     [customRows, setCustomRows] = useState<CollectionRow[] | null>(null),
     [ack, setAck] = useState(false),
     [localError, setLocalError] = useState("");
-  const [confirm, setConfirm] = useState<
-      MobileContractIssueInput | { revision: string } | null
-    >(null),
-    [reload, setReload] = useState(false);
   const serial = useRef(10),
-    list = useRef<FlatList<CollectionRow>>(null);
+    list = useRef<FlatList<CollectionRow>>(null),
+    autoRouted = useRef(false);
   const dirty = customRows !== null || mode !== null || ack;
   const action = useContractAction(id, dirty);
   const query = useQuery({
@@ -174,12 +170,32 @@ function PreparationForm({ id }: { id: string }) {
     setRows(old => old.map(row => row.key === key ? { ...row, ...patch, ...(patch.amount === undefined ? {} : { automatic: false }) } : row));
     setLocalError("");
   }
+  useEffect(() => {
+    if (!action.receipt || autoRouted.current) return;
+    autoRouted.current = true;
+    haptics.success();
+    toast.success(
+      action.receipt.action === "handover"
+        ? "Đã xác nhận giao xe — đối chiếu ảnh cuối cùng để gửi Telegram."
+        : reserving
+          ? "Đã ghi nhận cọc giữ xe — đối chiếu ảnh để gửi Telegram."
+          : "Đã phát hành hợp đồng — đối chiếu ảnh cuối cùng để gửi Telegram.",
+    );
+    const eventKind = action.receipt.action === "handover" ? "handover" : reserving ? "reservation" : "rental";
+    void action.openReceipt(() =>
+      router.replace({
+        pathname: "/contract-telegram/[id]",
+        params: { id, eventKind },
+      }),
+    );
+  }, [action, id, reserving]);
+
   function review() {
     Keyboard.dismiss();
     setLocalError("");
     if (!data || disabled || !action.checked) return;
     if (handover) {
-      setConfirm({ revision: data.revision });
+      if (!mediaBusy) void action.submit("handover", { revision: data.revision });
       return;
     }
     if (Object.keys(issues).length) {
@@ -229,12 +245,14 @@ function PreparationForm({ id }: { id: string }) {
         throw Error("Cần đối chiếu giá trị hợp đồng trước khi phát hành.");
       if (action.code === "reservation_overlap" && !ack)
         throw Error("Xác nhận đã kiểm tra chồng lịch cọc trước khi tiếp tục.");
-      setConfirm({
-        revision: data.revision,
-        receipts,
-        ...(reserving ? { reservation: true as const } : {}),
-        ...(ack ? { acknowledge_reservation_overlap: true as const } : {}),
-      });
+      if (!mediaBusy) {
+        void action.submit("finalize", {
+          revision: data.revision,
+          receipts,
+          ...(reserving ? { reservation: true as const } : {}),
+          ...(ack ? { acknowledge_reservation_overlap: true as const } : {}),
+        });
+      }
     } catch (cause) {
       setLocalError((cause as Error).message);
       list.current?.scrollToOffset({ offset: 0 });
@@ -529,28 +547,18 @@ function PreparationForm({ id }: { id: string }) {
                 />
               )}
               {active && (
-                <InlineRecordMedia
-                  target={{
-                    entity: "contracts",
-                    id: Number(id),
-                    kind: "rental",
-                    referenceId: Number(id),
-                  }}
-                  title={handover ? "Ảnh & video bàn giao xe" : "Ảnh & video hợp đồng / bill"}
-                  description="Chụp hoặc chọn ảnh/video trực tiếp tại đây trước khi xác nhận."
-                  onBusyChange={setMediaBusy}
-                  disabled={disabled}
-                />
-              )}
-              {active && (
                 <Button
                   size="sm"
                   secondary
                   label="Tải lại hợp đồng"
                   disabled={disabled}
                   onPress={() => {
-                    if (dirty) setReload(true);
-                    else refresh();
+                    setCustomRows(null);
+                    setMode(null);
+                    setAck(false);
+                    setLocalError("");
+                    action.clearError();
+                    refresh();
                   }}
                 />
               )}
@@ -608,7 +616,7 @@ function PreparationForm({ id }: { id: string }) {
                   const matching = data.accounts.filter((a) => a.method === nextMethod);
                   update(item.key, {
                     method: nextMethod,
-                    account: matching.length === 1 ? `${nextMethod}:${matching[0].id}` : "",
+                    account: matching.length > 0 ? `${nextMethod}:${matching[0].id}` : "",
                   });
                 }}
               />
@@ -654,34 +662,51 @@ function PreparationForm({ id }: { id: string }) {
             );
           }}
           ListFooterComponent={
-            active && !handover ? (
+            active ? (
               <View style={{ gap: 14 }}>
-                <Button
-                  secondary
-                  label="Thêm khoản thực nhận"
-                  disabled={disabled || rows.length >= 20}
-                  onPress={() => {
-                    const key = ++serial.current;
-                    const defaultMethod: CollectionRow["method"] = "transfer";
-                    const matching = data.accounts.filter((a) => a.method === defaultMethod);
-                    setRows((old) => [
-                      ...old,
-                      {
-                        key,
-                        purpose: "rental",
-                        amount: "",
-                        method: defaultMethod,
-                        account: matching.length === 1 ? `${defaultMethod}:${matching[0].id}` : "",
-                        paidAt: reserving ? now() : historicalReceiptTime(data.startsAt) || now(),
-                      },
-                    ]);
-                  }}
-                />
-                {text(
-                  `Đang nhập: thuê/giữ xe ${money(rentalCollected)} · cọc ${money(depositCollected)}.`,
+                {!handover && (
+                  <>
+                    <Button
+                      secondary
+                      label="Thêm khoản thực nhận"
+                      disabled={disabled || rows.length >= 20}
+                      onPress={() => {
+                        const key = ++serial.current;
+                        const defaultMethod: CollectionRow["method"] = "transfer";
+                        const matching = data.accounts.filter((a) => a.method === defaultMethod);
+                        setRows((old) => [
+                          ...old,
+                          {
+                            key,
+                            purpose: "rental",
+                            amount: "",
+                            method: defaultMethod,
+                            account: matching.length > 0 ? `${defaultMethod}:${matching[0].id}` : "",
+                            paidAt: reserving ? now() : historicalReceiptTime(data.startsAt) || now(),
+                          },
+                        ]);
+                      }}
+                    />
+                    {text(
+                      `Đang nhập: thuê/giữ xe ${money(rentalCollected)} · cọc ${money(depositCollected)}.`,
+                    )}
+                    {data?.totalAmount != null && data.rentalPaid != null && rentalCollected > Math.max(data.totalAmount - data.rentalPaid, 0) && text(`Thu dư tiền thuê/phí: ${money(rentalCollected - Math.max(data.totalAmount - data.rentalPaid, 0))}. Vẫn lưu đúng số thực nhận, không tăng giá hợp đồng.`)}
+                    {data?.depositAmount != null && depositCollected > Math.max(data.depositAmount - data.depositPaid, 0) && text(`Thu dư cọc: ${money(depositCollected - Math.max(data.depositAmount - data.depositPaid, 0))}. Vẫn lưu đúng số thực nhận.`)}
+                  </>
                 )}
-                {data?.totalAmount!=null&&data.rentalPaid!=null&&rentalCollected>Math.max(data.totalAmount-data.rentalPaid,0)&&text(`Thu dư tiền thuê/phí: ${money(rentalCollected-Math.max(data.totalAmount-data.rentalPaid,0))}. Vẫn lưu đúng số thực nhận, không tăng giá hợp đồng.`)}
-                {data?.depositAmount!=null&&depositCollected>Math.max(data.depositAmount-data.depositPaid,0)&&text(`Thu dư cọc: ${money(depositCollected-Math.max(data.depositAmount-data.depositPaid,0))}. Vẫn lưu đúng số thực nhận.`)}
+                <InlineRecordMedia
+                  target={{
+                    entity: "contracts",
+                    id: Number(id),
+                    kind: "rental",
+                    referenceId: Number(id),
+                  }}
+                  title={handover ? "Ảnh & video bàn giao xe" : "Ảnh & video hợp đồng / bill"}
+                  description="Tùy chọn bổ sung ảnh/video tại đây. Đối chiếu toàn bộ ảnh ở bước gửi Telegram cuối cùng."
+                  defaultCollapsed
+                  onBusyChange={setMediaBusy}
+                  disabled={disabled}
+                />
               </View>
             ) : undefined
           }
@@ -712,40 +737,6 @@ function PreparationForm({ id }: { id: string }) {
           </View>
         )}
       </KeyboardAvoidingView>
-      {confirm && (
-        <ConfirmEdit
-          title={`${label}?`}
-          message={
-            handover
-              ? "Xác nhận đã bàn giao xe cho khách. Không thu lại khoản giữ xe đã ghi nhận."
-              : `${data.customerName || "Khách hàng"} · ${data.vehicles.length} xe. Ghi nhận tiền thuê/giữ xe ${money(rentalCollected)} và cọc ${money(depositCollected)}. Còn phải thu tiền thuê ${money(Math.max((data.totalAmount ?? 0) - (data.rentalPaid ?? 0) - rentalCollected, 0))}${reserving ? "" : `, cọc ${money(Math.max((data.depositAmount ?? 0) - data.depositPaid - depositCollected, 0))}`}. Chỉ xác nhận khi đúng hồ sơ và số tiền thực nhận.`
-          }
-          confirmLabel={label}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => {
-            const body = confirm;
-            setConfirm(null);
-            if (!mediaBusy) void action.submit(handover ? "handover" : "finalize", body);
-          }}
-        />
-      )}
-      {reload && (
-        <ConfirmEdit
-          title="Tải lại thông tin?"
-          message="Các khoản đang nhập sẽ được xóa để đối chiếu lại hồ sơ mới. Thao tác này không tạo hay hủy phiếu thu đã lưu."
-          confirmLabel="Tải lại hợp đồng"
-          onCancel={() => setReload(false)}
-          onConfirm={() => {
-            setReload(false);
-            setCustomRows(null);
-            setMode(null);
-            setAck(false);
-            setLocalError("");
-            action.clearError();
-            refresh();
-          }}
-        />
-      )}
       {action.exit && (
         <ConfirmEdit
           title={action.busy ? "Đang xác nhận" : "Rời bước xác nhận?"}

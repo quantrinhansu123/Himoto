@@ -9,6 +9,8 @@ import { uuid } from "expo";
 import { Text, View } from "react-native";
 import { addRentalMonths, batteryPaymentAccounts, BATTERY_COLLECTION_METHODS, type BatteryWorkflowContext, type MobileBatteryAction, type BatteryCollectionMethod } from "../../../shared/mobile-battery";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
 import { useTheme, money } from "@/theme";
@@ -21,7 +23,7 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
   const { api, session } = useSession(), cache = useQueryClient(), theme = useTheme(), contract = context.contract, base = contract.ends_at || contract.starts_at;
   const unpaidRenewals = context.history.filter(e => e.action === 'renew' && Number(e.remaining) > 0);
   const initialEvent = (initialRenewalId ? unpaidRenewals.find(e => e.request_id === initialRenewalId) : undefined) || (mode === 'collect_renewal' && unpaidRenewals.length === 1 ? unpaidRenewals[0] : undefined);
-  const [unit, setUnit] = useState(contract.price_unit === 'ngày' ? 'day' : 'month'), [count, setCount] = useState(1), [ends, setEnds] = useState<string | null>(null), [amount, setAmount] = useState<number | null>(() => initialEvent?.remaining ?? null), [touched, setTouched] = useState(() => !!initialEvent), [choice, setChoice] = useState(''), [method, setMethod] = useState<BatteryCollectionMethod>('cash'), [account, setAccount] = useState(''), [now] = useState(() => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16)), [paidAt, setPaidAt] = useState(now), [returnedAt, setReturnedAt] = useState(now), [received, setReceived] = useState(false), [renewal, setRenewal] = useState(() => initialEvent?.request_id || ''), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState(''), [plan, setPlan] = useState<MobileBatteryAction | null>(null);
+  const [unit, setUnit] = useState(contract.price_unit === 'ngày' ? 'day' : 'month'), [count, setCount] = useState(1), [ends, setEnds] = useState<string | null>(null), [amount, setAmount] = useState<number | null>(() => initialEvent?.remaining ?? null), [touched, setTouched] = useState(() => !!initialEvent), [choice, setChoice] = useState(''), [method, setMethod] = useState<BatteryCollectionMethod>('cash'), [account, setAccount] = useState(''), [now] = useState(() => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16)), [paidAt, setPaidAt] = useState(now), [returnedAt, setReturnedAt] = useState(now), [received, setReceived] = useState(false), [renewal, setRenewal] = useState(() => initialEvent?.request_id || ''), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState('');
   const [photosBusy, setPhotosBusy] = useState(false); const photoNamespace = `battery-${contract.id}-${mode}`;
   const [exit, setExit] = useState<(() => void) | null>(null), [leaving, setLeaving] = useState(false);
   const alive = useRef(true), running = useRef(false); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -38,7 +40,7 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
       const trimmedNote = note.trim();
       if (mode === 'return') {
         if (!received) throw Error('Xác nhận đã nhận lại pin / sạc từ khách.');
-        setPlan({ action: 'return', revision: contract.revision, returned_at: returnedAt, note: trimmedNote });
+        void save({ action: 'return', revision: contract.revision, returned_at: returnedAt, note: trimmedNote });
         return;
       }
       if (mode === 'renew' && !validCount) throw Error(`Số kỳ gia hạn phải là số nguyên từ 1 đến ${maxCount} ${unit === 'month' ? 'tháng' : 'ngày'}.`);
@@ -49,12 +51,12 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
       if (mode === 'renew' && fee > 0 && !choice) throw Error('Chọn đã thực nhận hoặc chưa nhận tiền gia hạn.');
       if (collecting && (!fee || !accounts.some(a => Number(a.id) === Number(selected)))) throw Error('Chọn đúng tài khoản thực nhận.');
       const receipt = { method: method as 'cash' | 'transfer' | 'company_transfer', account_id: Number(selected), paid_at: paidAt };
-      setPlan(mode === 'renew' ? { action: 'renew', revision: contract.revision, note: trimmedNote, ends_at: endsAt, amount: fee, ...(collecting ? { receipt } : {}) } : { action: 'collect_renewal', revision: contract.revision, note: trimmedNote, renewal_id: renewal, amount: fee, receipt });
+      void save(mode === 'renew' ? { action: 'renew', revision: contract.revision, note: trimmedNote, ends_at: endsAt, amount: fee, ...(collecting ? { receipt } : {}) } : { action: 'collect_renewal', revision: contract.revision, note: trimmedNote, renewal_id: renewal, amount: fee, receipt });
     } catch (cause) { setError((cause as Error).message); }
   }
-  async function save() {
-    if (!api || !session || running.current || !plan || photosBusy) return;
-    const input = plan; setPlan(null); running.current = true; setBusy(true); setError('');
+  async function save(input: MobileBatteryAction) {
+    if (!api || !session || running.current || photosBusy) return;
+    running.current = true; setBusy(true); setError('');
     const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores }, operation = `battery.${mode}:${contract.id}`;
     let reservedKey: string | null = null;
     try {
@@ -72,6 +74,8 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
         await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
         for (const key of [['batteries'], ['battery'], ['cashbook'], ['cashbook-accounts'], ['cashbook-account'], ['cashbook-account-transactions']]) void cache.invalidateQueries({ queryKey: key });
         setLeaving(true); prevent();
+        haptics.success();
+        toast.success(mode === 'return' ? 'Đã ghi nhận trả pin / sạc.' : mode === 'collect_renewal' ? 'Đã thu nợ gia hạn pin.' : 'Đã gia hạn pin / sạc.');
         router.replace({ pathname: '/battery/[id]', params: { id: String(result.id) } });
         return;
       }
@@ -103,7 +107,6 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
     {mode === 'return' && <Card style={{ gap: 16 }}>{context.renewal_remaining > 0 && <InlineError message={`Hợp đồng còn ${money(context.renewal_remaining)} công nợ gia hạn chưa thu — khoản nợ vẫn tiếp tục được theo dõi sau khi trả pin / sạc.`} />}<RentalDateTime label="nhận lại pin" value={returnedAt} disabled={busy || pending} onChange={setReturnedAt} /><CheckboxField label="Đã nhận lại pin / sạc từ khách" checked={received} disabled={busy || pending} onChange={setReceived} /><Text style={{ color: theme.muted, lineHeight: 24 }}>Thao tác ghi lịch sử nhận lại pin / sạc. Khoản gia hạn chưa thu vẫn được theo dõi riêng trong lịch sử.</Text></Card>}
     <StagedPhotoPicker namespace={photoNamespace} label="Bộ ảnh thao tác pin / sạc" disabled={busy || pending} onBusyChange={setPhotosBusy} />
     <FormField label="Ghi chú" value={note} onChangeText={setNote} multiline maxLength={2000} editable={!busy && !pending} />{!!error && <InlineError message={error} />}<Button label={mode === 'return' ? 'Xác nhận trả pin / sạc' : mode === 'collect_renewal' ? 'Lưu thu nợ gia hạn' : collecting ? 'Lưu và thu tiền gia hạn' : 'Lưu gia hạn'} disabled={pending || photosBusy || (collecting && !accounts.length)} loading={busy} onPress={review} />{pending && !busy && <Button secondary label="Đối chiếu thao tác pin trong Tài khoản" onPress={() => router.push('/(tabs)/account')} />}
-    {plan && <ConfirmEdit title={`${title}?`} message={`${contract.code} · ${contract.customer_name}\n${'amount' in plan ? `Số tiền: ${money(plan.amount)}\n${'receipt' in plan && plan.receipt ? 'Có ghi phiếu thu vào tài khoản đã chọn.' : 'Chưa ghi phiếu thu.'}` : `Nhận lại lúc ${plan.returned_at.replace('T', ' ')}`}\n${note.trim()}`} confirmLabel="Xác nhận thao tác pin / sạc" onCancel={() => setPlan(null)} onConfirm={() => { void save(); }} />}
     {exit && <ConfirmEdit title="Rời thao tác pin / sạc?" message={pending ? 'Mã gốc vẫn giữ trong Tài khoản để đối chiếu.' : 'Nội dung chưa lưu sẽ mất.'} confirmLabel="Rời màn hình" onCancel={() => setExit(null)} onConfirm={() => { const repeat = exit; setExit(null); setLeaving(true); prevent(); repeat(); }} />}
   </KeyboardFormScrollView></SafeAreaView>;
 }

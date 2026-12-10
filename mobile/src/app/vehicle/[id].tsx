@@ -270,6 +270,7 @@ function VehicleProfile({ id }: { id: string }) {
             target={{ entity: "vehicles", id: Number(id), kind: "vehicle", referenceId: Number(id) }}
             title="Ảnh xe & Giấy tờ xe"
             description="Xem và bổ sung ảnh hiện trạng xe hoặc giấy tờ xe (Cà vẹt chỉ quản trị viên quản lý)."
+            defaultCollapsed
             readOnly={!row.canEdit}
           />}
 
@@ -333,27 +334,6 @@ function VehicleProfile({ id }: { id: string }) {
                   </Text>
                 </Pressable>
               )}
-
-              {isAdminAccount(session?.user) && <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Giấy tờ xe & Cà vẹt"
-                onPress={() =>
-                  router.push({
-                    pathname: "/record-media/[entity]/[id]",
-                    params: { entity: "vehicles", id, kind: "vehicle", referenceId: id },
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.gridBtn,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
-                  pressed && { opacity: 0.75 },
-                ]}
-              >
-                <FileText size={22} color={theme.text} />
-                <Text style={[styles.gridBtnText, { color: theme.text }]}>
-                  Giấy tờ xe
-                </Text>
-              </Pressable>}
 
               <Pressable
                 accessibilityRole="button"

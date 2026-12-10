@@ -47,7 +47,7 @@ function SwapForm({id}:{id:string}) {
     const avail=d.items.rows.filter(r=>r.available);
     if(d.items.total===1&&avail.length===1){
       autoPicked.current=true;
-      const timer=setTimeout(()=>{setAutoPickedItemId(avail[0].id);setSelection(prev=>prev??{order:d,item:avail[0]});},0);
+      const timer=setTimeout(()=>{setAutoPickedItemId(avail[0].id);setSelection(prev=>prev??{order:d,item:avail[0]});setStep(prev=>prev===0?1:prev);},0);
       return ()=>clearTimeout(timer);
     }
   },[query.data,selection]);
@@ -134,7 +134,7 @@ function SwapForm({id}:{id:string}) {
         <Button size="sm" equalWidth label="Trang xe đang thuê trước" secondary disabled={locked||query.isFetching||page===1} onPress={()=>{setPage(p=>p-1);top();}}/>
         <Button size="sm" equalWidth label="Trang xe đang thuê tiếp" secondary disabled={locked||query.isFetching||page>=data.items.pages} onPress={()=>{setPage(p=>p+1);top();}}/>
       </View>}
-      <Button label="Tải lại hợp đồng đổi xe" secondary loading={query.isFetching} disabled={locked} onPress={()=>selection?setReload(true):void query.refetch()}/>
+      <Button label="Tải lại hợp đồng đổi xe" secondary loading={query.isFetching} disabled={locked} onPress={reset}/>
       <Button label="Tìm xe thay thế" disabled={locked||!selection||query.isFetching||query.isError} onPress={()=>{setStockOpen(true);setStep(1);top();}}/>
     </Card>}
     {step===1&&selection&&<>
@@ -174,15 +174,15 @@ function SwapForm({id}:{id:string}) {
         </View>}
         <Button label="Làm mới xe thay thế" secondary loading={candidates.isFetching} disabled={locked} onPress={()=>{void candidates.refetch();}}/>
       </Card>
-      <Button label="Rà soát đổi xe" loading={previewing} disabled={locked||!vehicle||candidates.isFetching||candidates.isError} onPress={()=>{void preview();}}/>
+      <Button label="Tiếp tục: Xem trước đổi xe" loading={previewing} disabled={locked||!vehicle||candidates.isFetching||candidates.isError} onPress={()=>{void preview();}}/>
       <View style={{flexDirection:'row',gap:10}}>
         <Button size="sm" equalWidth label="Chọn lại xe đang thuê" secondary disabled={locked} onPress={()=>{setStep(0);clearReview();top();}}/>
-        <Button size="sm" equalWidth label="Tải lại để chọn lại xe" secondary disabled={locked} onPress={()=>setReload(true)}/>
+        <Button size="sm" equalWidth label="Tải lại để chọn lại xe" secondary disabled={locked} onPress={reset}/>
       </View>
     </>}
     {step===2&&review&&<>
       <Card style={{gap:12}}>
-        <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>3. Rà soát đổi xe</Text>
+        <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>3. Xác nhận đổi xe</Text>
         <View style={{gap:2}}>
           <KeyValueRow label="Xe đang thuê (xe cũ)" value={review.item.license||review.item.name} emphasize />
           <KeyValueRow label="Nhận xe" value={review.item.startsAt?dateTime(review.item.startsAt):'Chưa có giờ nhận'} />
@@ -194,10 +194,10 @@ function SwapForm({id}:{id:string}) {
         {!!review.vehicle.draftHolds?.length&&<Text style={{color:theme.warning,fontSize:13.5,lineHeight:20}}>Xe đang được giữ trong hợp đồng nháp: {review.vehicle.draftHolds.map(hold=>hold.code).join(', ')}. Kiểm tra trước khi xác nhận đổi xe.</Text>}
         <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>Giữ nguyên kỳ thuê, giá, tiền cọc và các khoản đã thu/hoàn. Lượt đổi này không ghi thêm khoản tiền.</Text>
       </Card>
-      <Button label="Đổi xe trong hợp đồng" loading={action.busy} disabled={locked||!input} onPress={()=>setConfirm(true)}/>
+      <Button label="Đổi xe trong hợp đồng" loading={action.busy} disabled={locked||!input} onPress={()=>{if(input)void action.submit(input);}}/>
       <View style={{flexDirection:'row',gap:10}}>
         <Button size="sm" equalWidth label="Xem lại danh sách xe" secondary disabled={locked} onPress={()=>{setStep(1);clearReview();top();}}/>
-        <Button size="sm" equalWidth label="Tải lại để chọn lại xe" secondary disabled={locked} onPress={()=>setReload(true)}/>
+        <Button size="sm" equalWidth label="Tải lại để chọn lại xe" secondary disabled={locked} onPress={reset}/>
       </View>
     </>}
     <Button secondary label="Gửi Telegram hợp đồng" disabled={action.busy} onPress={()=>router.push({pathname:'/contract-telegram/[id]',params:{id}})}/>

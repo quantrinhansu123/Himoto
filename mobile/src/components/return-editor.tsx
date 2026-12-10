@@ -166,7 +166,7 @@ function ReturnForm({ id }: { id: string }) {
   const pull = usePullToRefresh(query.refetch);
   const [qrPending, setQrPending] = useState<Record<string, boolean>>({});
   useEffect(() => { alive.current = true; return () => { alive.current = false; abort.current?.abort(); }; }, []);
-  // Auto-select single available vehicle matching Web ContractRowReturnDialog.tsx:80-81.
+  // Auto-select single available vehicle and jump straight to Step 1 matching Web ContractRowReturnDialog.tsx:80-81.
   useEffect(() => {
     if (!data || autoPicked.current || lines.length > 0) return;
     const available = data.items.rows.filter(r => r.available && !r.completedAt);
@@ -176,6 +176,7 @@ function ReturnForm({ id }: { id: string }) {
       const timer = setTimeout(() => {
         setAutoPickedLineId(available[0].id);
         setLines(prev => (prev.length === 0 ? [created] : prev));
+        setStep(prev => (prev === 0 ? 1 : prev));
       }, 0);
       return () => clearTimeout(timer);
     }
@@ -638,13 +639,6 @@ function ReturnForm({ id }: { id: string }) {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <Button size="sm" secondary label="Đặt giờ hiện tại" disabled={locked} onPress={() => changeReturnedAt(returnLocalTime())} />
           </View>
-          <InlineRecordMedia
-            target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: selected.vehicle.id }}
-            title={`Ảnh & video trả xe (${selected.vehicle.license || selected.vehicle.name})`}
-            description="Chụp ảnh/quay video xe lúc khách trả trực tiếp tại đây trước khi xác nhận."
-            onBusyChange={setMediaBusy}
-            disabled={locked}
-          />
           <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
             Nhập đúng giờ khách trả thực tế. Không lấy giờ hiện tại nếu khách đã trả trước mà giờ mới ghi nhận.
           </Text>
@@ -775,6 +769,14 @@ function ReturnForm({ id }: { id: string }) {
           <Button size="sm" equalWidth label="Xe trước" secondary disabled={lineIndex <= 0 || locked} onPress={() => { setLineIndex(i => i - 1); top(); }} />
           <Button size="sm" equalWidth label="Xe tiếp" secondary disabled={lineIndex >= lines.length - 1 || locked} onPress={() => { setLineIndex(i => i + 1); top(); }} />
         </View>}
+        <InlineRecordMedia
+          target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: selected.vehicle.id }}
+          title={`Ảnh & video trả xe (${selected.vehicle.license || selected.vehicle.name})`}
+          description="Tùy chọn chụp ảnh/quay video xe lúc khách trả tại đây."
+          defaultCollapsed
+          onBusyChange={setMediaBusy}
+          disabled={locked}
+        />
         <Button label="Tiếp tục: Thu phí và hoàn tiền" loading={previewing} disabled={locked && !previewing || !data.available || query.isError} onPress={() => { void calculateFees(); }} />
         <Button label="Sửa lựa chọn xe" secondary disabled={locked} onPress={() => { setStep(0); top(); }} />
       </>}
@@ -1010,7 +1012,7 @@ function ReturnForm({ id }: { id: string }) {
           {review.overpayment && <Text accessibilityRole="alert" style={{ color: theme.warning, fontSize: 13.5, lineHeight: 20 }}>Tiền thực thu vượt phần còn thiếu. Tổng phí tăng thêm {money(review.totals.totalIncrease)}. Chỉ xác nhận khi đúng khoản khách đã trả.</Text>}
         </Card>
         {review.overpayment && !review.overpaymentAcknowledged && <Button label="Xác nhận khoản thu vượt và rà soát lại" loading={previewing} onPress={() => { void calculateSettlement(true); }} />}
-        <Button label={`Xác nhận trả ${review.fees.items.length} xe`} disabled={locked || query.isError || review.overpayment && !review.overpaymentAcknowledged} onPress={() => setConfirm(true)} />
+        <Button label={`Xác nhận trả ${review.fees.items.length} xe`} loading={action.busy} disabled={locked || query.isError || !reviewInput || review.overpayment && !review.overpaymentAcknowledged} onPress={() => { if (!reviewInput) return; if (Object.values(qrPending).some(Boolean)) { setError('Đang tải ảnh QR — chờ hoàn tất rồi bấm lại.'); return; } if (!mediaBusy) void action.submit({ ...reviewInput, settlement_snapshot: review.snapshot }); }} />
         <Button label="Sửa khoản thu và hoàn" secondary disabled={locked} onPress={() => { setStep(2); clearReview(); top(); }} />
       </>}
       <View style={{ flexDirection: 'row', gap: 10 }}>

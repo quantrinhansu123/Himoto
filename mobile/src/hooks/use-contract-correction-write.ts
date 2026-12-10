@@ -4,8 +4,10 @@ import { uuid } from 'expo';
 import { router } from 'expo-router';
 import type { MobileCorrectionKind, MobileReceiptCorrectionInput, MobileReceiptReclassificationInput, MobileRenewalCorrectionInput, MobileContractCorrectionResult } from '../../../shared/mobile-contract-corrections';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { pendingWrites } from '@/lib/pending-writes';
 import { releasePendingOnRejection } from '@/lib/write-error';
+import { toast } from '@/components/toast';
 
 export function useContractCorrectionWrite(id: string, kind: MobileCorrectionKind) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `correction.${kind}:${id}`;
@@ -42,7 +44,14 @@ export function useContractCorrectionWrite(id: string, kind: MobileCorrectionKin
       reservedKey = reserved.key;
       const found = await api.saveContractCorrection(id, kind, input, reserved.key);
       await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
-      if (active(version)) { setReceipt(found); invalidate(); }
+      if (active(version)) {
+        setPending(null);
+        setReceipt(found);
+        invalidate();
+        haptics.success();
+        toast.success('Đã lưu thay đổi phiếu thu/gia hạn.');
+        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+      }
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
         if (active(version)) setPending(null);

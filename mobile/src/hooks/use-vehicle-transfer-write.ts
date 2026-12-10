@@ -6,7 +6,9 @@ import type {MobileVehicleTransferAction,MobileVehicleTransferRecordInput} from 
 import {pendingWrites} from '@/lib/pending-writes';
 import {releasePendingOnRejection} from '@/lib/write-error';
 import {lookupTransferPending,type TransferPending} from '@/lib/vehicle-transfer-form';
+import {haptics} from '@/lib/haptics';
 import {useSession} from '@/providers/session';
+import {toast} from '@/components/toast';
 import {vehicleProfileOperations} from '../../../shared/mobile-vehicles';
 
 export function useVehicleTransferWrite(id:string,dirty:boolean) {
@@ -43,10 +45,22 @@ export function useVehicleTransferWrite(id:string,dirty:boolean) {
       if(!reserved.created){setPending(await lookupTransferPending(scope,id));if(/^vehicle\.(update|status):/.test(reserved.operation))setError('Xe còn yêu cầu sửa hồ sơ hoặc đổi trạng thái chưa rõ kết quả. Vào Tài khoản để đối chiếu trước khi điều chuyển.');return;}
       reservedKey=reserved.key;
       setPending([{action:input.action,key:reserved.key}]);
-      await api.recordVehicleTransfer(id,input,reserved.key);
+      const receipt=await api.recordVehicleTransfer(id,input,reserved.key);
       await pendingWrites.complete(scope,operation,reserved.key).catch(()=>{});
-      void cache.invalidateQueries({queryKey:['notifications']});
-      if(alive.current)openReceipt(input.action,reserved.key);
+      for(const queryKey of [['notifications'],['vehicle-transfer-preparation'],['transfer-destinations'],['record'],['catalogue'],['vehicle']])void cache.invalidateQueries({queryKey});
+      if(alive.current){
+        setPending([]);
+        disablePrevention();
+        haptics.success();
+        const eventId=receipt.events.at(-1)?.id;
+        if((input.action==='transfer'&&receipt.review.effect==='awaiting_receipt'||input.action==='receive')&&eventId){
+          toast.success(input.action==='receive'?'Đã xác nhận nhận xe — kiểm tra Telegram.':'Đã ghi điều chuyển xe — kiểm tra Telegram.');
+          router.replace({pathname:'/transfer-telegram/[id]/[eventId]',params:{id,eventId:String(eventId)}});
+        }else{
+          toast.success(input.action==='cancel'?'Đã hủy điều chuyển xe.':input.action==='reject'?'Đã từ chối nhận xe.':'Đã cập nhật điều chuyển xe.');
+          router.dismissTo({pathname:'/vehicle/[id]',params:{id}});
+        }
+      }
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){
         if(alive.current)setPending([]);

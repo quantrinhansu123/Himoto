@@ -6,7 +6,9 @@ import type {MobileSwapInput} from '../../../shared/mobile-swaps';
 import {pendingWrites} from '@/lib/pending-writes';
 import {releasePendingOnRejection} from '@/lib/write-error';
 import {contractReturnOperations,lookupContractReturnPending} from '@/lib/contract-return-pending';
+import {haptics} from '@/lib/haptics';
 import {useSession} from '@/providers/session';
+import {toast} from '@/components/toast';
 
 export function useSwapWrite(id:string,dirty:boolean) {
   const {api,session}=useSession(),cache=useQueryClient(),operation='return.swap:'+id;
@@ -45,7 +47,13 @@ export function useSwapWrite(id:string,dirty:boolean) {
       reservedKey=pending.key;
       await api.recordSwap(id,input,pending.key);
       await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
-      if(alive.current)openReceipt(pending.key);
+      if(alive.current){
+        for(const queryKey of [['swap-preparation'],['swap-candidates'],['record'],['catalogue'],['contract-history']])void cache.invalidateQueries({queryKey});
+        disablePrevention();
+        haptics.success();
+        toast.success('Đã ghi nhận đổi xe — kiểm tra ảnh & gửi Telegram.');
+        router.replace({pathname:'/contract-telegram/[id]',params:{id,eventKind:'vehicle_swap'}});
+      }
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
       if(alive.current)setError((cause as Error).message);

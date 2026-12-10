@@ -54,7 +54,6 @@ export function ManagedAccountForm({
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [confirm, setConfirm] = useState(false);
   const [exit, setExit] = useState<(() => void) | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [issued, setIssued] = useState<MobileStaffCredentials | null>(null);
@@ -153,11 +152,11 @@ export function ManagedAccountForm({
         : { scope_all_revenue: undefined }),
     };
   }
-  function review() {
+  function submit() {
     try {
       parseAccountValues(normalizedPayload(), !record);
       setError('');
-      setConfirm(true);
+      void save();
     } catch (cause) {
       setError((cause as Error).message);
     }
@@ -178,7 +177,6 @@ export function ManagedAccountForm({
     if (!api || !session || running.current) return;
     running.current = true;
     setBusy(true);
-    setConfirm(false);
     setError('');
     const scope = {
       origin: api.origin,
@@ -426,7 +424,7 @@ export function ManagedAccountForm({
         {!!error && <InlineError message={error} />}
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <Button equalWidth secondary label="Hủy" disabled={busy} onPress={() => router.back()} />
-          <Button equalWidth label="Rà soát lưu tài khoản" loading={busy} disabled={pending} onPress={review} />
+          <Button equalWidth label={record ? 'Lưu tài khoản' : 'Tạo tài khoản'} loading={busy} disabled={pending} onPress={submit} />
         </View>
         {pending && !busy && (
           <Button
@@ -436,17 +434,6 @@ export function ManagedAccountForm({
               setLeaving(true);
               prevent();
               router.push('/(tabs)/account');
-            }}
-          />
-        )}
-        {confirm && (
-          <ConfirmEdit
-            title="Lưu tài khoản và phân quyền?"
-            message={`${form.name} · ${form.login_name || 'Tự sinh tên đăng nhập'}\n${ACCESS_ROLES[form.access_role].label} · ${form.scope_all ? 'Toàn hệ thống' : options.stores.find((s) => s.id === form.store_id)?.name || 'Chưa phân cơ sở'}\n${form.enabled ? 'Cho phép đăng nhập' : 'Khóa đăng nhập'}`}
-            confirmLabel="Xác nhận lưu tài khoản"
-            onCancel={() => setConfirm(false)}
-            onConfirm={() => {
-              void save();
             }}
           />
         )}

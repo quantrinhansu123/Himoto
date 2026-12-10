@@ -29,7 +29,7 @@ function OwnershipTermsEditor({ id }: { id: string }) {
   function check() {
     Keyboard.dismiss(); if (!value) return;
     if (value.daily_amount !== null && !/^[1-9]\d{0,12}$/.test(value.daily_amount)) { setError('Mức đóng phải là số nguyên VND lớn hơn 0; để trống nếu chưa xác định.'); return; }
-    setError(''); setReview(true);
+    setError(''); void write.save(value);
   }
   const term = (v: string) => ownershipTermChoices.find(t => t.value === v)?.label || v;
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Thời hạn / mức đóng sở hữu' }} />
@@ -54,10 +54,10 @@ function OwnershipTermsEditor({ id }: { id: string }) {
         </Card>
         <ChoiceField label="Thời hạn thuê sở hữu" value={value.term_months} choices={ownershipTermChoices.map(t => ({ ...t }))} disabled={disabled||!canAdjustIssuedRentalWindow(session?.user)} onChange={v => change({ ...value, term_months: v as MobileOwnershipTerm })} />
         <FormField label="Tổng mức đóng mỗi ngày (VND)" value={formatMoneyDigits(value.daily_amount || '')} keyboardType="number-pad" maxLength={17} editable={!disabled} onChangeText={v => change({ ...value, daily_amount: v.replace(/\D/g, '') || null })} hint={value.daily_amount ? `${money(Number(value.daily_amount))} / ngày · Tổng mức đóng của tất cả xe trong hợp đồng.` : 'Để trống nếu chưa xác định. Nhập tổng mức đóng của tất cả xe trong hợp đồng.'} />
-        {p.can_edit && <Button label="Kiểm tra thời hạn / mức đóng" disabled={disabled} onPress={check} />}
+        {p.can_edit && <Button label="Lưu thời hạn / mức đóng" loading={write.busy} disabled={disabled} onPress={check} />}
         <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Button size="sm" equalWidth secondary label="Tải lại thời hạn sở hữu mới nhất" disabled={write.busy || write.query.isFetching} onPress={() => setReload(true)} />
+          <Button size="sm" equalWidth secondary label="Tải lại thời hạn sở hữu mới nhất" disabled={write.busy || write.query.isFetching} onPress={() => { void write.query.refetch().then(r => { if (r.data?.profile) setInput(null); }); }} />
           <Button size="sm" equalWidth secondary label="Xem lịch sử thay đổi đầy đủ" onPress={() => router.push({ pathname: '/contract-history/[id]', params: { id } })} />
         </View>
         {!!p.history?.length && (

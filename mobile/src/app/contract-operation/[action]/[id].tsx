@@ -68,7 +68,7 @@ function Reservation({ data, write }: { data: Context<'no_show' | 'delete_reserv
           onChange={setAcknowledged}
         />
       )}
-      <Button label={label} danger={deletion} disabled={write.locked || (!deletion && !acknowledged)} onPress={() => { Keyboard.dismiss(); setConfirm(true); }} />
+      <Button label={label} danger={deletion} disabled={write.locked || (!deletion && !acknowledged)} onPress={() => { Keyboard.dismiss(); if (deletion) setConfirm(true); else void write.save({ revision: data.revision, reason: reason.trim() }); }} />
     </>}
     {confirm && <ConfirmEdit title={`${label}?`}
       message={`HĐ ${data.code} · ${money(data.paid)}\n${deletion
@@ -93,13 +93,6 @@ function Swap({ data, write, initialSwap }: { data: Context<'battery_swap'>; wri
         <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700', flex: 1 }}>Lượt #{swap.id} · {swap.license}</Text>
         <StatusBadge status={swap.status === 'confirmed' ? 'completed' : 'draft'} label={swap.status === 'confirmed' ? 'Đã xác nhận' : 'Bản nháp'} />
       </View>
-      <InlineRecordMedia
-        target={{ entity: 'contracts', id: Number(id), kind: 'battery_swap', referenceId: swap.id }}
-        title="Ảnh biển số, pin & video đổi pin"
-        description="Chụp ảnh biển số xe, % pin lúc nhận và quay video đổi pin ngay tại đây."
-        disabled={write.busy}
-        onBusyChange={setMediaBusy}
-      />
       {swap.status === 'confirmed' ? <>
         <View style={{ gap: 2 }}>
           <KeyValueRow label="Phần trăm pin" value={`${swap.battery_percent}%`} />
@@ -110,6 +103,14 @@ function Swap({ data, write, initialSwap }: { data: Context<'battery_swap'>; wri
           onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, event: `battery-swap:${id}:${swap.id}`, onlyEvent: '1' } })} />
       </> : data.can_write && eligible ? <SwapForm key={swap.id} data={data} swap={swap} write={write} mediaBusy={mediaBusy} />
         : <Text style={{ color: theme.muted }}>Lượt đổi pin đang ở chế độ xem. Kiểm tra xe còn thuê và quyền gia hạn.</Text>}
+      <InlineRecordMedia
+        target={{ entity: 'contracts', id: Number(id), kind: 'battery_swap', referenceId: swap.id }}
+        title="Ảnh biển số, pin & video đổi pin"
+        description="Chụp ảnh biển số xe, % pin lúc nhận và quay video đổi pin ngay tại đây."
+        defaultCollapsed
+        disabled={write.busy}
+        onBusyChange={setMediaBusy}
+      />
       <Button secondary label="Về danh sách lượt đổi pin" disabled={write.busy || mediaBusy} onPress={() => { setSelected(''); write.clearReceipt(); }} />
     </Card> : <>
       {data.can_write && target && <Card style={{ gap: 12 }}>
@@ -150,7 +151,7 @@ function SwapForm({ data, swap, write, mediaBusy = false }: { data: Context<'bat
       return;
     }
     setError('');
-    setConfirm({
+    void write.save({
       action: 'confirm', id: swap.id, revision: swap.revision, order_revision: data.revision, battery_percent: Number(percent), note,
       ...(fee && collect && account ? { receipt: { method, account_id: account.id, paid_at: at } } : {}),
     });
@@ -209,7 +210,7 @@ function Settlement({ data, write, initialMode, onModeChange }: { data: Context<
       return;
     }
     setError('');
-    setConfirm({
+    void write.save({
       revision: data.revision, mode, amount: entered, paid_at: at, note: note.trim(), confirmed: true,
       ...(receives && account ? { method, account_id: account.id } : {}),
       ...(closing ? { vehicles_confirmed: true, vehicles: current } : {}),

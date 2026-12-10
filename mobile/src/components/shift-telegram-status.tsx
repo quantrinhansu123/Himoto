@@ -3,16 +3,17 @@ import {useState} from 'react';
 import {Text,View} from 'react-native';
 import {useQuery} from '@tanstack/react-query';
 import {useSession} from '@/providers/session';
+import {haptics} from '@/lib/haptics';
 import {useTheme} from '@/theme';
 import {Button,Card,InlineError,KeyValueRow,StatusBadge} from './ui';
-import {ConfirmEdit} from './editor-sheet';
+import {toast} from './toast';
 const labels:Record<string,string>={pending:'Chờ gửi',sending:'Đang gửi',sent:'Đã gửi',failed:'Gửi thất bại',unknown:'Chưa rõ kết quả gửi',awaiting_config:'Chưa cấu hình nhóm / bot'};
 export function ShiftTelegramStatus({id,stage='pgd'}:{id:string;stage?:'pgd'|'audit'}){
-  const{api,session}=useSession(),theme=useTheme(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false);
+  const{api,session}=useSession(),theme=useTheme(),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const active=useScreenActive();
   const query=useQuery({queryKey:['shift-telegram',session!.user.id,id,stage],queryFn:({signal})=>api!.shiftTelegram(id,signal,stage),enabled:active,refetchIntervalInBackground:false,refetchInterval:q=>active&&q.state.data&&!q.state.data.suppressed&&['pending','sending'].includes(q.state.data.status)?4000:false});
   const canSend=stage==='audit'?session!.user.permissions.includes('shift.review'):session!.user.permissions.some(p=>p==='contracts.draft'||p==='finance.write');
-  async function retry(){if(busy||!api)return;setBusy(true);setError('');setConfirm(false);try{await api.retryShiftTelegram(id,stage);void query.refetch();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  async function retry(){if(busy||!api)return;setBusy(true);setError('');haptics.light();try{await api.retryShiftTelegram(id,stage);haptics.success();toast.success('Đã xếp gửi tiếp báo cáo ca lên Telegram.');void query.refetch();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const st=query.data?.status||'pending';
   return <Card style={{gap:8,padding:14}}>
     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8}}>
@@ -26,10 +27,9 @@ export function ShiftTelegramStatus({id,stage='pgd'}:{id:string;stage?:'pgd'|'au
     {query.data?.suppressed&&<Text style={{color:theme.muted,fontSize:13}}>Đã tạm dừng gửi Telegram để xử lý thu hồi.</Text>}
     {query.data?.status==='unknown'&&<Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>Kiểm tra nhóm trước khi gửi thêm. Báo cáo được giữ; hệ thống không tự gửi lại tin chưa rõ kết quả.</Text>}
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-      {canSend&&query.data&&!query.data.suppressed&&['pending','failed','awaiting_config'].includes(query.data.status)&&<Button size="sm" equalWidth secondary label="Thử gửi tiếp Telegram" loading={busy} onPress={()=>setConfirm(true)}/>}
+      {canSend&&query.data&&!query.data.suppressed&&['pending','failed','awaiting_config'].includes(query.data.status)&&<Button size="sm" equalWidth secondary label="Thử gửi tiếp Telegram" loading={busy} onPress={()=>{void retry();}}/>}
       <Button size="sm" equalWidth secondary label="Kiểm tra Telegram" loading={query.isFetching} onPress={()=>{void query.refetch();}}/>
     </View>
     {!!(error||query.error?.message)&&<InlineError message={error||query.error!.message}/>}
-    {confirm&&<ConfirmEdit title="Thử gửi tiếp báo cáo ca?" message="Chỉ gửi phần ảnh/video chưa được xác nhận và nội dung báo cáo vào nhóm đã cấu hình. Tin chưa rõ kết quả không tự gửi lại." confirmLabel="Xác nhận gửi tiếp" onCancel={()=>setConfirm(false)} onConfirm={()=>{void retry();}}/>}
   </Card>;
 }

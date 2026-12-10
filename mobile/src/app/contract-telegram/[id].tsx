@@ -25,7 +25,7 @@ function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:str
   const event=events.find(e=>e.key===selected)||(preferredKind?events.find(e=>e.kind===preferredKind):undefined)||events[0],locked=write.busy||!!write.key||!write.checked,muted={color:theme.muted,fontSize:14,lineHeight:21};
   function submitCommand(command:MobileTelegramCommand){
     haptics.light();
-    void write.submit(key=>api!.saveContractTelegram(id,command,key)).then(()=>{
+    void write.submit(key=>api!.saveContractTelegram(id,command,key),()=>{
       haptics.success();
       toast.success(command.action==='retract'?'Đã gửi yêu cầu thu hồi Telegram.':'Đã xếp gửi Telegram.');
     });
@@ -37,7 +37,7 @@ function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:str
     {write.key?<Card style={{gap:14}}><Text style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Thao tác Telegram cần đối chiếu</Text><Text style={muted}>Giữ mã gốc để biết máy chủ đã nhận yêu cầu hay chưa. Chưa gửi lại trong lúc chưa rõ kết quả.</Text><Button label="Đối chiếu thao tác Telegram" loading={write.busy} onPress={()=>setResolving(true)}/><Button secondary label="Mở xác nhận Telegram" disabled={write.busy} onPress={write.openResult}/></Card>:<>
       {query.isPending?<StateView title="Đang đọc nội dung Telegram" loading/>:query.isError?<StateView title="Chưa đọc được nội dung Telegram" message={query.error.message} retry={()=>void query.refetch()}/>:<>
         {!!events.length&&<ChoiceField label="Giao dịch cần gửi Telegram" value={event?.key||''} choices={events.map(e=>({value:e.key,label:`${e.label} · ${e.photo_count} ảnh · ${e.video_count||0} video · ${e.can_resume?'Gửi chưa hoàn tất':e.status?NOTICE_STATUS_LABELS[e.status]||e.status:'Chưa gửi'}`}))} searchable disabled={locked} onChange={setSelected}/>}
-        {event?<Event key={`${event.key}:${event.notice_id||''}`} id={id} event={event} locked={locked||query.isFetching||query.isError} onDirect={submitCommand} onReview={(command,message)=>setConfirm({command,message})}/>:<Text style={muted}>{returnItemId
+        {event?<Event key={`${event.key}:${event.notice_id||''}`} id={id} event={event} locked={locked||query.isFetching||query.isError} onDirect={submitCommand} onReview={(command,message)=>setConfirm({command,message})} onRefresh={()=>void query.refetch()}/>:<Text style={muted}>{returnItemId
           ? 'Chưa có nội dung Telegram cho lượt trả xe này. Kiểm tra lượt trả và minh chứng đã lưu.'
           : 'Chưa có giao dịch hoàn tất để gửi. Hoàn tất giao dịch và lưu minh chứng trong hồ sơ trước.'}</Text>}
       </>}
@@ -49,16 +49,12 @@ function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:str
     {write.exit&&<ConfirmEdit title="Rời Telegram hợp đồng?" busy={write.busy} message="Mã đã gửi vẫn được giữ trong Tài khoản để đối chiếu. Việc rời màn hình không hủy yêu cầu đã xếp hàng." confirmLabel="Rời Telegram hợp đồng" onCancel={write.dismissExit} onConfirm={write.leave}/>}
   </KeyboardFormScrollView></SafeAreaView>;
 }
-function Event({id,event:e,locked,onDirect,onReview}:{id:string;event:ContractTelegramEvent;locked:boolean;onDirect:(command:MobileTelegramCommand)=>void;onReview:(command:MobileTelegramCommand,message:string)=>void}){
+function Event({id,event:e,locked,onDirect,onReview,onRefresh}:{id:string;event:ContractTelegramEvent;locked:boolean;onDirect:(command:MobileTelegramCommand)=>void;onReview:(command:MobileTelegramCommand,message:string)=>void;onRefresh:()=>void}){
   const theme=useTheme(),{session}=useSession(),[gallery,setGallery]=useState(true),[history,setHistory]=useState(false),[absent,setAbsent]=useState(false),[resumeChecked,setResumeChecked]=useState(false),[reason,setReason]=useState('');
   const text={color:theme.text,fontSize:15,lineHeight:23},muted={color:theme.muted,fontSize:14,lineHeight:21},stored=e.deliveries?.find(d=>d.id===e.notice_id);
   const uncertainResume=['TELEGRAM_TIMEOUT','TELEGRAM_NETWORK','TELEGRAM_INVALID_RESPONSE','SEND_UNCERTAIN'].includes(e.delivery_error||'');
   function command(action:'send'|'resume'|'retry_confirmed_absent'){
     const input:MobileTelegramCommand={action,event_key:e.key,hash:e.hash,...(action==='send'?{}:{notice_id:e.notice_id}),...(action==='retry_confirmed_absent'?{confirmed_absent:true as const}:{})};
-    if(action==='retry_confirmed_absent'){
-      onReview(input,`${e.label}\nNơi nhận: ${e.destination_label||'Theo cấu hình giao dịch'}\n${e.photo_count} ảnh · ${e.video_count||0} video\nĐã xác nhận kiểm tra nhóm và chưa có tin này. Yêu cầu gửi lại được ghi vào lịch sử.`);
-      return;
-    }
     onDirect(input);
   }
   return <View style={{gap:14}}>
@@ -85,7 +81,7 @@ function Event({id,event:e,locked,onDirect,onReview}:{id:string;event:ContractTe
     <Button secondary label={gallery?'Ẩn ảnh và video sẽ gửi':'Xem toàn bộ ảnh và video sẽ gửi'} disabled={locked} onPress={()=>setGallery(!gallery)}/>
     {!e.archived_renewal && !e.attachments?.length && <Button secondary label="Mở ảnh và video hợp đồng" disabled={locked}
       onPress={() => router.push({ pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id } })} />}
-    {gallery&&<TelegramAttachments key={`${e.key}:${e.hash}`} id={Number(id)} attachments={e.attachments||[]} version={e.hash} disabled={locked}/>}
+    {gallery&&<TelegramAttachments key={`${e.key}:${e.hash}`} id={Number(id)} attachments={e.attachments||[]} version={e.hash} disabled={locked} onDeleted={onRefresh}/>}
     {e.can_update_summary&&<Button label="Cập nhật nội dung tin đã gửi" disabled={locked} onPress={()=>onDirect({action:'update_summary',event_key:e.key,hash:e.hash,notice_id:e.notice_id})}/>}
     {!e.preparation_error&&!e.archived_renewal&&!e.can_update_summary&&!e.can_resume&&e.status!=='unknown'&&<Button label={e.unchanged&&e.status==='sent'?'Đã gửi Telegram':e.status==='pending'||e.status==='sending'?'Đang gửi Telegram':`Gửi toàn bộ Telegram · ${e.photo_count} ảnh · ${e.video_count||0} video`} disabled={locked||!e.can_send} onPress={()=>command('send')}/>}
     {!!e.deliveries?.length&&<><Button secondary label={history?'Ẩn lịch sử gửi và thu hồi':'Lịch sử gửi và thu hồi Telegram'} disabled={locked} onPress={()=>setHistory(!history)}/>{history&&<View style={{gap:14}}><FormField label="Lý do thu hồi Telegram" value={reason} maxLength={500} multiline editable={!locked} onChangeText={setReason}/>{e.deliveries.map(delivery=><Card key={delivery.id} style={{gap:12}}><Text style={{...text,fontWeight:'700'}}>{delivery.sent_at?dateTime(delivery.sent_at):'Lần gửi đã lưu'} · {delivery.message_count} tin/tệp</Text><Text selectable style={text}>{delivery.text}</Text>{!!delivery.expires_at&&<Text style={muted}>Hạn thu hồi: {dateTime(delivery.expires_at)}</Text>}<Text style={muted}>{delivery.retraction_state==='done'?'Đã thu hồi lần gửi này.':delivery.blocked_reason}</Text><Button secondary danger label={`Thu hồi lần gửi ${delivery.id.slice(0,8)}`} disabled={locked||!delivery.can_retract} onPress={()=>onReview({action:'retract',event_key:e.key,notice_id:delivery.id,confirmed:true,reason},`${e.label}\nLần gửi: ${delivery.sent_at?dateTime(delivery.sent_at):delivery.id}\n${delivery.message_count} tin/tệp\nLý do: ${reason.trim()||'Không ghi lý do'}\nThu hồi đúng lần gửi đã chọn. Hồ sơ hợp đồng vẫn được giữ.`)}/></Card>)}</View>}</>}

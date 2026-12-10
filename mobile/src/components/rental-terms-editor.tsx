@@ -40,9 +40,9 @@ export function RentalTermsEditor({ id }: { id: string }) {
         </> : <><Text style={text}>Đối chiếu lần sửa đã gửi trước khi tiếp tục.</Text><Button label="Đối chiếu kết quả sửa tiền / ngày thuê" loading={write.busy} onPress={() => void write.resolve()} /></>}
       </Card>}
       {profile && !write.key && <>
-        <RentalTermsForm key={`${profile.revision}:${formEpoch}`} initial={profile} editTime={editTime} disabled={write.busy} onDirty={setDirty} onReview={input => { setReview(input); Keyboard.dismiss(); }} />
+        <RentalTermsForm key={`${profile.revision}:${formEpoch}`} initial={profile} editTime={editTime} disabled={write.busy} onDirty={setDirty} onReview={input => { Keyboard.dismiss(); scroll.current?.scrollTo({ y: 0, animated: false }); void write.save(input); }} />
         <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
-        <Button secondary label="Tải lại tiền / ngày thuê mới nhất" disabled={write.busy || write.query.isFetching} onPress={() => setReload(true)} />
+        <Button secondary label="Tải lại tiền / ngày thuê mới nhất" disabled={write.busy || write.query.isFetching} onPress={() => { void write.query.refetch().then(r => { if (r.data?.profile) { setDirty(false); setFormEpoch(v => v + 1); } }); }} />
       </>}
     </KeyboardFormScrollView>
 
@@ -97,7 +97,7 @@ function RentalTermsForm({ initial, disabled, editTime, onDirty, onReview }: { i
         )}
       </Card>
       <FormField label="Lý do sửa tiền / ngày thuê" value={input.reason} multiline maxLength={500} editable={!disabled} onChangeText={reason => change({ ...input, reason })} />
-      {!!error && <InlineError message={error} />}<Button label="Kiểm tra tiền / ngày thuê đã sửa" disabled={disabled} onPress={review} />
+      {!!error && <InlineError message={error} />}<Button label="Lưu tiền / ngày thuê đã sửa" disabled={disabled} onPress={review} />
     </> : <StateView title="Hợp đồng chưa có dòng xe để sửa" />}
     {pick !== null && <ConfirmEdit title="Chuyển sang dòng xe khác?" message="Nội dung chưa gửi của dòng xe đang sửa sẽ bỏ. Mỗi lần lưu điều chỉnh một dòng xe và tổng hợp đồng." confirmLabel="Chuyển dòng xe" onCancel={() => setPick(null)} onConfirm={() => { choose(pick); setPick(null); }} />}
   </>;

@@ -37,7 +37,8 @@ function FaqEditor({row,name,onClose,onSaved}:{row:GuideFaq|null;name:string;onC
     finally{lock.current=false;if(alive.current)setBusy(false);}
   }
   const disabled=busy||uncertain;
-  return <EditorSheet title={row?'Trả lời câu hỏi':'Đặt câu hỏi'} onClose={()=>{if(!busy)setClosing(true);}}>
+  const dirty=row?(answer!==(row.answer||'')||photos.length>0||keep.length!==(row.images?.length||0)):(question.trim().length>0);
+  return <EditorSheet title={row?'Trả lời câu hỏi':'Đặt câu hỏi'} onClose={()=>{if(!busy){if(dirty||uncertain)setClosing(true);else onClose();}}}>
     <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:16}}>
       {row?<>
         <Text style={{color:theme.text,fontSize:18,fontWeight:'700',lineHeight:26}}>{row.question}</Text><Text style={{color:theme.muted}}>{row.asker_name} · {row.category}</Text>

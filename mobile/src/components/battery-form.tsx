@@ -9,6 +9,8 @@ import { Modal,Platform,Pressable,Text,View } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BATTERY_PRODUCT_PRESETS,BATTERY_STATUSES,BATTERY_COLLECTION_METHODS,DEFAULT_BATTERY_NAME,batteryPaymentAccounts,batteryInputFromRow,addRentalMonths,parseBatteryInput,type BatteryContract,type MobileBatteryInput,type MobileBatteryOptions,type BatteryContractPrefill } from "../../../shared/mobile-battery";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
 import { useTheme,money } from "@/theme";
@@ -22,7 +24,7 @@ import { ConfirmEdit } from "./editor-sheet";
 import { PrintPaper } from "./print-paper";
 function blank(store:number,actorName:string,prefill?:BatteryContractPrefill):MobileBatteryInput{const now=new Date(Date.now()+7*3600000).toISOString().slice(0,16);const value:MobileBatteryInput={store_id:store,customer_id:null,status:'renting',signed_on:now.slice(0,10),signed_place:'',customer_name:'',customer_phone:'',customer_address:'',customer_id_card:'',id_card_issued_on:'',id_card_issued_by:'',battery_name:DEFAULT_BATTERY_NAME,vehicle_license:'',vehicle_brand:'',vehicle_type:'',vehicle_color:'',vehicle_year:'',starts_at:now,ends_at:'',rent_price:null,price_unit:'tháng',package_name:'',paid_amount:null,paid_method:'',deposit_amount:null,deposit_note:'',deposit_method:'',notes:'',paid_account_type:'',paid_account_id:null,deposit_account_type:'',deposit_account_id:null,collected_at:now,...prefill,staff_name:prefill?.staff_name||actorName||''};if(!value.ends_at){value.ends_at=addRentalMonths(value.starts_at,1);if(!value.package_name)value.package_name='1 tháng';}return value;}
 export function BatteryForm({record,options,prefill}:{record:BatteryContract|null;options:MobileBatteryOptions;prefill?:BatteryContractPrefill}){
-  const{api,session}=useSession(),cache=useQueryClient(),theme=useTheme(),[form,setForm]=useState<MobileBatteryInput>(()=>record?batteryInputFromRow(record):blank(prefill?.store_id||options.defaultStoreId||0,session!.user.name,prefill)),[baseline]=useState(()=>JSON.stringify(form)),[part,setPart]=useState('general'),[busy,setBusy]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(''),[confirm,setConfirm]=useState(false),[exit,setExit]=useState<(()=>void)|null>(null),[leaving,setLeaving]=useState(false);
+  const{api,session}=useSession(),cache=useQueryClient(),theme=useTheme(),[form,setForm]=useState<MobileBatteryInput>(()=>record?batteryInputFromRow(record):blank(prefill?.store_id||options.defaultStoreId||0,session!.user.name,prefill)),[baseline]=useState(()=>JSON.stringify(form)),[part,setPart]=useState('general'),[busy,setBusy]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState(''),[exit,setExit]=useState<(()=>void)|null>(null),[leaving,setLeaving]=useState(false);
   const[photosBusy,setPhotosBusy]=useState(false);const photoNamespace='battery-create';
   const[customProduct,setCustomProduct]=useState(()=>Boolean(record&&!BATTERY_PRODUCT_PRESETS.some(p=>p.name===record.battery_name)));
   const[previewHtml,setPreviewHtml]=useState('');const[previewLoading,setPreviewLoading]=useState(false);const[saveAndPrint,setSaveAndPrint]=useState(false);
@@ -36,7 +38,7 @@ export function BatteryForm({record,options,prefill}:{record:BatteryContract|nul
         throw Error('Tài khoản thu tiền thuê không thuộc cơ sở đã chọn.');
       if(form.deposit_account_id&&!batteryPaymentAccounts(options.accounts,form.store_id,form.deposit_account_type||'').some(a=>a.id===form.deposit_account_id))
         throw Error('Tài khoản thu cọc không thuộc cơ sở đã chọn.');
-      setError('');setSaveAndPrint(openPrintAfter);setConfirm(true);
+      setError('');setSaveAndPrint(openPrintAfter);void save(openPrintAfter);
     }catch(cause){
       const msg=(cause as Error).message;
       setError(msg);
@@ -49,7 +51,7 @@ export function BatteryForm({record,options,prefill}:{record:BatteryContract|nul
   }
   async function loadPrintPreview(){if(!api||previewLoading)return;setPreviewLoading(true);setError('');try{const result=await api.batteryPrintPreview({...form,...(record?{code:record.code}:{})});if(alive.current)setPreviewHtml(result.html);}catch(cause){if(alive.current)setError((cause as Error).message);}finally{if(alive.current)setPreviewLoading(false);}}
   async function printPreviewHtml(){if(!previewHtml||Platform.OS==='web')return;try{const Print=await import('expo-print');await Print.printAsync({html:previewHtml,width:595.28,height:841.89,orientation:Print.Orientation.portrait});}catch(cause){if(alive.current)setError((cause as Error).message);}}
-  async function save(){if(!api||!session||running.current||photosBusy)return;running.current=true;setBusy(true);setError('');setConfirm(false);const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=record?`battery.update:${record.id}`:'battery.create';
+  async function save(printOverride?: boolean){if(!api||!session||running.current||photosBusy)return;const shouldPrint=printOverride??saveAndPrint;running.current=true;setBusy(true);setError('');const scope={origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores},operation=record?`battery.update:${record.id}`:'battery.create';
     let reservedKey:string|null=null;
     try{
       if(!record)await guardStagedPhotos(scope,photoNamespace);
@@ -66,11 +68,13 @@ export function BatteryForm({record,options,prefill}:{record:BatteryContract|nul
         await pendingWrites.complete(scope,operation,intent.key).catch(()=>{});
         for(const key of [['batteries'],['battery'],['cashbook'],['cashbook-accounts'],['cashbook-account'],['cashbook-account-transactions']])void cache.invalidateQueries({queryKey:key});
         setLeaving(true);prevent();
-        if(saveAndPrint)router.replace({pathname:'/print/[kind]/[id]',params:{kind:'battery-contracts',id:String(result.id)}});
+        haptics.success();
+        toast.success(record?'Đã lưu thay đổi hợp đồng pin.':'Đã tạo hợp đồng pin / sạc.');
+        if(shouldPrint)router.replace({pathname:'/print/[kind]/[id]',params:{kind:'battery-contracts',id:String(result.id)}});
         else router.replace({pathname:'/battery/[id]',params:{id:String(result.id)}});
         return;
       }
-      setLeaving(true);prevent();router.replace({pathname:'/battery-result/[key]',params:{key:intent.key,...(saveAndPrint?{print:'1'}:{})}});
+      setLeaving(true);prevent();router.replace({pathname:'/battery-result/[key]',params:{key:intent.key,...(shouldPrint?{print:'1'}:{})}});
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){
         if(!record)await unlinkStagedPhotos(scope,reservedKey,photoNamespace).catch(()=>{});
@@ -111,7 +115,6 @@ export function BatteryForm({record,options,prefill}:{record:BatteryContract|nul
         </View>
       </SafeAreaView>
     </Modal>
-    {confirm&&<ConfirmEdit title="Lưu hợp đồng pin / sạc?" message={`${form.customer_name} · ${form.battery_name}\n${options.stores.find(s=>s.id===form.store_id)?.name||''}\nGiá thuê: ${form.rent_price===null?'Chưa ghi':money(form.rent_price)}\nĐã thu thuê: ${form.paid_amount===null?'Chưa ghi':money(form.paid_amount)}\nĐã nhận cọc: ${form.deposit_amount===null?'Chưa ghi':money(form.deposit_amount)}\nKhoản thu tăng thêm sẽ tạo phiếu thu vào đúng tài khoản đã chọn.`} confirmLabel="Xác nhận lưu hợp đồng pin" onCancel={()=>setConfirm(false)} onConfirm={()=>{void save();}} />}
     {exit&&<ConfirmEdit title="Rời hợp đồng pin?" message={pending?'Mã gốc vẫn giữ trong Tài khoản để đối chiếu. Không tạo lần lưu mới trước khi kiểm tra.':'Các thay đổi biểu mẫu chưa lưu sẽ bị bỏ.'} confirmLabel="Rời biểu mẫu pin" onCancel={()=>setExit(null)} onConfirm={()=>{const repeat=exit;setExit(null);setLeaving(true);prevent();repeat();}} />}
   </KeyboardFormScrollView></SafeAreaView>;
 }

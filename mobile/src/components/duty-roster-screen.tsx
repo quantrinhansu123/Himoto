@@ -51,7 +51,7 @@ function DutyEditor({ row, date, store, onClose }: { row: MobileDutySchedule | n
   const writer = useDutyWrite();
   const [form, setForm] = useState(() => dutyForm(row, date, store));
   const [baseline] = useState(() => JSON.stringify(form));
-  const [confirm, setConfirm] = useState<"save" | "close" | null>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
   const dirty = JSON.stringify(form) !== baseline;
   const people = useQuery({
     queryKey: ["duty-editor-staff", session!.user.id, "all"],
@@ -64,7 +64,7 @@ function DutyEditor({ row, date, store, onClose }: { row: MobileDutySchedule | n
   const duration = parseVietnamLocalDateTime(form.ends_at) - parseVietnamLocalDateTime(form.starts_at);
   const valid = form.store_id > 0 && form.staff_id > 0 && form.shift_name.trim() && form.role_in_shift.trim() && duration > 0 && duration <= 24 * 3600000;
   const title = row ? "Sửa ca trực" : "Tạo ca trực";
-  return <EditorSheet title={title} onClose={() => { if (!writer.busy) { if (dirty) setConfirm("close"); else onClose(); } }}>
+  return <EditorSheet title={title} onClose={() => { if (!writer.busy) { if (dirty) setConfirmClose(true); else onClose(); } }}>
     <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
       <ChoiceField label="Cơ sở ca trực *" value={String(form.store_id)} choices={stores.map(item => ({ value: String(item.id), label: item.name }))} onChange={value => change("store_id", Number(value))} disabled={writer.busy} searchable />
       {workspace.isError && <><InlineError message="Chưa tải được cơ sở." /><Button secondary label="Tải lại cơ sở" onPress={() => { void workspace.refetch(); }} /></>}
@@ -81,10 +81,9 @@ function DutyEditor({ row, date, store, onClose }: { row: MobileDutySchedule | n
       <FormField label="Vai trò trong ca *" value={form.role_in_shift} onChangeText={value => change("role_in_shift", value)} maxLength={100} editable={!writer.busy} />
       <FormField label="Ghi chú ca trực" value={form.notes} onChangeText={value => change("notes", value)} multiline maxLength={2000} editable={!writer.busy} />
       {!!writer.error && <><InlineError message={writer.error} /><Button secondary label="Mở Tài khoản để đối chiếu" onPress={() => { onClose(); router.push("/(tabs)/account"); }} /></>}
-      <Button label="Rà soát và lưu ca trực" disabled={!valid} loading={writer.busy} onPress={() => setConfirm("save")} />
+      <Button label={row ? "Lưu ca trực" : "Tạo ca trực"} disabled={!valid} loading={writer.busy} onPress={() => { void writer.save(row?.id || null, form).then(saved => { if (saved) onClose(); }); }} />
     </KeyboardFormScrollView>
-    {confirm === "save" && <ConfirmEdit title="Lưu ca trực?" message={`${form.shift_name} · ${form.role_in_shift}\n${stores.find(item => item.id === form.store_id)?.name || form.store_id}\n${staffChoices.find(item => item.value === String(form.staff_id))?.label || form.staff_id}\n${form.starts_at.replace("T", " ")} → ${form.ends_at.replace("T", " ")}`} busy={writer.busy} onCancel={() => { if (!writer.busy) setConfirm(null); }} onConfirm={() => { setConfirm(null); void writer.save(row?.id || null, form).then(saved => { if (saved) onClose(); }); }} />}
-    {confirm === "close" && <ConfirmEdit title="Đóng biểu mẫu ca trực?" message="Thông tin chưa gửi trong biểu mẫu sẽ không được lưu. Yêu cầu đã gửi vẫn được giữ để đối chiếu trong Tài khoản." confirmLabel="Đóng biểu mẫu" onCancel={() => setConfirm(null)} onConfirm={onClose} />}
+    {confirmClose && <ConfirmEdit title="Đóng biểu mẫu ca trực?" message="Thông tin chưa gửi trong biểu mẫu sẽ không được lưu. Yêu cầu đã gửi vẫn được giữ để đối chiếu trong Tài khoản." confirmLabel="Đóng biểu mẫu" onCancel={() => setConfirmClose(false)} onConfirm={onClose} />}
   </EditorSheet>;
 }
 

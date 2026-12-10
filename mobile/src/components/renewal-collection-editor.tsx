@@ -7,6 +7,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { MobileCollectionMethod } from "@himoto/mobile-contract";
 import type { MobileRenewalCollectionInput } from "../../../shared/mobile-renewal-collection";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "./toast";
 import { useRenewalCollectionWrite } from "@/hooks/use-renewal-collection-write";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { renewalLocalTime } from "@/lib/renewal-form";
@@ -66,12 +68,23 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
   const effectiveAccount = account || (availableAccounts.length === 1 ? `${method}:${availableAccounts[0].id}` : "");
   const billKey = bill.data?.photoRevision ? `${bill.data.version}:${bill.data.photoRevision}` : "";
   const effectiveReviewedBill = reviewedBill || billKey;
+  const autoRouted = useRef(false);
+  useEffect(() => {
+    if (!action.receipt || autoRouted.current) return;
+    autoRouted.current = true;
+    const saved = action.receipt;
+    haptics.success();
+    toast.success(`Đã ghi nhận thu tiền kỳ #${saved.version}.`);
+    void action.acknowledge();
+  }, [action]);
+
   function review() {
     Keyboard.dismiss(); setLocalError("");
     if (!data || locked || !billLedger.checked || billLedger.pending || billLedger.error || query.isFetching || query.isError || bill.isFetching || bill.isError) return;
     try {
-      setConfirm(reviewRenewalCollection(data, { amount, method, account: effectiveAccount, paidAt, note,
-        reviewedBill: effectiveReviewedBill && bill.data?.photoRevision ? { version: bill.data.version, revision: bill.data.photoRevision } : null }, Date.now()));
+      const input = reviewRenewalCollection(data, { amount, method, account: effectiveAccount, paidAt, note,
+        reviewedBill: effectiveReviewedBill && bill.data?.photoRevision ? { version: bill.data.version, revision: bill.data.photoRevision } : null }, Date.now());
+      if (!uploadingBill) void action.submit(input);
     } catch (cause) { setLocalError((cause as Error).message); }
   }
   const overlays = <>
@@ -128,7 +141,7 @@ function CollectionForm({ id, version }: { id: string; version?: string }) {
       footer={
         <View style={{ padding: 16, borderTopWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}><View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
           {action.key ? <Button label={action.busy ? "Đang ghi khoản thu theo kỳ" : "Đối chiếu khoản thu theo kỳ"} loading={action.busy || action.checking} onPress={() => setResolving(true)} /> :
-            <Button label="Rà soát khoản thu theo kỳ" disabled={locked || !billLedger.checked || billLedger.pending || !!billLedger.error || !data.available || !data.canWrite || query.isError || query.isFetching || bill.isError || bill.isFetching} onPress={review} />}
+            <Button label="Lưu khoản thu theo kỳ" loading={action.busy} disabled={locked || !billLedger.checked || billLedger.pending || !!billLedger.error || !data.available || !data.canWrite || query.isError || query.isFetching || bill.isError || bill.isFetching} onPress={review} />}
         </View></View>
       }
     >

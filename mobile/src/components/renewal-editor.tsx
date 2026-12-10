@@ -13,6 +13,8 @@ import { addRentalDuration } from "../../../shared/rental-time";
 import { DEFAULT_RENEWAL_HOURLY_RATE,renewalDurationUnits,renewalRateSuggestion } from "../../../shared/renewal-duration";
 import { useRenewalWrite } from "@/hooks/use-renewal-write";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "./toast";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { formatMoneyDigits } from "@/lib/write-error";
 import { money, useTheme } from "@/theme";
@@ -53,7 +55,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const method=customMethod??((["cash","transfer","company_transfer"] as const).find(m=>data?.accounts.some(a=>a.method===m))||"cash");
   const availableAccounts=data?.accounts.filter(a=>a.method===method)||[],effectiveAccount=account||(availableAccounts.length===1?`${method}:${availableAccounts[0].id}`:"");
   const item = data?.items.rows.find(row => String(row.id) === itemId) ?? (!itemId && data?.items.total === 1 ? data.items.rows[0] : null);
-  const occurredAt = customOccurredAt ?? (backfill && item?.returnAt ? renewalLocalTime(Date.parse(item.returnAt)) : initialOccurredAt);
+  const occurredAt = customOccurredAt ?? (item?.returnAt ? renewalLocalTime(Date.parse(item.returnAt)) : initialOccurredAt);
   const maxCount=unit==="day"?365:720,validCount=/^[0-9]+$/.test(count)&&Number(count)>=1&&Number(count)<=maxCount;
   const returnAt=customReturnAt??(item?.returnAt&&validCount?addRentalDuration(item.returnAt,Number(count),unit):"");
   const rate=customRate??(unit==="hour"?DEFAULT_RENEWAL_HOURLY_RATE:String(item?.dailyPrice || data?.unitPrice || ""));
@@ -87,14 +89,30 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const locked = uploadingEvidence || uploadingBill || !action.checked || action.busy || action.checking || !!action.key || !!action.receipt;
   const billKey = bill.data?.photoRevision ? `${bill.data.version}:${bill.data.photoRevision}` : "";
   const effectiveReviewedBill = reviewedBill || billKey;
+  const autoRouted = useRef(false);
+  useEffect(() => {
+    if (!action.receipt || autoRouted.current) return;
+    autoRouted.current = true;
+    const saved = action.receipt;
+    haptics.success();
+    toast.success(`Đã lưu gia hạn kỳ #${saved.version} — kiểm tra ảnh để gửi Telegram.`);
+    void action.acknowledge(() =>
+      router.replace({
+        pathname: "/contract-telegram/[id]",
+        params: { id, event: `renewal:${id}:${saved.version}`, onlyEvent: "1" },
+      }),
+    );
+  }, [action, id]);
+
   function review() {
     Keyboard.dismiss(); setLocalError("");
     if (!data || locked || query.isFetching || query.isError || (effectivelyCollected && (bill.isFetching || bill.isError))) return;
     try {
       if (units !== null && units > maxCount) throw Error(`Thời gian gia hạn tối đa ${maxCount} ${unit === "day" ? "ngày" : "giờ"}.`);
       if(totalFee>0&&!collectionChosen)throw Error("Chọn đã nhận tiền hoặc chưa nhận tiền gia hạn.");
-      setConfirm(reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected: effectivelyCollected, method, account:effectiveAccount, paidAt, occurredAt, sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,saveDailyRate:saveDailyRate&&dailyRateChanged,
-        reviewedBill: effectiveReviewedBill && bill.data?.photoRevision ? { version: bill.data.version, revision: bill.data.photoRevision } : null }, Date.now()));
+      const input = reviewRenewal(data, item ?? null, { returnAt, amount, outsideAmount, outsideName, note, collected: effectivelyCollected, method, account:effectiveAccount, paidAt, occurredAt, sourceStaffId:sourceChoice,extraAmount,extraName,unit,rate,saveDailyRate:saveDailyRate&&dailyRateChanged,
+        reviewedBill: effectiveReviewedBill && bill.data?.photoRevision ? { version: bill.data.version, revision: bill.data.photoRevision } : null }, Date.now());
+      if (!uploadingBill && !uploadingEvidence) void action.submit(input);
     } catch (cause) { setLocalError((cause as Error).message); }
   }
   if (action.receipt) {
@@ -370,6 +388,7 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
           title="Ảnh và video xe trong lần gia hạn"
           description="Thêm ảnh tình trạng xe, video và bill bổ sung cho kỳ này."
           slotFilter={slot => slot.slot !== `renewal-${data.nextVersion}-document-1`}
+          defaultCollapsed
           disabled={locked}
           onBusyChange={setUploadingEvidence}
         />}

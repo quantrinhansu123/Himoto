@@ -1,22 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
-import { Camera, ImagePlus, Trash2, Video } from "lucide-react-native";
-import { mediaOperation } from '../../../shared/mobile-record-media';
-import { pendingWrites } from '@/lib/pending-writes';
-import { releasePendingOnRejection } from '@/lib/write-error';
+import { Camera, ChevronDown, ChevronUp, ImagePlus, Trash2, Video } from "lucide-react-native";
 import type {
   MobileMediaIdentity,
   MobileMediaPhoto,
   MobileMediaSlot,
   MobileMediaTarget,
 } from "../../../shared/mobile-record-media";
-import { videoOperation, type MobileVideoCloudReceipt } from "../../../shared/mobile-video";
+import type { MobileVideoCloudReceipt } from "../../../shared/mobile-video";
 import type { MobileVideoBrowserReceipt } from "../../../shared/mobile-video-upload";
 import { photoBaseSlot } from "../../../shared/photo-slot-groups";
 import { useSession } from "@/providers/session";
 import { ApiError } from "@/lib/api";
+import { haptics } from "@/lib/haptics";
 import { selectRecordMediaPhotos } from "@/lib/record-media-photo";
 import {
   selectRecordVideo,
@@ -31,9 +29,10 @@ import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { useTheme } from "@/theme";
 import { Button, Card, InlineError } from "./ui";
-import { BillPhoto } from "./bill-photo";
+import { BillPhoto, PhotoGrid, PhotoGridCell } from "./bill-photo";
 import { RecordVideoPlayer } from "./record-video-player";
 import { ConfirmEdit } from "./editor-sheet";
+import { toast } from "./toast";
 
 async function loadAllRecordMedia(
   api: NonNullable<ReturnType<typeof useSession>["api"]>,
@@ -66,6 +65,7 @@ export function InlineRecordMedia({
   readOnly = false,
   allowVideo = true,
   disabled = false,
+  defaultCollapsed = false,
   onBusyChange,
   onChanged,
 }: {
@@ -76,12 +76,14 @@ export function InlineRecordMedia({
   readOnly?: boolean;
   allowVideo?: boolean;
   disabled?: boolean;
+  defaultCollapsed?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onChanged?: () => void;
 }) {
   const { api, session } = useSession();
   const theme = useTheme();
   const cache = useQueryClient();
+  const [expanded, setExpanded] = useState(!defaultCollapsed);
   const [busySlot, setBusySlot] = useState<string | null>(null);
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState("");
@@ -163,12 +165,9 @@ export function InlineRecordMedia({
     setError("");
     const controller = new AbortController();
     abortRef.current = controller;
-    const scope = {origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores};
-    const operation = mediaOperation(target.entity, target.id);
-    let changed = false;
+    let uploadedCount = 0;
     try {
       await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
-        let key: string | undefined;
         try {
           if (!alive.current || controller.signal.aborted) return;
           setStatusText(`Đang tải ảnh ${index + 1}/${total}…`);
@@ -179,19 +178,16 @@ export function InlineRecordMedia({
           }
           const bytes = await photo.bytes();
           if (!alive.current || controller.signal.aborted) return;
-          const intent = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase());
-          if (!intent.created) throw Error('Còn lần lưu ảnh cần đối chiếu trong Tài khoản.');
-          key = intent.key;
-          await api.uploadRecordMedia(info.target, info.slot, null, bytes, key);
-          changed = true;
-          await pendingWrites.complete(scope, operation, key);
-        } catch (cause) {
-          if (key) await releasePendingOnRejection(scope, operation, key, cause);
-          throw cause;
+          await api.uploadRecordMedia(info.target, info.slot, null, bytes, uuid.v4().toLowerCase());
+          uploadedCount += 1;
         } finally {
           photo.dispose();
         }
       });
+      if (alive.current && uploadedCount > 0) {
+        haptics.success();
+        toast.success(`Đã lưu ${uploadedCount} ảnh.`);
+      }
     } catch (cause) {
       if (alive.current && !controller.signal.aborted) {
         setError((cause as Error).message || "Chưa tải được ảnh.");
@@ -199,7 +195,7 @@ export function InlineRecordMedia({
     } finally {
       running.current = false;
       if (alive.current) {
-        if (changed) invalidateAll();
+        if (uploadedCount > 0) invalidateAll();
         setBusySlot(null);
         setStatusText("");
       }
@@ -216,9 +212,6 @@ export function InlineRecordMedia({
     abortRef.current = controller;
     const timeout = setTimeout(() => controller.abort(), 240_000);
     let video = null as Awaited<ReturnType<typeof selectRecordVideo>>;
-    const scope = {origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores};
-    const operation = videoOperation(target.id);
-    let reservedKey: string | undefined;
     try {
       video = await selectRecordVideo(camera, controller.signal, 60, (percent) => {
         if (alive.current) setStatusText(`Đang xử lý video (${percent}%)…`);
@@ -286,16 +279,13 @@ export function InlineRecordMedia({
       }
       if (!alive.current) return;
       setStatusText("Đang lưu video vào hồ sơ…");
-      const intent = await pendingWrites.reserveExclusive(scope, operation, [operation], () => key);
-      if (!intent.created) throw Error('Còn lần lưu video cần đối chiếu trong Tài khoản.');
-      reservedKey = intent.key;
       await api.saveRecordVideo(info, cloud, key);
-      await pendingWrites.complete(scope, operation, key).catch(() => {});
       if (alive.current) {
+        haptics.success();
+        toast.success("Đã lưu video vào hồ sơ.");
         invalidateAll();
       }
     } catch (cause) {
-      if (reservedKey) await releasePendingOnRejection(scope, operation, reservedKey, cause);
       if (alive.current) {
         setError(
           controller.signal.aborted
@@ -327,7 +317,11 @@ export function InlineRecordMedia({
         return;
       }
       await api.deleteRecordMedia(info, uuid.v4().toLowerCase());
-      if (alive.current) invalidateAll();
+      if (alive.current) {
+        haptics.success();
+        toast.success("Đã xóa tệp.");
+        invalidateAll();
+      }
     } catch (cause) {
       if (alive.current) {
         setError((cause as Error).message || "Chưa xóa được tệp.");
@@ -352,248 +346,242 @@ export function InlineRecordMedia({
     [savedRows, groupedSlots.videoSlots],
   );
 
+  const visibleImagesCount = useMemo(() => {
+    const allowedBases = new Set(groupedSlots.imageSlots.map((s) => photoBaseSlot(s.slot)));
+    return savedRows.filter((r) => r.kind === "image" && allowedBases.has(photoBaseSlot(r.slot))).length;
+  }, [savedRows, groupedSlots.imageSlots]);
+  const totalVisibleCount = visibleImagesCount + savedVideos.length;
+
   return (
     <Card style={{ gap: 12 }}>
-      <View style={{ gap: 3 }}>
-        <Text
-          accessibilityRole="header"
-          style={{ color: theme.text, fontSize: 16, fontWeight: "800" }}
-        >
-          {title || savedTarget?.label || "Ảnh & video minh chứng"}
-        </Text>
-        {!!description && (
-          <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
-            {description}
-          </Text>
-        )}
-      </View>
-
-      {query.isPending && (
-        <Text style={{ color: theme.muted, fontSize: 13 }}>
-          Đang tải ảnh/video đã lưu…
-        </Text>
-      )}
-      {query.isError && (
-        <View style={{ gap: 8 }}>
-          <InlineError message={(query.error as Error).message} />
-          <Button
-            size="sm"
-            secondary
-            label="Tải lại ảnh/video"
-            onPress={() => {
-              void query.refetch();
-            }}
-          />
-        </View>
-      )}
-      {!!statusText && (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={{ color: theme.primary, fontSize: 13, fontWeight: "600" }}
-        >
-          {statusText}
-        </Text>
-      )}
-      {!!error && <InlineError message={error} />}
-
-      {groupedSlots.imageSlots.map((slot) => {
-        const base = photoBaseSlot(slot.slot);
-        const photos = savedRows.filter(
-          (r) => r.kind === "image" && photoBaseSlot(r.slot) === base,
-        );
-        const slotBusy = busySlot === slot.slot;
-        return (
-          <View
-            key={base}
-            style={{
-              gap: 8,
-              paddingTop: 10,
-              borderTopWidth: 1,
-              borderTopColor: theme.border,
-            }}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setExpanded((v) => !v)}
+        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}
+      >
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text
+            accessibilityRole="header"
+            style={{ color: theme.text, fontSize: 15.5, fontWeight: "800" }}
           >
-            <Text style={{ color: theme.text, fontSize: 14, fontWeight: "700" }}>
-              {slot.label}
-              {photos.length > 0 ? ` (${photos.length} ảnh)` : ""}
-            </Text>
-            {canWrite && (
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                {Platform.OS !== "web" && (
-                  <Button
-                    size="sm"
-                    equalWidth
-                    secondary
-                    icon={<Camera size={14} color={theme.text} />}
-                    label="Chụp ảnh"
-                    disabled={disabled || isBusy}
-                    loading={slotBusy}
-                    onPress={() => {
-                      void pickAndUploadPhotos(slot, true);
-                    }}
-                  />
-                )}
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  icon={<ImagePlus size={14} color={theme.text} />}
-                  label="Chọn nhiều ảnh"
-                  disabled={disabled || isBusy}
-                  loading={slotBusy && Platform.OS === "web"}
-                  onPress={() => {
-                    void pickAndUploadPhotos(slot, false);
-                  }}
-                />
-              </View>
-            )}
-            {savedTarget &&
-              photos.map((photo) => (
-                <View
-                  key={photo.slot}
-                  style={{
-                    gap: 6,
-                    padding: 10,
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: theme.border,
-                    backgroundColor: theme.background,
-                  }}
-                >
-                  {photo.readable ? (
-                    <BillPhoto
-                      context="hồ sơ"
-                      previewSource={api!.recordMediaImageSource(savedTarget, photo, true)}
-                      source={api!.recordMediaImageSource(savedTarget, photo)}
-                      label={photo.label || slot.label}
-                    />
-                  ) : (
-                    <Text style={{ color: theme.muted, fontSize: 13 }}>
-                      {photo.blockedReason || photo.label}
-                    </Text>
-                  )}
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                    }}
-                  >
-                    <Text style={{ color: theme.success, fontSize: 12.5, fontWeight: "600", flex: 1 }}>
-                      Đã lưu{photo.bytes ? ` · ${Math.ceil(photo.bytes / 1024)} KB` : ""}
-                    </Text>
-                    {canWrite && (
-                      <Button
-                        size="sm"
-                        secondary
-                        danger
-                        icon={<Trash2 size={13} color={theme.danger} />}
-                        label="Xóa"
-                        disabled={disabled || isBusy}
-                        onPress={() => setDeleteTarget(photo)}
-                      />
-                    )}
-                  </View>
-                </View>
-              ))}
-          </View>
-        );
-      })}
-
-      {allowVideo && groupedSlots.videoSlots.length > 0 && (
-        <View
-          style={{
-            gap: 8,
-            paddingTop: 10,
-            borderTopWidth: 1,
-            borderTopColor: theme.border,
-          }}
-        >
-          <Text style={{ color: theme.text, fontSize: 14, fontWeight: "700" }}>
-            Video minh chứng ({savedVideos.length}/{groupedSlots.videoSlots.length} · tối đa 60s / 45 MB)
+            {title || savedTarget?.label || "Ảnh & video minh chứng"}
+            {totalVisibleCount > 0 ? ` (${totalVisibleCount} tệp)` : ""}
           </Text>
-          {canWrite && nextAvailableVideoSlot && (
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              {Platform.OS !== "web" && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  icon={<Video size={14} color={theme.text} />}
-                  label="Quay video"
-                  disabled={disabled || isBusy}
-                  loading={busySlot === nextAvailableVideoSlot.slot}
-                  onPress={() => {
-                    void pickAndUploadVideo(nextAvailableVideoSlot, true);
-                  }}
-                />
-              )}
+          {!!description && (
+            <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+              {expanded ? description : totalVisibleCount > 0 ? `Đã lưu ${visibleImagesCount} ảnh${savedVideos.length ? ` · ${savedVideos.length} video` : ""}. Chạm để xem / bổ sung.` : "Chưa có tệp. Chạm để chụp hoặc chọn thêm."}
+            </Text>
+          )}
+        </View>
+        {expanded ? <ChevronUp size={18} color={theme.muted} /> : <ChevronDown size={18} color={theme.muted} />}
+      </Pressable>
+
+      {expanded && (
+        <>
+          {query.isPending && (
+            <Text style={{ color: theme.muted, fontSize: 13 }}>
+              Đang tải ảnh/video đã lưu…
+            </Text>
+          )}
+          {query.isError && (
+            <View style={{ gap: 8 }}>
+              <InlineError message={(query.error as Error).message} />
               <Button
                 size="sm"
-                equalWidth
                 secondary
-                icon={<Video size={14} color={theme.text} />}
-                label="Chọn video"
-                disabled={disabled || isBusy}
-                loading={busySlot === nextAvailableVideoSlot.slot && Platform.OS === "web"}
+                label="Tải lại ảnh/video"
                 onPress={() => {
-                  void pickAndUploadVideo(nextAvailableVideoSlot, false);
+                  void query.refetch();
                 }}
               />
             </View>
           )}
-          {savedTarget &&
-            savedVideos.map((vid, idx) => {
-              const isOpen = expandedVideo === vid.slot;
-              return (
-                <View
-                  key={vid.slot}
-                  style={{
-                    gap: 8,
-                    padding: 10,
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: theme.border,
-                    backgroundColor: theme.background,
-                  }}
-                >
-                  <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
-                    {vid.label || `Video ${idx + 1}`}
-                    {vid.bytes ? ` · ${(vid.bytes / (1024 * 1024)).toFixed(1)} MB` : ""}
-                  </Text>
+          {!!statusText && (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={{ color: theme.primary, fontSize: 13, fontWeight: "600" }}
+            >
+              {statusText}
+            </Text>
+          )}
+          {!!error && <InlineError message={error} />}
+
+          {groupedSlots.imageSlots.map((slot) => {
+            const base = photoBaseSlot(slot.slot);
+            const photos = savedRows.filter(
+              (r) => r.kind === "image" && photoBaseSlot(r.slot) === base,
+            );
+            const slotBusy = busySlot === slot.slot;
+            return (
+              <View
+                key={base}
+                style={{
+                  gap: 8,
+                  paddingTop: 10,
+                  borderTopWidth: 1,
+                  borderTopColor: theme.border,
+                }}
+              >
+                <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
+                  {slot.label}
+                  {photos.length > 0 ? ` (${photos.length})` : ""}
+                </Text>
+                {canWrite && (
                   <View style={{ flexDirection: "row", gap: 8 }}>
-                    {vid.readable && (
+                    {Platform.OS !== "web" && (
                       <Button
                         size="sm"
                         equalWidth
                         secondary
-                        label={isOpen ? "Ẩn video" : "Xem video"}
-                        onPress={() => setExpandedVideo(isOpen ? null : vid.slot)}
-                      />
-                    )}
-                    {canWrite && (
-                      <Button
-                        size="sm"
-                        equalWidth
-                        secondary
-                        danger
-                        icon={<Trash2 size={13} color={theme.danger} />}
-                        label="Xóa video"
+                        icon={<Camera size={14} color={theme.text} />}
+                        label="Chụp ảnh"
                         disabled={disabled || isBusy}
-                        onPress={() => setDeleteTarget(vid)}
+                        loading={slotBusy}
+                        onPress={() => {
+                          void pickAndUploadPhotos(slot, true);
+                        }}
                       />
                     )}
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      icon={<ImagePlus size={14} color={theme.text} />}
+                      label="Chọn nhiều ảnh"
+                      disabled={disabled || isBusy}
+                      loading={slotBusy && Platform.OS === "web"}
+                      onPress={() => {
+                        void pickAndUploadPhotos(slot, false);
+                      }}
+                    />
                   </View>
-                  {isOpen && vid.readable && (
-                    <RecordVideoPlayer
-                      source={api!.recordVideoSource(savedTarget, vid)}
-                      label={vid.label || `Video ${idx + 1}`}
+                )}
+                {savedTarget && photos.length > 0 && (
+                  <PhotoGrid>
+                    {photos.map((photo, idx) => (
+                      <PhotoGridCell key={photo.slot}>
+                        {photo.readable ? (
+                          <BillPhoto
+                            compact
+                            context="hồ sơ"
+                            previewSource={api!.recordMediaImageSource(savedTarget, photo, true)}
+                            source={api!.recordMediaImageSource(savedTarget, photo)}
+                            label={photo.label || `${slot.label} ${idx + 1}`}
+                            caption={`Ảnh ${idx + 1}`}
+                            onDelete={canWrite ? () => setDeleteTarget(photo) : undefined}
+                            deleteDisabled={disabled || isBusy}
+                          />
+                        ) : (
+                          <View style={{ padding: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.background, aspectRatio: 1, justifyContent: "center" }}>
+                            <Text style={{ color: theme.muted, fontSize: 11, textAlign: "center" }} numberOfLines={3}>
+                              {photo.blockedReason || photo.label}
+                            </Text>
+                          </View>
+                        )}
+                      </PhotoGridCell>
+                    ))}
+                  </PhotoGrid>
+                )}
+              </View>
+            );
+          })}
+
+          {allowVideo && groupedSlots.videoSlots.length > 0 && (
+            <View
+              style={{
+                gap: 8,
+                paddingTop: 10,
+                borderTopWidth: 1,
+                borderTopColor: theme.border,
+              }}
+            >
+              <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
+                Video minh chứng ({savedVideos.length}/{groupedSlots.videoSlots.length} · tối đa 60s / 45 MB)
+              </Text>
+              {canWrite && nextAvailableVideoSlot && (
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {Platform.OS !== "web" && (
+                    <Button
+                      size="sm"
+                      equalWidth
+                      secondary
+                      icon={<Video size={14} color={theme.text} />}
+                      label="Quay video"
+                      disabled={disabled || isBusy}
+                      loading={busySlot === nextAvailableVideoSlot.slot}
+                      onPress={() => {
+                        void pickAndUploadVideo(nextAvailableVideoSlot, true);
+                      }}
                     />
                   )}
+                  <Button
+                    size="sm"
+                    equalWidth
+                    secondary
+                    icon={<Video size={14} color={theme.text} />}
+                    label="Chọn video"
+                    disabled={disabled || isBusy}
+                    loading={busySlot === nextAvailableVideoSlot.slot && Platform.OS === "web"}
+                    onPress={() => {
+                      void pickAndUploadVideo(nextAvailableVideoSlot, false);
+                    }}
+                  />
                 </View>
-              );
-            })}
-        </View>
+              )}
+              {savedTarget &&
+                savedVideos.map((vid, idx) => {
+                  const isOpen = expandedVideo === vid.slot;
+                  return (
+                    <View
+                      key={vid.slot}
+                      style={{
+                        gap: 8,
+                        padding: 10,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: theme.border,
+                        backgroundColor: theme.background,
+                      }}
+                    >
+                      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
+                        {vid.label || `Video ${idx + 1}`}
+                        {vid.bytes ? ` · ${(vid.bytes / (1024 * 1024)).toFixed(1)} MB` : ""}
+                      </Text>
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        {vid.readable && (
+                          <Button
+                            size="sm"
+                            equalWidth
+                            secondary
+                            label={isOpen ? "Ẩn video" : "Xem video"}
+                            onPress={() => setExpandedVideo(isOpen ? null : vid.slot)}
+                          />
+                        )}
+                        {canWrite && (
+                          <Button
+                            size="sm"
+                            equalWidth
+                            secondary
+                            danger
+                            icon={<Trash2 size={13} color={theme.danger} />}
+                            label="Xóa video"
+                            disabled={disabled || isBusy}
+                            onPress={() => setDeleteTarget(vid)}
+                          />
+                        )}
+                      </View>
+                      {isOpen && vid.readable && (
+                        <RecordVideoPlayer
+                          source={api!.recordVideoSource(savedTarget, vid)}
+                          label={vid.label || `Video ${idx + 1}`}
+                        />
+                      )}
+                    </View>
+                  );
+                })}
+            </View>
+          )}
+        </>
       )}
 
       {deleteTarget && (

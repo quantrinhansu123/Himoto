@@ -2,9 +2,10 @@ import { useEffect,useRef,useState } from "react";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
 import { Text } from "react-native";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "@/components/toast";
 import { useTheme } from "@/theme";
 import { Button,Card,InlineError } from "./ui";
-import { ConfirmEdit } from "./editor-sheet";
 const labels:Record<string,string>={pending:'Chờ gửi',sending:'Đang gửi',sent:'Đã gửi',failed:'Gửi thất bại',unknown:'Chưa rõ kết quả',awaiting_config:'Chưa cấu hình nhóm / bot'};
 export function BatteryTelegramStatus({
   id,
@@ -22,7 +23,6 @@ export function BatteryTelegramStatus({
     cache = useQueryClient(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [confirm, setConfirm] = useState(false),
     alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -41,11 +41,16 @@ export function BatteryTelegramStatus({
   async function send() {
     if (!api || busy || disabled) return;
     setBusy(true);
-    setConfirm(false);
     setError("");
     try {
       const updated = await api.sendBatteryTelegram(id, requestKey);
-      if (alive.current) cache.setQueryData(queryKey, updated);
+      if (alive.current) {
+        cache.setQueryData(queryKey, updated);
+        if (updated.status === "sent") {
+          haptics.success();
+          toast.success("Đã gửi tin Telegram.");
+        }
+      }
     } catch (cause) {
       if (alive.current) setError((cause as Error).message);
     } finally {
@@ -88,10 +93,10 @@ export function BatteryTelegramStatus({
           )}
           {query.data.eligible && query.data.can_send && (
             <Button
-              label={query.data.status === "sent" ? "Gửi ảnh bổ sung Telegram" : `Rà soát gửi Telegram ${actionLabel}`}
+              label={query.data.status === "sent" ? "Gửi ảnh bổ sung Telegram" : `Gửi Telegram ${actionLabel}`}
               loading={busy}
               disabled={disabled}
-              onPress={() => setConfirm(true)}
+              onPress={() => { void send(); }}
             />
           )}
           {["unknown", "sending"].includes(query.data.status || "") && (
@@ -113,17 +118,6 @@ export function BatteryTelegramStatus({
           void query.refetch();
         }}
       />
-      {confirm && (
-        <ConfirmEdit
-          title={`Gửi Telegram ${actionLabel}?`}
-          message={`Đích: ${query.data?.destination_label}\n\n${query.data?.text || ""}`}
-          confirmLabel={`Xác nhận gửi Telegram ${actionLabel}`}
-          onCancel={() => setConfirm(false)}
-          onConfirm={() => {
-            void send();
-          }}
-        />
-      )}
     </Card>
   );
 }
