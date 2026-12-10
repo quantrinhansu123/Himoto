@@ -149,6 +149,7 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
   }, [catalog.loaded, catalog.types, row, draft.contract_type_id, ownershipPage]);
   const [notes, setNotes] = useState(String(row?.notes || ''));
   const [saving, setSaving] = useState(false);
+  const [attachmentProgress, setAttachmentProgress] = useState('');
   const [customerPhotos, setCustomerPhotos] = useState<PendingPhotos>({});
   const [transactionMedia,setTransactionMedia]=useState<PendingPhotos>({});
   const [licensePhotos,setLicensePhotos]=useState<PendingPhotos>({});
@@ -830,13 +831,26 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
   ];
   const sectionIndex = CONTRACT_FORM_SECTIONS.findIndex(item => item.id === section);
   async function savePhotos(contractId: number) {
-    if (draft.customer_id) await saveRecordPhotos(customerPhotosOnContract ? 'contracts' : 'customers', customerPhotosOnContract ? contractId : draft.customer_id, customerPhotoValues);
     const selectedPlates = Object.fromEntries(Object.entries(platePhotos).filter(([slot]) => draft.vehicles.some(vehicle => photoBaseSlot(slot) === `plate-${vehicle.id}`)));
-    await saveRecordPhotos('contracts', contractId, selectedPlates);
-    await saveRecordPhotos('contracts',contractId,licensePhotos);setLicensePhotos({});
-    await saveRecordPhotos('contracts',contractId,transactionMedia);setTransactionMedia({});
-    await copyCustomerPhotosToContract(contractId);
-    setCustomerPhotos({}); setPlatePhotos({}); setPhotoVersion(current => current + 1);
+    const customerFiles = draft.customer_id && !customerPhotosOnContract ? customerPhotoValues : {};
+    const contractFiles = {
+      ...(draft.customer_id && customerPhotosOnContract ? customerPhotoValues : {}),
+      ...selectedPlates,
+      ...licensePhotos,
+      ...transactionMedia,
+    };
+    const total = Object.keys(customerFiles).length + Object.keys(contractFiles).length;
+    let attached = 0;
+    if (total) setAttachmentProgress(`Đang tải và gắn ${total} tệp…`);
+    const onAttached = () => setAttachmentProgress(`Đã gắn ${++attached}/${total} tệp…`);
+    try {
+      if (draft.customer_id) await saveRecordPhotos('customers', draft.customer_id, customerFiles, onAttached);
+      await saveRecordPhotos('contracts', contractId, contractFiles, onAttached);
+      setAttachmentProgress('Đang đồng bộ giấy tờ khách…');
+      await copyCustomerPhotosToContract(contractId);
+      setCustomerPhotos({}); setPlatePhotos({}); setLicensePhotos({}); setTransactionMedia({});
+      setPhotoVersion(current => current + 1);
+    } finally { setAttachmentProgress(''); }
   }
   async function persistProfile() {
     if(!row || !canEditIssuedContract(accessUser,row.store_id) || !profileRevision || busy.current || processingCustomerPhoto || processingPlatePhoto || processingMedia || processingLicense || customerOcr.pending || plateOcr.pending)return;busy.current=true;setSaving(true);setSaveError('');setProfileMessage('');
@@ -1060,6 +1074,7 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
           </div>
           </fieldset>{profileMessage && <p className="mg-payment-success" role="status">{profileMessage}</p>}
           {canSaveDraft&&finalizeBlockReason&&<p className="mg-field-error" role="status">{finalizeBlockReason}</p>}
+          {attachmentProgress && <p className="mg-form-note" role="status" aria-atomic="true">{attachmentProgress}</p>}
         </div>
         <div className="mg-dialog-footer"><span className="mg-form-note">{row?.status==='deposit_contract'?'Điền thông tin khách, giấy tờ và người làm hợp đồng → Lưu hồ sơ hợp đồng → Tiếp tục giao xe. Tiền cọc và tiền thuê giữ theo giao dịch đã ghi.':editingIssued ? 'Lưu toàn bộ hồ sơ, xe, tiền và thời gian thuê. Mỗi lần sửa được ghi vào lịch sử hợp đồng.' : canSaveDraft ? ownershipApproval ? canIssue ? 'Duyệt hợp đồng sau khi kiểm tra hồ sơ và các khoản tiền đã nhận. Xe phải đang Lưu kho.' : 'Lưu nháp chờ quản lý duyệt. Bản nháp chưa phát hành; xe vẫn cho thuê được.' : 'Lưu nháp giữ chỗ; xe vẫn cho thuê được. Phát hành hợp đồng thuê khi xe đã Lưu kho.' : '* Theo yêu cầu hồ sơ khi in'}</span>
           <ReloadButton name="Làm mới bản nháp" busy={reloading} disabled={saving} onClick={() => { void reloadRecord(); }} />

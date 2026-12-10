@@ -40,6 +40,7 @@ with sync_playwright() as playwright:
         ('avc.mov', True, False, False, None), ('avc.mov', False, False, True, None), ('long61.mp4', False, False, False, None),
         ('avc.mov', False, False, False, ''), ('silent.mp4', False, False, False, ''),
         ('avc.mov', False, False, False, 'application/octet-stream'),
+        *([('high-bitrate.mp4', False, False, False, None)] if args.browser == 'chromium' else []),
     ]:
         namespace['state'].clear()
         namespace['unexpected'].clear()
@@ -47,13 +48,17 @@ with sync_playwright() as playwright:
         context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, timezone_id='Asia/Ho_Chi_Minh')
         token = Path(args.session_cookie_file).read_text().strip()
         context.add_cookies([{'name': 'himoto_management_session', 'value': token, 'url': args.url, 'httpOnly': True, 'sameSite': 'Strict'}])
-        # WebKit's interception protocol can omit Blob request bodies. Capture the same
-        # Blob locally for inspection without replacing the actual send operation.
-        context.add_init_script("""const send = XMLHttpRequest.prototype.send;
-          XMLHttpRequest.prototype.send = function(body) {
-            if (body instanceof Blob && body.type === 'video/mp4') window.__qaVideoBlob = body;
-            return send.call(this, body);
-          };""")
+        # WebKit can omit Blob bodies. Read the Blob before send, since a paused
+        # intercepted upload can also block an asynchronous read of the same Blob.
+        if args.browser == 'webkit':
+            context.add_init_script("""const send = XMLHttpRequest.prototype.send;
+              XMLHttpRequest.prototype.send = function(body) {
+                if (!(body instanceof Blob) || body.type !== 'video/mp4') return send.call(this, body);
+                void body.arrayBuffer().then(bytes => {
+                  window.__qaVideoBytes = new Uint8Array(bytes);
+                  send.call(this, body);
+                });
+              };""")
         if no_worker:
             context.add_init_script("Object.defineProperty(window, 'Worker', {value: undefined});")
         if stuck_worker:
@@ -92,7 +97,7 @@ with sync_playwright() as playwright:
             if state['fail_upload']:
                 state['fail_upload'] = False
                 route.fulfill(status=503, headers=headers); return
-            state['output'] = route.request.post_data_buffer or bytes(page.evaluate('async () => Array.from(new Uint8Array(await window.__qaVideoBlob.arrayBuffer()))'))
+            state['output'] = route.request.post_data_buffer or bytes(page.evaluate('() => Array.from(window.__qaVideoBytes)'))
             route.fulfill(status=200, headers=headers)
         def cloud(route):
             state['fallbacks'] += 1
@@ -152,6 +157,9 @@ with sync_playwright() as playwright:
             if filename in ('avc.mov', 'rotated.mov', 'silent.mp4') and not no_worker and not stuck_worker:
                 assert state['uploads'] > 0 and state['fallbacks'] == 0, state
             if no_worker: assert state['fallbacks'] == 1 and state['uploads'] == 0
+            if filename == 'high-bitrate.mp4':
+                assert state['output'] and len(state['output']) < (fixture_dir / filename).stat().st_size / 2
+                checks.append('High-bitrate H.264 is compressed before upload')
             if stuck_worker:
                 assert state['fallbacks'] == 1 and state['uploads'] == 0
                 assert page.evaluate('window.__qaWorkerTerminated === true')

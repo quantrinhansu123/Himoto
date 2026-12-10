@@ -574,17 +574,21 @@ export async function dispatchShiftReminders(
 
   // Shift reports already submitted today per store.
   const storesWithEndReport = new Set<number>();
+  let endReportsLoaded = false;
   if (todayShifts.length) {
     try {
       const repRows = (await db.query(
         `SELECT DISTINCT store_id
          FROM himoto.management_shift_reports
-         WHERE report_date = $1::date AND COALESCE(report_type, 'end_shift') = 'end_shift'`,
+         WHERE report_date = $1::date AND status = 'submitted'
+           AND COALESCE(payload->>'report_type', 'end_shift') = 'end_shift'`,
         [clock.date],
       )).rows;
       for (const r of repRows) storesWithEndReport.add(Number(r.store_id));
-    } catch {
-      // Optional table.
+      endReportsLoaded = true;
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code !== '42P01') console.error('End-of-shift report lookup failed:', code || 'UNKNOWN');
     }
   }
 
@@ -657,7 +661,7 @@ export async function dispatchShiftReminders(
             targetParams: {},
             priority: 'high',
           });
-        } else if (!openPunch && attendance.some(p => p.clockIn <= endMin) && !storesWithEndReport.has(s.storeId)) {
+        } else if (endReportsLoaded && !openPunch && attendance.some(p => p.clockIn <= endMin) && !storesWithEndReport.has(s.storeId)) {
           const shiftTitle = /^ca\b/i.test(s.shiftName.trim()) ? s.shiftName.trim() : `Ca ${s.shiftName.trim()}`;
           drafts.push({
             userId: s.userId,

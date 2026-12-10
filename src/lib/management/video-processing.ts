@@ -1,5 +1,8 @@
-import { BlobSource, BufferTarget, Conversion, Input, MP4, QTFF, WEBM, Mp4OutputFormat, Output, Quality } from 'mediabunny';
+import { BlobSource, BufferTarget, canEncodeVideo, Conversion, Input, MP4, QTFF, WEBM, Mp4OutputFormat, Output, Quality } from 'mediabunny';
 import { MAX_VIDEO_BYTES, VideoValidationError } from './video-media';
+
+const TARGET_VIDEO_BITRATE = 1_800_000;
+const MAX_PASSTHROUGH_BITRATE = 2_000_000;
 
 /** Runs in a dedicated worker. Returning null requests the existing cloud converter. */
 export async function convertBrowserVideo(file: File, maxDuration: number, progress: (value: number) => void): Promise<File | null> {
@@ -18,17 +21,21 @@ export async function convertBrowserVideo(file: File, maxDuration: number, progr
     const audio = audios[0];
     const width = await video.getDisplayWidth(), height = await video.getDisplayHeight();
     if (!width || !height || width * height > 3840 * 2160) return null;
-    const copyVideo = await video.getCodec() === 'avc' && Math.max(width, height) <= 1920;
-    const copyAudio = !audio || await audio.getCodec() === 'aac';
+    const compatibleVideo = Math.max(width, height) <= 1920 && await video.getCodec() === 'avc';
     const scale = Math.min(1, 1280 / Math.max(width, height));
+    const encoding = {
+      width: Math.max(2, Math.floor(width * scale / 2) * 2),
+      height: Math.max(2, Math.floor(height * scale / 2) * 2),
+      frameRate: 30,
+      quality: new Quality({ bitrate: TARGET_VIDEO_BITRATE }),
+    };
+    const copyVideo = compatibleVideo && (file.size * 8 / duration <= MAX_PASSTHROUGH_BITRATE
+      || !await canEncodeVideo('avc', encoding).catch(() => false));
+    const copyAudio = !audio || await audio.getCodec() === 'aac';
     const target = new BufferTarget();
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
     conversion = await Conversion.init({ input, output, tracks: 'primary', tags: {}, showWarnings: false,
-      video: copyVideo ? { codec: 'avc' } : {
-        codec: 'avc', width: Math.max(2, Math.floor(width * scale / 2) * 2),
-        height: Math.max(2, Math.floor(height * scale / 2) * 2), fit: 'contain', frameRate: 30,
-        quality: new Quality({ bitrate: 1_800_000 }), forceTranscode: true,
-      },
+      video: copyVideo ? { codec: 'avc' } : { codec: 'avc', ...encoding, fit: 'contain', forceTranscode: true },
       audio: copyAudio ? { codec: 'aac' } : { codec: 'aac', quality: new Quality({ bitrate: 96_000 }), numberOfChannels: 2, sampleRate: 44100 },
     });
     if (!conversion.isValid || conversion.discardedTracks.some(item => item.track.type === 'video' || item.track.type === 'audio')) return null;

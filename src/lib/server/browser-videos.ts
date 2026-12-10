@@ -8,7 +8,7 @@ import { RecordPhotoError } from './record-photos';
 import { requirePhotoRecord } from './record-photos';
 import type { PoolClient } from 'pg';
 import type { PhotoEntity } from '@/lib/management/record-photos';
-import { cloudflyVideosEnabled, cloudflyVideoClient, cloudflyVideoSettings, readVideoBytes, objectVideoDetails, type ObjectVideoRef } from './cloudfly-videos';
+import { cloudflyVideosEnabled, cloudflyVideoClient, cloudflyVideoSettings, readVideoBytes, type ObjectVideoRef } from './cloudfly-videos';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 interface UploadTicket { actor: number; id: string; bytes: number; sha256: string; max_duration: number; expires: number }
@@ -53,11 +53,12 @@ function checked(head: HeadObjectCommandOutput | null, actor: number, id: string
     data.codec === 'h264' && ['aac','none'].includes(data.audio) &&
     matches(data.validation, validation(actor, id, head.ContentLength, data.sha256, data.duration, data.audio));
 }
-export async function readyBrowserVideo(value: unknown, actor: number, maxDuration: number): Promise<ObjectVideoRef> {
+export async function readyBrowserVideo(value: unknown, actor: number, maxDuration: number): Promise<ObjectVideoRef & { bytes: number; duration: number }> {
   const proof = verifyBrowserVideoReceipt(value, actor), key = objectKey(actor, proof.upload_id);
   const stored = await head(key);
   if (!checked(stored, actor, proof.upload_id, maxDuration)) throw new RecordPhotoError('Video chưa được kiểm tra đầy đủ hoặc quá thời lượng cho hồ sơ này. Giữ tệp và thử lại.', 409);
-  return { object_bucket: cloudflyVideoSettings().bucket, object_key: key, object_etag: stored!.ETag! };
+  return { object_bucket: cloudflyVideoSettings().bucket, object_key: key, object_etag: stored!.ETag!,
+    bytes: stored!.ContentLength!, duration: Number(stored!.Metadata!.duration) };
 }
 export async function signBrowserVideo(actor: number, input: Record<string, unknown>, now = Date.now()) {
   if (!browserVideosEnabled()) throw new RecordPhotoError('Tải video trực tiếp chưa được bật.', 503);
@@ -120,12 +121,12 @@ export async function completeBrowserVideo(actor: number, ticket: unknown, now =
 export async function writeBrowserVideoPhoto(client:Pick<PoolClient,'query'>,entity:PhotoEntity,id:number,slot:string,actor:number,value:unknown) {
   if(entity!=='contracts'||!/-video-[1-3]$/.test(slot))throw new RecordPhotoError('Video chỉ lưu ở ô video hợp đồng.');
   await requirePhotoRecord(client,entity,id);
-  const stored=await readyBrowserVideo(value,actor,60),details=await objectVideoDetails(stored,60);
+  const stored = await readyBrowserVideo(value, actor, 60);
   await client.query(`INSERT INTO himoto.management_record_photos(entity_type,entity_id,slot,mime_type,data,updated_by,object_bucket,object_key,object_etag)
     VALUES($1,$2,$3,'video/mp4',NULL,$4,$5,$6,$7) ON CONFLICT(entity_type,entity_id,slot)
     DO UPDATE SET mime_type='video/mp4',data=NULL,updated_by=EXCLUDED.updated_by,updated_at=now(),
       cloudinary_public_id=NULL,cloudinary_cloud_name=NULL,cloudinary_version=NULL,
       object_bucket=EXCLUDED.object_bucket,object_key=EXCLUDED.object_key,object_etag=EXCLUDED.object_etag`,
   [entity,id,slot,actor,stored.object_bucket,stored.object_key,stored.object_etag]);
-  return{...stored,...details};
+  return stored;
 }

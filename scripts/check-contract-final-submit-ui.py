@@ -92,6 +92,9 @@ def mock(route):
         unexpected.append(req.method+' '+path);route.abort();return
     elif path=='/api/auth/hr/staff':data=staff
     elif path=='/api/auth/contract-staff':data=staff
+    elif path=='/api/auth/order/car-rental/rate-reviews':
+        route.fulfill(json={'rows': []});return
+    elif path=='/api/auth/order/car-rental/followups':data=[]
     elif path=='/api/auth/store-directory':data=stores
     elif path=='/api/auth/vehicles/inventory':data=[dict(**vehicle,available=True)]
     elif path=='/api/auth/customers/search':data=[customer]

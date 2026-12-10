@@ -298,6 +298,17 @@ async function run(){
   assert(shiftInbox.items.some(i=>i.title.includes('Sắp vào ca 08:00')));
   assert(shiftInbox.items.some(i=>i.title.includes('Nhắc chấm công ra ca')));
   assert(shiftInbox.items.some(i=>i.title.includes('Nhắc đăng ký ca tuần')));
+  await pg.exec(`CREATE TABLE himoto.management_shift_reports(store_id bigint,report_date date,status text,payload jsonb);
+    INSERT INTO himoto.staff_shift_registrations VALUES(701,23,'2026-12-14','S'),(701,23,'2026-12-15','S');
+    INSERT INTO himoto.management_staff_attendance(id,actor_id,staff_id,staff_name,store_id,clock_in_at,clock_out_at)
+    VALUES(510,7,701,'NV QA',23,'2026-12-14T08:01:00+07:00','2026-12-14T17:01:00+07:00'),
+          (511,7,701,'NV QA',23,'2026-12-15T08:01:00+07:00','2026-12-15T17:01:00+07:00');
+    INSERT INTO himoto.management_shift_reports VALUES
+      (23,'2026-12-14','submitted','{"report_type":"mid_shift"}'),
+      (23,'2026-12-14','draft','{"report_type":"end_shift"}'),
+      (23,'2026-12-15','submitted','{}');`);
+  assert.equal((await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-14T17:50:00+07:00'),force:true})).created,1);
+  assert.equal((await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-15T17:50:00+07:00'),force:true})).created,0);
   // Verify legacy group snapshot rows (GPS/approval spam) are hidden from inbox & unread count
   await pg.query(`INSERT INTO himoto.management_mobile_notifications (user_id,kind,category,title,body,dedupe_key)
     VALUES (7,'approval','contract','3 hợp đồng thuê sở hữu chờ duyệt','QA','group:approval:abc123'),

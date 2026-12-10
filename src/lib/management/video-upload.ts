@@ -1,9 +1,9 @@
-import { abortTimeout } from '@/lib/abort-signal';
+import { withRequestDeadline } from '@/lib/request-deadline';
 import { uploadRecordPhoto, type CloudUploadReceipt } from './record-photos';
 import { VideoValidationError, type BrowserVideoReceipt, type VideoProgressCallback } from './video-media';
 
 type Receipt = CloudUploadReceipt | BrowserVideoReceipt;
-type Upload = { id: string; promise: Promise<Receipt>; prepared?: File | null; callbacks: Set<VideoProgressCallback>; progress?: { message: string; percent?: number } };
+type Upload = { id: string; promise: Promise<Receipt>; prepared?: File | null; prepareMs?: number; callbacks: Set<VideoProgressCallback>; progress?: { message: string; percent?: number } };
 const uploads = new WeakMap<File, Map<number, Upload>>();
 let processing: Promise<unknown> = Promise.resolve();
 
@@ -30,11 +30,13 @@ function processVideo(file: File, maxDuration: number, progress: VideoProgressCa
 }
 
 async function api(input: Record<string, unknown>) {
-  const response = await fetch('/api/auth/photo-uploads/video', { method: 'POST', credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: abortTimeout(input.action === 'verify' ? 120_000 : 30_000) });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== 'success') throw new Error(body?.message || 'Chưa xác nhận được video. Tệp vẫn được giữ để thử lại.');
-  return body.data;
+  return withRequestDeadline(async signal => {
+    const response = await fetch('/api/auth/photo-uploads/video', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || body?.status !== 'success') throw new Error(body?.message || 'Chưa xác nhận được video. Tệp vẫn được giữ để thử lại.');
+    return body.data;
+  }, input.action === 'verify' ? 120_000 : 30_000, 'Chờ phản hồi video quá lâu. Tệp vẫn được giữ để thử lại.');
 }
 
 function putVideo(url: string, headers: Record<string, string>, file: File, progress: VideoProgressCallback) {
@@ -60,14 +62,20 @@ export function uploadBrowserVideo(file: File, retry = false, maxDuration = 60, 
     if (callback) { previous.callbacks.add(callback); if (previous.progress) callback(previous.progress); }
     return previous.promise;
   }
-  const state: Upload = { id: previous?.id || crypto.randomUUID(), prepared: previous?.prepared, callbacks: new Set(callback ? [callback] : []), promise: Promise.resolve(null as unknown as Receipt) };
+  const state: Upload = { id: previous?.id || crypto.randomUUID(), prepared: previous?.prepared, prepareMs: previous?.prepareMs, callbacks: new Set(callback ? [callback] : []), promise: Promise.resolve(null as unknown as Receipt) };
   const progress: VideoProgressCallback = value => { state.progress = value; state.callbacks.forEach(listener => listener(value)); };
   state.promise = (async () => {
     const config = await api({ action: 'config' });
     if (config.enabled) {
       if (state.prepared === undefined) {
         progress({ message: 'Đang chờ xử lý video' });
-        const task = processing.then(() => { progress({ message: 'Đang chuẩn hóa video', percent: 0 }); return processVideo(file, maxDuration, progress); });
+        const task = processing.then(async () => {
+          progress({ message: 'Đang chuẩn hóa video', percent: 0 });
+          const start = performance.now();
+          const result = await processVideo(file, maxDuration, progress);
+          state.prepareMs = Math.round(performance.now() - start);
+          return result;
+        });
         processing = task.catch(() => {});
         state.prepared = await task;
       }
@@ -78,9 +86,12 @@ export function uploadBrowserVideo(file: File, retry = false, maxDuration = 60, 
         progress({ message: 'Đang tải video', percent: 0 });
         const signed = await api({ action: 'sign', upload_id: state.id, bytes: prepared.size, sha256, max_duration: maxDuration });
         if (signed.receipt) return signed.receipt as BrowserVideoReceipt;
+        const putStarted = performance.now();
         await putVideo(signed.url, signed.headers, prepared, progress);
+        const uploadMs = Math.round(performance.now() - putStarted);
         progress({ message: 'Đang kiểm tra video đã tải' });
-        const result = await api({ action: 'verify', ticket: signed.ticket });
+        const result = await api({ action: 'verify', ticket: signed.ticket,
+          timing: { prepare_ms: state.prepareMs, upload_ms: uploadMs, bytes: prepared.size } });
         return result.receipt as BrowserVideoReceipt;
       }
     }
