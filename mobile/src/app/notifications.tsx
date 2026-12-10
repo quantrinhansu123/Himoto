@@ -21,6 +21,8 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clock3,
+  FileCheck,
   FileText,
   Lock,
   Settings2,
@@ -34,8 +36,11 @@ import {
   NOTIFICATION_LABELS,
   type MobileInboxItem,
   type MobileNotificationCategory,
+  type MobileNotificationKind,
   type MobilePushPreferences,
 } from '../../../shared/mobile-notifications';
+import { haptics } from '@/lib/haptics';
+import { toast } from '@/components/toast';
 import { useScreenActive } from '@/hooks/use-screen-active';
 import { useSession } from '@/providers/session';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
@@ -88,13 +93,28 @@ function categoryVisual(
   }
 }
 
+function pendingGroupVisual(kind: MobileNotificationKind, theme: ReturnType<typeof useTheme>) {
+  switch (kind) {
+    case 'gps_alert':
+      return { Icon: AlertTriangle, color: theme.danger, bg: theme.dangerBackground };
+    case 'overdue':
+      return { Icon: AlertTriangle, color: theme.danger, bg: theme.dangerBackground };
+    case 'due':
+      return { Icon: Clock3, color: theme.warning, bg: theme.warningBackground };
+    case 'approval':
+      return { Icon: FileCheck, color: theme.primary, bg: theme.tint };
+    case 'transfer':
+    default:
+      return { Icon: ArrowRightLeft, color: theme.accent, bg: theme.accentBackground };
+  }
+}
+
 export default function Notifications() {
   const { api, session } = useSession();
   const theme = useTheme();
   const active = useScreenActive();
   const queryClient = useQueryClient();
 
-  const isAdmin = session?.user.role === 'admin';
   const [category, setCategory] = useState<MobileNotificationCategory | 'all'>('all');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -145,12 +165,13 @@ export default function Notifications() {
 
   const visibleCategories = useMemo(
     () => NOTIFICATION_CATEGORIES.filter(c => {
-      if (c === 'gps') return isAdmin;
+      // GPS alerts belong exclusively in "Việc cần xử lý ngay" above — never duplicate as an inbox tab.
+      if (c === 'gps') return false;
       if (c === 'contract') return session?.user.permissions.includes('contracts.read');
       if (c === 'deposit_refund') return session?.user.permissions.some(p => p === 'contracts.return' || p === 'finance.write');
       if (c === 'transfer') return session?.user.permissions.includes('vehicles.receive');
       return session?.user.role !== 'telesale_queue';
-    }), [isAdmin, session?.user],
+    }), [session?.user],
   );
   const pushCategories = summaryQuery.data?.pushCategories ?? [];
 
@@ -196,6 +217,8 @@ export default function Notifications() {
       const res = await api.markNotificationsRead({ all: true });
       await syncBadge(res.unreadCount);
       await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      haptics.success();
+      toast.success('Đã đánh dấu đọc tất cả thông báo.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chưa cập nhật được trạng thái đã đọc.');
     } finally {
@@ -508,73 +531,98 @@ export default function Notifications() {
           </Card>
         )}
 
-        {/* Compact Pending Work Count Strip (1-tap jump to full queue without duplicating bottom cards) */}
+        {/* Block 1: Pending Work Queue — structured vertical list (never styled like selected filter tabs) */}
         {activeGroups.length > 0 && (
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700' }}>
-              CÔNG VIỆC ĐANG TỒN ĐỌNG
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.4 }}>
+              VIỆC CẦN XỬ LÝ NGAY
             </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {activeGroups.map(group => {
+            <Card style={{ padding: 0, overflow: 'hidden' }}>
+              {activeGroups.map((group, idx) => {
+                const { Icon, color, bg } = pendingGroupVisual(group.kind, theme);
                 const isUrgent = group.kind === 'gps_alert' || group.kind === 'overdue';
                 return (
                   <Pressable
                     key={group.kind}
                     accessibilityRole="button"
                     accessibilityLabel={`${NOTIFICATION_LABELS[group.kind]}: ${group.count}`}
-                    onPress={() => router.push({ pathname: '/notification-list/[kind]', params: { kind: group.kind } })}
+                    onPress={() => {
+                      haptics.selection();
+                      router.push({ pathname: '/notification-list/[kind]', params: { kind: group.kind } });
+                    }}
                     style={({ pressed }) => ({
                       flexDirection: 'row',
                       alignItems: 'center',
-                      gap: 6,
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: isUrgent ? theme.danger : theme.border,
-                      backgroundColor: isUrgent ? theme.dangerBackground : theme.surface,
-                      opacity: pressed ? 0.75 : 1,
+                      gap: 12,
+                      paddingHorizontal: 14,
+                      paddingVertical: 12,
+                      borderTopWidth: idx === 0 ? 0 : 1,
+                      borderTopColor: theme.border,
+                      backgroundColor: pressed ? theme.background : theme.surface,
                     })}
                   >
-                    {group.kind === 'gps_alert' && <AlertTriangle size={14} color={theme.danger} />}
-                    <Text style={{ color: isUrgent ? theme.danger : theme.text, fontSize: 13, fontWeight: '700' }}>
+                    <View
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 9,
+                        backgroundColor: bg,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Icon size={17} color={color} />
+                    </View>
+                    <Text style={{ flex: 1, color: theme.text, fontSize: 14.5, fontWeight: '700' }}>
                       {NOTIFICATION_LABELS[group.kind]}
                     </Text>
                     <View
                       style={{
                         backgroundColor: isUrgent ? theme.danger : theme.primary,
                         borderRadius: 999,
-                        paddingHorizontal: 7,
-                        paddingVertical: 1.5,
+                        paddingHorizontal: 8,
+                        paddingVertical: 2,
                       }}
                     >
-                      <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
                         {group.count}
                       </Text>
                     </View>
+                    <ChevronRight size={17} color={theme.muted} />
                   </Pressable>
                 );
               })}
-            </ScrollView>
+            </Card>
           </View>
         )}
 
-        {/* Category Filter Chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          <Chip
-            label="Tất cả"
-            selected={category === 'all'}
-            onPress={() => setCategory('all')}
-          />
-          {visibleCategories.map(cat => (
+        {/* Block 2: Event Notification Feed — clearly separated from Pending Work Queue */}
+        <View style={{ gap: 8, marginTop: activeGroups.length > 0 ? 4 : 0 }}>
+          <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.4 }}>
+            THÔNG BÁO SỰ KIỆN
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             <Chip
-              key={cat}
-              label={NOTIFICATION_CATEGORY_LABELS[cat]}
-              selected={category === cat}
-              onPress={() => setCategory(cat)}
+              label="Tất cả"
+              selected={category === 'all'}
+              onPress={() => {
+                haptics.selection();
+                setCategory('all');
+              }}
             />
-          ))}
-        </ScrollView>
+            {visibleCategories.map(cat => (
+              <Chip
+                key={cat}
+                label={NOTIFICATION_CATEGORY_LABELS[cat]}
+                selected={category === cat}
+                onPress={() => {
+                  haptics.selection();
+                  setCategory(cat);
+                }}
+              />
+            ))}
+          </ScrollView>
+        </View>
 
         {/* Rich Timeline Inbox Feed */}
         <View style={{ gap: 10 }}>

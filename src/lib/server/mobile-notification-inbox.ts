@@ -37,7 +37,9 @@ export interface InboxNotificationDraft {
 }
 
 type Queryable = Pick<PoolClient, 'query'>;
-const INBOX_KIND_SQL = "kind NOT IN ('due','overdue')";
+// Pending queues (due, overdue, GPS alerts) and legacy group snapshots belong in
+// the dedicated "Việc cần xử lý ngay" strip, never duplicated/spammed in the inbox feed.
+const INBOX_KIND_SQL = "kind NOT IN ('due','overdue','gps_alert') AND category <> 'gps' AND COALESCE(dedupe_key, '') NOT LIKE 'group:%'";
 
 function isMissingRelation(error: unknown): boolean {
   const code = (error as { code?: string })?.code;

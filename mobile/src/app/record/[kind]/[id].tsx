@@ -78,7 +78,7 @@ function CustomerDetailScreen({
     queryKey: ["customer-detail", session?.user.id, id],
     queryFn: ({ signal }) => api!.customerDetail(id, signal),
     enabled: !!api,
-    staleTime: 15_000,
+    staleTime: 30_000,
     retry: false,
   });
 

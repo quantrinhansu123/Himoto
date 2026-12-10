@@ -19,6 +19,7 @@ import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 import { ApiError } from '@/lib/api';
 import { captureAttendancePhoto, locateAttendance } from '@/lib/attendance-capture';
 import { haptics } from '@/lib/haptics';
+import { toast } from '@/components/toast';
 import { loadAttendancePending, storeAttendancePending, clearAttendancePending, discardAttendancePending, refreshAttendancePendingLocation, type AttendancePending } from '@/lib/attendance-pending';
 import type { RecordMediaPhoto } from '@/lib/record-media-photo';
 import { supportFormData } from '@/lib/support-form-data';
@@ -103,7 +104,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
   }, [historyOnly, serverNow, dataUpdatedAt, refetch]);
   useEffect(() => { alive.current = true; void loadAttendancePending(actor, origin).then(value => { if (alive.current) setPending(value); }).catch(failure => { if (alive.current) setError(failure.message); }).finally(() => { if (alive.current) setRestoring(false); }); return () => { alive.current = false; camera.current?.abort(); currentPhoto.current?.dispose(); }; }, [actor, origin]);
   async function run(job: () => Promise<void>) { if (lock.current) return; lock.current = true; setBusy(true); setError(''); try { await job(); } catch (failure) { haptics.error(); if (alive.current) setError((failure as Error).message); } finally { lock.current = false; if (alive.current) setBusy(false); } }
-  async function acknowledge(id: string) { await clearAttendancePending(session!.user.id, id); setPending(null); setAction(null); setLocation(null); setPunchNote(''); photo?.dispose(); setPhoto(null); haptics.success(); setNotice('Máy chủ đã xác nhận chấm công.'); await query.refetch(); }
+  async function acknowledge(id: string) { await clearAttendancePending(session!.user.id, id); setPending(null); setAction(null); setLocation(null); setPunchNote(''); photo?.dispose(); setPhoto(null); haptics.success(); toast.success('Đã xác nhận chấm công.'); setNotice('Máy chủ đã xác nhận chấm công.'); await query.refetch(); }
   async function resolve() { if (!pending) return; const result = await api!.resolveAttendance(pending.id); if (result.result) await acknowledge(pending.id); else setNotice('Máy chủ chưa ghi nhận mã này. Thử lại cùng lần chấm; không tạo mã mới.'); }
   async function restartFromPending() {
     if (!pending) return;
@@ -255,6 +256,8 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
       });
       if (!alive.current) return;
       setDeleting(null);
+      haptics.success();
+      toast.success(`Đã xóa lượt chấm công của ${target.staff_name}.`);
       setNotice(`Đã xóa lượt chấm công của ${target.staff_name}.`);
       await query.refetch();
     } catch (cause) {

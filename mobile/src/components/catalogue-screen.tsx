@@ -53,6 +53,7 @@ import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { haptics } from "@/lib/haptics";
 import { dateTime, money, statuses, useTheme } from "@/theme";
 import { rememberRecordPreview } from '@/lib/record-preview';
 import { ManagementDrawer } from "@/components/management-drawer";
@@ -199,6 +200,7 @@ const RecordCard = memo(function RecordCard({
   const { session, api } = useSession();
 
   const handlePress = () => {
+    haptics.selection();
     if (session && api) rememberRecordPreview(cache, api.origin, session.user, kind, record);
     if (kind === "contracts" && operationAction === "return") {
       router.push({ pathname: "/return-editor/[id]", params: { id: String(record.id) } });
@@ -218,6 +220,21 @@ const RecordCard = memo(function RecordCard({
         params: { id: String(record.id) },
       });
     } else {
+      if (api && session) {
+        if (kind === "contracts" && session.user.permissions.includes("contracts.read")) {
+          void cache.prefetchQuery({
+            queryKey: ["contract-detail", session.user.id, String(record.id)],
+            queryFn: ({ signal }) => api.contractDetail(String(record.id), signal),
+            staleTime: 30_000,
+          });
+        } else if (kind === "customers" && session.user.permissions.includes("customers.read")) {
+          void cache.prefetchQuery({
+            queryKey: ["customer-detail", session.user.id, String(record.id)],
+            queryFn: ({ signal }) => api.customerDetail(String(record.id), signal),
+            staleTime: 30_000,
+          });
+        }
+      }
       router.push({
         pathname: "/record/[kind]/[id]",
         params: { kind, id: String(record.id) },

@@ -35,6 +35,8 @@ import {
   type ShiftFormIssue,
 } from "../../../shared/shift-report-fields";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { requireShiftPhotosSaved } from "@/lib/shift-photo-work";
 import { ApiError } from "@/lib/api";
@@ -731,6 +733,8 @@ export function ShiftEditor({
         void cache.invalidateQueries({ queryKey: ["shift", session.user.id, String(currentRecord.id)] });
         setLeaving(true);
         disablePrevention();
+        haptics.success();
+        toast.success("Đã chốt báo cáo ca thành công.");
         router.replace({ pathname: "/shift/[id]", params: { id: String(currentRecord.id) } });
         return;
       }
@@ -738,6 +742,8 @@ export function ShiftEditor({
       pendingPlanRef.current = null;
       setUnconfirmed(false);
       setBaseline(JSON.stringify(input));
+      haptics.success();
+      toast.success(totalFiles > 0 ? `Đã lưu nháp và ${totalFiles} tệp minh chứng.` : "Đã lưu bản nháp báo cáo.");
       setNotice(
         totalFiles > 0
           ? `Đã lưu bản nháp và ${totalFiles} tệp minh chứng.`
@@ -754,6 +760,7 @@ export function ShiftEditor({
       const uncertain = !isDefiniteClientRejection(cause);
       if (!uncertain) pendingPlanRef.current = null;
       if (alive.current) {
+        haptics.error();
         setUnconfirmed(uncertain);
         const code = cause instanceof ApiError ? cause.code : undefined;
         if (code === "SHIFT_REPORT_EXISTS") setDuplicate(true);

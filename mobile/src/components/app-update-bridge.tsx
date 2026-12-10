@@ -102,7 +102,9 @@ export function AppUpdateBridge() {
     }
 
     const startupTimer = setTimeout(() => {
-      if (alive) void checkVersionPolicy();
+      if (!alive) return;
+      void checkOta();
+      void checkVersionPolicy();
     }, 1500);
 
     const subscription = AppState.addEventListener("change", (next) => {

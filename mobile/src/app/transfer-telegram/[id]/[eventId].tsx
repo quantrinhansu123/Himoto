@@ -7,10 +7,12 @@ import {NOTICE_STATUS_LABELS} from '../../../../../shared/contract-telegram';
 import {useSession} from '@/providers/session';
 import {useTelegramWrite} from '@/hooks/use-telegram-write';
 import {useTheme} from '@/theme';
+import {haptics} from '@/lib/haptics';
+import {toast} from '@/components/toast';
 import {Button,Card,InlineError,KeyValueRow,StateView,StatusBadge} from '@/components/ui';
 import {ConfirmEdit} from '@/components/editor-sheet';
 function Telegram({id,eventId}:{id:string;eventId:string}){
-  const {api,session}=useSession(),theme=useTheme(),write=useTelegramWrite(`telegram.transfer:${eventId}`),[focused,setFocused]=useState(false),[review,setReview]=useState<{hash:string;message:string}|null>(null),[resolving,setResolving]=useState(false);
+  const {api,session}=useSession(),theme=useTheme(),write=useTelegramWrite(`telegram.transfer:${eventId}`),[focused,setFocused]=useState(false),[resolving,setResolving]=useState(false);
   useFocusEffect(useCallback(()=>{setFocused(true);return()=>setFocused(false);},[]));
   const query=useQuery({queryKey:['telegram','transfer',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,id,eventId],queryFn:({signal})=>api!.transferTelegram(id,eventId,signal),enabled:focused&&write.checked&&!write.key,retry:false,refetchInterval:q=>!write.busy&&['pending','sending'].includes(q.state.data?.status||'')?2000:false,refetchIntervalInBackground:false});
   const value=query.data,locked=write.busy||!!write.key||!write.checked,text={color:theme.text,fontSize:15,lineHeight:23},muted={color:theme.muted,fontSize:13.5,lineHeight:20};
@@ -24,11 +26,10 @@ function Telegram({id,eventId}:{id:string;eventId:string}){
       <Text selectable style={text}>{value.text}</Text>
       {value.status==='unknown'&&<InlineError message="Chưa rõ Telegram đã nhận hay chưa. Kiểm tra nhóm trước; hệ thống không tự gửi lại."/>}
       <Button secondary label="Kiểm tra ảnh lượt chuyển / nhận" disabled={locked||query.isFetching} onPress={()=>router.push({pathname:'/record-media/[entity]/[id]',params:{entity:'vehicles',id,kind:value.kind,referenceId:eventId}})}/>
-      <Button label={value.status==='sent'?'Đã gửi Telegram điều chuyển':value.status==='pending'||value.status==='sending'?'Đang gửi Telegram điều chuyển':'Gửi Telegram chuyển / nhận xe'} disabled={locked||query.isFetching||!value.can_send} onPress={()=>setReview({hash:value.review,message:`Nơi nhận: ${value.destination_label}\n${value.text}\nChỉ gửi thông báo cho đúng lượt chuyển/nhận đang mở.`})}/>
+      <Button label={value.status==='sent'?'Đã gửi Telegram điều chuyển':value.status==='pending'||value.status==='sending'?'Đang gửi Telegram điều chuyển':'Gửi Telegram chuyển / nhận xe'} loading={write.busy||value.status==='pending'||value.status==='sending'} disabled={locked||query.isFetching||!value.can_send} onPress={()=>{haptics.light();void write.submit(key=>api!.saveTransferTelegram(id,eventId,value.review,key)).then(()=>{haptics.success();toast.success('Đã xếp gửi Telegram điều chuyển.');});}}/>
     </Card>}
     <Button size="sm" secondary label="Làm mới Telegram điều chuyển" loading={query.isFetching} disabled={locked} onPress={()=>void query.refetch()}/>
     {!write.checked&&<Button size="sm" secondary label="Đọc lại mã Telegram" loading={write.busy} onPress={()=>void write.check()}/>}
-    {review&&<ConfirmEdit title="Gửi Telegram điều chuyển?" message={review.message} confirmLabel="Xác nhận xếp gửi Telegram" onCancel={()=>setReview(null)} onConfirm={()=>{const hash=review.hash;setReview(null);void write.submit(key=>api!.saveTransferTelegram(id,eventId,hash,key));}}/>}
     {resolving&&<ConfirmEdit title="Đối chiếu yêu cầu Telegram?" message="Đọc xác nhận gốc nếu đã ghi; khóa mã cũ nếu chưa ghi. Xếp hàng chưa có nghĩa Telegram đã nhận tin." confirmLabel="Đối chiếu với máy chủ" onCancel={()=>setResolving(false)} onConfirm={()=>{setResolving(false);void write.resolve().then(cancelled=>{if(cancelled)void query.refetch();});}}/>}
     {write.exit&&<ConfirmEdit title="Rời Telegram điều chuyển?" busy={write.busy} message="Mã lần gửi vẫn được giữ để đối chiếu trong Tài khoản." confirmLabel="Rời Telegram điều chuyển" onCancel={write.dismissExit} onConfirm={write.leave}/>}
   </ScrollView></SafeAreaView>;

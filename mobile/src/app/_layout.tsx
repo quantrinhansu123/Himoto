@@ -14,6 +14,7 @@ import { NotificationBridge } from "@/components/notification-bridge";
 import { OfflineBanner } from '@/components/offline-banner';
 import { BiometricGate } from '@/components/biometric-gate';
 import { AppUpdateBridge } from '@/components/app-update-bridge';
+import { ToastHost } from '@/components/toast';
 import { ErrorReporterBridge } from '@/components/error-reporter-bridge';
 import { reportMobileError } from '@/lib/error-reporter';
 
@@ -63,6 +64,7 @@ function Navigator() {
       <ErrorReporterBridge />
       <NotificationBridge />
       <SafeAreaProvider style={{ flex: 1 }}>
+      <ToastHost />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: theme.surface },

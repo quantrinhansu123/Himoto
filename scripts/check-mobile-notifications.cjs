@@ -26,10 +26,14 @@ async function run(){
  const api=load(path.join(root,'lib/server/mobile-notifications')),dto=load(path.resolve('shared/mobile-notifications'));
  try{
   await pg.exec(`CREATE SCHEMA himoto;CREATE ROLE himoto_scoped;CREATE ROLE anon;CREATE ROLE authenticated;
-   CREATE TABLE himoto.users(id bigint PRIMARY KEY,store_id bigint,scope_all boolean,access_role text,permissions jsonb,status text DEFAULT 'active');
-   INSERT INTO himoto.users(id,store_id,scope_all,access_role,permissions) VALUES
-     (7,23,false,'branch_manager','["contracts.read","contracts.finalize","contracts.return"]'),
-     (8,24,false,'branch_manager','["contracts.read","contracts.finalize","contracts.return"]');
+   CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text,email text,role text,role_id bigint,store_id bigint,status text DEFAULT 'active',deleted_at timestamptz);
+   CREATE TABLE himoto.management_account_access(user_id bigint PRIMARY KEY,access_role text,store_id bigint,scope_all boolean DEFAULT false,permissions jsonb,enabled boolean DEFAULT true);
+   INSERT INTO himoto.users(id,name,role,store_id,status) VALUES
+     (7,'QA Manager','staff',23,'active'),
+     (8,'QA Other','staff',24,'active');
+   INSERT INTO himoto.management_account_access(user_id,access_role,store_id,scope_all,permissions,enabled) VALUES
+     (7,'branch_manager',23,false,'["contracts.read","contracts.finalize","contracts.return","vehicles.read","vehicles.receive"]',true),
+     (8,'branch_manager',24,false,'["contracts.read","contracts.finalize","contracts.return","vehicles.read","vehicles.receive"]',true);
    CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text);INSERT INTO himoto.stores VALUES(23,'QA Thuê sở hữu','lease_to_own'),(24,'QA khác','rental');
    CREATE TABLE himoto.staff_profiles(id bigint PRIMARY KEY,store_id bigint,user_id bigint,status text DEFAULT 'active');
    INSERT INTO himoto.staff_profiles(id,store_id,user_id) VALUES(701,23,7);
@@ -269,17 +273,14 @@ async function run(){
   await inboxApi.updateMobilePushPreferences(prefSid,{hideLockscreenDetail:false,mutedCategories:[]});
 
   // Shift reminders (07:05 daily, 07:30 pre-shift, 17:50 clock-out, Thu 18:15 next-week)
-  await pg.exec(`ALTER TABLE himoto.users ADD COLUMN IF NOT EXISTS status text DEFAULT 'active';
-    ALTER TABLE himoto.users ADD COLUMN IF NOT EXISTS name text;
-    UPDATE himoto.users SET name='QA User' WHERE name IS NULL;
-    ALTER TABLE himoto.staff_profiles ADD COLUMN IF NOT EXISTS user_id bigint;
+  await pg.exec(`ALTER TABLE himoto.staff_profiles ADD COLUMN IF NOT EXISTS user_id bigint;
     ALTER TABLE himoto.staff_profiles ADD COLUMN IF NOT EXISTS status text DEFAULT 'active';
     INSERT INTO himoto.staff_profiles(id,store_id,user_id,status) VALUES(701,23,7,'active') ON CONFLICT (id) DO UPDATE SET user_id=7,status='active';
     CREATE TABLE IF NOT EXISTS himoto.staff_shift_registrations(staff_id bigint,store_id bigint,work_date date,shift_code text);
     INSERT INTO himoto.staff_shift_registrations VALUES(701,23,'2026-12-10','S');`);
   // 2026-12-10 is a Thursday!
   const dailyRes=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T07:05:00+07:00'),force:true});
-  assert.equal(dailyRes.created,0);
+  assert.equal(dailyRes.created,1);assert.equal(dailyRes.pushed,0);
   const dailyDup=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T07:10:00+07:00'),force:true});
   assert.equal(dailyDup.created,0);
   const preRes=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T07:30:00+07:00'),force:true});
@@ -293,11 +294,17 @@ async function run(){
   const thuRes=await eventsApi.dispatchShiftReminders({nowMs:Date.parse('2026-12-10T18:15:00+07:00'),force:true});
   assert.equal(thuRes.created,1);assert.equal(thuRes.pushed,0);
   const shiftInbox=await inboxApi.readMobileInbox(manager,new URLSearchParams('category=shift'));
-  assert(!shiftInbox.items.some(i=>i.title.includes('Lịch làm việc hôm nay')));
+  assert(shiftInbox.items.some(i=>i.title.includes('Lịch làm việc hôm nay')));
   assert(shiftInbox.items.some(i=>i.title.includes('Sắp vào ca 08:00')));
   assert(shiftInbox.items.some(i=>i.title.includes('Nhắc chấm công ra ca')));
   assert(shiftInbox.items.some(i=>i.title.includes('Nhắc đăng ký ca tuần')));
-  checks.push('Read/unread hides old contract summaries and non-admin GPS; shift pushes expire at start time, dedupe repeated sweeps, and skip daily/registration pushes');
+  // Verify legacy group snapshot rows (GPS/approval spam) are hidden from inbox & unread count
+  await pg.query(`INSERT INTO himoto.management_mobile_notifications (user_id,kind,category,title,body,dedupe_key)
+    VALUES (7,'approval','contract','3 hợp đồng thuê sở hữu chờ duyệt','QA','group:approval:abc123'),
+           (7,'gps_alert','gps','Cảnh báo lệch GPS (36 mục)','QA','group:gps_alert:def456')`);
+  const inboxAfterSpam=await inboxApi.readMobileInbox(admin,new URLSearchParams());
+  assert(!inboxAfterSpam.items.some(i=>i.title.includes('3 hợp đồng')||i.title.includes('Cảnh báo lệch GPS')));
+  checks.push('Read/unread hides old group/GPS snapshots and uses real management_account_access schema; shift reminders fire daily, pre-shift, clock-out and Thu reg window without duplicating');
 
   const {workAsyncStorage}=require('next/dist/server/app-render/work-async-storage.external');
   async function runAfter(call) {

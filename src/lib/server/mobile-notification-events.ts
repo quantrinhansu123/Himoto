@@ -5,7 +5,7 @@ import { ownerDatabase } from './himoto-database';
 import { createAndDispatchNotifications, type InboxNotificationDraft } from './mobile-notification-inbox';
 import { REGISTRATION_SHIFTS } from '../../../shared/mobile-shift-registration';
 import { dutyAddDays, dutyWeekStart } from '../../../shared/mobile-duty-roster';
-import { hasPermission, type PermissionAccount } from '@/lib/management/permissions';
+import { ACCESS_PERMISSIONS, ADMIN_PERMISSIONS, hasPermission, type PermissionAccount } from '@/lib/management/permissions';
 import { canApproveOwnershipContract, isOwnershipApprovalContract } from '@/lib/management/contract-approval';
 import { EFFECTIVE_RENTAL_TYPE_SQL, VEHICLE_ORDER_SQL } from './contract-classification';
 import { readPaymentContext } from './contract-payments';
@@ -41,6 +41,8 @@ function shiftLabel(code: string | null | undefined): string {
 interface ActiveUserRow {
   id: number;
   store_id: number | null;
+  role: string | null;
+  role_id: number | string | null;
   access_role: string | null;
   store_kind: string | null;
   scope_all: boolean | null;
@@ -48,13 +50,25 @@ interface ActiveUserRow {
 }
 
 function toPermissionAccount(row: ActiveUserRow): PermissionAccount & { id: number; store_id: number | null; scope_all: boolean } {
+  const isAdmin = row.access_role === 'admin' || (!row.access_role && (String(row.role || '').toLowerCase() === 'admin' || Number(row.role_id) === 1));
+  const ownershipManager = row.access_role === 'ownership_manager' || (row.access_role === 'branch_manager' && row.store_kind === 'lease_to_own');
+  const accessRole = ownershipManager ? 'ownership_manager' : row.access_role || (isAdmin ? 'admin' : 'staff');
+  const permissions = Array.isArray(row.permissions)
+    ? row.permissions.map(String)
+    : ownershipManager
+      ? [...ACCESS_PERMISSIONS]
+      : isAdmin
+        ? [...ADMIN_PERMISSIONS]
+        : [];
   return {
     id: Number(row.id),
+    role: row.role,
+    role_id: row.role_id,
     store_id: row.store_id == null ? null : Number(row.store_id),
-    scope_all: row.scope_all === true,
-    access_role: row.access_role || 'staff',
+    scope_all: row.scope_all === true || isAdmin,
+    access_role: accessRole,
     store_kind: row.store_kind,
-    permissions: Array.isArray(row.permissions) ? row.permissions.map(String) : [],
+    permissions,
   };
 }
 
@@ -66,10 +80,25 @@ async function activeUsersInStoreOrGlobal(
 ): Promise<number[]> {
   if (storeId === null) return [];
   const res = await db.query(
-    `SELECT u.id, u.store_id, u.access_role, u.scope_all, u.permissions, own.kind AS store_kind
-     FROM himoto.users u LEFT JOIN himoto.stores own ON own.id=u.store_id
+    `SELECT u.id,
+            COALESCE(a.store_id, u.store_id) AS store_id,
+            u.role,
+            u.role_id,
+            a.access_role,
+            a.scope_all,
+            a.permissions,
+            own.kind AS store_kind
+     FROM himoto.users u
+     LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
+     LEFT JOIN himoto.stores own ON own.id = COALESCE(a.store_id, u.store_id)
      WHERE COALESCE(u.status, 'active') = 'active'
-       AND (u.scope_all = true OR u.store_id = $1::bigint)`,
+       AND u.deleted_at IS NULL
+       AND (a.user_id IS NULL OR a.enabled = true)
+       AND (
+         a.scope_all = true
+         OR (a.user_id IS NULL AND (lower(COALESCE(u.role, '')) = 'admin' OR u.role_id = 1))
+         OR COALESCE(a.store_id, u.store_id) = $1::bigint
+       )`,
     [storeId],
   );
   const ids: number[] = [];
@@ -95,8 +124,11 @@ export function notifyShiftRegistrationUpdated(params: {
       `SELECT p.user_id, s.store_name
        FROM himoto.staff_profiles p
        LEFT JOIN himoto.stores s ON s.id = $2::bigint
-       JOIN himoto.users u ON u.id=p.user_id AND COALESCE(u.status,'active')='active'
-       WHERE p.id = $1::bigint AND p.status='active' AND u.access_role IS DISTINCT FROM 'telesale_queue'`,
+       JOIN himoto.users u ON u.id=p.user_id AND COALESCE(u.status,'active')='active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
+       WHERE p.id = $1::bigint AND p.status='active'
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [params.staffId, params.storeId],
     )).rows[0];
     const targetUserId = row?.user_id == null ? null : Number(row.user_id);
@@ -141,8 +173,11 @@ export function notifyDutyScheduleChanged(params: {
       `SELECT p.user_id, s.store_name
        FROM himoto.staff_profiles p
        LEFT JOIN himoto.stores s ON s.id = $2::bigint
-       JOIN himoto.users u ON u.id=p.user_id AND COALESCE(u.status,'active')='active'
-       WHERE p.id = $1::bigint AND p.status='active' AND u.access_role IS DISTINCT FROM 'telesale_queue'`,
+       JOIN himoto.users u ON u.id=p.user_id AND COALESCE(u.status,'active')='active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
+       WHERE p.id = $1::bigint AND p.status='active'
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [params.staffId, params.storeId],
     )).rows[0];
     const targetUserId = row?.user_id == null ? null : Number(row.user_id);
@@ -449,10 +484,12 @@ export async function dispatchShiftReminders(
       `SELECT r.staff_id, r.store_id, r.shift_code, p.user_id, s.store_name
        FROM himoto.staff_shift_registrations r
        JOIN himoto.staff_profiles p ON p.id = r.staff_id AND p.status = 'active' AND p.user_id IS NOT NULL
-       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active'
+       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
        LEFT JOIN himoto.stores s ON s.id = r.store_id
        WHERE r.work_date = $1::date AND r.shift_code IS NOT NULL AND r.shift_code <> 'O'
-         AND u.access_role IS DISTINCT FROM 'telesale_queue'`,
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [clock.date],
     )).rows;
     for (const r of regRows) {
@@ -470,8 +507,8 @@ export async function dispatchShiftReminders(
         source: 'registration',
       });
     }
-  } catch {
-    // Table may not exist in minimal test DBs.
+  } catch (error) {
+    if ((error as { code?: string })?.code !== '42P01') console.error('Shift registration reminder query failed:', (error as { code?: string })?.code || error);
   }
 
   try {
@@ -479,10 +516,12 @@ export async function dispatchShiftReminders(
       `SELECT d.staff_id, d.store_id, d.shift_name, d.starts_at, d.ends_at, p.user_id, s.store_name
        FROM himoto.store_duty_schedules d
        JOIN himoto.staff_profiles p ON p.id = d.staff_id AND p.status = 'active' AND p.user_id IS NOT NULL
-       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active'
+       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
        LEFT JOIN himoto.stores s ON s.id = d.store_id
        WHERE d.deleted_at IS NULL AND d.duty_date = $1::date
-         AND u.access_role IS DISTINCT FROM 'telesale_queue'`,
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [clock.date],
     )).rows;
     for (const d of dutyRows) {
@@ -502,8 +541,8 @@ export async function dispatchShiftReminders(
         });
       }
     }
-  } catch {
-    // Table may not exist in minimal test DBs.
+  } catch (error) {
+    if ((error as { code?: string })?.code !== '42P01') console.error('Duty schedule reminder query failed:', (error as { code?: string })?.code || error);
   }
 
   const todayShifts = [...entries.values()];
@@ -549,11 +588,10 @@ export async function dispatchShiftReminders(
     }
   }
 
-  // An assignment without a start time cannot trigger a pre-shift reminder.
+  // A. 07:00–07:45 VN -> in-app daily work schedule summary for all staff with shifts today.
   if (clock.minutes >= 7 * 60 && clock.minutes <= 7 * 60 + 45 && todayShifts.length) {
     const byStaff = new Map<number, TodayShiftEntry[]>();
     for (const s of todayShifts) {
-      if (s.startHm !== null) continue;
       const list = byStaff.get(s.staffId) || [];
       list.push(s);
       byStaff.set(s.staffId, list);
@@ -620,12 +658,13 @@ export async function dispatchShiftReminders(
             priority: 'high',
           });
         } else if (!openPunch && attendance.some(p => p.clockIn <= endMin) && !storesWithEndReport.has(s.storeId)) {
+          const shiftTitle = /^ca\b/i.test(s.shiftName.trim()) ? s.shiftName.trim() : `Ca ${s.shiftName.trim()}`;
           drafts.push({
             userId: s.userId,
             kind: 'shift_reminder',
             category: 'shift',
             title: `Nhắc nộp báo cáo hết ca · ${s.storeName}`,
-            body: `Ca ${s.shiftName} (${s.endHm}) tại ${s.storeName} đã kết thúc nhưng chưa ghi nhận báo cáo hết ca hôm nay.`,
+            body: `${shiftTitle} (${s.endHm}) tại ${s.storeName} đã kết thúc nhưng chưa ghi nhận báo cáo hết ca hôm nay.`,
             dedupeKey: `shift-report:${clock.date}:${s.staffId}:${s.endHm}`,
             targetScreen: 'shift_report',
             targetParams: {},
@@ -645,9 +684,11 @@ export async function dispatchShiftReminders(
       const unregistered = (await db.query(
         `SELECT p.id AS staff_id, p.user_id
          FROM himoto.staff_profiles p
-         JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active'
+         JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active' AND u.deleted_at IS NULL
+         LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
          WHERE p.status = 'active' AND p.user_id IS NOT NULL AND p.store_id IS NOT NULL
-           AND u.access_role IS DISTINCT FROM 'telesale_queue'
+           AND (a.user_id IS NULL OR a.enabled = true)
+           AND a.access_role IS DISTINCT FROM 'telesale_queue'
            AND NOT EXISTS (
              SELECT 1 FROM himoto.staff_shift_registrations r
              WHERE r.staff_id = p.id

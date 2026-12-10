@@ -12,7 +12,6 @@ import { notificationPushPolicy } from '../../../shared/notification-push-policy
 import {
   DEFAULT_PUSH_PREFERENCES,
   normalizePushPreferences,
-  notificationCategoryForKind,
   type MobileNotificationTargetScreen,
   type MobilePushPreferences,
   type MobilePushStatus,
@@ -51,38 +50,6 @@ function buildGroupRichSummary(group: NotificationState): {
     targetParams: { kind: 'gps_alert' },
     priority: 'high',
   };
-}
-
-async function recordInboxGroupItem(
-  userId: number,
-  group: NotificationState,
-  summary: ReturnType<typeof buildGroupRichSummary>,
-): Promise<number | undefined> {
-  try {
-    const dedupeKey = `group:${group.kind}:${group.fingerprint.slice(0, 24)}`;
-    const res = await ownerDatabase.query(
-      `INSERT INTO himoto.management_mobile_notifications
-         (user_id, kind, category, title, body, dedupe_key, target_screen, target_params, priority)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
-       ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL
-       DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, target_params = EXCLUDED.target_params
-       RETURNING id`,
-      [
-        userId,
-        group.kind,
-        notificationCategoryForKind(group.kind),
-        summary.title,
-        summary.body,
-        dedupeKey,
-        summary.targetScreen,
-        JSON.stringify(summary.targetParams),
-        summary.priority,
-      ],
-    );
-    return res.rows[0] ? Number(res.rows[0].id) : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 export async function testMobilePush(request: NextRequest, userId: number, sessionId: string): Promise<MobilePushTest> {
@@ -214,7 +181,6 @@ export async function dispatchMobilePush(budgetMs = 45000, immediateGps = false)
         next[policy.memberKey] = policy.members;
         if (!group.count || device.state?.[group.kind] === group.fingerprint || !policy.added) continue;
         const summary = buildGroupRichSummary(group);
-        const notificationId = await recordInboxGroupItem(user.id, group, summary);
         if (prefs.mutedCategories.includes('gps')) continue;
         if (Date.now() > deadline - 4000) throw new Error('Push budget exhausted');
         // Check the lease/session immediately before outbound send; concurrent
@@ -245,7 +211,6 @@ export async function dispatchMobilePush(budgetMs = 45000, immediateGps = false)
           priority: summary.priority,
           badge,
           hideLockscreenDetail: prefs.hideLockscreenDetail,
-          notificationId,
         };
         const outcome = await sendMobilePush(device.token, group.kind, rich);
         await ownerDatabase.query(

@@ -9,7 +9,7 @@ export function ContractApprovalSummary({ id }: { id: string }) {
   const { api, session } = useSession(), theme = useTheme();
   const query = useQuery({ queryKey: ['contract-approval-context', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id],
     enabled: !!api, queryFn: ({ signal }) => api!.contractApproval(id, signal) });
-  if (query.isPending) return <Text style={{ color: theme.muted }}>Đang kiểm tra điều kiện duyệt hợp đồng…</Text>;
+  if (query.isPending) return null;
   if (query.isError) return <Card style={{ gap: 12 }}><InlineError message="Chưa kiểm tra được trạng thái duyệt hợp đồng." /><Button secondary label="Kiểm tra lại trạng thái duyệt" onPress={() => void query.refetch()} /></Card>;
   const state = query.data.approval;
   if (!state || state.status === 'cancelled') return null;

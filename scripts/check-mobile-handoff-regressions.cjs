@@ -12,14 +12,15 @@ const react = { useEffect() {}, useRef: value => ({ current: value }), useState(
 } };
 const primitive = new Proxy({}, { get: (_, key) => key });
 const deps = {
-  react, 'react/jsx-runtime': jsx, 'react-native': { ...primitive, View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: v => v }, Platform: { OS: 'android' } },
+  react, 'react/jsx-runtime': jsx, 'react-native': { ...primitive, Modal: 'Modal', Pressable: 'Pressable', View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: v => v }, Platform: { OS: 'android' } },
   'expo-router': { router: { push: value => pushed.push(value) }, Stack: { Screen: 'Screen' }, usePreventRemove() {} },
   'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'lucide-react-native': primitive,
-  '@/lib/catalogue-config': config, '@/lib/print-feedback': { printFailure },
+  '@/lib/catalogue-config': config, '@/lib/print-feedback': { printFailure }, '@/lib/haptics': { haptics: { selection() {}, light() {}, medium() {}, success() {}, warning() {}, error() {} } },
   '@/hooks/use-pull-to-refresh': { usePullToRefresh: (onRefresh) => ({ refreshing: false, onRefresh }) },
   '@/providers/session': { useSession: () => ({ api: {}, session: { user: { permissions: ['contracts.read'] } } }) },
   '@/theme': { useTheme: () => primitive, dateTime: String, money: String }, './ui': { Button: 'Button', Card: 'Card', InfoBanner: 'InfoBanner', InlineError: 'InlineError', KeyValueRow: 'KeyValueRow', StateView: 'StateView', StatusBadge: 'StatusBadge' },
-  './editor-sheet': { ConfirmEdit: 'ConfirmEdit' },
+  './editor-sheet': { ConfirmEdit: 'ConfirmEdit' }, './toast': { toast: { success() {}, info() {}, warning() {}, error() {}, show() {} } },
+  '../../../shared/contract-telegram': domain(path.resolve('shared/contract-telegram')),
   '../../../shared/rental-time': domain(path.resolve('shared/rental-time')),
   '../../../shared/payment-methods': domain(path.resolve('shared/payment-methods')),
   './section-tabs': { SectionTabs: 'SectionTabs' }, './contract-approval-summary': { ContractApprovalSummary: 'Approval' }, './contract-photos-tab': { ContractPhotosTab: 'ContractPhotosTab' }, './collapsible-list': { CollapsibleList: 'CollapsibleList' }, './form-fields': { ChoiceField: 'ChoiceField' }, './print-paper': { PrintPaper: 'PrintPaper' },

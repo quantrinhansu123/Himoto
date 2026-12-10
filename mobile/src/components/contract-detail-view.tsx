@@ -1,6 +1,8 @@
-import React, { useState } from "react";
+import React, { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
   Linking,
+  Modal,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -8,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
+import { uuid } from "expo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -20,27 +23,34 @@ import {
   FileSpreadsheet,
   FileText,
   MessageCircle,
+  MoreHorizontal,
   Phone,
   Printer,
   QrCode,
   RotateCcw,
+  Send,
   Trash2,
   User,
   Wallet,
+  X,
 } from "lucide-react-native";
 import type { MobileRecord } from "@himoto/mobile-contract";
+import { NOTICE_STATUS_LABELS } from "../../../shared/contract-telegram";
 import { rentalDayCount } from "../../../shared/rental-time";
 import { paymentMethodLabel, type PaymentMethod } from "../../../shared/payment-methods";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
+import { haptics } from "@/lib/haptics";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useSession } from "@/providers/session";
 import { dateTime, money, useTheme } from "@/theme";
 import { Button, Card, InfoBanner, InlineError, KeyValueRow, StatusBadge } from "./ui";
+import { ChoiceField } from "./form-fields";
 import { ConfirmEdit } from "./editor-sheet";
 import { SectionTabs } from "./section-tabs";
 import { ContractApprovalSummary } from "./contract-approval-summary";
 import { ContractPhotosTab } from "./contract-photos-tab";
 import { CollapsibleList } from "./collapsible-list";
+import { toast } from "./toast";
 
 // Exact 11 tabs matching Web ContractDetail.tsx (SECTIONS) in order and labels.
 type ContractTab =
@@ -90,29 +100,11 @@ const CHANGE_TONES: Record<string, string> = {
   status: "overdue",
 };
 
-const TELEGRAM_STATUS_LABELS: Record<string, string> = {
-  sent: "Đã gửi",
-  pending: "Đang chờ gửi",
-  sending: "Đang gửi",
-  failed: "Gửi lỗi",
-  retracting: "Đang thu hồi",
-  retracted: "Đã thu hồi",
-  unknown: "Cần đối chiếu",
-};
-
-const FOLLOWUP_CONTACT_LABELS: Record<string, string> = {
-  uncontacted: "Chưa liên hệ",
-  contacted: "Đã liên hệ",
-  unreachable: "Không liên lạc được",
-  promised: "Khách hẹn đóng",
-};
-
-const FOLLOWUP_HANDLING_LABELS: Record<string, string> = {
-  branch: "PGD theo dõi",
-  escalated: "Báo quản lý / thu hồi",
-  recovering: "Đang thu hồi xe",
-  closed: "Đã xử lý xong",
-};
+function telegramStatusLabel(status: string | null | undefined, canResume?: boolean): string {
+  if (canResume) return "Gửi chưa hoàn tất";
+  if (!status) return "Chưa gửi";
+  return NOTICE_STATUS_LABELS[status] || status;
+}
 
 function parseStampMillis(value: string): number {
   if (!value) return NaN;
@@ -135,50 +127,6 @@ function formatRentalDuration(start: string, end: string): string {
   const days = Math.floor(minutes / 1440);
   const hours = Math.ceil((minutes % 1440) / 60);
   return hours === 24 ? `${days + 1} ngày` : `${days} ngày${hours ? ` ${hours} giờ` : ""}`;
-}
-
-function InlineFollowupCard({ id, status }: { id: string; status: string }) {
-  const theme = useTheme();
-  const { api, session } = useSession();
-  const enabled = status !== "draft" && Boolean(api && typeof api.collectionFollowup === "function");
-  const query = useQuery({
-    queryKey: ["collection-followup-inline", api?.origin, session?.user.id, id],
-    queryFn: ({ signal }) => api!.collectionFollowup(id, signal),
-    enabled,
-    staleTime: 15_000,
-    retry: false,
-  });
-  if (status === "draft") return null;
-  const f = query.data?.followup;
-  const hasContent = Boolean(
-    f && (f.customer_condition || f.notes || f.contact_status !== "uncontacted" || f.handling_status !== "branch"),
-  );
-  return (
-    <Card style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Ghi chú tình trạng khách</Text>
-        <Button size="sm" secondary label="Làm mới" loading={query.isFetching} onPress={() => void query.refetch()} />
-      </View>
-      {query.isError && <InlineError message={(query.error as Error).message} />}
-      {query.isPending && !f && <Text style={{ color: theme.muted, fontSize: 13 }}>Đang tải ghi chú tình trạng khách…</Text>}
-      {f && (
-        <View style={{ gap: 2 }}>
-          <KeyValueRow label="Liên hệ" value={FOLLOWUP_CONTACT_LABELS[f.contact_status] || f.contact_status} />
-          <KeyValueRow label="Xử lý" value={FOLLOWUP_HANDLING_LABELS[f.handling_status] || f.handling_status} />
-          <KeyValueRow label="Tình trạng khách" selectable value={f.customer_condition || "Chưa ghi nhận"} />
-          <KeyValueRow label="Ghi chú liên hệ" selectable value={f.notes || "Chưa có ghi chú"} />
-          {!!f.updated_at && <KeyValueRow label="Cập nhật gần nhất" value={dateTime(f.updated_at)} />}
-        </View>
-      )}
-      <Button
-        size="sm"
-        secondary={!hasContent}
-        label={query.data?.can_write === false ? "Xem ghi chú tình trạng khách" : hasContent ? "Cập nhật ghi chú tình trạng khách" : "Thêm ghi chú tình trạng khách"}
-        icon={<FilePenLine size={14} color={!hasContent ? theme.text : theme.primaryText} />}
-        onPress={() => router.push({ pathname: "/collection-followup/[id]", params: { id } })}
-      />
-    </Card>
-  );
 }
 
 function InlineChangesTab({ id }: { id: string }) {
@@ -414,14 +362,39 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
   const theme = useTheme();
   const { api, session } = useSession();
   const isDraft = status === "draft";
+  const preferredKind =
+    status === "completed" || status === "wait_payment"
+      ? "return"
+      : status === "deposit_contract"
+        ? "reservation"
+        : undefined;
+  const [selectedKey, setSelectedKey] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
+
   const query = useQuery({
     queryKey: ["telegram-inline", api?.origin, session?.user.id, id],
     queryFn: ({ signal }) => api!.contractTelegram(id, signal),
     enabled: !isDraft && Boolean(api && typeof api.contractTelegram === "function"),
-    staleTime: 15_000,
+    staleTime: 10_000,
     retry: false,
+    refetchInterval: (q) =>
+      !sending &&
+      q.state.data?.events.some(
+        (e) =>
+          ["pending", "sending", "retracting"].includes(e.status || "") ||
+          e.deliveries?.some((d) => ["pending", "retracting", "processing"].includes(d.retraction_state || "")),
+      )
+        ? 2500
+        : false,
+    refetchIntervalInBackground: false,
   });
+
   const events = Array.isArray(query.data?.events) ? query.data!.events : [];
+  const activeEvent =
+    events.find((e) => e.key === selectedKey) ||
+    (preferredKind ? events.find((e) => e.kind === preferredKind) : undefined) ||
+    events[0];
 
   if (isDraft) {
     return (
@@ -434,50 +407,196 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
     );
   }
 
+  async function sendDirect(action: "send" | "update_summary") {
+    if (!api || !activeEvent || sending) return;
+    haptics.light();
+    setSending(true);
+    setSendError("");
+    try {
+      const requestKey = uuid.v4().toLowerCase();
+      await api.saveContractTelegram(
+        id,
+        action === "update_summary"
+          ? { action: "update_summary", event_key: activeEvent.key, hash: activeEvent.hash, notice_id: activeEvent.notice_id }
+          : { action: "send", event_key: activeEvent.key, hash: activeEvent.hash },
+        requestKey,
+      );
+      haptics.success();
+      toast.success(
+        action === "update_summary"
+          ? "Đã cập nhật nội dung tin Telegram."
+          : "Đã xếp gửi Telegram. Trạng thái sẽ tự cập nhật.",
+      );
+      await query.refetch();
+    } catch (cause) {
+      haptics.error();
+      setSendError(cause instanceof Error ? cause.message : "Chưa gửi được Telegram.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const openFullTelegram = () =>
+    router.push({
+      pathname: "/contract-telegram/[id]",
+      params: {
+        id,
+        ...(activeEvent ? { event: activeEvent.key } : {}),
+        ...(preferredKind ? { eventKind: preferredKind } : {}),
+      },
+    });
+
   return (
-    <Card style={{ gap: 10 }}>
+    <Card style={{ gap: 12 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Gửi thông tin và ảnh vào nhóm Telegram</Text>
         <Button size="sm" secondary label="Làm mới" loading={query.isFetching} onPress={() => void query.refetch()} />
       </View>
+
       {status === "cancelled" && (
         <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
           Hợp đồng đã hủy. Có thể xem lịch sử và thu hồi tin đã gửi.
         </Text>
       )}
       {query.isError && <InlineError message={(query.error as Error).message} />}
-      {query.isPending && !events.length && <Text style={{ color: theme.muted, fontSize: 13.5 }}>Đang tải trạng thái Telegram…</Text>}
-      {events.map((ev) => (
-        <View key={ev.key} style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 8, gap: 4 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <Text style={{ color: theme.text, fontSize: 14, fontWeight: "700", flex: 1 }}>{ev.label}</Text>
-            <StatusBadge
-              status={ev.status === "sent" ? "completed" : ev.status === "failed" ? "overdue" : "pending"}
-              label={ev.status ? TELEGRAM_STATUS_LABELS[ev.status] || ev.status : "Chưa gửi"}
+      {!!sendError && <InlineError message={sendError} />}
+      {query.isPending && !events.length && (
+        <Text style={{ color: theme.muted, fontSize: 13.5 }}>Đang tải nội dung và ảnh Telegram…</Text>
+      )}
+      {!query.isPending && !query.isError && !events.length && (
+        <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+          Chưa có giao dịch hoàn tất. Ảnh đã lưu sẽ tập hợp tại đây sau khi xác nhận giao dịch.
+        </Text>
+      )}
+
+      {events.length > 0 && activeEvent && (
+        <>
+          <ChoiceField
+            label="Giao dịch cần gửi"
+            value={activeEvent.key}
+            searchable={events.length > 5}
+            disabled={sending}
+            choices={events.map((ev) => ({
+              value: ev.key,
+              label: `${ev.label} · ${ev.photo_count} ảnh · ${ev.video_count || 0} video · ${telegramStatusLabel(ev.status, ev.can_resume)}`,
+            }))}
+            onChange={(nextKey) => {
+              haptics.selection();
+              setSelectedKey(nextKey);
+              setSendError("");
+            }}
+          />
+
+          <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10, gap: 6 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800", flex: 1 }}>{activeEvent.label}</Text>
+              <StatusBadge
+                status={
+                  activeEvent.status === "sent"
+                    ? "completed"
+                    : activeEvent.status === "failed" || activeEvent.status === "retraction_failed"
+                      ? "overdue"
+                      : "pending"
+                }
+                label={telegramStatusLabel(activeEvent.status, activeEvent.can_resume)}
+              />
+            </View>
+            <KeyValueRow label="Nơi nhận" value={activeEvent.destination_label || "Theo cấu hình giao dịch"} />
+            <KeyValueRow
+              label="Tệp đính kèm"
+              value={`${activeEvent.photo_count} ảnh · ${activeEvent.video_count || 0} video${
+                (activeEvent.delivery_attachment_count || 0) > 0
+                  ? ` (Đã gửi ${activeEvent.delivery_message_count || 0}/${activeEvent.delivery_attachment_count})`
+                  : ""
+              }`}
             />
+            {!!activeEvent.sent_at && <KeyValueRow label="Thời điểm gửi" value={dateTime(activeEvent.sent_at)} />}
+            {!!activeEvent.preparation_error && <InlineError message={activeEvent.preparation_error} />}
+            {!!activeEvent.permission_error && <InlineError message={activeEvent.permission_error} />}
+            {activeEvent.renewal_receipts_cancelled && (
+              <InlineError message="Phiếu thu kỳ này đã hủy. Chọn kỳ có phiếu thu đang có hiệu lực." />
+            )}
+            {activeEvent.archived_renewal && (
+              <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
+                Kỳ này đã được đưa vào lịch sử. Phiếu thu và tin Telegram trước đó được giữ để đối soát.
+              </Text>
+            )}
+            {!!activeEvent.delivery_error && (
+              <Text style={{ color: theme.danger, fontSize: 13, lineHeight: 19 }}>
+                Lỗi lần trước: {activeEvent.delivery_error}
+                {activeEvent.delivery_error_description ? ` · ${activeEvent.delivery_error_description}` : ""}
+              </Text>
+            )}
+            {activeEvent.unchanged && ["sent", "pending", "sending"].includes(activeEvent.status || "") && (
+              <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
+                {activeEvent.status === "sent"
+                  ? "Telegram đã nhận đủ nội dung và tệp này. Nút gửi được khóa để tránh gửi trùng."
+                  : "Nội dung và tệp này đã vào hàng đợi. Trạng thái sẽ tự cập nhật."}
+              </Text>
+            )}
           </View>
-          <KeyValueRow label="Tệp đính kèm" value={`${ev.photo_count} ảnh · ${ev.video_count || 0} video`} />
-          {!!ev.sent_at && <KeyValueRow label="Thời điểm gửi" value={dateTime(ev.sent_at)} />}
-        </View>
-      ))}
-      <Button
-        size="sm"
-        label={status === "cancelled" ? "Lịch sử Telegram / Thu hồi tin" : "Gửi Telegram"}
-        icon={<MessageCircle size={15} color={theme.primaryText} />}
-        onPress={() =>
-          router.push({
-            pathname: "/contract-telegram/[id]",
-            params: {
-              id,
-              ...(status === "completed" || status === "wait_payment"
-                ? { eventKind: "return" }
-                : status === "deposit_contract"
-                  ? { eventKind: "reservation" }
-                  : {}),
-            },
-          })
-        }
-      />
+
+          {!activeEvent.preparation_error && !!activeEvent.text && (
+            <View
+              style={{
+                backgroundColor: theme.background,
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderRadius: 10,
+                padding: 12,
+              }}
+            >
+              <Text selectable style={{ color: theme.text, fontSize: 13.5, lineHeight: 20 }}>
+                {activeEvent.text}
+              </Text>
+            </View>
+          )}
+
+          {activeEvent.can_update_summary ? (
+            <Button
+              label="Cập nhật nội dung tin đã gửi"
+              icon={<Send size={15} color={theme.primaryText} />}
+              loading={sending}
+              disabled={sending || query.isFetching}
+              onPress={() => void sendDirect("update_summary")}
+            />
+          ) : activeEvent.can_resume || activeEvent.status === "unknown" ? (
+            <Button
+              label={activeEvent.can_resume ? "Gửi tiếp phần Telegram còn thiếu" : "Đối chiếu & gửi lại Telegram"}
+              icon={<MessageCircle size={15} color={theme.primaryText} />}
+              onPress={openFullTelegram}
+            />
+          ) : !activeEvent.preparation_error && !activeEvent.archived_renewal ? (
+            <Button
+              label={
+                activeEvent.unchanged && activeEvent.status === "sent"
+                  ? "Đã gửi Telegram"
+                  : activeEvent.status === "pending" || activeEvent.status === "sending"
+                    ? "Đang gửi Telegram…"
+                    : activeEvent.status === "failed"
+                      ? `Gửi lại Telegram · ${activeEvent.photo_count} ảnh · ${activeEvent.video_count || 0} video`
+                      : `Gửi toàn bộ Telegram · ${activeEvent.photo_count} ảnh · ${activeEvent.video_count || 0} video`
+              }
+              icon={<Send size={15} color={theme.primaryText} />}
+              loading={sending || activeEvent.status === "pending" || activeEvent.status === "sending"}
+              disabled={sending || query.isFetching || !activeEvent.can_send}
+              onPress={() => void sendDirect("send")}
+            />
+          ) : null}
+
+          <Button
+            size="sm"
+            secondary
+            label={
+              activeEvent.deliveries?.length
+                ? "Xem ảnh/video & Thu hồi tin đã gửi"
+                : "Xem ảnh/video & Chi tiết Telegram"
+            }
+            icon={<MessageCircle size={14} color={theme.text} />}
+            onPress={openFullTelegram}
+          />
+        </>
+      )}
     </Card>
   );
 }
@@ -499,6 +618,8 @@ export function ContractDetailView({
   const [callError, setCallError] = useState("");
   const [hideConfirm, setHideConfirm] = useState(false);
   const [hideBusy, setHideBusy] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const id = String(record.id);
   const permissions = session?.user.permissions || [];
@@ -507,7 +628,7 @@ export function ContractDetailView({
     queryKey: ["contract-detail", session?.user.id, id],
     queryFn: ({ signal }) => api!.contractDetail(id, signal),
     enabled: !!api && permissions.includes("contracts.read"),
-    staleTime: 15_000,
+    staleTime: 30_000,
     retry: false,
   });
 
@@ -586,6 +707,258 @@ export function ContractDetailView({
     await detailQuery.refetch();
   });
 
+  const canEditOwnershipTerms =
+    issued &&
+    isOwnership &&
+    permissions.includes("contracts.draft") &&
+    ["admin", "ownership_manager", "ownership_staff"].includes(session?.user.role || "");
+  const canRentBattery = issued && permissions.includes("contracts.draft");
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, [activeTab]);
+
+  function openTab(tab: ContractTab) {
+    haptics.selection();
+    setActiveTab(tab);
+  }
+
+  type FooterAction = {
+    key: string;
+    label: string;
+    icon?: React.ReactNode;
+    primary?: boolean;
+    danger?: boolean;
+    onPress: () => void;
+  };
+  const allActions: FooterAction[] = [];
+  if (status === "draft") {
+    if (permissions.includes("contracts.draft")) {
+      allActions.push({
+        key: "edit-draft",
+        label: "Tiếp tục hoàn tất",
+        primary: true,
+        onPress: () => router.push({ pathname: "/draft/[id]", params: { id } }),
+      });
+    }
+    if (permissions.includes("contracts.finalize")) {
+      allActions.push({
+        key: "finalize",
+        label: "Phát hành HĐ",
+        primary: !permissions.includes("contracts.draft"),
+        onPress: () => router.push({ pathname: "/contract/[id]", params: { id } }),
+      });
+    }
+    allActions.push({
+      key: "print",
+      label: "In hợp đồng",
+      icon: <Printer size={15} color={theme.text} />,
+      onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
+    });
+    if (permissions.includes("contracts.draft")) {
+      allActions.push({
+        key: "hide-draft",
+        label: "Ẩn bản nháp",
+        danger: true,
+        icon: <Trash2 size={15} color={theme.danger} />,
+        onPress: () => router.push({ pathname: "/draft-delete/[id]", params: { id } }),
+      });
+    }
+  } else if (status === "deposit_contract") {
+    if (permissions.includes("contracts.finalize")) {
+      allActions.push({
+        key: "handover",
+        label: "Giao xe đặt cọc",
+        primary: true,
+        icon: <Bike size={15} color={theme.primaryText} />,
+        onPress: () => router.push({ pathname: "/contract/[id]", params: { id } }),
+      });
+    }
+    allActions.push({
+      key: "telegram",
+      label: "Gửi Telegram",
+      icon: <MessageCircle size={15} color={theme.text} />,
+      onPress: () => openTab("telegram"),
+    });
+    if (canEdit) {
+      allActions.push({
+        key: "edit-profile",
+        label: "Bổ sung hồ sơ hợp đồng cọc",
+        icon: <FilePenLine size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "profile" } }),
+      });
+    }
+    if (canPay) {
+      allActions.push({
+        key: "finance",
+        label: "Điền sổ quỹ",
+        icon: <Wallet size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/finance/[id]", params: { id } }),
+      });
+    }
+    allActions.push({
+      key: "qr",
+      label: "Mã QR",
+      icon: <QrCode size={15} color={theme.text} />,
+      onPress: () => router.push({ pathname: "/contract-qr/[id]", params: { id } }),
+    });
+    allActions.push({
+      key: "print",
+      label: "In hợp đồng",
+      icon: <Printer size={15} color={theme.text} />,
+      onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
+    });
+    if (permissions.includes("contracts.finalize")) {
+      allActions.push({
+        key: "no-show",
+        label: "Khách không đến nhận xe",
+        onPress: () => router.push({ pathname: "/contract-operation/[action]/[id]", params: { id, action: "no_show" } }),
+      });
+    }
+    if (permissions.includes("contracts.delete")) {
+      allActions.push({
+        key: "delete-deposit",
+        label: "Xóa hợp đồng cọc",
+        danger: true,
+        icon: <Trash2 size={15} color={theme.danger} />,
+        onPress: () => router.push({ pathname: "/contract-operation/[action]/[id]", params: { id, action: "delete_reservation" } }),
+      });
+    }
+  } else {
+    // Issued contracts: renting, overdue, wait_payment, bad_debt, completed, reserved, cancelled
+    if ((isRenting || isBadDebt) && permissions.includes("contracts.renew") && !isInstallment) {
+      allActions.push({
+        key: "renew",
+        label: "Gia hạn",
+        primary: true,
+        icon: <CalendarPlus size={15} color={theme.primaryText} />,
+        onPress: () => router.push({ pathname: "/renewal/[id]", params: { id } }),
+      });
+    }
+    if (isRenting && permissions.includes("contracts.return")) {
+      allActions.push({
+        key: "return",
+        label: "Trả xe",
+        icon: <RotateCcw size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/return-editor/[id]", params: { id } }),
+      });
+    }
+    if (status === "completed" && permissions.includes("contracts.return")) {
+      allActions.push({
+        key: "return-history",
+        label: "Hồ sơ trả xe",
+        primary: true,
+        icon: <RotateCcw size={15} color={theme.primaryText} />,
+        onPress: () => router.push({ pathname: "/return-correction/[id]", params: { id } }),
+      });
+    }
+    if (isBadDebt && permissions.includes("contracts.settle")) {
+      allActions.push({
+        key: "close-bad-debt",
+        label: "Đóng hợp đồng nợ xấu",
+        primary: !allActions.some((a) => a.primary),
+        icon: <FileCheck size={15} color={!allActions.some((a) => a.primary) ? theme.primaryText : theme.text} />,
+        onPress: () => router.push({ pathname: "/contract-operation/[action]/[id]", params: { action: "payment_settlement", id, mode: "close_unpaid" } }),
+      });
+    }
+    if (canRecoverVehicle) {
+      allActions.push({
+        key: "recover",
+        label: "Thu hồi xe nợ xấu",
+        danger: true,
+        icon: <AlertTriangle size={15} color={theme.danger} />,
+        onPress: () => router.push({ pathname: "/recovery-editor/[id]", params: { id } }),
+      });
+    }
+    allActions.push({
+      key: "telegram",
+      label: status === "cancelled" ? "Lịch sử Telegram" : "Gửi Telegram",
+      icon: <MessageCircle size={15} color={theme.text} />,
+      onPress: () => openTab("telegram"),
+    });
+    if (isRenting && permissions.includes("contracts.return")) {
+      allActions.push({
+        key: "swap",
+        label: "Đổi xe",
+        icon: <ArrowLeftRight size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/swap-editor/[id]", params: { id } }),
+      });
+    }
+    if (canPay) {
+      allActions.push({
+        key: "finance",
+        label: "Điền sổ quỹ",
+        icon: <Wallet size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/finance/[id]", params: { id } }),
+      });
+    }
+    if (status !== "cancelled") {
+      allActions.push({
+        key: "qr",
+        label: "Mã QR / Nhập phiếu chi",
+        icon: <QrCode size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/contract-qr/[id]", params: { id } }),
+      });
+    }
+    if (canEdit) {
+      allActions.push({
+        key: "edit",
+        label: "Sửa hợp đồng",
+        icon: <FilePenLine size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id } }),
+      });
+    }
+    if (canEditOwnershipTerms) {
+      allActions.push({
+        key: "ownership-terms",
+        label: "Sửa loại HĐ / mức đóng ngày",
+        icon: <FilePenLine size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/ownership-terms/[id]", params: { id } }),
+      });
+    }
+    if (canRentBattery) {
+      allActions.push({
+        key: "battery",
+        label: "Thuê pin / sạc",
+        icon: <BatteryCharging size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/battery-contracts", params: { source: id } }),
+      });
+    }
+    if (record.reminderEligible && permissions.some((p) => p === "contracts.draft" || p === "finance.write")) {
+      allActions.push({
+        key: "reminder",
+        label: "Nhắc nợ",
+        icon: <MessageCircle size={15} color={theme.text} />,
+        onPress: () => router.push({ pathname: "/reminder-editor/[id]", params: { id } }),
+      });
+    }
+    if (issued) {
+      allActions.push({
+        key: "lifecycle",
+        label: "Trạng thái & xử lý",
+        onPress: () => openTab("lifecycle"),
+      });
+    }
+    allActions.push({
+      key: "print",
+      label: "In hợp đồng",
+      icon: <Printer size={15} color={theme.text} />,
+      onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
+    });
+    if (status === "completed" && permissions.includes("contracts.delete")) {
+      allActions.push({
+        key: "hide-contract",
+        label: "Ẩn hợp đồng",
+        danger: true,
+        icon: <Trash2 size={15} color={theme.danger} />,
+        onPress: () => setHideConfirm(true),
+      });
+    }
+  }
+
+  const barActions = allActions.slice(0, 2);
+  const sheetActions = allActions.slice(2);
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
       {/* Contract Top Header */}
@@ -621,12 +994,13 @@ export function ContractDetailView({
         <SectionTabs
           sections={CONTRACT_TABS}
           active={activeTab}
-          onChange={(tab) => setActiveTab(tab)}
+          onChange={(tab) => openTab(tab)}
         />
       </View>
 
       {/* Main Content Area */}
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl
@@ -650,280 +1024,6 @@ export function ContractDetailView({
             tone="warning"
             title="Đã đóng hợp đồng nợ xấu"
             message={`Đóng lúc ${dateTime(detail.badDebtClosedAt)}. Công nợ và thu hồi xe vẫn tiếp tục theo dõi.`}
-          />
-        )}
-
-        {detail?.paymentMismatch && (
-          <InfoBanner
-            tone="danger"
-            title="Lệch số thu giữa phiếu và hợp đồng"
-            message={`Tổng thực thu theo phiếu đã duyệt là ${money(detail.receiptsPaid)}, khác số ${money(detail.paidAmount)} trên hợp đồng. Cần đối chiếu trước khi quyết toán.`}
-          />
-        )}
-
-        {/* Quick Priority Action Bar matching Web ContractDetail footer button labels */}
-        {(isRenting || isBadDebt) && (
-          <Card style={[styles.priorityCard, { borderColor: theme.primary, backgroundColor: theme.surface }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800", flex: 1 }}>
-                Thao tác tại quầy
-              </Text>
-              <StatusBadge
-                status={status}
-                label={contextualStatusLabel("contracts", status)}
-              />
-            </View>
-
-            <View style={styles.priorityBtnRow}>
-              {permissions.includes("contracts.renew") && !isInstallment && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  label="Gia hạn"
-                  icon={<CalendarPlus size={15} color={theme.primaryText} />}
-                  onPress={() => router.push({ pathname: "/renewal/[id]", params: { id } })}
-                />
-              )}
-              {isRenting && permissions.includes("contracts.return") && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="Trả xe"
-                  icon={<RotateCcw size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/return-editor/[id]", params: { id } })}
-                />
-              )}
-            </View>
-
-            <View style={styles.priorityBtnRow}>
-              {isRenting && permissions.includes("contracts.return") && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="Đổi xe"
-                  icon={<ArrowLeftRight size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/swap-editor/[id]", params: { id } })}
-                />
-              )}
-              {permissions.includes("finance.write") && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="Điền sổ quỹ"
-                  icon={<Wallet size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/finance/[id]", params: { id } })}
-                />
-              )}
-            </View>
-
-            <View style={styles.priorityBtnRow}>
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label="Gửi Telegram"
-                icon={<MessageCircle size={15} color={theme.text} />}
-                onPress={() => setActiveTab("telegram")}
-              />
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label="In hợp đồng"
-                icon={<Printer size={15} color={theme.text} />}
-                onPress={() => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } })}
-              />
-            </View>
-
-            <View style={styles.priorityBtnRow}>
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label="Mã QR"
-                icon={<QrCode size={15} color={theme.text} />}
-                onPress={() => router.push({ pathname: "/contract-qr/[id]", params: { id } })}
-              />
-              {canEdit && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="Sửa hợp đồng"
-                  icon={<FilePenLine size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })}
-                />
-              )}
-            </View>
-
-            {record.reminderEligible && permissions.some((p) => p === "contracts.draft" || p === "finance.write") && (
-              <Button
-                size="sm"
-                secondary
-                label="Nhắc nợ"
-                icon={<MessageCircle size={15} color={theme.text} />}
-                onPress={() => router.push({ pathname: "/reminder-editor/[id]", params: { id } })}
-              />
-            )}
-
-            {isBadDebt && permissions.includes("contracts.settle") && (
-              <Button
-                size="sm"
-                label="Đóng hợp đồng nợ xấu"
-                icon={<FileCheck size={15} color={theme.primaryText} />}
-                onPress={() => router.push({ pathname: "/contract-operation/[action]/[id]", params: { action: "payment_settlement", id, mode: "close_unpaid" } })}
-              />
-            )}
-          </Card>
-        )}
-
-        {/* Quick Action Card for completed / reserved / cancelled contracts matching Web ContractDetail footer */}
-        {!isRenting && !isBadDebt && !isDraft && (
-          <Card style={[styles.priorityCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800", flex: 1 }}>
-                Thao tác tại quầy
-              </Text>
-              <StatusBadge status={status} label={contextualStatusLabel("contracts", status)} />
-            </View>
-            <View style={styles.priorityBtnRow}>
-              {canPay && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  label="Điền sổ quỹ"
-                  icon={<Wallet size={15} color={theme.primaryText} />}
-                  onPress={() => router.push({ pathname: "/finance/[id]", params: { id } })}
-                />
-              )}
-              {status === "completed" && permissions.includes("contracts.return") && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="Hồ sơ trả xe"
-                  icon={<RotateCcw size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/return-correction/[id]", params: { id } })}
-                />
-              )}
-              {status !== "cancelled" && status !== "completed" && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="Mã QR"
-                  icon={<QrCode size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/contract-qr/[id]", params: { id } })}
-                />
-              )}
-            </View>
-            <View style={styles.priorityBtnRow}>
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label={status === "cancelled" ? "Lịch sử Telegram" : "Gửi Telegram"}
-                icon={<MessageCircle size={15} color={theme.text} />}
-                onPress={() => setActiveTab("telegram")}
-              />
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label="In hợp đồng"
-                icon={<Printer size={15} color={theme.text} />}
-                onPress={() => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } })}
-              />
-            </View>
-            {canEdit && (
-              <Button
-                size="sm"
-                secondary
-                label="Sửa hợp đồng"
-                icon={<FilePenLine size={15} color={theme.text} />}
-                onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })}
-              />
-            )}
-          </Card>
-        )}
-
-        {/* Draft / Deposit Quick Action matching Web ContractDetail footer */}
-        {isDraft && (
-          <Card style={[styles.priorityCard, { borderColor: theme.primary }]}>
-            <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800" }}>
-              {status === "draft" ? "Xử lý Hợp đồng nháp" : "Xử lý Hợp đồng đặt cọc"}
-            </Text>
-            {status === "draft" && permissions.includes("contracts.draft") && (
-              <Button
-                size="sm"
-                label="Tiếp tục hoàn tất hợp đồng"
-                onPress={() => router.push({ pathname: "/draft/[id]", params: { id } })}
-              />
-            )}
-            {permissions.includes("contracts.finalize") && (
-              <Button
-                size="sm"
-                secondary={status === "draft"}
-                label={status === "draft" ? "Rà soát & Phát hành hợp đồng" : "Giao xe đã đặt cọc"}
-                onPress={() => router.push({ pathname: "/contract/[id]", params: { id } })}
-              />
-            )}
-            {status === "deposit_contract" && canEdit && (
-              <Button
-                size="sm"
-                secondary
-                label="Bổ sung hồ sơ hợp đồng cọc"
-                onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "profile" } })}
-              />
-            )}
-            {status === "deposit_contract" && permissions.includes("contracts.finalize") && (
-              <Button
-                size="sm"
-                secondary
-                label="Khách không đến nhận xe"
-                onPress={() => router.push({ pathname: "/contract-operation/[action]/[id]", params: { id, action: "no_show" } })}
-              />
-            )}
-            {status === "deposit_contract" && (
-              <Button
-                size="sm"
-                secondary
-                label="Gửi Telegram"
-                icon={<MessageCircle size={15} color={theme.text} />}
-                onPress={() => router.push({ pathname: "/contract-telegram/[id]", params: { id, eventKind: "reservation" } })}
-              />
-            )}
-            {status === "deposit_contract" && permissions.includes("contracts.delete") && (
-              <Button
-                size="sm"
-                danger
-                label="Xóa hợp đồng cọc"
-                onPress={() => router.push({ pathname: "/contract-operation/[action]/[id]", params: { id, action: "delete_reservation" } })}
-              />
-            )}
-            {status === "draft" && permissions.includes("contracts.draft") && (
-              <Button
-                size="sm"
-                danger
-                label="Ẩn bản nháp"
-                icon={<Trash2 size={15} color={theme.danger} />}
-                onPress={() => router.push({ pathname: "/draft-delete/[id]", params: { id } })}
-              />
-            )}
-          </Card>
-        )}
-
-        {/* Bad debt recovery shortcut */}
-        {canRecoverVehicle && (
-          <Button
-            size="sm"
-            danger
-            label="Thu hồi xe nợ xấu"
-            icon={<AlertTriangle size={16} color={theme.danger} />}
-            onPress={() => router.push({ pathname: "/recovery-editor/[id]", params: { id } })}
           />
         )}
 
@@ -1020,53 +1120,6 @@ export function ContractDetailView({
             </Card>
 
             <ContractApprovalSummary id={id} />
-
-            <Card style={{ gap: 8 }}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Chỉnh sửa & phát hành</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {issued && canEdit && (
-                  <Button
-                    size="sm"
-                    equalWidth
-                    secondary
-                    label="Sửa hợp đồng"
-                    icon={<FilePenLine size={14} color={theme.text} />}
-                    onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })}
-                  />
-                )}
-                <Button
-                  size="sm"
-                  equalWidth
-                  label="In hợp đồng"
-                  icon={<Printer size={14} color={theme.primaryText} />}
-                  onPress={() => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } })}
-                />
-              </View>
-              {issued && canEdit && (
-                <Button
-                  size="sm"
-                  secondary
-                  label="Bổ sung hồ sơ nhẹ (giữ duyệt & tiền/kho)"
-                  onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "profile" } })}
-                />
-              )}
-              {issued && isOwnership && permissions.includes("contracts.draft") && ["admin", "ownership_manager", "ownership_staff"].includes(session?.user.role || "") && (
-                <Button
-                  size="sm"
-                  secondary
-                  label="Sửa loại HĐ / mức đóng ngày"
-                  onPress={() => router.push({ pathname: "/ownership-terms/[id]", params: { id } })}
-                />
-              )}
-              {issued && permissions.includes("contracts.return") && (
-                <Button
-                  size="sm"
-                  secondary
-                  label="Hồ sơ trả xe"
-                  onPress={() => router.push({ pathname: "/return-correction/[id]", params: { id } })}
-                />
-              )}
-            </Card>
           </View>
         )}
 
@@ -1182,8 +1235,6 @@ export function ContractDetailView({
               </View>
             </Card>
 
-            <InlineFollowupCard id={id} status={status} />
-
             {detail && detail.customer.relatives.length > 0 && (
               <Card style={{ gap: 6 }}>
                 <Text style={[styles.cardTitle, { color: theme.text }]}>Người thân ({detail.customer.relatives.length})</Text>
@@ -1283,6 +1334,14 @@ export function ContractDetailView({
                   <KeyValueRow label="Tổng chi (đã duyệt)" valueColor={theme.danger} value={money(detail.receipts.spent)} />
                   <KeyValueRow label="Chênh lệch" strong value={money(detail.receipts.net)} />
                 </View>
+              )}
+
+              {detail?.paymentMismatch && (
+                <InfoBanner
+                  tone="warning"
+                  title="Cần đối chiếu số thu"
+                  message={`Số thu thuê / phí theo phiếu (sau hoàn tiền thuê) là ${money(detail.receiptsPaid)}, khác số tổng hợp ${money(detail.paidAmount)} đang lưu trên hợp đồng. Cần đối chiếu trước khi quyết toán.`}
+                />
               )}
 
               {record.monitoring && (
@@ -1397,42 +1456,15 @@ export function ContractDetailView({
               <KeyValueRow label="Cảnh báo" selectable value={detail?.customer.customerNote || record.customerNote} />
             </Card>
 
-            <InlineFollowupCard id={id} status={status} />
-
             <Card style={{ gap: 8 }}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Hồ sơ & Chứng từ</Text>
+              <Text style={[styles.cardTitle, { color: theme.text }]}>Ảnh hợp đồng đã ký & bill chuyển khoản</Text>
               <Button
                 size="sm"
                 secondary
-                label="Ảnh hợp đồng đã ký & bill chuyển khoản"
+                label="Xem / tải ảnh hợp đồng & bill"
                 icon={<FileText size={14} color={theme.text} />}
                 onPress={() => router.push({ pathname: "/record-media/[entity]/[id]", params: { entity: "contracts", id, kind: "rental", referenceId: id } })}
               />
-              <Button
-                size="sm"
-                label="In hợp đồng"
-                icon={<Printer size={15} color={theme.primaryText} />}
-                onPress={() => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } })}
-              />
-              {issued && canEdit && (
-                <Button
-                  size="sm"
-                  secondary
-                  label="Sửa hợp đồng"
-                  icon={<FilePenLine size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })}
-                />
-              )}
-              {status === "completed" && permissions.includes("contracts.delete") && (
-                <Button
-                  size="sm"
-                  danger
-                  disabled={hideBusy}
-                  label="Ẩn hợp đồng"
-                  icon={<Trash2 size={15} color={theme.danger} />}
-                  onPress={() => setHideConfirm(true)}
-                />
-              )}
             </Card>
           </View>
         )}
@@ -1457,6 +1489,90 @@ export function ContractDetailView({
         {/* TAB 11: TELEGRAM */}
         {activeTab === "telegram" && <InlineTelegramTab id={id} status={status} />}
       </ScrollView>
+
+      {/* Sticky Web-Matched Bottom Action Bar (replaces oversized mid-page card) */}
+      {allActions.length > 0 && (
+        <View style={[styles.stickyBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
+          <View style={styles.stickyBarInner}>
+            {barActions.map((act) => (
+              <View key={act.key} style={{ flex: 1 }}>
+                <Button
+                  size="sm"
+                  secondary={!act.primary}
+                  danger={act.danger}
+                  label={act.label}
+                  icon={act.icon}
+                  onPress={() => {
+                    haptics.light();
+                    act.onPress();
+                  }}
+                />
+              </View>
+            ))}
+            {sheetActions.length > 0 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Thao tác khác"
+                onPress={() => {
+                  haptics.selection();
+                  setMoreOpen(true);
+                }}
+                style={({ pressed }) => [
+                  styles.moreBtn,
+                  {
+                    borderColor: theme.border,
+                    backgroundColor: theme.background,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <MoreHorizontal size={20} color={theme.text} />
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* Overflow Action Sheet matching remaining Web ContractDetail footer buttons */}
+      <Modal visible={moreOpen} transparent animationType="fade" onRequestClose={() => setMoreOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)}>
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={[styles.sheetBody, { backgroundColor: theme.surface, borderColor: theme.border }]}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <Text style={{ color: theme.text, fontSize: 16, fontWeight: "800" }}>
+                Thao tác hợp đồng · {detail?.code || record.code}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đóng"
+                onPress={() => setMoreOpen(false)}
+                style={{ padding: 6 }}
+              >
+                <X size={20} color={theme.muted} />
+              </Pressable>
+            </View>
+            <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
+              {sheetActions.map((act) => (
+                <Button
+                  key={act.key}
+                  size="sm"
+                  secondary={!act.primary}
+                  danger={act.danger}
+                  label={act.label}
+                  icon={act.icon}
+                  onPress={() => {
+                    haptics.light();
+                    setMoreOpen(false);
+                    act.onPress();
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {hideConfirm && (
         <ConfirmEdit
@@ -1503,20 +1619,48 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
+    paddingBottom: 24,
     gap: 12,
     maxWidth: 760,
     width: "100%",
     alignSelf: "center",
   },
-  priorityCard: {
-    gap: 10,
-    padding: 14,
-    borderWidth: 1.5,
-    borderRadius: 14,
+  stickyBar: {
+    borderTopWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
-  priorityBtnRow: {
+  stickyBarInner: {
     flexDirection: "row",
+    alignItems: "center",
     gap: 8,
+    maxWidth: 760,
+    width: "100%",
+    alignSelf: "center",
+  },
+  moreBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "flex-end",
+  },
+  sheetBody: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderTopWidth: 1,
+    padding: 18,
+    paddingBottom: 28,
+    gap: 8,
+    maxWidth: 760,
+    width: "100%",
+    alignSelf: "center",
   },
   cardTitle: {
     fontSize: 15.5,

@@ -42,6 +42,7 @@ import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { haptics } from "@/lib/haptics";
 import { cardShadow, money, useTheme, roles } from "@/theme";
 import { ManagementDrawer } from "@/components/management-drawer";
 import { backfillActions } from "../../../../shared/mobile-backfill";
@@ -175,15 +176,17 @@ export default function Overview() {
     );
   }, [selectedStore, workspace.data?.stores,session?.user.allowedStores]);
 
-  const handleQuickReturn = () => {
+  const handleQuickLookup = (action: "return" | "renew" | "active") => {
     const query = plate.trim();
     if (!query) return;
+    haptics.light();
     Keyboard.dismiss();
     router.push({
       pathname: "/operation-contracts/[action]",
-      params: { action: "return", query, store: selectedStore },
+      params: { action, query, store: selectedStore },
     });
   };
+  const handleQuickReturn = () => handleQuickLookup(grants.includes("contracts.return") ? "return" : grants.includes("contracts.renew") ? "renew" : "active");
 
   const grants = session?.user.permissions || [];
   const canReadAllStores = Boolean(session?.user.allStores || session?.user.allStoresRead);
@@ -615,17 +618,17 @@ export default function Overview() {
           })()}
         </View>
 
-        {/* Khung Nhận trả xe nhanh theo biển số / SĐT (Chuẩn Web) */}
-        {grants.includes("contracts.return") && (
+        {/* Khung Nhận trả / xử lý xe nhanh theo biển số / SĐT */}
+        {grants.includes("contracts.read") && (
           <Card style={{ gap: 12, padding: 16 }}>
             <View style={{ gap: 4 }}>
               <Text
                 style={{ color: theme.text, fontSize: 16, fontWeight: "700" }}
               >
-                Nhận trả xe nhanh theo biển số / SĐT
+                Tìm nhanh theo biển số / SĐT
               </Text>
               <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 18 }}>
-                Tìm hợp đồng đang thuê & trả xe
+                Gõ biển số hoặc SĐT để mở thẳng Trả xe, Gia hạn hoặc Xem hợp đồng
               </Text>
             </View>
             <View style={{ flexDirection: "row", gap: 8 }}>
@@ -660,11 +663,34 @@ export default function Overview() {
                 )}
               </View>
               <Button
-                label="Trả xe"
+                label={grants.includes("contracts.return") ? "Trả xe" : "Tìm"}
                 disabled={!plate.trim()}
                 onPress={handleQuickReturn}
               />
             </View>
+            {plate.trim().length > 0 && (
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {grants.includes("contracts.renew") && (
+                  <View style={{ flex: 1 }}>
+                    <Button
+                      size="sm"
+                      secondary
+                      label="Gia hạn"
+                      icon={<CalendarPlus size={14} color={theme.text} />}
+                      onPress={() => handleQuickLookup("renew")}
+                    />
+                  </View>
+                )}
+                <View style={{ flex: 1 }}>
+                  <Button
+                    size="sm"
+                    secondary
+                    label="Xem HĐ đang thuê"
+                    onPress={() => handleQuickLookup("active")}
+                  />
+                </View>
+              </View>
+            )}
           </Card>
         )}
 
