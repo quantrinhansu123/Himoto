@@ -1,24 +1,308 @@
-import {Text,View} from 'react-native';
-import {useState} from 'react';
-import {useQuery,useQueryClient} from '@tanstack/react-query';
-import {useSession} from '@/providers/session';
-import {useTheme} from '@/theme';
-import {PhotoBatch} from './photo-batch';
-import {BillPhoto} from './bill-photo';
-import {Button,InlineError} from './ui';
-import {BatteryTelegramStatus} from './battery-telegram-status';
-export function BatteryPhotoBatch({id,eventKey,title,queueId,allowSave=true,autoSave=false,onPendingChange}:{id:string;eventKey:string;title:string;queueId?:string;allowSave?:boolean;autoSave?:boolean;onPendingChange?:(pending:boolean)=>void}){
-  const{api,session}=useSession(),theme=useTheme(),cache=useQueryClient();
-  const[pending,setPending]=useState(true),[preview,setPreview]=useState<string|null>(null);
-  const query=useQuery({queryKey:['battery-media',session!.user.id,id,eventKey],queryFn:({signal})=>api!.batteryMedia(id,eventKey,signal),retry:false});
-  return <View style={{gap:14}}><Text accessibilityRole="header" style={{color:theme.text,fontSize:20,fontWeight:'700'}}>{title}</Text>
-    {query.isError&&<InlineError message={query.error.message}/>}
-    {query.data?.rows.map((file,index)=><View key={file.id} style={{gap:10}}><Button secondary label={`${preview===file.id?'Thu gọn':'Xem'} ảnh pin đã lưu ${index+1}`} onPress={()=>setPreview(preview===file.id?null:file.id)}/>{preview===file.id&&<BillPhoto context="pin / sạc" source={api!.batteryMediaSource(id,eventKey,file.id)} label={`Ảnh pin đã lưu ${index+1}`}/>}</View>)}
-    <PhotoBatch key={`${id}:${eventKey}`} disabled={query.data?.canWrite!==true} allowSave={allowSave} autoSave={autoSave} adapter={{identity:queueId??`battery:${id}:${eventKey}`,label:'Ảnh và chứng từ của lượt pin / sạc',operation:`battery.media:${id}`,conflicts:['media','update','delete','renew','collect_renewal','return'].map(kind=>`battery.${kind}:${id}`),
-      prepare:async row=>{if(row.recordId!==undefined&&row.recordId!==Number(id))throw Error('Bộ ảnh thuộc hồ sơ pin khác.');row.recordId=Number(id);if(query.data?query.data.canWrite!==true:!(await api!.batteryMedia(id,eventKey)).canWrite)throw Error('Không có quyền lưu ảnh lượt pin này.');return{eventKey};},
-      upload:async(row,_attempt,bytes)=>{await api!.saveBatteryMedia(id,eventKey,row.id,bytes,row.key);},
-    }} nextSlot={rows=>`battery-${rows.length+1}`} onPendingChange={value=>{setPending(value);onPendingChange?.(value);}} onSaved={()=>{void query.refetch();void cache.invalidateQueries({queryKey:['battery-telegram']});}}/>
-    <Button secondary label="Tải lại ảnh của lượt pin" loading={query.isFetching} onPress={()=>{void query.refetch();}}/>
-    <BatteryTelegramStatus id={id} requestKey={eventKey} disabled={pending||!allowSave} title={query.data?.action==='renew'?'Telegram gia hạn pin':query.data?.action==='collect_renewal'?'Telegram thu nợ gia hạn pin':query.data?.action==='return'?'Telegram trả pin / sạc':eventKey==='rental'?'Telegram thuê pin / sạc':'Telegram thao tác pin / sạc'}/>
-  </View>;
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Text, View } from "react-native";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { uuid } from "expo";
+import { Camera, ImagePlus } from "lucide-react-native";
+import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { openPhotoBatchStore } from "@/lib/photo-batch-store";
+import { photoBatchScopeKey, type BatchPhoto } from "@/lib/photo-batch";
+import { selectRecordMediaPhotos } from "@/lib/record-media-photo";
+import { useTheme } from "@/theme";
+import { BillPhoto, PhotoGrid, PhotoGridCell } from "./bill-photo";
+import { Button, Card, InfoBanner, InlineError } from "./ui";
+import { BatteryTelegramStatus } from "./battery-telegram-status";
+import { toast } from "./toast";
+
+export function BatteryPhotoBatch({
+  id,
+  eventKey,
+  title,
+  queueId,
+  allowSave = true,
+  autoSave = false,
+  onPendingChange,
+}: {
+  id: string;
+  eventKey: string;
+  title: string;
+  queueId?: string;
+  allowSave?: boolean;
+  autoSave?: boolean;
+  onPendingChange?: (pending: boolean) => void;
+}) {
+  const { api, session } = useSession();
+  const theme = useTheme();
+  const cache = useQueryClient();
+  const [uploading, setUploading] = useState(false);
+  const [statusText, setStatusText] = useState("");
+  const [error, setError] = useState("");
+  const [stagedRows, setStagedRows] = useState<BatchPhoto[]>([]);
+
+  const alive = useRef(true);
+  const running = useRef(false);
+  const autoRan = useRef(false);
+  const pickerAbort = useRef<AbortController | null>(null);
+
+  const scope = useMemo(
+    () =>
+      api && session
+        ? {
+            origin: api.origin,
+            userId: session.user.id,
+            storeId: session.user.allStores ? null : session.user.storeId,
+            allStores: session.user.allStores,
+          }
+        : null,
+    [api, session],
+  );
+
+  const query = useQuery({
+    queryKey: ["battery-media", session!.user.id, id, eventKey],
+    queryFn: ({ signal }) => api!.batteryMedia(id, eventKey, signal),
+    retry: false,
+  });
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      pickerAbort.current?.abort();
+    };
+  }, []);
+
+  const unsavedStaged = stagedRows.filter((r) => r.state !== "saved");
+  const hasPending = uploading || unsavedStaged.length > 0;
+
+  useEffect(() => {
+    onPendingChange?.(hasPending);
+  }, [hasPending, onPendingChange]);
+
+  async function flushStagedQueue() {
+    if (!api || !scope || !queueId || !allowSave || running.current) return;
+    running.current = true;
+    setUploading(true);
+    setError("");
+    try {
+      const store = await openPhotoBatchStore(photoBatchScopeKey(scope, queueId));
+      const rows = await store.list();
+      if (!alive.current) return;
+      setStagedRows(rows);
+      const pending = rows.filter((r) => r.state !== "saved");
+      let uploaded = 0;
+      for (let i = 0; i < pending.length; i++) {
+        if (!alive.current) return;
+        const row = pending[i];
+        setStatusText(`Đang tải ảnh ${i + 1}/${pending.length}…`);
+        const photo = await store.photo(row);
+        try {
+          const bytes = await photo.bytes();
+          await api.saveBatteryMedia(id, eventKey, row.id, bytes, row.key);
+        } finally {
+          photo.dispose();
+        }
+        await store.update({ ...row, state: "saved", error: "" });
+        uploaded += 1;
+        const nextRows = await store.list();
+        if (alive.current) setStagedRows(nextRows);
+      }
+      if (alive.current && uploaded > 0) {
+        haptics.success();
+        toast.success(`Đã tải ${uploaded} ảnh lên hồ sơ pin.`);
+        void query.refetch();
+        void cache.invalidateQueries({ queryKey: ["battery-telegram"] });
+      }
+    } catch (cause) {
+      if (alive.current) {
+        haptics.error();
+        setError((cause as Error).message || "Chưa tải hết ảnh pin. Bấm thử lại bên dưới.");
+      }
+    } finally {
+      running.current = false;
+      if (alive.current) {
+        setUploading(false);
+        setStatusText("");
+      }
+    }
+  }
+
+  const flushRef = useRef(flushStagedQueue);
+  useEffect(() => {
+    flushRef.current = flushStagedQueue;
+  });
+
+  useEffect(() => {
+    if (!queueId || !scope) return;
+    let cancelled = false;
+    void openPhotoBatchStore(photoBatchScopeKey(scope, queueId))
+      .then((store) => store.list())
+      .then((rows) => {
+        if (!cancelled) {
+          setStagedRows(rows);
+          if (autoSave && allowSave && !autoRan.current && rows.some((r) => r.state !== "saved")) {
+            autoRan.current = true;
+            void flushRef.current();
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [queueId, scope, autoSave, allowSave]);
+
+  async function pickAndUpload(camera: boolean) {
+    if (!api || running.current || !allowSave || query.data?.canWrite !== true) return;
+    running.current = true;
+    setUploading(true);
+    setError("");
+    const controller = new AbortController();
+    pickerAbort.current = controller;
+    let uploaded = 0;
+    try {
+      await selectRecordMediaPhotos(camera, controller.signal, async (photo) => {
+        if (!alive.current || controller.signal.aborted) {
+          photo.dispose();
+          return;
+        }
+        try {
+          setStatusText(`Đang tải ảnh #${uploaded + 1}…`);
+          const bytes = await photo.bytes();
+          await api.saveBatteryMedia(id, eventKey, uuid.v4().toLowerCase(), bytes, uuid.v4().toLowerCase());
+          uploaded += 1;
+        } finally {
+          photo.dispose();
+        }
+      });
+      if (alive.current && uploaded > 0) {
+        haptics.success();
+        toast.success(uploaded === 1 ? "Đã tải ảnh lên hồ sơ pin." : `Đã tải ${uploaded} ảnh lên hồ sơ pin.`);
+        void query.refetch();
+        void cache.invalidateQueries({ queryKey: ["battery-telegram"] });
+      }
+    } catch (cause) {
+      if (alive.current && !controller.signal.aborted) {
+        haptics.error();
+        setError((cause as Error).message || "Chưa tải được ảnh pin.");
+      }
+    } finally {
+      if (pickerAbort.current === controller) pickerAbort.current = null;
+      running.current = false;
+      if (alive.current) {
+        setUploading(false);
+        setStatusText("");
+      }
+    }
+  }
+
+  const savedRows = query.data?.rows ?? [];
+  const canWrite = allowSave && query.data?.canWrite === true;
+
+  return (
+    <View style={{ gap: 14 }}>
+      <Card style={{ gap: 12 }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "800", flex: 1 }}>
+            {title}
+          </Text>
+          <Text style={{ color: theme.muted, fontSize: 12.5, fontWeight: "600" }}>
+            {savedRows.length} ảnh đã lưu
+          </Text>
+        </View>
+
+        {query.isError && <InlineError message={query.error.message} />}
+        {!!error && <InlineError message={error} />}
+        {uploading && !!statusText && <InfoBanner tone="info" message={statusText} />}
+
+        {savedRows.length > 0 ? (
+          <PhotoGrid>
+            {savedRows.map((file, index) => (
+              <PhotoGridCell key={file.id}>
+                <BillPhoto
+                  compact
+                  context="pin / sạc"
+                  source={api!.batteryMediaSource(id, eventKey, file.id)}
+                  label={`Ảnh pin ${index + 1}`}
+                  caption={`Ảnh ${index + 1}`}
+                />
+              </PhotoGridCell>
+            ))}
+          </PhotoGrid>
+        ) : (
+          !query.isPending && (
+            <Text style={{ color: theme.muted, fontSize: 13 }}>Chưa có ảnh cho lượt pin này.</Text>
+          )
+        )}
+
+        {unsavedStaged.length > 0 && !uploading && (
+          <Button
+            size="sm"
+            label={`Thử tải lại ${unsavedStaged.length} ảnh chưa lưu`}
+            disabled={!allowSave}
+            onPress={() => {
+              void flushStagedQueue();
+            }}
+          />
+        )}
+
+        {canWrite && (
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              size="sm"
+              equalWidth
+              secondary
+              icon={<ImagePlus size={15} color={theme.text} />}
+              label="Chọn ảnh"
+              loading={uploading}
+              disabled={uploading}
+              onPress={() => {
+                void pickAndUpload(false);
+              }}
+            />
+            {Platform.OS !== "web" && (
+              <Button
+                size="sm"
+                equalWidth
+                secondary
+                icon={<Camera size={15} color={theme.text} />}
+                label="Chụp ảnh"
+                disabled={uploading}
+                onPress={() => {
+                  void pickAndUpload(true);
+                }}
+              />
+            )}
+          </View>
+        )}
+
+        <Button
+          size="sm"
+          secondary
+          label="Tải lại ảnh"
+          loading={query.isFetching}
+          disabled={uploading}
+          onPress={() => {
+            void query.refetch();
+          }}
+        />
+      </Card>
+
+      <BatteryTelegramStatus
+        id={id}
+        requestKey={eventKey}
+        disabled={hasPending || !allowSave}
+        title={
+          query.data?.action === "renew"
+            ? "Telegram gia hạn pin"
+            : query.data?.action === "collect_renewal"
+              ? "Telegram thu nợ gia hạn pin"
+              : query.data?.action === "return"
+                ? "Telegram trả pin / sạc"
+                : eventKey === "rental"
+                  ? "Telegram thuê pin / sạc"
+                  : "Telegram thao tác pin / sạc"
+        }
+      />
+    </View>
+  );
 }

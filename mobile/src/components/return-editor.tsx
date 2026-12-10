@@ -8,7 +8,7 @@ import { RefundQrReader } from './refund-qr-reader';
 import { gpsMapLink } from '../../../shared/gps';
 import { mergeMobileRefundRecipient } from '../../../shared/mobile-refund-qr';
 import type { MobileReturnPreview, MobileReturnPreviewInput } from '../../../shared/mobile-returns';
-import type { MobileReturnReceiptMethod, MobileReturnSettlementInput, MobileReturnSettlementPreview } from '../../../shared/mobile-return-settlement';
+import type { MobileReturnReceiptMethod } from '../../../shared/mobile-return-settlement';
 import { useSession } from '@/providers/session';
 import { useReturnWrite } from '@/hooks/use-return-write';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
@@ -31,7 +31,7 @@ import {
 } from '@/lib/return-form';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InfoBanner, InlineError, KeyValueRow, StateView } from './ui';
-import { FormField, ChoiceField } from './form-fields';
+import { CheckboxField, FormField, ChoiceField } from './form-fields';
 import { RentalDateTime } from './rental-date-time';
 import { ConfirmEdit } from './editor-sheet';
 
@@ -142,17 +142,19 @@ export function ReturnEditor({ id }: { id: string }) {
 
 function ReturnForm({ id }: { id: string }) {
   const { api, session } = useSession(), theme = useTheme(), reducedMotion = useReducedMotion(), scroll = useRef<ScrollViewInstance>(null);
-  const [page, setPage] = useState(1), [step, setStep] = useState(0), [lines, setLines] = useState<ReturnLineDraft[]>([]), [lineIndex, setLineIndex] = useState(0);
+  const [page, setPage] = useState(1), [lines, setLines] = useState<ReturnLineDraft[]>([]), [lineIndex, setLineIndex] = useState(0);
   const autoPicked = useRef(false);
   const [autoPickedLineId, setAutoPickedLineId] = useState<number | null>(null);
   const [lineTouched, setLineTouched] = useState(false);
-  const [fees, setFees] = useState<MobileReturnPreview | null>(null), [feeInput, setFeeInput] = useState<MobileReturnPreviewInput | null>(null);
+  const [fees, setFees] = useState<MobileReturnPreview | null>(null), [feeInput, setFeeInput] = useState<MobileReturnPreviewInput | null>(null), [feeSig, setFeeSig] = useState('');
+  const [feesLoading, setFeesLoading] = useState(false);
   const [receipts, setReceipts] = useState<ReturnReceiptDraft[]>([]), [receiptIndex, setReceiptIndex] = useState(0);
   const [rentalRefund, setRentalRefund] = useState<ReturnMoneyDraft | null>(null), [depositRefund, setDepositRefund] = useState<ReturnMoneyDraft | null>(null);
   const [depositRefundTransfer, setDepositRefundTransfer] = useState<ReturnMoneyDraft | null>(null);
   const [deferredRecipient, setDeferredRecipient] = useState({ bank: '', recipientAccount: '', recipientName: '' });
-  const [review, setReview] = useState<MobileReturnSettlementPreview | null>(null), [reviewInput, setReviewInput] = useState<MobileReturnSettlementInput | null>(null);
-  const [previewing, setPreviewing] = useState(false), [error, setError] = useState(''), [confirm, setConfirm] = useState(false), [resolving, setResolving] = useState(false);
+  const [overpaymentPrompt, setOverpaymentPrompt] = useState<{ totalIncrease: number } | null>(null);
+  const [overpaymentAck, setOverpaymentAck] = useState(false);
+  const [submitting, setSubmitting] = useState(false), [error, setError] = useState(''), [resolving, setResolving] = useState(false);
   const alive = useRef(true), running = useRef(false), abort = useRef<AbortController | null>(null);
   const hasUserChanges = (lines.length > 0 && (lineTouched || lines.length !== 1 || lines[0].vehicle.id !== autoPickedLineId)) || receipts.length > 0 || !!rentalRefund || !!depositRefund || !!depositRefundTransfer;
   const action = useReturnWrite(id, hasUserChanges);
@@ -162,11 +164,11 @@ function ReturnForm({ id }: { id: string }) {
     staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false, refetchOnReconnect: false
   });
   const [mediaBusy, setMediaBusy] = useState(false);
-  const data = query.data, locked = mediaBusy || previewing || action.busy || !action.checked || !!action.key;
+  const data = query.data, locked = mediaBusy || submitting || action.busy || !action.checked || !!action.key;
   const pull = usePullToRefresh(query.refetch);
   const [qrPending, setQrPending] = useState<Record<string, boolean>>({});
   useEffect(() => { alive.current = true; return () => { alive.current = false; abort.current?.abort(); }; }, []);
-  // Auto-select single available vehicle and jump straight to Step 1 matching Web ContractRowReturnDialog.tsx:80-81.
+  // Auto-select single available vehicle matching Web ContractRowReturnDialog.tsx.
   useEffect(() => {
     if (!data || autoPicked.current || lines.length > 0) return;
     const available = data.items.rows.filter(r => r.available && !r.completedAt);
@@ -176,24 +178,74 @@ function ReturnForm({ id }: { id: string }) {
       const timer = setTimeout(() => {
         setAutoPickedLineId(available[0].id);
         setLines(prev => (prev.length === 0 ? [created] : prev));
-        setStep(prev => (prev === 0 ? 1 : prev));
       }, 0);
       return () => clearTimeout(timer);
     }
   }, [data, lines.length]);
+  const currentLineSig = data && lines.length > 0
+    ? JSON.stringify([data.revision, lines.map(l => [l.vehicle.id, l.vehicle.revision, l.returnedAt, l.hourlyRate, l.lateOverride, l.earlyDiscount, l.repairFee, l.repairNote])])
+    : '';
+  // Live debounced fee preview so settlement fields appear & update automatically on the same screen.
+  const canAutoPreview = Boolean(
+    api &&
+      data &&
+      data.available &&
+      action.checked &&
+      !action.key &&
+      lines.length > 0 &&
+      lines.every(l => Boolean(l.returnedAt.trim())),
+  );
+  useEffect(() => {
+    if (!canAutoPreview || !api || !data) return;
+    let parsedInput: MobileReturnPreviewInput;
+    try {
+      parsedInput = returnFeeInput(data, lines);
+    } catch {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setFeesLoading(true);
+      void api.returnPreview(id, parsedInput, controller.signal)
+        .then(result => {
+          if (alive.current && !controller.signal.aborted) {
+            setFees(result);
+            setFeeInput(parsedInput);
+            setFeeSig(currentLineSig);
+          }
+        })
+        .catch(() => {
+          // Non-blocking during live typing; explicit error surfaces on submit.
+        })
+        .finally(() => {
+          if (alive.current && !controller.signal.aborted) setFeesLoading(false);
+        });
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canAutoPreview, api, data, id, lines, currentLineSig]);
+
   const top = () => { Keyboard.dismiss(); scroll.current?.scrollTo({ y: 0, animated: !reducedMotion }); };
-  function clearReview() { setReview(null); setReviewInput(null); setError(''); }
+  function clearReview() { setOverpaymentPrompt(null); setOverpaymentAck(false); setError(''); }
   function editLine(patch: Partial<ReturnLineDraft>) {
     if (locked) return;
     setLineTouched(true);
-    setLines(rows => rows.map((row, i) => i === lineIndex ? { ...row, ...patch } : row));
-    setFees(null); setFeeInput(null); clearReview();
+    setLines(rows => {
+      const idx = Math.min(lineIndex, Math.max(0, rows.length - 1));
+      return rows.map((row, i) => i === idx ? { ...row, ...patch } : row);
+    });
+    clearReview();
   }
   function changeReturnedAt(nextReturnedAt: string) {
     if (locked) return;
     setLineTouched(true);
-    setLines(rows => rows.map((row, i) => i === lineIndex ? syncReturnLineTiming(row, nextReturnedAt, Boolean(data?.ownership)) : row));
-    setFees(null); setFeeInput(null); clearReview();
+    setLines(rows => {
+      const idx = Math.min(lineIndex, Math.max(0, rows.length - 1));
+      return rows.map((row, i) => i === idx ? syncReturnLineTiming(row, nextReturnedAt, Boolean(data?.ownership)) : row);
+    });
+    clearReview();
   }
   function applyReceipts(nextReceipts: ReturnReceiptDraft[]) {
     setReceipts(nextReceipts);
@@ -265,29 +317,61 @@ function ReturnForm({ id }: { id: string }) {
       setReceiptIndex(receipts.length);
     }
   }
-  async function calculateFees() {
+  async function handleSubmit() {
     if (!api || !data || locked || running.current) return;
-    Keyboard.dismiss(); setError('');
+    if (Object.values(qrPending).some(Boolean)) {
+      setError('Đang tải ảnh QR — chờ hoàn tất rồi bấm lại.');
+      top();
+      return;
+    }
+    if (mediaBusy) return;
+    Keyboard.dismiss();
+    setError('');
     try {
-      const input = returnFeeInput(data, lines); running.current = true; setPreviewing(true); abort.current = new AbortController();
-      const result = await api.returnPreview(id, input, abort.current.signal); if (!alive.current) return;
-      setFees(result); setFeeInput(input); clearReview(); setStep(2); top();
-    } catch (cause) { if (alive.current) { setError((cause as Error).message); top(); } }
-    finally { running.current = false; if (alive.current) setPreviewing(false); }
+      const latestFeeInput = returnFeeInput(data, lines);
+      running.current = true;
+      setSubmitting(true);
+      abort.current = new AbortController();
+      let activeFees = fees;
+      if (!activeFees || !feeInput || feeSig !== currentLineSig) {
+        activeFees = await api.returnPreview(id, latestFeeInput, abort.current.signal);
+        if (!alive.current) return;
+        setFees(activeFees);
+        setFeeInput(latestFeeInput);
+        setFeeSig(currentLineSig);
+      }
+      const settlementInput = returnSettlementInput(
+        data,
+        activeFees,
+        latestFeeInput,
+        receipts,
+        rentalRefund,
+        depositRefund,
+        overpaymentAck,
+        Date.now(),
+        deferredRecipient,
+        depositRefundTransfer,
+      );
+      const reviewed = await api.returnSettlementPreview(id, settlementInput, abort.current.signal);
+      if (!alive.current) return;
+      if (reviewed.overpayment && !reviewed.overpaymentAcknowledged) {
+        setOverpaymentPrompt({ totalIncrease: reviewed.totals.totalIncrease });
+        setError(`Tiền thực thu vượt phần còn thiếu (+${money(reviewed.totals.totalIncrease)}). Tick xác nhận khoản thu vượt bên dưới rồi bấm lại.`);
+        return;
+      }
+      await action.submit({ ...settlementInput, settlement_snapshot: reviewed.snapshot });
+    } catch (cause) {
+      if (alive.current) {
+        setError((cause as Error).message);
+        top();
+      }
+    } finally {
+      running.current = false;
+      if (alive.current) setSubmitting(false);
+    }
   }
-  async function calculateSettlement(acknowledged = false) {
-    if (!api || !data || !fees || !feeInput || locked || running.current) return;
-    if (Object.values(qrPending).some(Boolean)) { setError('Còn ảnh QR chưa lưu. Lưu hoặc bỏ ảnh chưa gửi ở phần người nhận trước khi rà soát quyết toán.'); top(); return; }
-    Keyboard.dismiss(); setError('');
-    try {
-      const input = returnSettlementInput(data, fees, feeInput, receipts, rentalRefund, depositRefund, acknowledged, Date.now(), deferredRecipient, depositRefundTransfer);
-      running.current = true; setPreviewing(true); abort.current = new AbortController();
-      const result = await api.returnSettlementPreview(id, input, abort.current.signal); if (!alive.current) return;
-      setReview(result); setReviewInput(input); setStep(3); top();
-    } catch (cause) { if (alive.current) { setError((cause as Error).message); top(); } }
-    finally { running.current = false; if (alive.current) setPreviewing(false); }
-  }
-  const selected = lines[lineIndex];
+  const safeLineIndex = Math.min(lineIndex, Math.max(0, lines.length - 1));
+  const selected = lines[safeLineIndex];
   const estimate = selected ? estimateReturnLine(selected.vehicle, selected.returnedAt, selected.hourlyRate) : null;
   const suggestedLate = fees ? fees.items.reduce((sum, item) => sum + item.lateFee, 0) : 0;
   const suggestedRepair = fees ? fees.items.reduce((sum, item) => sum + item.repairFee, 0) : 0;
@@ -543,18 +627,15 @@ function ReturnForm({ id }: { id: string }) {
     </View>;
   }
   const overlays = <>
-    {resolving && <ConfirmEdit title="Đối chiếu trả xe?" message="Nếu đã ghi, mở phiếu gốc để kiểm tra. Nếu chưa ghi, khóa mã cũ và giữ biểu mẫu để rà soát lại."
+    {resolving && <ConfirmEdit title="Đối chiếu trả xe?" message="Nếu đã ghi, mở phiếu gốc để kiểm tra. Nếu chưa ghi, khóa mã cũ và giữ biểu mẫu để kiểm tra lại."
       confirmLabel="Đối chiếu với máy chủ" onCancel={() => setResolving(false)} onConfirm={() => {
         setResolving(false); void action.resolve().then(() => {
-          if (alive.current) { setFees(null); setFeeInput(null); clearReview(); setStep(lines.length ? 1 : 0); }
+          if (alive.current) { setFees(null); setFeeInput(null); setFeeSig(''); clearReview(); }
         });
       }} />}
     {action.exit && <ConfirmEdit title={action.busy ? 'Đang ghi trả xe' : 'Rời bước trả xe?'} busy={action.busy}
       message={action.busy ? 'Chờ máy chủ xác nhận kết quả.' : 'Nội dung chưa gửi sẽ mất. Mã yêu cầu đã gửi vẫn được giữ để đối chiếu.'}
       confirmLabel="Rời bước trả xe" onCancel={action.dismissExit} onConfirm={action.leave} />}
-    {confirm && review && reviewInput && <ConfirmEdit title={`Xác nhận trả ${review.fees.items.length} xe?`}
-      message={'Nhận ' + review.fees.items.length + ' xe · thực thu ' + money(review.totals.income) + ' · hoàn thuê ' + money(review.totals.rentalRefund) + ' · hoàn cọc ' + money(review.totals.depositRefund) + '. Kiểm tra tiền thực tế trước khi xác nhận.'}
-      confirmLabel={`Xác nhận trả ${review.fees.items.length} xe`} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); if (Object.values(qrPending).some(Boolean)) { setError('Còn ảnh QR chưa lưu. Lưu hoặc bỏ ảnh trước khi xác nhận.'); return; } if (!mediaBusy) void action.submit({ ...reviewInput, settlement_snapshot: review.snapshot }); }} />}
   </>;
   if (!action.checked) return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardFormScrollView contentContainerStyle={{ padding: 16 }}><Card style={{ gap: 14 }}>
@@ -574,13 +655,13 @@ function ReturnForm({ id }: { id: string }) {
     </Card></KeyboardFormScrollView>{overlays}
   </SafeAreaView>;
   if (!data) return <><StateView title="Chuẩn bị trả xe" loading={query.isPending} message={query.isError ? (query.error as Error).message : undefined} retry={query.isError ? () => { void query.refetch(); } : undefined} />{overlays}</>;
-  const stepTitles = ['Chọn xe cần trả', '1. Xe trả và phí thực tế', '2. Thu phí và hoàn tiền', '3. Xác nhận trả xe'];
+  const showVehicleSelector = data.items.total > 1 || lines.length === 0;
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardFormScrollView
       ref={scroll}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      contentContainerStyle={{ padding: 20, gap: 18, maxWidth: 760, width: '100%', alignSelf: 'center' }}
+      contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}
       refreshControl={
         <RefreshControl
           refreshing={pull.refreshing}
@@ -589,16 +670,21 @@ function ReturnForm({ id }: { id: string }) {
         />
       }
     >
-      <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: '800' }}>{stepTitles[step]}</Text>
-      <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 21 }}>{data.code} · đã chọn {lines.length} xe{data.ownership ? ' · thuê sở hữu' : ''}</Text>
+      <View style={{ gap: 2 }}>
+        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: '800' }}>Trả xe · {data.code}</Text>
+        <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+          {lines.length > 0 ? `Đã chọn ${lines.length} xe` : 'Chọn xe khách trả'}{data.ownership ? ' · Thuê sở hữu' : ''}
+        </Text>
+      </View>
       {!!error && <InlineError message={error} />}
       {!!action.error && <InlineError message={action.error} />}
       {!!action.notice && <Text accessibilityLiveRegion="polite" style={{ color: theme.text, fontSize: 14, lineHeight: 21 }}>{action.notice}</Text>}
-      {query.isError && <InlineError message="Chưa cập nhật được dữ liệu trả xe. Giữ nội dung và tải lại trước khi rà soát." />}
+      {query.isError && <InlineError message="Chưa cập nhật được dữ liệu trả xe. Giữ nội dung và tải lại trước khi lưu." />}
       {!data.available && <InlineError message={data.blockedReason || 'Hợp đồng chưa cho phép trả xe.'} />}
-      {step === 0 && <>
-        <Card style={{ gap: 14 }}>
-          <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21 }}>Chỉ tích xe khách thực tế trả. Xe chưa chọn tiếp tục thuê; tối đa 50 xe mỗi lượt.</Text>
+      {showVehicleSelector && (
+        <Card style={{ gap: 12 }}>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16.5, fontWeight: '700' }}>Chọn xe khách trả</Text>
+          <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>Chỉ tích xe khách thực tế trả. Xe chưa chọn tiếp tục thuê; tối đa 50 xe mỗi lượt.</Text>
           <CollapsibleList title="Danh sách xe để trả" count={data.items.total}
             summary={`${data.items.total} xe · Đã chọn ${lines.length} · Trang ${data.items.page}/${data.items.pages}`}>
             {data.items.rows.map(row => {
@@ -611,26 +697,30 @@ function ReturnForm({ id }: { id: string }) {
                     if (checked) return old.filter(line => line.vehicle.id !== row.id);
                     return [...old, { ...newReturnLine(row), returnedAt: '' }];
                   });
-                  setFees(null); setFeeInput(null); clearReview();
-                }} style={({ pressed }) => ({ padding: 14, gap: 5, minHeight: 64, borderWidth: 1, borderColor: checked ? theme.primary : theme.border, borderRadius: 12, backgroundColor: checked ? theme.tint : theme.surface, opacity: pressed ? 0.7 : row.available ? 1 : 0.6 })}>
-                <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>{checked ? 'Đã chọn · ' : ''}{row.license || row.name || ('Xe #' + row.vehicleId)}</Text>
-                <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>{row.returnAt ? 'Hạn trả ' + dateTime(row.returnAt) : 'Chưa có hạn trả'}{row.completedAt ? ' · đã trả' : ''}</Text>
-                {!!row.blockedReason && <Text style={{ color: theme.danger, fontSize: 13.5, lineHeight: 20 }}>{row.blockedReason}</Text>}
+                  clearReview();
+                }} style={({ pressed }) => ({ padding: 13, gap: 4, minHeight: 60, borderWidth: checked ? 2 : 1, borderColor: checked ? theme.primary : theme.border, borderRadius: 12, backgroundColor: checked ? theme.tint : theme.surface, opacity: pressed ? 0.7 : row.available ? 1 : 0.6 })}>
+                <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700' }}>{checked ? '✓ ' : ''}{row.license || row.name || ('Xe #' + row.vehicleId)}</Text>
+                <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{row.returnAt ? 'Hạn trả ' + dateTime(row.returnAt) : 'Chưa có hạn trả'}{row.completedAt ? ' · đã trả' : ''}</Text>
+                {!!row.blockedReason && <Text style={{ color: theme.danger, fontSize: 13, lineHeight: 19 }}>{row.blockedReason}</Text>}
               </Pressable>;
             })}
           </CollapsibleList>
           {!data.items.rows.length && <Text style={{ color: theme.muted }}>Không có dòng xe để trả.</Text>}
+          {data.items.pages > 1 && <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button size="sm" equalWidth label="Trang trước" secondary disabled={page <= 1 || locked || query.isFetching} onPress={() => setPage(p => p - 1)} />
+            <Button size="sm" equalWidth label="Trang tiếp" secondary disabled={page >= data.items.pages || locked || query.isFetching} onPress={() => setPage(p => p + 1)} />
+          </View>}
         </Card>
-        <Text style={{ color: theme.muted, fontSize: 13.5 }}>Trang {data.items.page}/{data.items.pages}</Text>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Button size="sm" equalWidth label="Trang xe trước" secondary disabled={page <= 1 || locked || query.isFetching} onPress={() => { setPage(p => p - 1); top(); }} />
-          <Button size="sm" equalWidth label="Trang xe tiếp" secondary disabled={page >= data.items.pages || locked || query.isFetching} onPress={() => { setPage(p => p + 1); top(); }} />
-        </View>
-        <Button label="Tiếp tục: Xe trả và phí thực tế" disabled={!lines.length || locked || !data.available || query.isFetching || query.isError} onPress={() => { setLineIndex(0); setStep(1); top(); }} />
-      </>}
-      {step === 1 && selected && estimate && <>
-        <Card style={{ gap: 16 }}>
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: '800' }}>Xe {lineIndex + 1}/{lines.length} · {selected.vehicle.license || selected.vehicle.name}</Text>
+      )}
+      {selected && estimate && <>
+        <Card style={{ gap: 14 }}>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17.5, fontWeight: '800' }}>
+            {lines.length > 1 ? `Xe ${safeLineIndex + 1}/${lines.length} · ` : ''}{selected.vehicle.license || selected.vehicle.name}
+          </Text>
+          {lines.length > 1 && <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button size="sm" equalWidth label="Xe trước" secondary disabled={safeLineIndex <= 0 || locked} onPress={() => setLineIndex(i => Math.max(0, i - 1))} />
+            <Button size="sm" equalWidth label="Xe tiếp" secondary disabled={safeLineIndex >= lines.length - 1 || locked} onPress={() => setLineIndex(i => Math.min(lines.length - 1, i + 1))} />
+          </View>}
           <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 21 }}>
             Hạn trả {dateTime(selected.vehicle.returnAt ?? '')} · giá ngày {selected.vehicle.dailyPrice === null ? 'cần đối chiếu' : money(selected.vehicle.dailyPrice)}
           </Text>
@@ -765,22 +855,9 @@ function ReturnForm({ id }: { id: string }) {
             <FormField label="Nội dung hư hỏng / sửa chữa" value={selected.repairNote} multiline editable={!locked} maxLength={1000} onChangeText={repairNote => editLine({ repairNote })} />
           )}
         </Card>
-        {lines.length > 1 && <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Button size="sm" equalWidth label="Xe trước" secondary disabled={lineIndex <= 0 || locked} onPress={() => { setLineIndex(i => i - 1); top(); }} />
-          <Button size="sm" equalWidth label="Xe tiếp" secondary disabled={lineIndex >= lines.length - 1 || locked} onPress={() => { setLineIndex(i => i + 1); top(); }} />
-        </View>}
-        <InlineRecordMedia
-          target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: selected.vehicle.id }}
-          title={`Ảnh & video trả xe (${selected.vehicle.license || selected.vehicle.name})`}
-          description="Tùy chọn chụp ảnh/quay video xe lúc khách trả tại đây."
-          defaultCollapsed
-          onBusyChange={setMediaBusy}
-          disabled={locked}
-        />
-        <Button label="Tiếp tục: Thu phí và hoàn tiền" loading={previewing} disabled={locked && !previewing || !data.available || query.isError} onPress={() => { void calculateFees(); }} />
-        <Button label="Sửa lựa chọn xe" secondary disabled={locked} onPress={() => { setStep(0); top(); }} />
       </>}
-      {step === 2 && fees && <>
+      {feesLoading && !fees && canAutoPreview && <Text style={{ color: theme.muted, fontSize: 13.5 }}>Đang tính toán quyết toán trả xe…</Text>}
+      {canAutoPreview && fees && <>
         <Card style={{ gap: 10 }}>
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Đối chiếu tiền thuê sau trả xe</Text>
           <View style={{ gap: 2 }}>
@@ -993,30 +1070,54 @@ function ReturnForm({ id }: { id: string }) {
             <KeyValueRow label="Hoàn cọc · Hoàn thuê trả sớm" value={`${money(depositRefundSelected)} · ${money(rentalRefundSelected)}`} />
           </Card>
         )}
-
-        <Button label="Rà soát & Xác nhận trả xe" loading={previewing} disabled={locked && !previewing || query.isError || Boolean(depositOverLimitError) || Boolean(depositOffsetOverError) || Boolean(depositRefund && !depositRefundAllowed)} onPress={() => { void calculateSettlement(); }} />
-        <Button label="Sửa giờ và phí xe" secondary disabled={locked} onPress={() => { setStep(1); clearReview(); top(); }} />
       </>}
-      {step === 3 && review && <>
-        <Card style={{ gap: 12 }}>
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Xác nhận tiền thực tế</Text>
-          <View style={{ gap: 2 }}>
-            <KeyValueRow label="Số xe nhận & còn lại" value={`Nhận ${review.fees.items.length} xe · Còn ${review.after.remainingItems} xe`} emphasize />
-            {review.payments.map((row, i) => <KeyValueRow key={i} label={`${row.kind === 'rental_refund' ? 'Đã hoàn tiền thuê do trả sớm' : row.kind === 'deposit_refund' ? 'Đã hoàn cọc cho khách' : kinds.find(k => k.value === row.kind)?.label} (${row.label})`} value={`${money(Number(row.amount))} · ${dateTime(row.paid_at + ':00+07:00')}`} emphasize />)}
-            <KeyValueRow label="Tiền thuê sau trả xe" value={money(review.after.totalAmount)} />
-            <KeyValueRow label="Còn thiếu" value={money(review.after.rentalRemaining)} emphasize />
-            <KeyValueRow label="Cọc còn giữ" value={money(review.after.depositHeld)} />
-          </View>
-          {!review.payments.length && <Text style={{ color: theme.muted, fontSize: 13.5 }}>Không ghi khoản thu/hoàn trong lượt này.</Text>}
-          {review.settlement.refund_deferred && <Text style={{ color: theme.warning, fontSize: 13.5 }}>Chưa hoàn cọc — cọc được giữ để kế toán hoàn sau.</Text>}
-          {review.overpayment && <Text accessibilityRole="alert" style={{ color: theme.warning, fontSize: 13.5, lineHeight: 20 }}>Tiền thực thu vượt phần còn thiếu. Tổng phí tăng thêm {money(review.totals.totalIncrease)}. Chỉ xác nhận khi đúng khoản khách đã trả.</Text>}
+      {selected && (
+        <InlineRecordMedia
+          target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: selected.vehicle.id }}
+          title={`Ảnh & video trả xe (${selected.vehicle.license || selected.vehicle.name})`}
+          description="Tùy chọn chụp ảnh/quay video xe lúc khách trả tại đây."
+          defaultCollapsed
+          onBusyChange={setMediaBusy}
+          disabled={locked}
+        />
+      )}
+      {overpaymentPrompt && (
+        <Card style={{ gap: 10 }}>
+          <InfoBanner
+            tone="warning"
+            title="Tiền thực thu vượt phần còn thiếu"
+            message={`Tổng phí tăng thêm ${money(overpaymentPrompt.totalIncrease)}. Chỉ xác nhận khi đúng khoản khách đã trả.`}
+          />
+          <CheckboxField
+            label="Xác nhận khoản thu vượt số tiền còn thiếu"
+            checked={overpaymentAck}
+            disabled={locked}
+            onChange={(checked) => {
+              setOverpaymentAck(checked);
+              if (checked) setError('');
+            }}
+          />
         </Card>
-        {review.overpayment && !review.overpaymentAcknowledged && <Button label="Xác nhận khoản thu vượt và rà soát lại" loading={previewing} onPress={() => { void calculateSettlement(true); }} />}
-        <Button label={`Xác nhận trả ${review.fees.items.length} xe`} loading={action.busy} disabled={locked || query.isError || !reviewInput || review.overpayment && !review.overpaymentAcknowledged} onPress={() => { if (!reviewInput) return; if (Object.values(qrPending).some(Boolean)) { setError('Đang tải ảnh QR — chờ hoàn tất rồi bấm lại.'); return; } if (!mediaBusy) void action.submit({ ...reviewInput, settlement_snapshot: review.snapshot }); }} />
-        <Button label="Sửa khoản thu và hoàn" secondary disabled={locked} onPress={() => { setStep(2); clearReview(); top(); }} />
-      </>}
+      )}
+      <Button
+        label={lines.length > 1 ? `Xác nhận trả ${lines.length} xe` : 'Xác nhận trả xe'}
+        loading={submitting || action.busy}
+        disabled={
+          locked ||
+          !lines.length ||
+          !data.available ||
+          query.isError ||
+          Boolean(depositOverLimitError) ||
+          Boolean(depositOffsetOverError) ||
+          Boolean(depositRefund && !depositRefundAllowed) ||
+          Boolean(overpaymentPrompt && !overpaymentAck)
+        }
+        onPress={() => {
+          void handleSubmit();
+        }}
+      />
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Button size="sm" equalWidth label="Tải lại dữ liệu trả xe" secondary loading={query.isFetching} disabled={locked} onPress={() => { void query.refetch(); }} />
+        <Button size="sm" equalWidth label="Tải lại" secondary loading={query.isFetching} disabled={locked} onPress={() => { void query.refetch(); }} />
         <Button size="sm" equalWidth label="Ẩn bàn phím" secondary disabled={action.busy} onPress={() => Keyboard.dismiss()} />
       </View>
     </KeyboardFormScrollView>

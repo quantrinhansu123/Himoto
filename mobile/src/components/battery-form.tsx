@@ -13,6 +13,7 @@ import { haptics } from "@/lib/haptics";
 import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
+import { autoUploadStagedBatteryPhotos } from "@/lib/auto-upload-staged";
 import { useTheme,money } from "@/theme";
 import { DateField } from "./date-field";
 import {BatteryCustomerPicker,BatteryStaffPicker} from './battery-people';
@@ -63,13 +64,17 @@ export function BatteryForm({record,options,prefill}:{record:BatteryContract|nul
       if(!record)await linkStagedPhotos(scope,intent.key,photoNamespace);
       const result=await api.saveBattery(record?String(record.id):null,{...form,...(record?{revision:record.revision}:{})},intent.key);
       const photoBatchId=!record?await bindStagedPhotos(scope,result.id,intent.key,photoNamespace):null;
+      let photosUploaded=false;
+      if(photoBatchId){
+        photosUploaded=await autoUploadStagedBatteryPhotos(api,scope,result.id,'rental',intent.key,photoBatchId,photoNamespace);
+      }
       if(!alive.current)return;
-      if(!photoBatchId){
+      if(!photoBatchId||photosUploaded){
         await pendingWrites.complete(scope,operation,intent.key).catch(()=>{});
-        for(const key of [['batteries'],['battery'],['cashbook'],['cashbook-accounts'],['cashbook-account'],['cashbook-account-transactions']])void cache.invalidateQueries({queryKey:key});
+        for(const key of [['batteries'],['battery'],['battery-media'],['cashbook'],['cashbook-accounts'],['cashbook-account'],['cashbook-account-transactions']])void cache.invalidateQueries({queryKey:key});
         setLeaving(true);prevent();
         haptics.success();
-        toast.success(record?'Đã lưu thay đổi hợp đồng pin.':'Đã tạo hợp đồng pin / sạc.');
+        toast.success(record?'Đã lưu thay đổi hợp đồng pin.':photosUploaded?'Đã tạo hợp đồng pin và tải ảnh.':'Đã tạo hợp đồng pin / sạc.');
         if(shouldPrint)router.replace({pathname:'/print/[kind]/[id]',params:{kind:'battery-contracts',id:String(result.id)}});
         else router.replace({pathname:'/battery/[id]',params:{id:String(result.id)}});
         return;

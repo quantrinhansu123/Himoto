@@ -13,6 +13,7 @@ import { haptics } from "@/lib/haptics";
 import { toast } from "@/components/toast";
 import { pendingWrites } from "@/lib/pending-writes";
 import { releasePendingOnRejection } from "@/lib/write-error";
+import { autoUploadStagedBatteryPhotos } from "@/lib/auto-upload-staged";
 import { useTheme, money } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, StatusBadge } from "./ui";
 import { CheckboxField, ChoiceField, FormField } from "./form-fields";
@@ -69,10 +70,14 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
       await linkStagedPhotos(scope, intent.key, photoNamespace);
       const result = await api.batteryAction(String(contract.id), input, intent.key);
       const photoBatchId = await bindStagedPhotos(scope, result.id, intent.key, photoNamespace);
+      let photosUploaded = false;
+      if (photoBatchId) {
+        photosUploaded = await autoUploadStagedBatteryPhotos(api, scope, result.id, intent.key, intent.key, photoBatchId, photoNamespace);
+      }
       if (!alive.current) return;
-      if (!photoBatchId) {
+      if (!photoBatchId || photosUploaded) {
         await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
-        for (const key of [['batteries'], ['battery'], ['cashbook'], ['cashbook-accounts'], ['cashbook-account'], ['cashbook-account-transactions']]) void cache.invalidateQueries({ queryKey: key });
+        for (const key of [['batteries'], ['battery'], ['battery-media'], ['cashbook'], ['cashbook-accounts'], ['cashbook-account'], ['cashbook-account-transactions']]) void cache.invalidateQueries({ queryKey: key });
         setLeaving(true); prevent();
         haptics.success();
         toast.success(mode === 'return' ? 'Đã ghi nhận trả pin / sạc.' : mode === 'collect_renewal' ? 'Đã thu nợ gia hạn pin.' : 'Đã gia hạn pin / sạc.');

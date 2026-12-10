@@ -5,9 +5,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { MobileVehicleInput } from "../../../shared/mobile-vehicles";
 import { vehicleProfileOperations } from "../../../shared/mobile-vehicles";
 import { pendingWrites } from "@/lib/pending-writes";
+import { haptics } from "@/lib/haptics";
 import { releasePendingOnRejection } from "@/lib/write-error";
+import { autoUploadStagedVehiclePhotos } from "@/lib/auto-upload-staged";
 import { useSession } from "@/providers/session";
-import {guardStagedPhotos,linkStagedPhotos,bindStagedPhotos,unlinkStagedPhotos} from '@/lib/staged-photo-work';
+import { guardStagedPhotos, linkStagedPhotos, bindStagedPhotos, unlinkStagedPhotos } from '@/lib/staged-photo-work';
+import { toast } from "@/components/toast";
 
 export function useVehicleProfileWrite(id: string | null, dirty: boolean) {
   const { api, session } = useSession(), cache = useQueryClient();
@@ -44,17 +47,29 @@ export function useVehicleProfileWrite(id: string | null, dirty: boolean) {
       reservedKey = reserved.key;
       setPending(true);
       if(id===null)await linkStagedPhotos(scope,reserved.key);
-      const receipt=await api.saveVehicle(id, input, reserved.key);
-      const photoBatch = id===null ? await bindStagedPhotos(scope,receipt.id,reserved.key) : null;
-      if (!photoBatch) {
+      const receipt = await api.saveVehicle(id, input, reserved.key);
+      const photoBatch = id === null ? await bindStagedPhotos(scope, receipt.id, reserved.key) : null;
+      let photosUploadedDirectly = false;
+      if (photoBatch) {
+        photosUploadedDirectly = await autoUploadStagedVehiclePhotos(api, scope, receipt.id, reserved.key, photoBatch);
+      }
+      if (!photoBatch || photosUploadedDirectly) {
         await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
       }
       if (!alive.current) return;
-      for (const queryKey of [["catalogue"], ["overview"], ["record"], ["vehicle-profile"], ["vehicle-history"], ["transfer-history"]]) void cache.invalidateQueries({ queryKey });
+      for (const queryKey of [["catalogue"], ["overview"], ["record"], ["record-media"], ["vehicle-profile"], ["vehicle-history"], ["transfer-history"]]) void cache.invalidateQueries({ queryKey });
       disable();
-      if (photoBatch) {
+      if (photoBatch && !photosUploadedDirectly) {
         router.replace({ pathname: "/vehicle-result/[key]", params: { key: reserved.key, savePhotos: '1' } });
       } else {
+        haptics.success();
+        toast.success(
+          id === null
+            ? photosUploadedDirectly
+              ? "Đã thêm xe mới và tải ảnh giấy tờ."
+              : "Đã thêm xe mới."
+            : "Đã lưu thay đổi hồ sơ xe.",
+        );
         router.replace({ pathname: "/vehicle/[id]", params: { id: String(receipt.id) } });
       }
     } catch (cause) {
