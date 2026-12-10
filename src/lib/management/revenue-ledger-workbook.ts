@@ -34,7 +34,7 @@ export async function buildRevenueLedgerWorkbook(from: string, to: string, incom
       ? 'Cột hình thức thanh toán là số thu (+). Cọc không tính doanh thu.'
       : 'Cột hình thức thanh toán là số chi (−). Hoàn cọc không tính doanh thu; hoàn tiền thuê làm giảm doanh thu.';
     sheet.getRow(3).height = 25;
-    sheet.getRow(4).values = ['Mã phiếu', 'Ngày', 'Giờ', 'Hợp đồng', 'Khách hàng', 'Biển số', 'Cơ sở', 'Nghiệp vụ', 'Tiền mặt', 'TK cá nhân', 'TK công ty', 'Trừ cọc / khác', 'Tính doanh thu', 'NVKD', 'Người ghi nhận', 'Ghi chú'];
+    sheet.getRow(4).values = ['Mã phiếu', 'Ngày', 'Giờ', 'Hợp đồng', 'Khách hàng', 'Biển số', 'Cơ sở', 'Nghiệp vụ', 'Tiền mặt', 'TK cá nhân', 'TK công ty', 'Trừ cọc / khác', 'Tính doanh thu', 'Ghi nhận cho', 'Người ghi nhận', 'Ghi chú'];
     sheet.getRow(4).height = 28;
     sheet.getRow(4).eachCell(cell => {
       cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFF' } };

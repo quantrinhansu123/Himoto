@@ -6,7 +6,7 @@ import { formatMoney } from '@/lib/formatters';
 import { FilteredExcelButton } from './FilteredExcelButton';
 
 const labels = [['rental', 'Phí thuê đã thu'], ['renewal', 'Gia hạn đã thu'], ['late', 'Phí quá hạn đã thu'], ['early', 'Đã hoàn do trả sớm']] as const;
-const staffColumns = [['rental','Tiền thuê đã thu'], ['renewal','Gia hạn đã thu'], ['early','Tiền thuê đã hoàn'], ['revenue','Doanh thu thực thu']] as const;
+const staffColumns = [['rental','Tiền thuê đã thu'], ['renewal','Gia hạn đã thu'], ['late','Phí quá hạn đã thu'], ['early','Tiền thuê đã hoàn'], ['revenue','Doanh thu thực thu']] as const;
 
 export function RentalRevenuePanel({
   from, to, store, retry,
@@ -104,7 +104,7 @@ export function RentalRevenuePanel({
           </dl>
           {loading ? <p className="mg-rental-revenue-note" role="status">Đang tải doanh thu…</p>
             : error ? <p className="mg-field-error" role="alert" style={{ margin: '0 16px 12px' }}>{error}</p>
-            : <p className="mg-rental-revenue-note">Doanh thu thuê xe = tiền thuê + gia hạn + phí quá hạn − tiền thuê đã hoàn, theo ngày thu/hoàn thực tế. Phí gia hạn được ghi cho người gia hạn khi xác định được từ hồ sơ. Phí quá hạn và kỳ gia hạn cũ chưa rõ người thực hiện được ghi cho Công ty.</p>}
+            : <p className="mg-rental-revenue-note">Doanh thu thuê xe = tiền thuê + gia hạn + phí quá hạn − tiền thuê đã hoàn, theo ngày thu/hoàn thực tế. Gia hạn được ghi cho người gia hạn khi xác định được từ hồ sơ. Phí quá hạn trừ vào cọc được ghi cho người xác nhận khoản thu.</p>}
         </article>
 
         <article className="mg-data-panel mg-revenue-card" aria-label="Phí khác của Công ty">
@@ -149,7 +149,7 @@ export function RentalRevenuePanel({
 
       <section className="mg-data-panel mg-rental-revenue-detail" aria-labelledby="rental-staff-revenue-title" aria-busy={loading}>
         <div className="mg-rental-revenue-heading">
-          <div><h2 id="rental-staff-revenue-title">Doanh thu thực thu theo nhân viên</h2><p>Tiền thuê và gia hạn đã thu, sau khi trừ tiền thuê đã hoàn, theo ngày giao dịch và cơ sở đang chọn.</p></div>
+          <div><h2 id="rental-staff-revenue-title">Doanh thu thực thu theo nhân viên</h2><p>Tiền thuê, gia hạn và phí quá hạn được ghi cho từng nhân viên theo ngày giao dịch và cơ sở, sau khi trừ tiền thuê đã hoàn.</p></div>
           <div className="mg-rental-revenue-toolbar is-inline">
             <label className="mg-field">Nhân viên<select value={employee?.key ?? ''} disabled={!ready || !staff.length} onChange={event => setSelectedStaff(event.target.value)}>
               <option value="">Tất cả nhân viên</option>

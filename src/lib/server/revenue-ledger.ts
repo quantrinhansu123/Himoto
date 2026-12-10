@@ -1,6 +1,6 @@
 import 'server-only';
 import type {PoolClient} from 'pg';
-import {RENTAL_REVENUE_CTE} from './rental-revenue';
+import {lateFeeCollectorJoin,RENTAL_REVENUE_CTE} from './rental-revenue';
 import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {contractVehicleReadSource} from './contract-vehicle-reads';
 import {excludeDemoStores,nonDemoStoreIdSql} from './demo-store';
@@ -41,9 +41,9 @@ export async function revenueLedger(db:Database,params:URLSearchParams,includeOp
  if(input.category)where.push(input.category==='revenue'?`l.revenue_amount<>0`:`l.ledger_category=${bind(input.category)}`);
  if(input.method)where.push(`l.ledger_method=${bind(input.method)}`);
  const searchParameter=input.search?bind('%'+input.search.replace(/[\\%_]/g,'\\$&')+'%'):null;
- const searchSql=searchParameter?` AND (concat_ws(' ',o.contract_number,o.draft_reference,o.customer_name,c.name,l.id::text,l.order_id::text,l.note,st.full_name,l.staff_name,u.name) ILIKE ${searchParameter}
+ const searchSql=searchParameter?` AND (concat_ws(' ',o.contract_number,o.draft_reference,o.customer_name,c.name,l.id::text,l.order_id::text,l.note,st.full_name,l.staff_name,u.name,late_collector.staff_name) ILIKE ${searchParameter}
   OR EXISTS(SELECT 1 FROM himoto.order_vehicle_details d JOIN ${contractVehicleReadSource()} v ON v.id=d.vehicle_id WHERE d.order_id=l.order_id AND d.deleted_at IS NULL AND v.license ILIKE ${searchParameter}))`:'';
- const searchJoins=input.search?`LEFT JOIN himoto.customers c ON c.id=o.customer_id LEFT JOIN himoto.staff_profiles st ON st.id::text=l.staff_id LEFT JOIN himoto.users u ON u.id=l.user_id`:'';
+ const searchJoins=input.search?`LEFT JOIN himoto.customers c ON c.id=o.customer_id LEFT JOIN himoto.staff_profiles st ON st.id::text=l.staff_id LEFT JOIN himoto.users u ON u.id=l.user_id ${lateFeeCollectorJoin('l')}`:'';
  const limit=bind(input.all?10000:input.size),requestedPage=input.all?'1':bind(input.page);
  const aggregateMethods=Object.keys(REVENUE_LEDGER_METHODS).map(key=>`'${key}',jsonb_build_object('income',COALESCE(sum(value) FILTER(WHERE ledger_method='${key}' AND type<>'out'),0),'expense',COALESCE(sum(value) FILTER(WHERE ledger_method='${key}' AND type='out'),0),'revenue',COALESCE(sum(revenue_amount) FILTER(WHERE ledger_method='${key}'),0),'count',count(*) FILTER(WHERE ledger_method='${key}')::int)`).join(',');
  const aggregate=`SELECT count(*)::int AS count,count(DISTINCT order_id)::int AS contracts,count(*) FILTER(WHERE type<>'out')::int AS income_count,count(*) FILTER(WHERE type='out')::int AS expense_count,
@@ -61,11 +61,11 @@ ${aggregate} FROM matched
      OFFSET (SELECT ${input.all?'0':`(LEAST(${requestedPage},GREATEST(1,ceil(count::numeric/${limit})))::int-1)*${limit}`} FROM totals)
  ) SELECT ${includeOpposite?`(SELECT to_jsonb(other_totals) FROM (${aggregate} FROM matched_all WHERE ${oppositeWhere}) other_totals) AS opposite_totals,`:''}(SELECT to_jsonb(totals) FROM totals) AS totals,COALESCE((SELECT jsonb_agg(to_jsonb(p)||jsonb_build_object(
      'code',COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text),'customer',COALESCE(NULLIF(o.customer_name,''),c.name,''),
-     'store_name',COALESCE(s.store_name,''),'person',CASE WHEN p.category IN ('renewal','late','company_fee') THEN 'Công ty' ELSE COALESCE(NULLIF(p.staff_name,''),st.full_name,'') END,'actor',COALESCE(u.name,''),
+     'store_name',COALESCE(s.store_name,''),'person',CASE WHEN p.category IN ('renewal','late','company_fee') THEN COALESCE(late_collector.staff_name,'Công ty') ELSE COALESCE(NULLIF(p.staff_name,''),st.full_name,'') END,'actor',COALESCE(u.name,''),
      'vehicles',COALESCE((SELECT string_agg(DISTINCT v.license,', ' ORDER BY v.license) FROM himoto.order_vehicle_details d JOIN ${contractVehicleReadSource()} v ON v.id=d.vehicle_id WHERE d.order_id=o.id AND d.deleted_at IS NULL),''),
      'start_at',o.rent_at,'end_at',o.return_at) ORDER BY p.created_at DESC,p.id DESC)
      FROM page_rows p JOIN himoto.orders o ON o.id=p.order_id LEFT JOIN himoto.customers c ON c.id=o.customer_id LEFT JOIN himoto.stores s ON s.id=p.store_id
-     LEFT JOIN himoto.staff_profiles st ON st.id::text=p.staff_id LEFT JOIN himoto.users u ON u.id=p.user_id),'[]'::jsonb) AS rows`,values)).rows[0];
+     LEFT JOIN himoto.staff_profiles st ON st.id::text=p.staff_id LEFT JOIN himoto.users u ON u.id=p.user_id ${lateFeeCollectorJoin('p')}),'[]'::jsonb) AS rows`,values)).rows[0];
  if(!result?.totals||!Array.isArray(result.rows))throw new RevenueLedgerError('Không đọc được tổng sổ giao dịch.',409);
  const t=result.totals,count=number(t.count),pages=Math.max(1,Math.ceil(count/input.size));
  if(input.all&&count>10000)throw new RevenueLedgerError('Có hơn 10.000 phiếu. Chọn khoảng ngày hoặc cơ sở hẹp hơn để xuất đủ dữ liệu.',413);
