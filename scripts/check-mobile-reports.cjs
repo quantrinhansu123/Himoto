@@ -112,6 +112,40 @@ async function main(){
     }
     assert.equal(await snapshot(),before);
     checks.push('Regression: prior-month contracts contribute current receipts; two branches reconcile to the all-store total; renewals/late fees count once, pending and next Vietnam midnight receipts stay excluded, employee attribution is unchanged');
+    try {
+      await sql.exec(`INSERT INTO himoto.users VALUES(8,'QA collector account'),(9,'QA collector without profile');
+        INSERT INTO himoto.staff_profiles(id,user_id,store_id,full_name) VALUES(508,8,23,'QA collector profile');
+        INSERT INTO himoto.transactions(id,order_id,created_at,type,status,value,name,store_id,user_id,payment_method) VALUES
+         (2011,101,'2026-11-03T09:00:00Z','in','approved',160000,'order:return_late',23,8,4),
+         (2012,101,'2026-11-03T09:00:00Z','out','approved',160000,'order:deposit_offset',23,8,4),
+         (2013,101,'2026-11-03T09:01:00Z','in','approved',40000,'order:return_late',23,9,4),
+         (2014,101,'2026-11-03T09:01:00Z','out','approved',40000,'order:deposit_offset',23,9,4);`);
+      const offsetRevenue=await webRental.rentalRevenue({query},base.from,base.to,23);
+      assert.equal(offsetRevenue.total.revenue,direct.total.revenue+200000);
+      assert.equal(offsetRevenue.staff.find(row=>row.key==='501').late,0);
+      assert.equal(offsetRevenue.staff.find(row=>row.key==='508').late,160000);
+      assert.equal(offsetRevenue.staff.find(row=>row.key==='user:9').late,40000);
+      assert.equal(offsetRevenue.staff.find(row=>row.key==='company').late,100);
+      const staffSection=(await get('actual')).sections.find(section=>section.key==='staff');
+      const lateColumn=staffSection.columns.findIndex(column=>column.key==='late');
+      assert.equal(staffSection.rows.find(row=>row.key==='508').values[lateColumn],160000);
+      assert.equal(staffSection.rows.find(row=>row.key==='user:9').values[lateColumn],40000);
+      const webLedger=load(path.join(root,'lib/server/revenue-ledger'));
+      const offsets=await webLedger.revenueLedger({query},params({method:'deposit_offset',all:'1'}));
+      assert.equal(offsets.totals.revenue,200000);assert.equal(offsets.totals.net,0);
+      assert.deepEqual(offsets.rows.filter(row=>row.category==='late').map(row=>[row.id,row.staff_name,row.actor_name,row.revenue]),[
+        ['2013','QA collector without profile','QA collector without profile',40000],
+        ['2011','QA collector profile','QA collector account',160000],
+      ]);
+      assert(offsets.rows.filter(row=>row.category==='deposit_offset').every(row=>row.revenue===0));
+      const filteredLedger=(await get('ledger',{search:'QA collector profile'})).sections[0];
+      assert.deepEqual(filteredLedger.rows.map(row=>row.key),['2011']);
+      assert.equal(filteredLedger.rows[0].values[filteredLedger.columns.findIndex(column=>column.key==='staff_name')],'QA collector profile');
+    } finally {
+      await sql.exec('DELETE FROM himoto.transactions WHERE id BETWEEN 2011 AND 2014; DELETE FROM himoto.staff_profiles WHERE id=508; DELETE FROM himoto.users WHERE id IN (8,9);');
+    }
+    assert.equal(await snapshot(),before);
+    checks.push('Deposit-offset late fees accrue to the collector profile or account on web and mobile reports, with one revenue entry and no cash movement');
     const outAt=process.argv.indexOf('--fixture-output');if(outAt>=0){
       const destination=path.resolve(process.argv[outAt+1]);assert(destination.startsWith(path.resolve('.backups')+path.sep));assert(!fs.existsSync(destination));
       const catalogue={fixtureOnly:true,options,entries:{},exports:{},source:'Actual web domain + mobile report projection on isolated PGlite; synthetic portfolio only'};

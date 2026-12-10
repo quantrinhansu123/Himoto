@@ -2,7 +2,7 @@ import 'server-only';
 import type {PoolClient} from 'pg';
 import {summarizeRentalRevenue,type RevenueReceipt} from '@/lib/management/rental-revenue';
 import {VEHICLE_ORDER_SQL} from './contract-classification';
-import {depositReceiptSql} from './contract-deposits';
+import {DEPOSIT_OFFSET_PAYMENT_METHOD,depositReceiptSql} from './contract-deposits';
 import {renewalReceiptSql} from './contract-receipts';
 import {nonDemoStoreIdSql} from './demo-store';
 export class RentalRevenueError extends Error {}
@@ -42,6 +42,8 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
     WHEN ${renewalReceiptSql()} THEN 'renewal'
     WHEN t.name LIKE 'order:rental_fees%' OR t.name='order:payment' THEN 'rental'
     ELSE 'unclassified' END AS category,
+    CASE WHEN t.type<>'out' AND t.name='order:return_late' AND t.payment_method=${DEPOSIT_OFFSET_PAYMENT_METHOD}
+      AND t.user_id>0 THEN t.user_id END AS late_fee_collector_id,
     o.staff_id,o.staff_name,o.initial_fees,o.is_pkd,o.first_rental
   FROM himoto.transactions t JOIN scoped_orders o ON o.id=t.order_id
   WHERE t.status='approved' AND t.type IN('in','addon','out')
@@ -52,12 +54,23 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
     OVER(PARTITION BY order_id ORDER BY created_at,id ROWS UNBOUNDED PRECEDING) AS regular_total FROM classified
 )
 `;
+export const lateFeeCollectorJoin=(receipt: 'a' | 'l' | 'p')=>`LEFT JOIN LATERAL (
+  SELECT COALESCE(sp.id::text,'user:'||collector.user_id) AS staff_id,
+    COALESCE(NULLIF(btrim(sp.full_name),''),NULLIF(btrim(u.name),''),'Nhân viên #'||collector.user_id) AS staff_name
+  FROM (VALUES (${receipt}.late_fee_collector_id)) collector(user_id)
+  LEFT JOIN himoto.staff_profiles sp ON sp.user_id=collector.user_id
+  LEFT JOIN himoto.users u ON u.id=collector.user_id
+  WHERE collector.user_id IS NOT NULL
+  ORDER BY (sp.store_id=${receipt}.store_id) DESC NULLS LAST,(sp.status='active') DESC NULLS LAST,sp.id LIMIT 1
+) late_collector ON true`;
 const rentalRevenueSql=(storeVisibility:string)=>`${RENTAL_REVENUE_CTE}SELECT to_char(a.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD') AS day,category,
   CASE WHEN category='renewal' THEN CASE renewal_payment.renewal_payload #>> '{revenue_source,id}'
     WHEN '0' THEN 'store' ELSE COALESCE(renewal_payment.renewal_payload #>> '{revenue_source,id}',renewing_staff.id::text,'user:'||renewing_user.id) END
-    WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_id END AS staff_id,
+    WHEN category='late' THEN late_collector.staff_id
+    WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE a.staff_id END AS staff_id,
   CASE WHEN category='renewal' THEN COALESCE(renewal_payment.renewal_payload #>> '{revenue_source,name}',renewing_staff.full_name,renewing_user.name)
-    WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE staff_name END AS staff_name,
+    WHEN category='late' THEN late_collector.staff_name
+    WHEN is_pkd AND (category NOT IN ('rental','early') OR NOT COALESCE(first_rental,false)) THEN NULL ELSE a.staff_name END AS staff_name,
   CASE WHEN category='rental' THEN GREATEST(regular_total-initial_fees,0)-GREATEST(regular_total-value-initial_fees,0) ELSE value END AS amount
 FROM allocated a
 LEFT JOIN himoto.management_contract_payments renewal_payment ON a.category='renewal' AND renewal_payment.order_id=a.order_id
@@ -67,6 +80,7 @@ LEFT JOIN himoto.users renewing_user ON renewing_user.id=CASE
   WHEN a.name='order:renewal' AND NOT renewal_payment.renewal_payload ? 'version' THEN renewal_payment.actor_id END
 LEFT JOIN LATERAL (SELECT sp.id,sp.full_name FROM himoto.staff_profiles sp WHERE sp.user_id=renewing_user.id
   ORDER BY (sp.store_id=a.store_id) DESC NULLS LAST,(sp.status='active') DESC NULLS LAST,sp.id LIMIT 1) renewing_staff ON true
+${lateFeeCollectorJoin('a')}
 WHERE a.created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AND category<>'excluded'
   AND ($3::bigint IS NULL OR a.store_id=$3) AND ${storeVisibility}
 UNION ALL

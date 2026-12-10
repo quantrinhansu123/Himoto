@@ -205,7 +205,7 @@ async function run() {
   // 5. Revenue ledger client validator with deposit_offset pair
   const ledgerReport = {
     rows: [
-      { id: '3', order_id: 11662, code: '011662', customer: 'LÊ NGUYỄN TÚ UYÊN', store_id: 5, store_name: 'CS Hà Đông', at: '2026-12-08T08:42:00.000Z', day: '2026-12-08', category: 'late', method: 'deposit_offset', type: 'in', amount: 160000, revenue: 160000, staff_name: 'Công ty', actor_name: 'Tú', note: 'Thu phí quá hạn (trừ vào cọc)_011662', vehicles: '29BB-026.71', start_at: null, end_at: null },
+      { id: '3', order_id: 11662, code: '011662', customer: 'LÊ NGUYỄN TÚ UYÊN', store_id: 5, store_name: 'CS Hà Đông', at: '2026-12-08T08:42:00.000Z', day: '2026-12-08', category: 'late', method: 'deposit_offset', type: 'in', amount: 160000, revenue: 160000, staff_name: 'Tú', actor_name: 'Tú', note: 'Thu phí quá hạn (trừ vào cọc)_011662', vehicles: '29BB-026.71', start_at: null, end_at: null },
       { id: '4', order_id: 11662, code: '011662', customer: 'LÊ NGUYỄN TÚ UYÊN', store_id: 5, store_name: 'CS Hà Đông', at: '2026-12-08T08:42:00.000Z', day: '2026-12-08', category: 'deposit_offset', method: 'deposit_offset', type: 'out', amount: 160000, revenue: 0, staff_name: 'Tú', actor_name: 'Tú', note: 'Khấu trừ cọc_011662', vehicles: '29BB-026.71', start_at: null, end_at: null },
     ],
     total: 2, page: 1, pages: 1, page_size: 20, export_all: false,
