@@ -13,7 +13,8 @@ import {SHIFT_STOCK_CATEGORY} from '../../../shared/shift-stock-check';
 import {telegramBotIdentity,type DeliveryTarget} from './telegram-retractions';
 
 type Database=Pick<PoolClient,'query'>;
-export async function queueReportTelegram(db:Database,key:string,store:number,text:string,route:'store'|'ownership_new',attachments:Attachment[]=[]) {
+export type ReportTelegramRoute = 'store' | 'ownership_new' | 'ownership_renewal';
+export async function queueReportTelegram(db:Database,key:string,store:number,text:string,route:ReportTelegramRoute,attachments:Attachment[]=[]) {
   if(!text.trim()||text.length>4000)throw new Error('Báo cáo vượt giới hạn Telegram.');
   await db.query(`INSERT INTO himoto.management_report_deliveries(delivery_key,store_id,route,text,attachments)
     VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(delivery_key) DO NOTHING`,[key,store,route,text,JSON.stringify(attachments)]);
@@ -31,10 +32,11 @@ export async function shiftTelegramAttachments(
 }
 export async function reportTelegramSettings(db:Database,route:string,store:number) {
   const settings=(await db.query('SELECT bot_cipher,updated_at FROM himoto.management_telegram_settings WHERE singleton=true')).rows[0];
-  const target=(await db.query(route==='ownership_new'
-    ?"SELECT chat_id,thread_id,enabled,updated_at FROM himoto.management_ownership_telegram WHERE route='ownership_new'"
+  const isOwnership=route==='ownership_new'||route==='ownership_renewal';
+  const target=(await db.query(isOwnership
+    ?'SELECT chat_id,thread_id,enabled,updated_at FROM himoto.management_ownership_telegram WHERE route=$1'
     :'SELECT chat_id,thread_id,enabled,updated_at FROM himoto.management_store_telegram WHERE store_id=$1',
-    route==='ownership_new'?[]:[store])).rows[0];
+    isOwnership?[route]:[store])).rows[0];
   return {settings,target};
 }
 const MAX_INLINE_RATE_WAIT_SECONDS = 65;

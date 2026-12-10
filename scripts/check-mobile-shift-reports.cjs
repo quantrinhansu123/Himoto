@@ -76,8 +76,13 @@ async function main(){
     checks.push('Actual KTNB save domain checks report/audit revisions and refreshed snapshot fingerprint, replays original proof, locks confirmed audit/evidence, and preserves the original PGD payload; snapshot source itself is deterministic in this test');
     const owner=dto.blankOwnershipReport();owner.values=Object.fromEntries(Object.keys(owner.values).map(k=>[k,0]));owner.values.book_income=200;const own=await save({payload:{...base,date:'2026-11-02',ownership_report:owner,electricity_off:true},status:'submitted'});assert.equal(own.deliveryKey,`shift:${own.receipt.id}`);const ownReport=await api.readMobileShift(actor,String(own.receipt.id));assert.equal(ownReport.payload.ownership_report.app.income_day,123);assert.equal(ownReport.payload.ownership_report.values.book_income,200);assert.equal((await query('SELECT * FROM himoto.management_report_deliveries')).rows.length,3);assert.equal((await query("SELECT jsonb_array_length(attachments) AS n FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0].n,1);
     assert.equal((await resolveMobileWrite(actor,createKey,req(createKey,{operation:'shift.create'}))).status,'committed');
-    const ownershipDelivery=(await query('SELECT text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[own.deliveryKey])).rows[0];
+    const ownershipDelivery=(await query('SELECT route,text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[own.deliveryKey])).rows[0];
+    assert.equal(ownershipDelivery.route,'ownership_renewal');
     assert.match(ownershipDelivery.text,/^- Xe điều chuyển: 0$/m);
+    const ownShot=await api.readMobileShiftSnapshot(actor,String(own.receipt.id));
+    await api.saveMobileShiftAudit(actor,String(own.receipt.id),req(randomUUID(),{input:{...dto.emptyAuditInput(),book:{...values},actual:{...values}},revision:0,report_revision:ownReport.revision,status:'confirmed',fingerprint:ownShot.fingerprint}));
+    const ownAuditDelivery=(await query('SELECT route FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift-audit:${own.receipt.id}`])).rows[0];
+    assert.equal(ownAuditDelivery.route,'ownership_renewal');
     checks.push('Ownership submission refreshes app data while preserving manual values and atomically queues the same Telegram outbox as web; tests never deliver Telegram or mutate operational data');
     const exports=load(path.resolve('shared/mobile-shift-report-export')),files=load(path.resolve('shared/mobile-export')),format=load(path.resolve('shared/shift-audits'));
     const exported=exports.mobileShiftAuditExport(confirmedReport);assert(files.isMobileFileExport(exported));assert.equal(exported.content,format.auditReportText(confirmedReport.store_name,confirmedReport.payload.date,confirmedReport.audit,confirmedReport.payload));

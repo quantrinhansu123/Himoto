@@ -179,7 +179,7 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
       const text = shiftTelegramText(input, transfers);
       const stockPlatePhotoIds = verifyStock ? stockCaptures.map(capture => capture.plate_photo_id) : [];
       const attachments = await shiftTelegramAttachments(client,saved.id,'pgd',stockPlatePhotoIds);
-      await queueReportTelegram(client,`shift:${saved.id}`,input.store_id,text,input.ownership_report?'ownership_new':'store',attachments);
+      await queueReportTelegram(client,`shift:${saved.id}`,input.store_id,text,input.ownership_report?'ownership_renewal':'store',attachments);
     }
     await writeShiftReceipt(client, requestId, actor.id, input.store_id, hash, saved);
 

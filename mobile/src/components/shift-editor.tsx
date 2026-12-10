@@ -1670,7 +1670,7 @@ export function ShiftEditor({
                     {ownershipReportText(input.date, input.ownership_report, input.transfers)}
                   </Text>
                   <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 19 }}>
-                    Chốt báo cáo sẽ tự gửi một lần vào nhóm Thuê sở hữu · Ký mới, trả xe &amp; điều chuyển đang cấu hình.
+                    Chốt báo cáo sẽ tự gửi một lần vào nhóm Báo cáo thuê sở hữu (Thuê sở hữu · Gia hạn) đang cấu hình.
                     Kiểm tra nội dung trước khi chốt.
                   </Text>
                 </Card>
