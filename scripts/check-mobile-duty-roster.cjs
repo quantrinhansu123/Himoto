@@ -13,7 +13,7 @@ async function main() {
   const { resolveMobileWrite } = load(path.join(root, 'lib/server/mobile-write-recovery'));
   const { dataAccess } = load(path.join(root, 'lib/server/access-context'));
   const shared = load(path.resolve('shared/mobile-duty-roster'));
-  const actor = { id: 7, name: 'QA Manager', role: 'staff', access_role: 'branch_manager', store_id: 23, scope_all: false, permissions: ['hr.read', 'hr.write'] };
+  const actor = { id: 7, name: 'QA Manager', role: 'staff', access_role: 'branch_manager', store_id: 23, scope_all: false, branch_scoped: true, permissions: ['hr.read', 'hr.write'] };
   const descriptor = Object.getOwnPropertyDescriptor(db.himotoPool, 'connect');
   const checks = [];
   const query = async (text, values) => { const result = await sql.query(text, values); return { rows: result.rows, rowCount: result.rows.length || result.affectedRows || 0 }; };

@@ -8,6 +8,7 @@ import { readContractHistory } from "./contract-history";
 import { readOwnershipTerms } from "./ownership-terms";
 import { mobileContractId } from "./mobile-contracts";
 import { withMobileReadData } from "./mobile-context";
+import { dataAccess } from "./access-context";
 import { himotoPool } from "./himoto-database";
 import type { SessionUser } from "./management-session";
 import { MobileError } from "./mobile-session";
@@ -59,7 +60,7 @@ export async function readMobileContractDetail(
       );
       const ownershipTerms =
         row.status !== "draft" && ["ownership", "ownership_cd"].includes(text(row.rental_type))
-          ? await readOwnershipTerms(client, id, user).catch(() => null)
+          ? await readOwnershipTerms(client, id, user, dataAccess.getStore()?.cross_store_read === true)
           : null;
 
       const liveVehicles = JSON.parse(String(row.vehicles_json || "[]")) as Record<string, unknown>[];

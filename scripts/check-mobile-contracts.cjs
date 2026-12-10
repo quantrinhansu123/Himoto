@@ -533,6 +533,37 @@ async function run() {
   checks.push(
     "Financial client decoding rejects another contract's preparation/acknowledgement and sends an origin-bound bearer request with its original idempotency key",
   );
+  const terms = load(path.join(root, "lib/server/mobile-ownership-terms"));
+  const owner = { ...user, access_role: "ownership_manager", permissions: ["contracts.read", "contracts.draft"], scope_all_contracts_read: true };
+  const fail = Object.assign(Error("QA statement failed"), { code: "42703" });
+  let termsStore = 24, termsFailure = false;
+  const termsSql = [];
+  Object.defineProperty(db.himotoPool, "connect", {
+    configurable: true,
+    value: async () => ({
+      release() {},
+      async query(sql) {
+        termsSql.push(sql);
+        if (!sql.includes("FROM himoto.orders o")) return { rows: [] };
+        if (termsFailure) throw fail;
+        const scope = dataAccess.getStore();
+        const row = { id: 104, order_status: "renting", store_id: termsStore, contract_number: "QA-104", revision: "101", rental_type: "ownership", draft_payload: { management_composer: { profile: { ownership_term_months: "12" }, ownership_terms: { daily_amount: 135000 } } } };
+        return { rows: scope.scope_all || scope.store_id === termsStore ? [row] : [] };
+      },
+    }),
+  });
+  await assert.rejects(() => terms.readMobileOwnershipTerms(user, "104"), error => error.status === 404);
+  const foreignTerms = await terms.readMobileOwnershipTerms(owner, "104");
+  assert.equal(foreignTerms.daily_amount, 135000);
+  assert.equal(foreignTerms.term_months, "12");
+  assert.equal(foreignTerms.can_edit, false);
+  termsStore = 23;
+  assert.equal((await terms.readMobileOwnershipTerms(owner, "104")).can_edit, true);
+  termsFailure = true;
+  await assert.rejects(() => terms.readMobileOwnershipTerms(owner, "104"), error => error === fail);
+  assert.equal(termsSql.at(-1), "ROLLBACK");
+  assert(termsSql.filter(sql => sql.startsWith("BEGIN")).every(sql => sql.endsWith("READ ONLY")));
+  checks.push("Ownership terms follow the contract read scope, preserve own-branch edit rights, and surface SQL failures");
   const result = {
     passed: checks.length,
     checks,

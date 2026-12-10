@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronRight, Check } from "lucide-react-native";
 import type {
   MobileDraftCustomer,
@@ -392,37 +392,38 @@ export function DraftVehiclePicker({
       lifecycleId,
       effectiveStore,
       settled,
-      rentalWindow?.startsAt ?? "",
-      rentalWindow?.endsAt ?? "",
-      rentalWindow?.draftId ?? null,
     ],
     initialPageParam: 1,
     enabled: !!api,
     gcTime: 0,
-    queryFn: async ({ pageParam, signal }) => {
-      const inventory = await (lifecycleId ? (query: string, signal?: AbortSignal) => api!.lifecycleInventory(lifecycleId, query, signal) : api!.draftInventory)(
-        new URLSearchParams({
-          page: String(pageParam),
-          search: settled,
-          ...(effectiveStore ? { store: effectiveStore } : {}),
-        }).toString(),
-        signal,
-      );
-      const conflicts = !historical && rentalWindow && inventory.rows.length &&
-        validDraftTime(rentalWindow.startsAt) && validDraftTime(rentalWindow.endsAt) && rentalWindow.endsAt > rentalWindow.startsAt
-        ? await api!.draftAvailability({ ...rentalWindow, vehicleIds: inventory.rows.map(row => Number(row.vehicle.id)) }, signal).catch((cause) => {
-            if (signal?.aborted) throw cause;
-            return null;
-          })
-        : null;
-      const blocked = new Set(conflicts?.vehicles.filter(row => row.hasHardBlocker).map(row => row.id));
-      return {...inventory, rows: inventory.rows.map(row => ({...row, rentalConflict: blocked.has(Number(row.vehicle.id))}))};
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({
+        page: String(pageParam),
+        search: settled,
+        ...(effectiveStore ? { store: effectiveStore } : {}),
+      }).toString();
+      return lifecycleId ? api!.lifecycleInventory(lifecycleId, params, signal) : api!.draftInventory(params, signal);
     },
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });
+  const pages = query.data?.pages ?? [];
+  const checkWindow = !historical && rentalWindow && validDraftTime(rentalWindow.startsAt) &&
+    validDraftTime(rentalWindow.endsAt) && rentalWindow.endsAt > rentalWindow.startsAt ? rentalWindow : null;
+  const availability = useQueries({
+    queries: api && checkWindow ? pages.filter(page => page.rows.length > 0).map(page => {
+      const input = { ...checkWindow, vehicleIds: page.rows.map(row => Number(row.vehicle.id)) };
+      return {
+        queryKey: ["draft-vehicle-picker-availability", session?.user.id, input],
+        queryFn: ({ signal }: { signal: AbortSignal }) => api.draftAvailability(input, signal),
+        gcTime: 0,
+        retry: false,
+      };
+    }) : [],
+  });
+  const blocked = new Set(availability.flatMap(result => result.data?.vehicles.filter(row => row.hasHardBlocker).map(row => row.id) ?? []));
   const needle = settled.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
   const ownershipSet = ownershipStoreIds?.length ? new Set(ownershipStoreIds) : null;
-  const rows = [...(query.data?.pages.flatMap((page) => page.rows) || [])].sort((a, b) => {
+  const rows = pages.flatMap(page => page.rows).sort((a, b) => {
     if (needle) {
       const aExact = a.vehicle.license.toLowerCase().replace(/[^a-z0-9]/g, "") === needle ? 0 : 1;
       const bExact = b.vehicle.license.toLowerCase().replace(/[^a-z0-9]/g, "") === needle ? 0 : 1;
@@ -461,6 +462,11 @@ export function DraftVehiclePicker({
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
           {lifecycleId ? 'Chọn xe đang rảnh cho lượt thuê lại. Kho và lịch được kiểm tra lại khi xác nhận bàn giao.' : 'Chọn xe cho bản nháp (ưu tiên xe Lưu kho). Gõ từ 2 ký tự để tìm biển số toàn hệ thống.'}
         </Text>
+        {availability.some(result => result.isError) && (
+          <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
+            Chưa kiểm tra được lịch thuê. Hệ thống sẽ kiểm tra lại khi lưu hoặc xác nhận.
+          </Text>
+        )}
         {query.isRefetchError && <InlineError message={query.error.message} />}
       </View>
       {query.isPending ? (
@@ -488,6 +494,7 @@ export function DraftVehiclePicker({
               void query.fetchNextPage();
           }}
           renderItem={({ item }) => {
+            const rentalConflict = blocked.has(Number(item.vehicle.id));
             const notInOwnershipStock = Boolean(
               ownershipSet && !historical && !ownershipSet.has(item.storeId),
             );
@@ -507,7 +514,7 @@ export function DraftVehiclePicker({
                   priceLabel,
                   notInOwnershipStock ? "Chưa vào kho Thuê sở hữu" : "",
                   inTransitBlocked ? "Xe đang luân chuyển kho — không thể giao" : "",
-                  item.rentalConflict ? "Trùng lịch thuê" : "",
+                  rentalConflict ? "Trùng lịch thuê" : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -517,7 +524,7 @@ export function DraftVehiclePicker({
                 disabled={
                   selectedIds.includes(item.vehicle.id) ||
                   notInOwnershipStock ||
-                  inTransitBlocked || item.rentalConflict ||
+                  inTransitBlocked || rentalConflict ||
                   (!!lifecycleId && item.status !== "ready")
                 }
                 onPress={() =>

@@ -20,7 +20,7 @@ async function run(){
       CREATE TABLE himoto.order_vehicle_details(id bigint PRIMARY KEY,order_id bigint,vehicle_id bigint,deleted_at timestamptz);INSERT INTO himoto.order_vehicle_details VALUES(301,101,303,NULL),(302,102,304,NULL);
       CREATE TABLE himoto.management_contract_vehicle_swaps(id bigint PRIMARY KEY,order_id bigint,from_vehicle_id bigint,to_vehicle_id bigint);
       CREATE TABLE himoto.vehicle_location_events(id bigint PRIMARY KEY,vehicle_id bigint,event_type text);INSERT INTO himoto.vehicle_location_events VALUES(401,303,'manual_transfer'),(402,303,'manual_transfer_receive');
-      CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,updated_by bigint,updated_at timestamptz DEFAULT now(),cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version bigint,object_bucket text,object_key text,object_etag text,PRIMARY KEY(entity_type,entity_id,slot));
+      CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,updated_by bigint,updated_at timestamptz DEFAULT now(),cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version bigint,object_bucket text,object_key text,object_etag text,storage_sha256 text,storage_bytes bigint,PRIMARY KEY(entity_type,entity_id,slot));
       INSERT INTO himoto.management_record_photos(entity_type,entity_id,slot,mime_type,data,updated_by) VALUES
         ('contracts',101,'rental-document-1','image/jpeg',decode('ffd8ff01','hex'),7),('contracts',101,'rental-document-2','image/png',decode('89504e47','hex'),7),
         ('contracts',101,'return-301-1','image/jpeg',decode('ffd8ff01','hex'),7),('contracts',101,'rental-video-1','video/mp4',NULL,7),

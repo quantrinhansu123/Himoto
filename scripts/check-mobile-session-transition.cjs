@@ -14,10 +14,13 @@ async function run(){
   const api=load(path.join(root,'lib/server/mobile-session'));
   async function setup(){
     const pg=new PGlite();await pg.exec(`CREATE SCHEMA himoto;CREATE ROLE himoto_scoped;CREATE ROLE anon;CREATE ROLE authenticated;
-      CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text,email text,role text,role_id bigint,status text,management_password_version integer,deleted_at timestamptz);
+      CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text,email text,role text,role_id bigint,status text,management_password_version integer,deleted_at timestamptz,store_id bigint);
       CREATE TABLE himoto.roles(id bigint PRIMARY KEY,slug text);INSERT INTO himoto.roles VALUES(2,'staff');
       CREATE TABLE himoto.management_account_access(user_id bigint PRIMARY KEY,access_role text,permissions text[],store_id bigint,scope_all boolean,enabled boolean);
-      INSERT INTO himoto.users VALUES(7,'QA Session','qa-session@example.invalid','staff',2,'active',3,NULL);
+      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text,status text);
+      CREATE TABLE himoto.staff_profiles(user_id bigint,position text,status text);
+      INSERT INTO himoto.users VALUES(7,'QA Session','qa-session@example.invalid','staff',2,'active',3,NULL,23);
+      INSERT INTO himoto.stores VALUES(23,'QA Branch','physical','opening');
       INSERT INTO himoto.management_account_access VALUES(7,'branch_staff',ARRAY['vehicles.read','customers.read'],23,false,true);
       GRANT USAGE ON SCHEMA himoto TO himoto_scoped,anon,authenticated;
     `);return pg;

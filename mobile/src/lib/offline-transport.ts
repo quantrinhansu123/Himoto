@@ -54,7 +54,8 @@ export function createOfflineTransport(store: OfflineStore, scope: string, activ
           offlineStatus.update({ connected: false });
         }
         if (network && readable) {
-          const cached = await store.read(scope, path);
+          const cached = await store.read(scope, path).catch(() => null);
+          if (!await active() || options.signal?.aborted) throw error;
           if (cached && validate(cached.data)) {
             offlineStatus.servedCache(cached.savedAt); return cached.data;
           }

@@ -12,6 +12,7 @@ import {
   validCustomerLookup,
 } from "@/lib/management/contract-document";
 import { mapApiRow } from "@/lib/management/repository";
+import { normalize } from "@/lib/management/table-utils";
 import { CUSTOMER_PROFILE_SQL, CUSTOMER_SEARCH_SQL } from "./customer-search";
 import { ownerDatabase } from "./himoto-database";
 import { readDraftVehicleRentals } from "./draft-vehicle-rentals";
@@ -174,15 +175,17 @@ export async function readMobileDraftInventory(
   )
     throw new MobileError("Bộ lọc xe không hợp lệ.");
   const needle = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+  const plate = plateKey(normalize(search));
+  const stockPlate = "regexp_replace(upper(COALESCE(stock.license,'')),'[^A-Z0-9]','','g')";
   return withMobileDraft(user, "fleet_read", async (client) => {
     const result = await client.query(
       `SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price,NULL::numeric AS monthly_price
       FROM himoto.vehicle_inventory() stock JOIN himoto.vehicles v ON v.id=stock.id
       WHERE stock.store_id>0 AND v.deleted_at IS NULL AND ($1::bigint IS NULL OR stock.store_id=$1)
-        AND ($2='' OR ${folded("stock.name")} LIKE ${folded("$3")} OR stock.license ILIKE $3
-          OR ($2 ~ '[0-9]' AND regexp_replace(upper(COALESCE(stock.license,'')),'[^A-Z0-9]','','g') LIKE '%'||regexp_replace(upper($2),'[^A-Z0-9]','','g')||'%'))
-      ORDER BY (stock.status = 'ready') DESC,stock.store_name,stock.license,stock.id LIMIT 21 OFFSET $4`,
-      [store || null, search, needle, (Number(page) - 1) * 20],
+        AND ($2='' OR ${folded("concat_ws(' ',stock.name,stock.license,v.brand,stock.store_name)")} LIKE ${folded("$3")}
+          OR ($5<>'' AND ${stockPlate} LIKE '%'||$5||'%'))
+      ORDER BY ($5<>'' AND ${stockPlate}=$5) DESC,(stock.status = 'ready') DESC,stock.store_name,stock.license,stock.id LIMIT 21 OFFSET $4`,
+      [store || null, search, needle, (Number(page) - 1) * 20, plate],
     );
     return {
       page: Number(page),

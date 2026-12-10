@@ -6,7 +6,8 @@ import { hasPermission } from '@/lib/management/permissions';
 import { readOwnershipTerms, updateOwnershipTerms, parseOwnershipTerms, OwnershipTermsError } from './ownership-terms';
 import { VEHICLE_ORDER_SQL } from './contract-classification';
 import { mobileContractId } from './mobile-contracts';
-import { withMobileData } from './mobile-context';
+import { withMobileData, withMobileReadData } from './mobile-context';
+import { dataAccess } from './access-context';
 import { himotoPool } from './himoto-database';
 import type { SessionUser } from './management-session';
 import { MobileError } from './mobile-session';
@@ -16,9 +17,9 @@ import { isMobileOwnershipTerms, isMobileOwnershipTermsResult, type MobileOwners
 export function requireMobileOwnershipTerms(user: SessionUser, write = false) {
   if (!hasPermission(user, 'contracts.read') || write && !canEditOwnershipTerms(user)) throw new MobileError('Tài khoản chưa được cấp quyền sửa thời hạn thuê sở hữu.', 403, 'FORBIDDEN');
 }
-async function transaction<T>(user: SessionUser, write: boolean, task: (client: PoolClient) => Promise<T>) {
+async function transaction<T>(user: SessionUser, write: boolean, task: (client: PoolClient) => Promise<T>, contractRead = false) {
   requireMobileOwnershipTerms(user, write);
-  return withMobileData(user, '', async () => {
+  const run = async () => {
     const client = await himotoPool.connect();
     try {
       await client.query(write ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -29,7 +30,8 @@ async function transaction<T>(user: SessionUser, write: boolean, task: (client: 
       if (error instanceof OwnershipTermsError) throw new MobileError(error.message, error.status, 'INVALID_RENTAL_TERMS');
       throw error;
     } finally { client.release(); }
-  });
+  };
+  return contractRead ? withMobileReadData(user, '', run, 'contracts') : withMobileData(user, '', run);
 }
 async function visible(client: PoolClient, id: number) {
   const row = (await client.query(`SELECT o.id FROM himoto.orders o WHERE o.id=$1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`, [id])).rows[0];
@@ -38,11 +40,11 @@ async function visible(client: PoolClient, id: number) {
 export async function readMobileOwnershipTerms(user: SessionUser, value: string): Promise<MobileOwnershipTerms> {
   const id = mobileContractId(value);
   return transaction(user, false, async client => {
-    const state = await readOwnershipTerms(client, id, user);
+    const state = await readOwnershipTerms(client, id, user, dataAccess.getStore()?.cross_store_read === true);
     const profile = { id: state.id, code: state.code, revision: state.revision, status: state.status, term_months: state.term_months, daily_amount: state.daily_amount, can_edit: state.can_edit, history: state.history };
     if (!isMobileOwnershipTerms(profile)) throw new MobileError('Thời hạn / mức đóng sở hữu cần đối chiếu trên web.', 409, 'DATA_REVIEW_REQUIRED');
     return profile;
-  });
+  }, true);
 }
 async function result(client: PoolClient, user: SessionUser, key: string): Promise<MobileOwnershipTermsResult | null> {
   const row = (await client.query('SELECT operation,resource_id,resource_revision FROM himoto.management_mobile_requests WHERE user_id=$1 AND request_id=$2', [user.id, key])).rows[0];

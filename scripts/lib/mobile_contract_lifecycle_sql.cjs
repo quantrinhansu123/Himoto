@@ -16,6 +16,11 @@ module.exports=async function({pg,raw,load,root,user,admin}){
  const hold={action:'hold',revision:before.revision,at:'2026-10-02T08:00',hold_until:'2026-10-10T08:00',note:'Thực tế đã thu hồi xe QA',confirmed:true},key=randomUUID();
  await assert.rejects(()=>write(hold,randomUUID(),9301,reader),e=>e.status===403);await assert.rejects(()=>write(hold,randomUUID(),9301,finance),e=>e.status===403);
  const saved=await write(hold,key);assert((await write(hold,key)).receipt.replayed);let held=await read();assert.equal(held.status,'reserved');assert(held.allReturned&&held.holdExpired);assert.equal(held.rentalPaid,before.rentalPaid);assert.equal(held.depositHeld,before.depositHeld);assert.equal((await pg.query('SELECT status FROM himoto.vehicles WHERE id=19301')).rows[0].status,'ready');
+ await pg.exec('UPDATE himoto.vehicles SET daily_price=150000 WHERE id=19304');
+ const stock=await api.readMobileLifecycleInventory({...actor,permissions:[...actor.permissions,'vehicles.read']},'9301',new URLSearchParams('store=24&search=EDIT19304'));
+ assert.equal(stock.rows.length,1);assert.equal(stock.rows[0].vehicle.id,'19304');assert.equal(stock.rows[0].dailyPrice,150000);assert.equal(stock.rows[0].monthlyPrice,null);
+ await assert.rejects(()=>api.readMobileLifecycleInventory({...actor,store_id:24,permissions:[...actor.permissions,'vehicles.read']},'9301',new URLSearchParams()),e=>e.status===404);
+ checks.push('Resume inventory queries the real stock projection without a monthly_price column and respects contract scope');
  checks.push('Actual hold writer closes only active rental lines, releases stock, freezes the agreement while retaining debt/deposit/receipts; expiry remains reserved and permissions/scope match web');
  const update={action:'update_hold',revision:held.revision,at:'2026-10-02T09:00',hold_until:'2026-10-15T08:00',note:'Đổi hạn bảo lưu QA',confirmed:true};await write(update);held=await read();assert.equal(held.holdUntil,'2026-10-15T08:00');
  const preview=await api.readMobileLifecyclePreview(actor,'9301',request({at:'2026-10-05T08:00'},randomUUID()));assert.equal(preview.end,'2026-10-06T08:00');assert.equal(preview.totalPeriods,0);
@@ -31,8 +36,12 @@ module.exports=async function({pg,raw,load,root,user,admin}){
   INSERT INTO himoto.transactions(id,order_id,value,name,type,status,created_at)VALUES(12,9311,200000,'order:payment','in','approved','2026-10-03T08:00+07');
   INSERT INTO himoto.order_vehicle_details(order_id,vehicle_id,rent_at,return_at,completed_at,type,total_money,hiring_fee)VALUES(9311,19302,'2026-10-01T08:00+07','2026-10-03T08:00+07','2026-10-03T08:00+07','day',200000,100000)`);
  const overdue=await read(9310);assert(overdue.actions.some(a=>a.action==='mark_bad_debt'));await write({action:'mark_bad_debt',revision:overdue.revision,at:'2026-10-04T08:00',note:'Đối chiếu nợ QA',confirmed:true},randomUUID(),9310);assert.equal((await read(9310)).status,'bad_debt');
- const settlement=await read(9311,finance);assert(settlement.actions.some(a=>a.action==='settle'&&a.enabled));await write({action:'settle',revision:settlement.revision,at:'2026-10-04T08:00',note:'Đã trả đủ xe/tiền QA',confirmed:true},randomUUID(),9311,finance);assert.equal((await read(9311)).status,'completed');
- checks.push('Actual debt marking keeps debt/stock; finance-only settlement is permitted when real rental/deposit/refund totals clear and all returned lines can close the contract');
+ const settlement=await read(9311,finance);assert(settlement.actions.some(a=>a.action==='settle'&&a.enabled));await write({action:'settle',revision:settlement.revision,at:'2026-10-04T08:00',note:'Đã trả đủ xe/tiền QA',confirmed:true},randomUUID(),9311,finance);
+ const settled=await read(9311);assert(settled.settled);assert.equal(settled.status,'bad_debt');
+ const closeDebt={action:'close_bad_debt',revision:settled.revision,at:'2026-10-04T08:00',note:'Quản trị xác nhận đóng QA',confirmed:true};
+ await assert.rejects(()=>write(closeDebt,randomUUID(),9311,admin),e=>e.status===403);
+ await write(closeDebt,randomUUID(),9311,{...admin,id:202});assert.equal((await read(9311)).status,'completed');
+ checks.push('Debt marking keeps debt and stock. Finance can record settlement, and only an entitled account closes the returned contract');
  const out=process.argv.indexOf('--fixture-output');if(out>=0){
   const target=path.resolve(process.argv[out+1]);assert(target.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(target));
   for(const id of[9505,9506]){

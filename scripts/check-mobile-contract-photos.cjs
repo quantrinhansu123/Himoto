@@ -62,6 +62,8 @@ async function run(){
         CREATE TABLE himoto.customers(id bigint PRIMARY KEY,store_id bigint,name text);
         CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,name text,license text,type text,status text,store_id bigint,brand text,color text,year integer,deleted_at timestamptz);
         INSERT INTO himoto.vehicles VALUES(303,'QA first','50A-123.45','motorbike','ready',23,'QA','Red',2025,NULL),(304,'QA foreign stock','51B-678.90','motorbike','ready',24,'QA','Blue',2026,NULL),(505,'QA unrelated','59C-222.22','motorbike','ready',24,'QA','Green',2026,NULL);
+        ALTER TABLE himoto.vehicles ADD COLUMN daily_price numeric;
+        UPDATE himoto.vehicles SET brand='Đồng Nai',daily_price=150000 WHERE id=303;
         CREATE TABLE himoto.order_vehicle_details(id bigint PRIMARY KEY,order_id bigint,vehicle_id bigint,deleted_at timestamptz);INSERT INTO himoto.order_vehicle_details VALUES(301,101,303,NULL);
         CREATE TABLE himoto.management_contract_vehicle_swaps(id bigint PRIMARY KEY,order_id bigint,from_vehicle_id bigint,to_vehicle_id bigint);
         CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,updated_by bigint,updated_at timestamptz NOT NULL DEFAULT now(),
@@ -109,6 +111,11 @@ async function run(){
       checks.push('Authenticated/RLS contract photo rights match web without profile edit grants; upload/replay/actor isolation, rollback, lost commit, tombstones and later-parent changes preserve original proof');
       const lookups=load(path.join(root,'lib/server/mobile-draft-lookups')),draftActor={...user,permissions:['contracts.read','contracts.draft']};
       let match=await lookups.lookupMobileDraftPlate(draftActor,new URLSearchParams({license:'50A12345'}));assert.equal(match.match,'unique');assert.equal(match.vehicle.vehicle.id,'303');
+      assert.equal(match.vehicle.dailyPrice,150000);assert.equal(match.vehicle.monthlyPrice,null);
+      for(const search of ['dong nai','50A12345']){
+        const stock=await lookups.readMobileDraftInventory(draftActor,new URLSearchParams({search}));
+        assert.equal(stock.rows[0]?.vehicle.id,'303');assert.equal(stock.rows[0]?.dailyPrice,150000);assert.equal(stock.rows[0]?.monthlyPrice,null);
+      }
       const client=load(path.resolve(root,'../mobile/src/lib/api')).createApi('https://fixture.invalid','hm1_'+'a'.repeat(43)),savedFetch=global.fetch;
       try{
         global.fetch=async()=>Response.json({...match,license:'51B67890'});await assert.rejects(()=>client.plateLookup('50A12345'),e=>e.code==='INVALID_RESPONSE');

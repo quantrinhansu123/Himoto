@@ -15,8 +15,8 @@ async function main(){
  try{
   await sql.exec(`CREATE SCHEMA himoto;CREATE TABLE himoto.roles(id bigint PRIMARY KEY,slug text);INSERT INTO himoto.roles VALUES(1,'quan-tri-vien'),(2,'nhan-vien'),(3,'quan-ly-cua-hang'),(4,'thue-so-huu-hop-dong'),(5,'thue-so-huu-truong-phong'),(6,'nhan-su'),(7,'telesale'),(8,'thue-so-huu-thu-hoi-no'),(9,'ke-toan');
   CREATE TABLE himoto.users(id bigserial PRIMARY KEY,name text,email text,password text,role text,role_id bigint,status text,store_id bigint,deleted_at timestamptz,created_at timestamptz,updated_at timestamptz,management_password_version int DEFAULT 0,management_password_changed_at timestamptz);ALTER SEQUENCE himoto.users_id_seq RESTART WITH 1000;
-  CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text);INSERT INTO himoto.stores VALUES(23,'QA Cơ sở','physical'),(24,'QA Thuê sở hữu','lease_to_own');
-  CREATE TABLE himoto.staff_profiles(id bigint PRIMARY KEY,user_id bigint,staff_code text,status text);
+  CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text,status text);INSERT INTO himoto.stores VALUES(23,'QA Cơ sở','physical','opening'),(24,'QA Thuê sở hữu','lease_to_own','opening');
+  CREATE TABLE himoto.staff_profiles(id bigint PRIMARY KEY,user_id bigint,staff_code text,status text,position text);
   CREATE TABLE himoto.management_account_access(user_id bigint PRIMARY KEY,login_name text UNIQUE,access_role text,store_id bigint,scope_all boolean,permissions jsonb,enabled boolean,created_by bigint,updated_by bigint,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
   CREATE TABLE himoto.management_account_passwords(user_id bigint PRIMARY KEY,password_cipher text,password_fingerprint text,changed_at timestamptz DEFAULT now(),changed_by bigint,change_kind text);
   CREATE TABLE himoto.management_access_audit(id bigserial PRIMARY KEY,actor_id bigint,target_user_id bigint,action text,before_value jsonb,after_value jsonb);

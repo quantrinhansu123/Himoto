@@ -43,6 +43,42 @@ async function main() {
   assert(!config.catalogueStatuses('contracts','overdue',true).includes('renting'));
   assert.equal(config.catalogueAllLabel('vehicles'),'Đang quản lý');
   checks.push('Full customer filters retain incomplete profiles while scoped overdue filters cannot introduce a second active-rental list');
+  let inventoryRequest, availabilityRequests, inventoryPage, availabilityData;
+  const vehicle = { vehicle: { id: '303', name: 'Xe QA', license: '50A-123.45' }, status: 'ready', storeId: 23, storeName: 'Kho QA', dailyPrice: 150000, monthlyPrice: null };
+  const pickerApi = {
+    draftInventory: async () => ({ page: 1, rows: [vehicle], hasMore: false }),
+    draftAvailability: async () => { throw Error('Temporary availability failure'); },
+  };
+  deps['@/providers/session'].useSession = () => ({ api: pickerApi, session: { user: { id: 7 } } });
+  deps['@tanstack/react-query'].useInfiniteQuery = options => {
+    inventoryRequest = options;
+    return inventoryPage ? { data: { pages: [inventoryPage] } } : { isPending: true };
+  };
+  deps['@tanstack/react-query'].useQueries = ({ queries }) => {
+    availabilityRequests = queries;
+    return queries.map(() => ({ data: availabilityData }));
+  };
+  deps['@/hooks/use-debounced-value'] = { useDebouncedValue: value => value };
+  deps['@himoto/mobile-draft-validation'] = domain(path.resolve('shared/mobile-draft-validation'));
+  Object.assign(deps['react-native'], { FlatList: 'FlatList' });
+  const { DraftVehiclePicker } = load('mobile/src/components/draft-pickers.tsx');
+  const picked = [];
+  const picker = () => {
+    cursor = 0;
+    tab = '';
+    return DraftVehiclePicker({ stores: [], initialStore: '23', selectedIds: [], rentalWindow: { startsAt: '2026-12-10T09:00', endsAt: '2026-12-11T09:00' }, onClose() {}, onPick: row => picked.push(row.id) });
+  };
+  const signal = new AbortController().signal;
+  picker();
+  inventoryPage = await inventoryRequest.queryFn({ pageParam: 1, signal });
+  const row = () => nodes(picker()).find(n => n.type === 'FlatList').props.renderItem({ item: vehicle });
+  assert.equal(row().props.disabled, false);
+  await assert.rejects(() => availabilityRequests[0].queryFn({ signal }), /Temporary availability failure/);
+  row().props.onPress();
+  assert.deepEqual(picked, ['303']);
+  availabilityData = { vehicles: [{ id: 303, hasHardBlocker: true }] };
+  assert.equal(row().props.disabled, true);
+  checks.push('Vehicle picker renders stock while availability is pending or fails, and applies confirmed conflicts when available');
   const { PrintEditor } = load('mobile/src/components/print-editor.tsx');
   for (const failure of [null, new Error("Call to function 'ExpoPrint.print' has been rejected. Caused by: native private path"), new Error('Printing cancelled')]) {
     cursor = 0; tab = ''; printError = failure; states.length = 0;

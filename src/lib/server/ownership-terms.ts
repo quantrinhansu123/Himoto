@@ -58,9 +58,11 @@ async function state(db:Database,row:Record<string,any>,user:PermissionAccount):
     term_months:validOwnershipTerm(savedTerm)?savedTerm:'custom',daily_amount:daily,can_edit:canEditOwnershipTerms(user)&&!['draft','cancelled'].includes(String(row.order_status)),
     history:edits.map((edit:Record<string,any>)=>({at:String(edit.at),actor:String(edit.actor_name||`#${edit.actor_id}`),before:edit.before,after:edit.after})).reverse()};
 }
-export async function readOwnershipTerms(db:Database,id:number,user:PermissionAccount) {
+export async function readOwnershipTerms(db:Database,id:number,user:PermissionAccount,crossStoreRead=false) {
   if(!hasPermission(user,'contracts.read'))throw new OwnershipTermsError('Tài khoản không có quyền xem hợp đồng.',403);
-  return state(db,await readRow(db,id,user),user);
+  const row=await readRow(db,id,crossStoreRead?{...user,scope_all:true}:user);
+  const result=await state(db,row,user);
+  return crossStoreRead&&Number(row.store_id)!==Number(user.store_id)?{...result,can_edit:false}:result;
 }
 export async function updateOwnershipTerms(db:Database,id:number,user:PermissionAccount,raw:unknown) {
   if(!Number.isSafeInteger(Number(user.id))||Number(user.id)<=0||!canEditOwnershipTerms(user))throw new OwnershipTermsError('Chỉ nhân viên / quản lý Thuê sở hữu hoặc quản trị viên được sửa thời hạn và mức đóng.',403);

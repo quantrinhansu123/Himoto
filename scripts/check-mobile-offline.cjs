@@ -76,6 +76,9 @@ async function main() {
     assert.equal((await store.list(scope))[0].state, 'conflict');
     assert.deepEqual(await transport.execute('/workspace', valid, {}, async () => { throw new ApiError('Server down', 503, 'SERVER_ERROR'); }, 1000), { ok: true });
     await assert.rejects(() => transport.execute('/drafts/inventory?page=1', valid, {}, async () => { throw new ApiError('Server error', 500, 'SERVER_ERROR'); }, 1000), error => error.status === 500 && error.code === 'SERVER_ERROR');
+    const busy = new ApiError('Thử lại sau', 429, 'RATE_LIMITED');
+    const unreadableCache = createOfflineTransport({ async read() { throw Error('SQLite read failed'); } }, scope, () => true);
+    await assert.rejects(() => unreadableCache.execute('/drafts/inventory?page=1', valid, {}, async () => { throw busy; }, 1000), error => error === busy);
     await assert.rejects(() => transport.execute('/workspace', valid, {}, async () => { throw new ApiError('Revoked', 401, 'SESSION_EXPIRED'); }, 1000), error => error.status === 401);
     await assert.rejects(() => createOfflineTransport(store, scope, () => false).execute('/workspace', valid, {}, async () => ({ ok: true }), 1000), error => error.code === 'SESSION_CHANGED');
     const aborted = new AbortController(); aborted.abort();
