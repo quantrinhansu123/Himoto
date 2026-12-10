@@ -6,13 +6,13 @@ import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { addDays, dutyRequest, vietnamDate, weekStart } from '@/lib/management/duty-roster';
 import { canLockShiftRegistration, canManageShiftRegistration } from '@/lib/management/permissions';
 import { WeeklyShiftRegistrationDialog } from './WeeklyShiftRegistrationDialog';
-import { registrationDates, registrationMonthRange, registrationExcel, REGISTRATION_SHIFTS, registrationCredit, type RegisteredStaff, type RegistrationGrant, type RegistrationRange, type ShiftRegistration } from '@/lib/management/shift-registration';
+import { registrationDates, registrationMonthRange, registrationExcel, REGISTRATION_SHIFTS, registrationCredit, type RegisteredStaff, type RegistrationRange, type ShiftRegistration } from '@/lib/management/shift-registration';
 import { shiftCreditLabel } from '@/lib/management/attendance-shifts';
 import { FilteredExcelButton } from './FilteredExcelButton';
 import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
 import styles from './ShiftRegistrationBoard.module.css';
-import { Dialog } from './Dialog';
+import { ShiftChangeRequestsPanel } from './ShiftChangeRequestsPanel';
 
 const keyOf = (staff: number, date: string) => `${staff}:${date}`;
 const dayNames = ['CN', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
@@ -21,12 +21,6 @@ const modeLabels: Record<'auto' | 'open' | 'locked', string> = {
   open: 'Mở thủ công',
   locked: 'Khóa thủ công',
 };
-function grantState(grant: RegistrationGrant, now = Date.now()) {
-  if (grant.used_at) return { label: 'Đã dùng', active: false };
-  if (grant.revoked_at) return { label: 'Đã thu hồi', active: false };
-  if (Date.parse(grant.expires_at) <= now) return { label: 'Hết hạn', active: false };
-  return { label: 'Chưa dùng', active: true };
-}
 function adjacentMonth(month: string, offset: number) {
   const date = new Date(`${month}-01T00:00:00Z`); date.setUTCMonth(date.getUTCMonth() + offset);
   return date.toISOString().slice(0, 7);
@@ -53,9 +47,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
   const [pending, setPending] = useState('');
   const [saved, setSaved] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
-  const [grantTarget, setGrantTarget] = useState<{person: RegisteredStaff; date: string} | null>(null);
-  const [confirmedBy, setConfirmedBy] = useState(''), [channel, setChannel] = useState(''), [grantNote, setGrantNote] = useState('');
-  const [grantError, setGrantError] = useState('');
   const lock = useRef(false);
   const mounted = useRef(true);
   const keepView = useRef(false);
@@ -113,9 +104,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
   const week = weeks.includes(chosenWeek) ? chosenWeek : weeks[0];
   const weekMode = data?.week_states?.find(s => s.week === week)?.mode ?? 'auto';
   const weekLocked = data?.locked_weeks?.includes(week) ?? false;
-  const needsGrant = (person: RegisteredStaff, date: string) =>
-    Boolean(data?.locked_weeks?.includes(weekStart(date))) &&
-    !data?.grants?.some(g => g.staff_id === person.id && g.store_id === person.store_id && g.week === weekStart(date) && (!g.work_date || g.work_date === date) && grantState(g).active);
   async function toggleWeek(mode: 'auto' | 'open' | 'locked') {
     if (lock.current || unavailable || !canLock || weekMode === mode) return;
     if (!overrideReason.trim()) { notify('Nhập lý do thay đổi trạng thái tuần.'); return; }
@@ -130,33 +118,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : 'Không đổi được trạng thái khóa tuần.');
     } finally { lock.current = false; if (mounted.current) setPending(''); }
-  }
-  async function recordGrant() {
-    if (!grantTarget || lock.current) return;
-    lock.current = true; setPending('grant'); setGrantError('');
-    try {
-      await dutyRequest('/api/auth/duty-roster/registrations','PATCH',{action:'grant',staff_id:grantTarget.person.id,week:weekStart(grantTarget.date),work_date:grantTarget.date,confirmed_by:confirmedBy,channel,note:grantNote});
-      if (mounted.current) {
-        setGrantTarget(null); setConfirmedBy(''); setChannel(''); setGrantNote('');
-        setSaved(`Đã ghi nhận xác nhận cho ${grantTarget.person.name} ngày ${grantTarget.date.split('-').reverse().join('/')}.`);
-        softRefresh();
-        notify('Đã ghi nhận xác nhận. Chọn ca để điều chỉnh một lần trong 24 giờ.');
-      }
-    } catch (cause) { if (mounted.current) setGrantError(cause instanceof Error ? cause.message : 'Không ghi nhận được xác nhận.'); }
-    finally { lock.current = false; if (mounted.current) setPending(''); }
-  }
-  async function revokeGrant(id: string) {
-    if (lock.current) return;
-    lock.current = true; setPending(id);
-    try {
-      await dutyRequest('/api/auth/duty-roster/registrations','PATCH',{action:'revoke',id});
-      if (mounted.current) {
-        setSaved(`Đã thu hồi xác nhận #${id}.`);
-        softRefresh();
-        notify('Đã thu hồi xác nhận.');
-      }
-    } catch (cause) { if (mounted.current) notify(cause instanceof Error ? cause.message : 'Không thu hồi được xác nhận.'); }
-    finally { lock.current = false; if (mounted.current) setPending(''); }
   }
   async function register(person: RegisteredStaff, date: string, code: string) {
     if (lock.current || unavailable || !writable || !person.store_id) return;
@@ -176,16 +137,7 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
     } finally { lock.current = false; if (mounted.current) setPending(''); }
   }
   return <section className="mg-page mg-shift-registration-page" aria-label="Đăng ký ca làm việc"><div className="mg-page-content">
-    {grantTarget && <Dialog title="Ghi nhận xác nhận quản lý" subtitle={`${grantTarget.person.name} · ${grantTarget.date} · Dùng một lần, hết hạn sau 24 giờ`} onClose={() => { if (!pending) setGrantTarget(null); }}>
-      <div className="mg-dialog-body">
-        <p>HCNS nhập lại xác nhận quản lý từ group vận hành; hệ thống không đọc tin nhắn.</p>
-        <label>Tên quản lý xác nhận<input value={confirmedBy} maxLength={200} disabled={Boolean(pending)} onChange={e => setConfirmedBy(e.target.value)} /></label>
-        <label>Group/kênh vận hành<input value={channel} maxLength={200} disabled={Boolean(pending)} onChange={e => setChannel(e.target.value)} /></label>
-        <label>Nội dung xác nhận / ghi chú<textarea value={grantNote} maxLength={2000} disabled={Boolean(pending)} onChange={e => setGrantNote(e.target.value)} /></label>
-        {grantError && <p role="alert">{grantError}</p>}
-      </div><div className="mg-dialog-footer"><button className="mg-button" disabled={Boolean(pending)} onClick={() => setGrantTarget(null)}>Hủy</button><button className="mg-button mg-button-primary" disabled={Boolean(pending) || !confirmedBy.trim() || !channel.trim() || !grantNote.trim()} onClick={() => void recordGrant()}>Ghi nhận xác nhận</button></div>
-    </Dialog>}
-    {selfOpen && <WeeklyShiftRegistrationDialog onClose={() => setSelfOpen(false)} onSaved={() => { refresh(); notify('Đã lưu đăng ký ca.'); }} />}
+    {selfOpen && <WeeklyShiftRegistrationDialog onClose={() => setSelfOpen(false)} onSaved={() => { refresh(); notify('Đã lưu đăng ký ca.'); }} onRequested={() => { refresh(); notify('Đã gửi yêu cầu đổi ca, chờ trưởng phòng giao dịch hoặc HCNS duyệt.'); }} />}
     <div className="mg-page-heading"><div><h1>{writable ? "Quản lý đăng ký ca" : "Đăng ký ca"}</h1><p>{writable ? "Bảng ca theo tháng, nhóm nhân viên theo cơ sở." : "Xem và đăng ký ca làm của mình theo tuần."}</p></div><div className={writable ? 'mg-heading-actions' : `mg-heading-actions ${styles.personalActions}`}>
       <button type="button" className="mg-button mg-button-primary" onClick={() => setSelfOpen(true)}>Đăng ký ca của tôi</button>
       {!writable&&<Link className="mg-button" href="/duty-roster">Xem lịch trực chung</Link>}
@@ -227,13 +179,8 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
         </div>
       </div>}
     </div>
-    <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến thứ Hai 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa; sau khóa HCNS cần xác nhận quản lý từ group vận hành.</p>
-    {writable && !!data?.grants?.length && <details className={styles.grantsPanel}><summary>Xác nhận điều chỉnh ca ({data.grants.length})</summary>{data.grants.map(g => {
-      const status = grantState(g);
-      const staffName = data.staff.find(p => p.id === g.staff_id)?.name ?? g.staff_id;
-      const storeName = data.stores.find(s => s.id === g.store_id)?.name ?? `Cơ sở #${g.store_id}`;
-      return <p key={g.id} className={styles.grantRow}><span>#{g.id} · {staffName} ({storeName}) · {g.work_date ?? g.week} · {g.confirmed_by} · {g.channel} · {g.note} · Hạn {new Date(g.expires_at).toLocaleString('vi-VN', {timeZone:'Asia/Ho_Chi_Minh'})} · <strong>{status.label}</strong></span> {status.active && <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={() => void revokeGrant(g.id)}>Thu hồi</button>}</p>;
-    })}</details>}
+    <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến thứ Hai 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa: nhân viên gửi yêu cầu đổi ca để trưởng phòng giao dịch hoặc HCNS phê duyệt; HCNS vẫn sửa trực tiếp được.</p>
+    <ShiftChangeRequestsPanel reloadKey={reload} notify={notify} onApplied={softRefresh} />
     <div className={styles.summary}>{writable && <span><strong>{people.length}</strong> nhân viên</span>}<span><strong>{dates.length}</strong> ngày · {range.from.split('-').reverse().join('/')} – {range.to.split('-').reverse().join('/')}</span><label><input type="checkbox" checked={fitMonth} disabled={dates.length > 31} onChange={event => setFitMonth(event.target.checked)} /> Thu gọn xem trọn tháng (máy tính)</label>{writable && <span>Chọn mã ca để đăng ký · Ô trống = chưa đăng ký</span>}</div>
     <p className={styles.status} role="status" aria-live="polite">{loading ? 'Đang tải bảng đăng ký ca…' : pending ? 'Đang lưu đăng ký…' : saved || 'Công đăng ký là dự kiến, không thay thế công chấm và công được duyệt.'}</p>
     {error && <div role="alert" className="mg-field-error">{error} <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={refresh}>Tải lại để kiểm tra</button></div>}
@@ -244,10 +191,10 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
       </tr></thead><tbody>{groups.map((group, groupIndex) => group.map((person, index) => <tr key={person.id} className={styles[`group${groupIndex % 5}`]}>
         {index === 0 && <th scope="rowgroup" rowSpan={group.length} className={styles.store}>{person.store_name}</th>}
         <th scope="row" className={styles.name}>{person.name}{person.status !== 'active' && <small>Ngừng hoạt động</small>}</th><td className={styles.position}>{person.position || '—'}</td>
-        {dates.map(date => { const key = keyOf(person.id, date), code = cells.get(key)?.shift_code || '', lockedCell = needsGrant(person, date); return <td key={date} className={`${date === vietnamDate() ? styles.today : ''} ${pending === key ? styles.pending : ''}`}>
-          <select aria-label={`Ca của ${person.name} ngày ${date.split('-').reverse().join('/')}`} title={!person.store_id ? 'Cần gán cơ sở trong hồ sơ nhân viên trước khi đăng ký' : `${person.name} · ${date} · ${code || 'Chưa đăng ký'}`} className={`${styles.shift} ${code === 'O' ? styles.off : code === 'F' ? styles.full : code ? styles.working : ''}`} disabled={!writable || unavailable || Boolean(pending) || !person.store_id || person.status !== 'active' || lockedCell} value={code} onChange={event => void register(person, date, event.target.value)}>
+        {dates.map(date => { const key = keyOf(person.id, date), code = cells.get(key)?.shift_code || ''; return <td key={date} className={`${date === vietnamDate() ? styles.today : ''} ${pending === key ? styles.pending : ''}`}>
+          <select aria-label={`Ca của ${person.name} ngày ${date.split('-').reverse().join('/')}`} title={!person.store_id ? 'Cần gán cơ sở trong hồ sơ nhân viên trước khi đăng ký' : `${person.name} · ${date} · ${code || 'Chưa đăng ký'}`} className={`${styles.shift} ${code === 'O' ? styles.off : code === 'F' ? styles.full : code ? styles.working : ''}`} disabled={!writable || unavailable || Boolean(pending) || !person.store_id || person.status !== 'active' } value={code} onChange={event => void register(person, date, event.target.value)}>
             <option value="">—</option>{REGISTRATION_SHIFTS.map(shift => <option key={shift.code} value={shift.code}>{shift.code}</option>)}
-          </select>{writable && person.store_id && person.status === 'active' && lockedCell && <button type="button" className={styles.grantBtn} aria-label={`Ghi nhận xác nhận quản lý cho ${person.name} ngày ${date.split('-').reverse().join('/')}`} title={`Ghi nhận xác nhận quản lý cho ${person.name} ngày ${date.split('-').reverse().join('/')}`} disabled={unavailable || Boolean(pending)} onClick={() => { setGrantError(''); setConfirmedBy(''); setChannel(''); setGrantNote(''); setGrantTarget({person,date}); }}>{fitMonth ? 'XN' : 'Xác nhận'}</button>}</td>; })}<td className={styles.total}><strong>{shiftCreditLabel(total(person))}</strong></td>
+          </select></td>; })}<td className={styles.total}><strong>{shiftCreditLabel(total(person))}</strong></td>
       </tr>))}{!people.length && <tr><td colSpan={dates.length + 4} className={styles.empty}>{writable ? 'Không có nhân viên phù hợp.' : 'Tài khoản cần được liên kết với một hồ sơ nhân viên đang hoạt động để xem ca cá nhân.'}</td></tr>}</tbody></table>
     </div>}
     <div className={styles.notes}><div><h2>Ký hiệu ca làm việc</h2><table className={styles.legend}><thead><tr><th>Ký hiệu</th><th>Chú thích</th><th>Tính công</th></tr></thead><tbody>{REGISTRATION_SHIFTS.map(shift => <tr key={shift.code}><td><b className={shift.code === 'O' ? styles.off : shift.code === 'F' ? styles.full : styles.working}>{shift.code}</b></td><td>{shift.name}{shift.start && `: ${shift.start}–${shift.end}`}{shift.code === 'G1+G3' && ' (nghỉ giữa 12:00–17:00)'}</td><td>{shiftCreditLabel(shift.credit)}</td></tr>)}</tbody></table></div>

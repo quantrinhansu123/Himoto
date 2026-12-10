@@ -30,7 +30,7 @@ async function handle(request: NextRequest) {
     await client.query(writing ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const params = request.nextUrl.searchParams;
     const data = request.method === 'PATCH' ? grantAction ? await manageRegistrationGrant(client, user.id, raw, storeScope ?? undefined) : await setRegistrationWeekLock(client, user.id, raw)
-      : writing ? await saveRegistration(client, user!.id, raw)
+      : writing ? await saveRegistration(client, user!.id, raw, false, true)
       : params.has('from') || params.has('to') ? await readRegistrationRange(client, params.get('from') || '', params.get('to') || '', ownUserId, storeScope ?? undefined)
       : await readRegistrationMonth(client, params.get('month') || vietnamDate().slice(0, 7), ownUserId, storeScope ?? undefined);
     await client.query('COMMIT');

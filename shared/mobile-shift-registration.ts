@@ -21,6 +21,14 @@ export function registrationExcel(data:RegistrationRange,store='all',search='') 
   const people=data.staff.filter(person=>(store==='all'||(store==='none'?person.store_id===null:String(person.store_id)===store))&&`${person.name} ${person.position}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
   return{headers:['Địa điểm làm việc','Họ và tên','Chức vụ',...dates.map(date=>date.split('-').reverse().join('/')),'Tổng công đăng ký'],rows:people.map(person=>[person.store_name,person.name,person.position,...dates.map(date=>cells.get(`${person.id}:${date}`)?.shift_code||''),dates.reduce((sum,date)=>sum+registrationCredit(cells.get(`${person.id}:${date}`)?.shift_code),0)])};
 }
+export type ShiftChangeStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+export interface ShiftChangeRequest { id: string; staff_id: number; staff_name: string; store_id: number; store_name: string; week: string; work_date: string; from_code: string | null; to_code: string | null; reason: string; status: ShiftChangeStatus; requested_by_name: string; requested_at: string; decided_by_name: string | null; decided_at: string | null; decision_note: string | null; can_decide: boolean; can_cancel: boolean }
+export interface ShiftChangeRequestList { requests: ShiftChangeRequest[]; can_approve: boolean }
+export const SHIFT_CHANGE_STATUS_LABELS: Record<ShiftChangeStatus, string> = { pending: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Từ chối', cancelled: 'Đã hủy' };
+export function isShiftChangeRequestList(value: unknown): value is ShiftChangeRequestList {
+  return object(value) && typeof value.can_approve === 'boolean' && Array.isArray(value.requests) && value.requests.every(r => object(r) && typeof r.id === 'string' && id(r.staff_id) && id(r.store_id) && date(r.work_date) && date(r.week) &&
+    ['pending','approved','rejected','cancelled'].includes(String(r.status)) && typeof r.reason === 'string' && typeof r.can_decide === 'boolean' && typeof r.can_cancel === 'boolean');
+}
 export interface SelfRegistrationWeek { week: string; today: string; dates: string[]; staff: { id: number; name: string; store_id: number; store_name: string }; registrations: ShiftRegistration[]; locked?: boolean }
 export type RegistrationInput = Omit<ShiftRegistration, 'revision'> & { revision: string | null };
 export interface SelfRegistrationInput { week: string; days: Pick<RegistrationInput, 'work_date' | 'shift_code' | 'revision'>[] }

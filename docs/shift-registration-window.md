@@ -60,3 +60,14 @@ Theo yêu cầu không chạy test hoặc migration thật trong lần triển k
 - Phát hành mobile mới đồng bộ server do payload override thay đổi; không duy trì fallback boolean thiếu lý do/audit.
 - Đang chọn grant dùng một lần cho một ô; cần xác nhận nghiệp vụ nếu muốn một xác nhận được dùng cho nhiều ngày (hiện phải cấp riêng).
 - Quyền mở/khóa là toàn hệ thống vì tuần không có scope cơ sở; nếu cần mở riêng một chi nhánh phải thiết kế state theo cơ sở, không nới quyền hiện tại.
+
+## Cập nhật 2026-12-10: yêu cầu đổi ca thay cho xác nhận thủ công
+
+- Cửa sổ mở/khóa tuần không đổi (mở thứ Sáu 00:00, khóa thứ Hai 00:00, HCNS có thể ghi đè).
+- Tuần khóa: nhân viên **không** sửa trực tiếp mà gửi **yêu cầu đổi ca** (ngày, ca mới, lý do) qua web/mobile. Mỗi ô ca chỉ có một yêu cầu đang chờ.
+- **Trưởng phòng giao dịch** (`branch_manager`, có `hr.write`, gắn cơ sở) duyệt/từ chối yêu cầu của nhân viên cơ sở mình. **HCNS** (và admin) duyệt mọi cơ sở trong phạm vi quyền hiện có; HCNS chi nhánh chỉ trong cơ sở mình.
+- Không tự duyệt: người gửi hoặc chính nhân viên đó không duyệt được yêu cầu của mình. Từ chối bắt buộc có lý do.
+- Duyệt = ghi ca trong cùng transaction, có revision và lịch sử ca (`staff_shift_registration_history`) với người duyệt; nếu ca hiện tại đã khác lúc gửi thì 409, cần từ chối và gửi lại. Nhân viên nhận thông báo ca như khi HCNS sửa.
+- HCNS vẫn **sửa thẳng** ô ca khi tuần khóa, không cần grant. Cơ chế grant cũ còn ở API (tương thích) nhưng UI web/mobile không còn dùng.
+- API: `/api/auth/attendance/shift-change-requests` và `/api/mobile/v1/attendance/shift-change-requests` (GET danh sách, POST tạo, PATCH `{id, decision: approve|reject|cancel, note}`).
+- Migration mới: `docs/sql/2026-12-10-shift-change-requests.sql` (đã thêm vào `apply-shift-registration-migration.cjs`). Chưa chạy migration hay test trên database.
