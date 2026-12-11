@@ -190,6 +190,7 @@ export function InlineRecordMedia({
     void query.refetch();
     void cache.invalidateQueries({ queryKey: ["record-media"] });
     void cache.invalidateQueries({ queryKey: ["telegram"] });
+    if (target.kind === "return") void cache.invalidateQueries({ queryKey: ["contract-photos-tab"] });
     onChanged?.();
   }
 

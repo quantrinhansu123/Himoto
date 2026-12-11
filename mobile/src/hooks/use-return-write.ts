@@ -33,7 +33,7 @@ export function useReturnWrite(id:string,dirty:boolean) {
     finally{running.current=false;if(alive.current)setChecking(false);}
   },[api,scope,operation]);
   function invalidate(){
-    for(const queryKey of [['return-preparation'],['record'],['finance'],['catalogue'],['cashbook'],['cashbook-accounts'],['contract-history']])void cache.invalidateQueries({queryKey});
+    for(const queryKey of [['return-preparation'],['record'],['finance'],['catalogue'],['cashbook'],['cashbook-accounts'],['contract-history'],['contract-photos-tab'],['telegram']])void cache.invalidateQueries({queryKey});
   }
   function openReceipt(receiptKey?: string){
     invalidate();disablePrevention();router.replace({pathname:'/return/[id]',params:{id,...(receiptKey ? { receiptKey } : {})}});

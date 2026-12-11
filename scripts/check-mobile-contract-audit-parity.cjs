@@ -35,7 +35,7 @@ function renderInlineReturnMedia(fixture) {
     'react-native': { Platform: { OS: 'android' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@tanstack/react-query': {
       useQuery: () => ({ data: fixture.workspace, refetch: async () => {} }),
-      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useQueryClient: () => ({ invalidateQueries: async ({queryKey}) => { fixture.invalidated.push(queryKey[0]); } }),
     },
     expo: { uuid: { v4: randomUUID } },
     'lucide-react-native': {},
@@ -117,6 +117,7 @@ async function main() {
       if (loseResponse) { loseResponse=false; throw Error('Fixture offline after commit'); }
     };
     return {
+      invalidated: [],
       workspace: { target, rows:[], slots:[
         {slot:`return-${referenceId}-1`,label:'Ảnh trước',kind:'image'},
         {slot:`return-${referenceId}-video-1`,label:'Video',kind:'video'},
@@ -151,6 +152,7 @@ async function main() {
   assert.deepEqual(attempts[0],attempts[1]);
   assert.deepEqual([...committed.values()].map(([,slot])=>slot),['return-201-1','return-201-2','return-201-3','return-201-video-1']);
   assert(!first.pending && !first.busy);
+  assert(first.invalidated.includes('contract-photos-tab') && first.invalidated.includes('telegram'));
   queue.unmount();
 
   const abandoned = renderInlineReturnMedia(createFixture(202));
