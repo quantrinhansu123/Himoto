@@ -866,7 +866,7 @@ export function ContractDetailView({
 
         {(activeTab === "signing" || visitedDetails.includes("signing")) && detail && <View style={{ display: activeTab === "signing" ? "flex" : "none" }}>
           <ContractSigningPanel detail={detail} photos={
-            <InlineRecordMedia title="?nh h?p ??ng ?? k? & bill chuy?n kho?n" allowVideo={false}
+            <InlineRecordMedia title="Ảnh hợp đồng đã ký & bill chuyển khoản" allowVideo={false}
               target={{ entity: 'contracts', id: record.id, kind: 'rental', referenceId: record.id }}
               detailPhotoSlots={EVIDENCE_PHOTOS} onPendingChange={setSigningPending} />
           } />

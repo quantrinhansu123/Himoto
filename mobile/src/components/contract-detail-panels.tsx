@@ -9,12 +9,13 @@ import type { MobilePaymentPurpose } from '../../../shared/mobile-finance';
 import type { MobileLifecycleAction } from '../../../shared/mobile-contract-lifecycle';
 import { CONTRACT_RENTAL_PERIOD_HEADERS, rentalDays } from '../../../shared/contract-rental-periods';
 import { formatDate, formatDateTime } from '../../../shared/vietnam-format-date';
+import { formatMoney as money } from '../../../src/lib/formatters';
 import { batteryStatusLabel, type BatteryContract } from '../../../shared/mobile-battery';
 import { paymentMethodLabel, type PaymentMethod } from '../../../shared/payment-methods';
 import { useContractOperation } from '@/hooks/use-contract-operation';
 import { useSession } from '@/providers/session';
 import { contextualStatusLabel } from '@/lib/catalogue-config';
-import { money, useTheme } from '@/theme';
+import { useTheme } from '@/theme';
 import { Button, Card, InlineError } from './ui';
 import { ChoiceField } from './form-fields';
 import { CollapsibleList } from './collapsible-list';
@@ -271,7 +272,9 @@ export function ContractChangesPanel({ id, detail }: { id: string; detail?: Mobi
             icon={<Eye size={14} color={theme.text} />}
             onPress={() => setExpanded(open ? '' : change.id)} />}
           <Button size="sm" secondary label="In" icon={<Printer size={14} color={theme.text} />}
-            onPress={() => router.push({ pathname: '/print/[kind]/[id]', params: { kind: 'contracts', id, ...(change.version ? { version: change.id } : {}) } })} />
+            onPress={() => change.version
+              ? router.push({ pathname: '/print/[kind]/[id]', params: { kind: 'contracts', id, version: change.id } })
+              : router.push({ pathname: '/contract-edit/[id]', params: { id, mode: 'print' } })} />
         </View>}
         {open && <View style={{ backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, borderRadius: 6, padding: 8, gap: 8 }}>
           <DetailFields rows={[
