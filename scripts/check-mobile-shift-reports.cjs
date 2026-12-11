@@ -265,6 +265,47 @@ Nhân sự kiểm kê: QA Ca tối`;
     assert.deepEqual(midDelivery.attachments.map(attachment=>attachment.slot),[`shift-pgd-${midPhoto.file}`]);
     checks.push('Mid-shift submission queues saved PGD evidence and end-shift submission queues one verified plate photo per captured vehicle, including old paired captures');
     checks.push('Standard Telegram reports retain the saved transfer count; ownership end-shift reports list active transfer routes');
+    const {blankEndShiftFields,serializeShiftDraft,shiftFormIssues}=load(path.resolve('shared/shift-report-fields'));
+    await query("UPDATE himoto.stores SET kind='lease_to_own' WHERE id=24");
+    const compactOwner=dto.blankOwnershipReport();
+    Object.assign(compactOwner.values,{running:137,thu_actual:163690000,company_actual:0});
+    const compactInput={...blankEndShiftFields(base),store_id:24,date:today,staff:'QA TSH',ownership_report:compactOwner,notes:''};
+    assert.deepEqual(shiftFormIssues(compactInput,false,true),[]);
+    const compact=serializeShiftDraft(compactInput,false,'QA TSH',true);
+    assert(compact.draft_missing.includes('batteries'));
+    const missingBank={...compact,ownership_report:{...compactOwner,values:{...compactOwner.values,company_actual:null}}};
+    assert.deepEqual(shiftFormIssues(missingBank,false,true).map(issue=>issue.id),['ownership-company_actual']);
+    await assert.rejects(save({payload:compact,status:'draft'}),e=>e.status===403);
+    await assert.rejects(save({payload:{...compact,store_id:23},status:'draft'}),e=>e.status===422);
+    assert.throws(()=>dto.parseShiftInput({...compact,report_type:'mid_shift'}),/Mẫu báo cáo cuối ca/);
+    const compactDraft=await save({payload:missingBank,status:'draft'},randomUUID(),adminActor);
+    const compactId=compactDraft.receipt.id,compactRevision=Number(compactDraft.receipt.revision);
+    async function closeCompact(payload){
+      return withMobileData(adminActor,'',async()=>{
+        await query('BEGIN');
+        try{
+          const done=await domain.saveShiftReport({query},adminActor,{payload,id:compactId,revision:compactRevision,status:'submitted'},randomUUID());
+          await query('COMMIT');return done;
+        }catch(error){await query('ROLLBACK');throw error;}
+      });
+    }
+    await assert.rejects(closeCompact(missingBank),e=>e.status===422&&/TK Công ty mới/.test(e.message));
+    assert.equal((await api.readMobileShift(adminActor,String(compactId))).status,'draft');
+    const compactSaved=await closeCompact(compact);
+    const compactReport=await api.readMobileShift(adminActor,String(compactSaved.id));
+    assert.equal(compactReport.status,'submitted');
+    assert.equal(compactReport.payload.electricity_off,false);
+    assert.equal(compactReport.payload.ownership_report.values.battery_sale_day,null);
+    assert.equal(compactReport.payload.ownership_report.values.company_actual,0);
+    assert.equal(compactReport.payload.ownership_report.app.running,123);
+    assert.equal(compactReport.stock_captures,undefined);
+    const compactDelivery=(await query('SELECT route,text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift:${compactId}`])).rows[0];
+    assert.equal(compactDelivery.route,'ownership_renewal');
+    assert.equal(compactDelivery.text,shiftTelegramText(compactReport.payload,[]));
+    assert.match(compactDelivery.text,/Xe đang thuê : 137\nĐang cho thuê app : 123/);
+    assert.match(compactDelivery.text,/TK Công ty mới :\n0/);
+    assert.doesNotMatch(compactDelivery.text,/Pin|Hợp đồng và thu chi|Tiền mặt/);
+    checks.push('Compact TSH saves on mobile and closes on web with just the Telegram fields, keeps missing legacy values and checks store, permissions, report type and both bank amounts');
     const out=process.argv.indexOf('--fixture-output');if(out>=0){const file=path.resolve(process.argv[out+1]);assert(file.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(file));const seeded=await save({payload:{...base,date:'2026-11-01'},status:'draft'});const record=await api.readMobileShift(actor,String(seeded.receipt.id));const options=await api.readMobileShiftOptions(actor);options.canReview=false;fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({fixtureOnly:true,source:'Actual shared SQL report domain with deterministic analytics source; no operational data or messaging',options,record,auditReport:confirmedReport,exported,snapshot:snapshot(),stock:{record:{...record,payload:currentPayload},inventory:initialStock}},null,2));}
     console.log(JSON.stringify({passed:checks.length,checks,operationalWrites:0,realMessagesSent:0,snapshotSource:'Deterministic QA adapter; real analytics/RLS/multi-session acceptance remains separate'},null,2));
   }finally{snap.readShiftSnapshot=originalSnapshot;ownership.readOwnershipReport=originalOwnership;ocr.extractPhoto=originalOcr;sessions.userFromSession=originalSession;for(const[k,d]of Object.entries(descriptors)){if(d)Object.defineProperty(db.himotoPool,k,d);else delete db.himotoPool[k];}await sql.close();}

@@ -6,7 +6,7 @@ import { parseShiftInput,type ShiftReport } from '@/lib/management/shift-reports
 import { ShiftRequestError,shiftRequestHash,readShiftReceipt,writeShiftReceipt } from './shift-report-requests';
 import { readShiftSnapshot } from './shift-audits';
 import { readOwnershipReport } from './ownership-report';
-import { validateOwnershipSubmission } from '@/lib/management/ownership-report';
+import { isOwnershipEndShift, ownershipEndShiftFieldIssues, validateOwnershipSubmission } from '@/lib/management/ownership-report';
 import { shiftTelegramText } from '@/lib/management/shift-telegram-text';
 import { readShiftTransfers } from './shift-transfers';
 import { queueReportTelegram,shiftTelegramAttachments } from './report-telegram';
@@ -85,14 +85,19 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
   if(!hasPermission(actor,'contracts.draft')&&!hasPermission(actor,'finance.write'))throw new ShiftRequestError('Không có quyền lập báo cáo.',403);
   const input=parseShiftInput(raw.payload);
   if(!['draft','submitted'].includes(raw.status)||(raw.id!=null&&(!Number.isSafeInteger(raw.id)||raw.id<=0||!Number.isSafeInteger(raw.revision))))throw new ShiftRequestError('Báo cáo không hợp lệ.');
-  if(raw.status==='submitted'&&input.draft_missing?.length)throw new ShiftRequestError('Bổ sung các mục còn thiếu trong bản nháp trước khi chốt.',422,'SHIFT_FIELDS_MISSING');
   if(!actor.scope_all&&input.store_id!==actor.store_id)throw new ShiftRequestError('PGD nằm ngoài phạm vi được phân công.',403);
   const hash=shiftRequestHash(JSON.stringify({actor:actor.id,id:raw.id??null,revision:raw.revision??null,input,status:raw.status}));
   const receipt=await readShiftReceipt(client,requestId,actor.id,hash);if(receipt)return receipt;
   if (raw.status === 'submitted' && (input.report_type ?? 'end_shift') === 'end_shift') {
     await lockShiftClose(client, input.store_id, input.date);
   }
-    if (!(await client.query('SELECT id FROM himoto.stores WHERE id=$1', [input.store_id])).rowCount) throw new ShiftRequestError('PGD không tồn tại.');
+    const store = (await client.query<{kind:string}>('SELECT kind FROM himoto.stores WHERE id=$1', [input.store_id])).rows[0];
+    if (!store) throw new ShiftRequestError('PGD không tồn tại.');
+    const compact = input.ownership_compact === true && isOwnershipEndShift(input, store.kind);
+    if (input.ownership_compact && !compact) throw new ShiftRequestError('Mẫu rút gọn chỉ dành cho báo cáo cuối ca của PGD thuê sở hữu.', 422);
+    if (raw.status === 'submitted' && input.draft_missing?.some(field => !compact || field === 'staff')) {
+      throw new ShiftRequestError('Bổ sung các mục còn thiếu trong bản nháp trước khi chốt.', 422, 'SHIFT_FIELDS_MISSING');
+    }
     let stockCaptures = storedShiftStock({});
     let hasStockEvidence = false;
     let savedPayload:Record<string,unknown>={};
@@ -110,8 +115,8 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
       savedPayload=existing.payload;
       priorSnapshot=existing.app_snapshot;
     }
-    if (raw.status === 'submitted' && !input.electricity_off) throw new ShiftRequestError('Xác nhận đã tắt thiết bị điện trước khi chốt.');
-    const stockApplies = (input.report_type ?? 'end_shift') === 'end_shift' &&
+    if (raw.status === 'submitted' && !compact && !input.electricity_off) throw new ShiftRequestError('Xác nhận đã tắt thiết bị điện trước khi chốt.');
+    const stockApplies = !compact && (input.report_type ?? 'end_shift') === 'end_shift' &&
       (isShiftStockDay(input.date) || hasStockEvidence);
     const verifyStock = raw.status === 'submitted' && stockApplies;
     let expectedForAudit: ShiftStockVehicle[] | null = null;
@@ -127,13 +132,16 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
       expectedForAudit = expected;
     }
     if(raw.status==='submitted'&&input.ownership_report){
-      validateOwnershipSubmission(input.ownership_report);
+      if (compact) {
+        const [issue] = ownershipEndShiftFieldIssues(input.ownership_report);
+        if (issue) throw new ShiftRequestError(issue.message, 422, 'SHIFT_FIELDS_MISSING');
+      } else validateOwnershipSubmission(input.ownership_report);
       const fresh=await readOwnershipReport(client,input.store_id,input.date);
       input.ownership_report={...fresh,values:input.ownership_report.values,manual:input.ownership_report.manual};
     }
 
     let stockGpsAudit: VehicleGpsSnapshotItem[] | undefined;
-    if (raw.status === 'submitted' && (input.report_type ?? 'end_shift') === 'end_shift' && await hasGpsTable(client, 'gps_devices')) {
+    if (raw.status === 'submitted' && !compact && (input.report_type ?? 'end_shift') === 'end_shift' && await hasGpsTable(client, 'gps_devices')) {
       const branch = await readBranchCoords(client, input.store_id);
       if (!expectedForAudit) {
         const hasStockFn = (await client.query<{ ok: boolean }>(`SELECT to_regclass('himoto.vehicles') IS NOT NULL AND to_regprocedure('himoto.vehicle_rental_blockers(bigint[])') IS NOT NULL AS ok`)).rows[0]?.ok;
@@ -145,11 +153,9 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
     }
 
     const payload = {
-      ...(stockApplies ? {
-        ...input,
-        stock_captures: stockCaptures,
-        ...(savedPayload.stock_expected !== undefined ? { stock_expected: savedPayload.stock_expected } : {}),
-      } : input),
+      ...input,
+      ...(stockApplies || hasStockEvidence ? { stock_captures: stockCaptures } : {}),
+      ...(savedPayload.stock_expected !== undefined ? { stock_expected: savedPayload.stock_expected } : {}),
       ...(savedPayload.media_gps !== undefined ? { media_gps: savedPayload.media_gps } : {}),
       ...(stockGpsAudit !== undefined ? { stock_gps_audit: stockGpsAudit }
         : savedPayload.stock_gps_audit !== undefined ? { stock_gps_audit: savedPayload.stock_gps_audit } : {}),

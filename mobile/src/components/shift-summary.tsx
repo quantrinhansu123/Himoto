@@ -23,6 +23,7 @@ export function ShiftSummary({report}:{report:ShiftReport}){
     staleTime:60_000,
   });
   const transfers=transferQuery.data?.transfers||[];
+  const compact=p.ownership_compact===true;
   return <><Card style={{gap:8,padding:14}}>
     <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center",gap:8}}>
       <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:"800",flex:1}}>{report.store_name} · {p.date.split("-").reverse().join("/")}</Text>
@@ -35,7 +36,7 @@ export function ShiftSummary({report}:{report:ShiftReport}){
       <KeyValueRow label="Cập nhật" value={new Intl.DateTimeFormat("vi-VN",{timeZone:"Asia/Ho_Chi_Minh",dateStyle:"short",timeStyle:"short"}).format(new Date(report.updated_at))}/>
     </View>
   </Card>
-  <Card style={{gap:8,padding:14}}>
+  {!compact&&<><Card style={{gap:8,padding:14}}>
     <Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>Kiểm kê xe / pin</Text>
     <View style={{gap:2}}>
       {[["Xe tại PGD",p.vehicles],["Xe thuê ngày",p.daily_vehicles],["Xe thuê tháng",p.monthly_vehicles],["Xe khác / thuê sở hữu",p.other_vehicles],["Tổng tài sản xe",shiftVehicleTotal(p)],["Pin cửa hàng",p.batteries],["Pin đầy",p.charged],["Pin đã cho thuê",p.rented_batteries],["Xe điều chuyển",p.transfers]].map(([label,value])=><KeyValueRow key={String(label)} label={String(label)} value={value==null?"Chưa ghi nhận":String(value)} emphasize={label==="Tổng tài sản xe"}/>)}
@@ -63,15 +64,15 @@ export function ShiftSummary({report}:{report:ShiftReport}){
     <KeyValueRow label="An toàn điện" value={p.electricity_off?"Đã xác nhận tắt thiết bị điện":"Chưa xác nhận tắt thiết bị điện"} valueColor={p.electricity_off?theme.success:theme.warning}/>
     <KeyValueRow label="Thiết bị điện" value={p.electrical_devices||"Chưa ghi danh sách thiết bị"}/>
     <KeyValueRow label="Ghi chú" value={p.notes||"Không có ghi chú"} selectable/>
-  </Card>
+  </Card></>}
   {p.ownership_report&&<>
-    <Card style={{gap:6,padding:14}}>
+    {!compact&&<><Card style={{gap:6,padding:14}}>
       <Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>Đối chiếu tài khoản thuê sở hữu</Text>
       <KeyValueRow label="TK THU (Thực tế / App)" value={`${money(p.ownership_report.values.thu_actual)} / ${money(p.ownership_report.thu_balance)} (${reconciliation(p.ownership_report.values.thu_actual,p.ownership_report.thu_balance)})`}/>
       <KeyValueRow label="TK CTY (Thực tế / App)" value={`${money(p.ownership_report.values.company_actual)} / ${money(p.ownership_report.company_balance)} (${reconciliation(p.ownership_report.values.company_actual,p.ownership_report.company_balance)})`}/>
       <KeyValueRow label="Sổ thu trong ngày" value={`${money(p.ownership_report.values.book_income)} / ${money(p.ownership_report.app.income_day)} (${reconciliation(p.ownership_report.values.book_income,p.ownership_report.app.income_day)})`}/>
     </Card>
-    {OWNERSHIP_REPORT_GROUPS.map(group=><Card key={group.title} style={{gap:6,padding:14}}><Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>{group.title}</Text>{group.fields.map(([key,label])=><KeyValueRow key={key} label={label} value={`${p.ownership_report!.values[key]==null?"Chưa ghi nhận":p.ownership_report!.values[key]?.toLocaleString("vi-VN")} (App: ${p.ownership_report!.app[key]==null?"Chưa có nguồn":p.ownership_report!.app[key]?.toLocaleString("vi-VN")})`}/>)}</Card>)}
+    {OWNERSHIP_REPORT_GROUPS.map(group=><Card key={group.title} style={{gap:6,padding:14}}><Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>{group.title}</Text>{group.fields.map(([key,label])=><KeyValueRow key={key} label={label} value={`${p.ownership_report!.values[key]==null?"Chưa ghi nhận":p.ownership_report!.values[key]?.toLocaleString("vi-VN")} (App: ${p.ownership_report!.app[key]==null?"Chưa có nguồn":p.ownership_report!.app[key]?.toLocaleString("vi-VN")})`}/>)}</Card>)}</>}
     <Card style={{gap:8,padding:14}}>
       <Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>Nội dung báo cáo Telegram thuê sở hữu</Text>
       {p.report_type!=="mid_shift"&&transferQuery.isFetching&&<Text style={{color:theme.muted}}>Đang tải chi tiết điều chuyển…</Text>}

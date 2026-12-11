@@ -4,6 +4,25 @@ export const OWNERSHIP_REPORT_GROUPS=[
   {title:'3. Pin + sạc',fields:[['battery_revenue_month','Tổng doanh thu pin + sạc trong tháng'],['battery_income_day','Tổng thu trong ngày'],['battery_rental_day','Lãi thuê pin'],['battery_deposit_day','Thu cọc pin'],['battery_refund_day','Hoàn cọc pin'],['battery_sale_day','Bán pin'],['charger_sale_day','Bán sạc']]},
   {title:'4. Tài khoản và đối chiếu',fields:[['thu_actual','TK THU thực tế'],['company_actual','TK CTY thực tế'],['cash_actual','TM thực tế CH'],['book_income','Tổng thu trên sổ đối chiếu']]},
 ] as const;
+export const OWNERSHIP_END_SHIFT_FIELDS = [
+  ['running', 'Xe đang thuê', 100000],
+  ['thu_actual', 'TK Cá nhân (đồng)', 1e12],
+  ['company_actual', 'TK Công ty mới (đồng)', 1e12],
+] as const;
+
+export function isOwnershipEndShift(input: { report_type?: string; ownership_report?: OwnershipReport }, storeKind: unknown) {
+  return input.report_type !== 'mid_shift' && !!input.ownership_report && storeKind === 'lease_to_own';
+}
+
+export function ownershipEndShiftFieldIssues(report: OwnershipReport) {
+  return OWNERSHIP_END_SHIFT_FIELDS.flatMap(([key, label, max]) => {
+    const value = report.values[key];
+    return value === null || !Number.isSafeInteger(value) || value < 0 || value > max
+      ? [{ key, message: `Nhập số nguyên không âm hợp lệ cho mục ${label}. Điền 0 nếu thực tế bằng 0.` }]
+      : [];
+  });
+}
+
 export type OwnershipReportKey=typeof OWNERSHIP_REPORT_GROUPS[number]['fields'][number][0];
 export type OwnershipValues=Record<OwnershipReportKey,number|null>;
 export interface OwnershipReport {

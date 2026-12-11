@@ -25,7 +25,8 @@ import {
   type ShiftTransfer,
 } from "../../../shared/mobile-shift-reports";
 import { shiftTelegramText } from "../../../shared/shift-telegram-text";
-import { SHIFT_REPORT_TABS } from "../../../shared/shift-report-workflow";
+import { isOwnershipEndShift, OWNERSHIP_END_SHIFT_FIELDS } from "../../../shared/ownership-report";
+import { OWNERSHIP_END_SHIFT_TABS, SHIFT_REPORT_TABS } from "../../../shared/shift-report-workflow";
 import { MOBILE_SHIFT_VIDEO_SECONDS } from "../../../shared/mobile-video";
 import { compareShiftStock, unexplainedShiftStock, isShiftStockDay } from "../../../shared/shift-stock-check";
 import {
@@ -59,7 +60,6 @@ import {
 } from "./shift-inline-evidence";
 import { FileExportButton } from "./file-export-button";
 
-const tabs = SHIFT_REPORT_TABS.map(([value, label]) => ({ value, label }));
 const INVENTORY_TABS = [
   ["vehicles", "Tổng kết xe"],
   ["batteries", "Pin cửa hàng"],
@@ -139,7 +139,7 @@ export function ShiftEditor({
   const [record, setRecord] = useState<ShiftReport | null>(initialRecord);
   const [input, setInput] = useState<ShiftInput>(() => {
     if (initialRecord) {
-      return restoreShiftDraft({
+      const restored = restoreShiftDraft({
         ...initialRecord.payload,
         summary: initialRecord.payload.summary || emptyShiftSummary(),
         rented_batteries: initialRecord.payload.rented_batteries ?? 0,
@@ -147,6 +147,11 @@ export function ShiftEditor({
         monthly_vehicles: initialRecord.payload.monthly_vehicles ?? 0,
         other_vehicles: initialRecord.payload.other_vehicles ?? 0,
       });
+      const storeKind = options.stores.find((s) => s.id === restored.store_id)?.kind;
+      if (isOwnershipEndShift(restored, storeKind) && !restored.staff.trim()) {
+        restored.staff = session?.user.name?.trim() || "";
+      }
+      return restored;
     }
     const selected = Number(initialStore);
     const value = blank(
@@ -165,8 +170,11 @@ export function ShiftEditor({
     return initialReportType === "end_shift" ? blankEndShiftFields(value) : value;
   });
 
+  const storeKind = options.stores.find((s) => s.id === input.store_id)?.kind;
+  const compact = isOwnershipEndShift(input, storeKind);
+  const tabs = compact ? OWNERSHIP_END_SHIFT_TABS : SHIFT_REPORT_TABS;
   const [baseline, setBaseline] = useState(() => JSON.stringify(input));
-  const [tab, setTab] = useState("information");
+  const [tab, setTab] = useState(compact ? "ownership" : "information");
   const [inventoryTab, setInventoryTab] = useState<InventoryTab>("vehicles");
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<"draft" | "submit" | "delete" | null>(null);
@@ -355,7 +363,7 @@ export function ShiftEditor({
     if (record || !input.store_id || !input.date || unconfirmed) return;
     const summaryStamp = `${input.store_id}:${input.date}:summary`;
     const ownershipStamp = `${input.store_id}:${input.date}:ownership`;
-    const needSummary = !started.current.has(summaryStamp);
+    const needSummary = !compact && !started.current.has(summaryStamp);
     const needOwnership = hasOwnershipReport && !started.current.has(ownershipStamp);
     if (!needSummary && !needOwnership) return;
     if (needSummary) started.current.add(summaryStamp);
@@ -364,7 +372,7 @@ export function ShiftEditor({
       if (needSummary) await fillRef.current("summary", true);
       if (needOwnership) await fillRef.current("ownership", true);
     })();
-  }, [record, input.store_id, input.date, hasOwnershipReport, unconfirmed]);
+  }, [record, input.store_id, input.date, hasOwnershipReport, compact, unconfirmed]);
 
   const transferStamp = `${input.store_id}:${input.date}`;
   const autofilledTransfers =
@@ -400,7 +408,7 @@ export function ShiftEditor({
       if (loadingTransferRef.current === transferStamp) loadingTransferRef.current = "";
       controller.abort();
     };
-  }, [api, tab, inventoryTab, input.report_type, input.store_id, input.date, autofilledTransfers, transferStamp, transferPreview.key, transferPreview.rows]);
+  }, [api, tab, inventoryTab, input.report_type, input.store_id, input.date, autofilledTransfers, transferStamp, transferPreview.key]);
 
   const transfers = autofilledTransfers ?? (transferPreview.key === transferStamp ? transferPreview.rows : undefined);
   const outgoingTransfers = transfers ? transfers.filter((item) => item.direction === "out").length : 0;
@@ -408,7 +416,7 @@ export function ShiftEditor({
 
   const endShift = (input.report_type ?? "end_shift") === "end_shift";
   const stockPhotosRequired =
-    endShift && (isShiftStockDay(input.date) || record?.stock_captures !== undefined);
+    endShift && !compact && (isShiftStockDay(input.date) || record?.stock_captures !== undefined);
   const inventoryValues = stockPhotosRequired
     ? { ...input, vehicles: record?.stock_captures?.length ?? 0 }
     : input;
@@ -535,7 +543,7 @@ export function ShiftEditor({
     setDuplicate(false);
 
     if (!pendingPlanRef.current) {
-      const missing: ShiftFormIssue[] = submit && endShift ? shiftFormIssues(input, stockPhotosRequired) : [];
+      const missing: ShiftFormIssue[] = submit && endShift ? shiftFormIssues(input, stockPhotosRequired, compact) : [];
 
       if (submit && stockPhotosRequired) {
         const makeStockIssue = (message: string): ShiftFormIssue => ({
@@ -594,7 +602,7 @@ export function ShiftEditor({
       let data: ShiftInput;
       try {
         data = parseShiftInput(
-          endShift ? serializeShiftDraft(input, stockPhotosRequired, session.user.name || "") : input,
+          endShift ? serializeShiftDraft(input, stockPhotosRequired, session.user.name || "", compact) : input,
         );
         if (submit && !endShift) {
           if (data.ownership_report) validateOwnershipSubmission(data.ownership_report);
@@ -832,7 +840,7 @@ export function ShiftEditor({
           size="sm"
           secondary
           icon={<RefreshCw size={14} color={theme.text} />}
-          label={section === "inventory" ? "Lấy số liệu xe" : "Tự điền từ DB"}
+          label={section === "inventory" || compact && section === "ownership" ? "Lấy số liệu xe" : "Tự điền từ DB"}
           loading={busy && !busyAction}
           disabled={busy || unconfirmed || !input.store_id || !input.date}
           onPress={() => {
@@ -846,7 +854,7 @@ export function ShiftEditor({
               : "Đã điền theo hiện trạng xe lúc tải. Kiểm tra lại số liệu thực tế của ngày báo cáo trước khi lưu."}
           </Text>
         )}
-        {visible && section !== "inventory" && (
+        {visible && section !== "inventory" && !compact && (
           <View
             style={{
               padding: 10,
@@ -943,10 +951,9 @@ export function ShiftEditor({
             {`BÁO CÁO ${typeLabel.toUpperCase()}${input.date ? " - NGÀY " + input.date.split("-").reverse().join("/") : ""}`}
           </Text>
           <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
-            Loại báo cáo: {typeLabel} · Bản nháp ·{" "}
-            {stockPhotosRequired
+            {compact ? "Thuê sở hữu · Bản nháp" : `Loại báo cáo: ${typeLabel} · Bản nháp · ${stockPhotosRequired
               ? "Xe thiếu ảnh cần ghi biển số và lý do ở mục xe giữ bên ngoài"
-              : "Ảnh đính kèm không bắt buộc"}
+              : "Ảnh đính kèm không bắt buộc"}`}
           </Text>
         </View>
 
@@ -1009,26 +1016,26 @@ export function ShiftEditor({
         )}
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {tabs.map((item) => (
+          {tabs.map(([value, label]) => (
             <Pressable
-              key={item.value}
+              key={value}
               accessibilityRole="tab"
-              accessibilityLabel={item.label}
-              accessibilityState={{ selected: tab === item.value, disabled: busy || unconfirmed }}
+              accessibilityLabel={label}
+              accessibilityState={{ selected: tab === value, disabled: busy || unconfirmed }}
               disabled={busy || unconfirmed}
-              onPress={() => setTab(item.value)}
+              onPress={() => setTab(value)}
               style={{
                 minHeight: 44,
                 paddingHorizontal: 14,
                 justifyContent: "center",
                 borderWidth: 1,
                 borderRadius: 10,
-                borderColor: tab === item.value ? theme.primary : theme.controlBorder,
-                backgroundColor: tab === item.value ? theme.tint : theme.surface,
+                borderColor: tab === value ? theme.primary : theme.controlBorder,
+                backgroundColor: tab === value ? theme.tint : theme.surface,
               }}
             >
-              <Text style={{ color: tab === item.value ? theme.primary : theme.text, fontWeight: "700", fontSize: 13.5 }}>
-                {item.label}
+              <Text style={{ color: tab === value ? theme.primary : theme.text, fontWeight: "700", fontSize: 13.5 }}>
+                {label}
               </Text>
             </Pressable>
           ))}
@@ -1070,10 +1077,10 @@ export function ShiftEditor({
             <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>
               Thông tin chung
             </Text>
-            {renderAutofill("information")}
+            {!compact && <>{renderAutofill("information")}
             <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
               PGD, ngày báo cáo và nhân sự trực ca dùng chung cho tất cả các tab báo cáo.
-            </Text>
+            </Text></>}
             <FormField label="Loại báo cáo" value={typeLabel} editable={false} />
             <ChoiceField
               label="Mẫu báo cáo"
@@ -1581,7 +1588,33 @@ export function ShiftEditor({
             ) : (
               <>
                 {renderAutofill("ownership")}
-                <Card style={{ gap: 8 }}>
+                {compact ? (
+                  <Card style={{ gap: 14 }}>
+                    {OWNERSHIP_END_SHIFT_FIELDS.map(([key, label]) => (
+                      <View key={key} style={{ gap: 4 }}>
+                        <ShiftNumberField
+                          label={label}
+                          nullable
+                          value={input.ownership_report!.values[key]}
+                          disabled={busy || unconfirmed}
+                          onChange={(value) => update("ownership_report", {
+                            ...input.ownership_report!,
+                            values: { ...input.ownership_report!.values, [key]: value },
+                            manual: [...new Set([...input.ownership_report!.manual, key])],
+                          })}
+                        />
+                        {key === "running" && (
+                          <Text style={{ color: theme.muted, fontSize: 13 }}>
+                            Đang cho thuê app: {input.ownership_report!.app.running?.toLocaleString("vi-VN") ?? "Chưa có nguồn"}
+                          </Text>
+                        )}
+                      </View>
+                    ))}
+                    <Text style={{ color: theme.muted, fontSize: 13 }}>
+                      Xe điều chuyển được lấy tự động theo PGD và ngày báo cáo.
+                    </Text>
+                  </Card>
+                ) : <><Card style={{ gap: 8 }}>
                   <Text style={{ color: theme.text, fontWeight: "700", fontSize: 16 }}>
                     Đối chiếu tài khoản & sổ thuê sở hữu
                   </Text>
@@ -1662,7 +1695,7 @@ export function ShiftEditor({
                       ))}
                     </Card>
                   );
-                })}
+                })}</>}
                 <Card style={{ gap: 8 }}>
                   <Text style={{ color: theme.text, fontWeight: "700", fontSize: 16 }}>
                     Xem trước tin báo cáo Telegram
@@ -1672,9 +1705,12 @@ export function ShiftEditor({
                       {transferPreview.key === transferStamp && transferPreview.error ? transferPreview.error : "Đang tải chi tiết điều chuyển…"}
                     </Text>
                   )}
-                  <Text selectable style={{ color: theme.text, fontSize: 13.5, lineHeight: 21 }}>
+                  {compact && !transfers && transferPreview.key === transferStamp && !!transferPreview.error && (
+                    <Button size="sm" secondary label="Tải lại xe điều chuyển" onPress={() => setTransferPreview({ key: "" })} />
+                  )}
+                  {(!compact || transfers) && <Text selectable style={{ color: theme.text, fontSize: 13.5, lineHeight: 21 }}>
                     {shiftTelegramText(input, transfers)}
-                  </Text>
+                  </Text>}
                   <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 19 }}>
                     Chốt báo cáo sẽ tự gửi một lần vào nhóm Báo cáo thuê sở hữu (Thuê sở hữu · Gia hạn) đang cấu hình.
                     Kiểm tra nội dung trước khi chốt.
@@ -1729,7 +1765,9 @@ export function ShiftEditor({
         {confirmSubmit && (
           <ConfirmEdit
             title={`Chốt báo cáo ${typeLabel.toLowerCase()}?`}
-            message={`${input.date.split("-").reverse().join("/")} · ${options.stores.find((s) => s.id === input.store_id)?.name || ""}\nLoại báo cáo: ${typeLabel}\nNhân sự: ${input.staff}\nTổng số xe: ${shiftVehicleTotal(inventoryValues) ?? "Chưa đủ"}\nTiền mặt: ${money(input.cash)}${pendingMedia.length ? `\nTệp minh chứng chờ tải: ${pendingMedia.length} tệp` : ""}\n${input.ownership_report ? "Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo và ảnh sẽ được khóa." : "Báo cáo và ảnh sẽ được khóa sau khi chốt để KTNB đối soát."}`}
+            message={compact
+              ? "Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo sẽ được khóa sau khi chốt."
+              : `${input.date.split("-").reverse().join("/")} · ${options.stores.find((s) => s.id === input.store_id)?.name || ""}\nLoại báo cáo: ${typeLabel}\nNhân sự: ${input.staff}\nTổng số xe: ${shiftVehicleTotal(inventoryValues) ?? "Chưa đủ"}\nTiền mặt: ${money(input.cash)}${pendingMedia.length ? `\nTệp minh chứng chờ tải: ${pendingMedia.length} tệp` : ""}\n${input.ownership_report ? "Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo và ảnh sẽ được khóa." : "Báo cáo và ảnh sẽ được khóa sau khi chốt để KTNB đối soát."}`}
             confirmLabel="Xác nhận chốt báo cáo ca"
             onCancel={() => setConfirmSubmit(false)}
             onConfirm={() => {

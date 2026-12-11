@@ -1,5 +1,5 @@
 import { SHIFT_DRAFT_NUMBERS,SHIFT_SUMMARY_FIELDS,type ShiftDraftField,type ShiftInput,type ShiftSummary } from './shift-reports';
-import { validateOwnershipSubmission } from './ownership-report';
+import { ownershipEndShiftFieldIssues, validateOwnershipSubmission } from './ownership-report';
 
 type Section='information'|'inventory'|'summary'|'accounts'|'safety'|'ownership';
 type Inventory='vehicles'|'batteries'|'transfers';
@@ -34,8 +34,8 @@ export function restoreShiftDraft(input:ShiftInput):ShiftInput {
   if(draft_external)draft.external_vehicles=draft_external;
   return draft;
 }
-export function serializeShiftDraft(input:ShiftInput,stockPhotos:boolean,actorName:string):ShiftInput {
-  const draft={...input,summary:input.summary?{...input.summary,income_outside:input.summary.income_outside??0}:undefined};
+export function serializeShiftDraft(input:ShiftInput,stockPhotos:boolean,actorName:string,ownershipCompact=false):ShiftInput {
+  const draft={...input,ownership_compact:ownershipCompact?true as const:undefined,summary:input.summary?{...input.summary,income_outside:input.summary.income_outside??0}:undefined};
   const missing:ShiftDraftField[]=[];
   if(!draft.staff.trim()){
     missing.push('staff');draft.staff=actorName.trim()||'Nhân sự chưa điền';
@@ -58,11 +58,16 @@ export function serializeShiftDraft(input:ShiftInput,stockPhotos:boolean,actorNa
   return {...draft,draft_missing:missing};
 }
 
-export function shiftFormIssues(input:ShiftInput,stockPhotos:boolean):ShiftFormIssue[] {
+export function shiftFormIssues(input:ShiftInput,stockPhotos:boolean,ownershipCompact=false):ShiftFormIssue[] {
   const issues:ShiftFormIssue[]=[];
   if(!input.store_id)issues.push({message:'Chọn PGD.',section:'information',id:'shift-store'});
   if(!input.date)issues.push({message:'Chọn ngày báo cáo.',section:'information',id:'shift-date'});
   if(!input.staff.trim())issues.push({message:'Nhập nhân sự trực ca.',section:'information',id:'shift-staff'});
+  if (ownershipCompact && input.ownership_report) {
+    return [...issues, ...ownershipEndShiftFieldIssues(input.ownership_report).map(({ key, message }) => ({
+      message, section: 'ownership' as const, id: `ownership-${key}`,
+    }))];
+  }
   for(const field of SHIFT_DRAFT_NUMBERS){
     if(field==='vehicles'&&stockPhotos)continue;
     const n=input[field],{label,...position}=labels[field];
