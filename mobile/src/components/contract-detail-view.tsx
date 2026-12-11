@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { router, usePreventRemove } from "expo-router";
@@ -344,6 +345,7 @@ export function ContractDetailView({
   onRefresh: () => Promise<unknown>;
 }) {
   const theme = useTheme();
+  const { width, height, fontScale } = useWindowDimensions();
   const { api, session } = useSession();
   const cache = useQueryClient();
   // First useState MUST remain activeTab so regression tests targeting 'customer' stay compatible.
@@ -705,6 +707,19 @@ export function ContractDetailView({
     else router.replace("/(tabs)/contracts");
   } };
   const actions = [close, ...allActions].sort((a,b) => actionOrder.indexOf(a.key) - actionOrder.indexOf(b.key));
+  const footerWidth = Math.min(760, width - 28) / Math.max(1, fontScale);
+  const columns = footerWidth >= 320 ? 3 : footerWidth >= 205 ? 2 : 1;
+  const hasPaymentRow = columns === 3 && actions.slice(-3).map(action => action.key).join("/") === "finance/qr/print";
+  const mainActions = hasPaymentRow ? actions.slice(0, -3) : actions;
+  const rowCount = Math.ceil(mainActions.length / columns);
+  const actionRows: FooterAction[][] = [];
+  let offset = 0;
+  for (let row = 0; row < rowCount; row++) {
+    const size = Math.ceil((mainActions.length - offset) / (rowCount - row));
+    actionRows.push(mainActions.slice(offset, offset + size));
+    offset += size;
+  }
+  if (hasPaymentRow) actionRows.push(actions.slice(-3));
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
@@ -885,14 +900,18 @@ export function ContractDetailView({
         {activeTab === "telegram" && <InlineTelegramTab id={id} status={status} />}
       </ScrollView>
 
-      <View style={[styles.stickyBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
-        <ScrollView style={{ flexGrow: 0, maxHeight: 224 }} contentContainerStyle={styles.stickyBarInner}>
-          {actions.map(act => (
-            <View key={act.key} style={{ flexShrink: 1, maxWidth: "100%" }}>
-              <Button size="sm" secondary={!act.primary && act.key !== "print"} danger={act.danger} disabled={Boolean(act.blockedReason)}
-                label={act.label} icon={act.key === "print" ? <Printer size={15} color={theme.primaryText} /> : act.icon}
-                onPress={act.onPress} />
-              {act.blockedReason && <Text style={{ color: theme.muted, fontSize: 12, marginTop: 4 }}>{act.blockedReason}</Text>}
+      <View testID="contract-detail-actions" style={[styles.stickyBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
+        <ScrollView style={{ flexGrow: 0, maxHeight: Math.min(256, height * 0.36) }} contentContainerStyle={styles.stickyBarInner}>
+          {actionRows.map(row => (
+            <View key={row[0].key} style={styles.stickyBarGroup}>
+              <View style={styles.stickyBarRow}>
+                {row.map(act => <Button key={act.key} size="sm" equalWidth secondary={!act.primary && act.key !== "print"}
+                  danger={act.danger} disabled={Boolean(act.blockedReason)} label={act.label}
+                  icon={act.key === "print" ? <Printer size={15} color={theme.primaryText} /> : act.icon}
+                  onPress={act.onPress} />)}
+              </View>
+              {row.filter(act => act.blockedReason).map(act =>
+                <Text key={act.key} style={{ color: theme.muted, fontSize: 12 }}>{act.blockedReason}</Text>)}
             </View>
           ))}
         </ScrollView>
@@ -950,13 +969,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   stickyBarInner: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
     gap: 6,
     maxWidth: 760,
     width: "100%",
     alignSelf: "center",
+  },
+  stickyBarGroup: {
+    gap: 4,
+  },
+  stickyBarRow: {
+    flexDirection: "row",
+    minHeight: 44,
+    gap: 6,
   },
   vehicleFields: {
     flexDirection: "row",

@@ -6,6 +6,7 @@ const config = domain(path.resolve('mobile/src/lib/catalogue-config'));
 const { printFailure } = domain(path.resolve('mobile/src/lib/print-feedback'));
 const checks = [], pushed = [], states = [], printed = [];
 let cursor = 0, tab = 'customer', printError = null, pdfCalls = 0;
+let dimensions = { width: 428, height: 926, fontScale: 1 };
 const document = { id: 17, code: 'QA-17', revision: '123', version: '', versionLabel: 'Hợp đồng hiện tại', html: '<!doctype html><html><body>QA contract</body></html>', portrait: false, preview: false, qrIncluded: false, notices: [], versions: [], generatedAt: '2026-11-17T00:00:00Z' };
 const contractDetail = { id: 17, code: 'QA-17', status: 'renting', customer: { id: 21 }, vehicles: [], platePhotos: [{ vehicleId: '42', label: 'Biển số QA-42' }] };
 const react = { useEffect() {}, useRef: value => ({ current: value }), useState(value) {
@@ -13,7 +14,7 @@ const react = { useEffect() {}, useRef: value => ({ current: value }), useState(
 } };
 const primitive = new Proxy({}, { get: (_, key) => key });
 const deps = {
-  react, 'react/jsx-runtime': jsx, 'react-native': { ...primitive, Modal: 'Modal', Pressable: 'Pressable', View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: v => v }, Platform: { OS: 'android' } },
+  react, 'react/jsx-runtime': jsx, 'react-native': { ...primitive, Modal: 'Modal', Pressable: 'Pressable', View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: v => v }, Platform: { OS: 'android' }, useWindowDimensions: () => dimensions },
   'expo-router': { router: { push: value => pushed.push(value) }, Stack: { Screen: 'Screen' }, usePreventRemove() {} },
   'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'lucide-react-native': primitive,
   '@/lib/catalogue-config': config, '@/lib/print-feedback': { printFailure }, '@/lib/haptics': { haptics: { selection() {}, light() {}, medium() {}, success() {}, warning() {}, error() {} } },
@@ -48,6 +49,29 @@ async function main() {
   assert.deepEqual(plate.props.target, { entity: 'contracts', id: 17, kind: 'plate', referenceId: 42 });
   assert(!nodes(detail).some(n => n.props?.label === 'Ảnh biển số xe' || n.props?.label === 'Giấy tờ và CCCD trong hợp đồng'));
   checks.push('Contract detail shows customer ID and plate photos inline, with distinct customer, vehicle and contract identities');
+  const footer = () => {
+    cursor = 0;
+    const tree = ContractDetailView({ record: { id: 17, code: 'QA-17', status: 'renting' }, onRefresh() {} });
+    return nodes(tree).find(node => node.props?.testID === 'contract-detail-actions');
+  };
+  const footerRows = () => nodes(footer()).filter(node => node.type === 'View' && node.props.style?.minHeight === 44)
+    .map(row => nodes(row).filter(node => node.type === 'Button'));
+  deps['@/providers/session'].useSession = () => ({ api: {}, session: { user: { role: 'branch_manager',
+    permissions: ['contracts.read', 'contracts.draft', 'contracts.return', 'contracts.renew', 'finance.write'] } } });
+  const actionLabels = [
+    ['Đóng', 'Sửa hợp đồng', 'Gửi Telegram'],
+    ['Trả xe', 'Đổi xe', 'Gia hạn'],
+    ['Trạng thái & xử lý', 'Thuê pin / sạc'],
+    ['Điền sổ quỹ', 'QR thu tiền', 'In hợp đồng'],
+  ];
+  assert.deepEqual(footerRows().map(row => row.map(button => button.props.label)), actionLabels);
+  assert(footerRows().flat().every(button => button.props.equalWidth));
+  dimensions = { width: 320, height: 568, fontScale: 1 };
+  assert(footerRows().every(row => row.length <= 2));
+  assert.deepEqual(footerRows().flat().map(button => button.props.label), actionLabels.flat());
+  dimensions = { width: 390, height: 844, fontScale: 2 };
+  assert(footerRows().every(row => row.length === 1));
+  checks.push('Contract footer keeps all actions in order with equal-width rows, a grouped payment row, and fewer columns on narrow screens and larger text');
   assert(config.catalogueStatuses('customers','',true).includes('draft'));
   assert(!config.catalogueStatuses('contracts','overdue',true).includes('renting'));
   assert.equal(config.catalogueAllLabel('vehicles'),'Đang quản lý');
