@@ -29,6 +29,7 @@ export async function readMobileReturnPreparation(user:SessionUser,value:string,
         :!context.items.some(row=>row.return_at!==null)?'Không còn xe có hạn trả rõ ràng để ghi nhận trả.'
         :context.total_amount===null||context.paid_amount===null||context.remaining===null?'Số dư hợp đồng cần đối chiếu trước khi quyết toán trả xe.':null;
       const result:MobileReturnPreparation={id,code:context.code,status:context.status,storeId:context.store_id,revision:context.revision,
+        customerName:page.rows[0]?.customer_name.slice(0,4000)??'',activeItemCount:context.items.length,
         available:blockedReason===null,blockedReason,ownership:!!context.billing,holdActive:context.hold_active===true,completedFromHold:context.completed_from_hold===true,depositOffsetAllowed:context.company_paid_amount===0,
         totalAmount:context.total_amount,rentalPaid:context.paid_amount,rentalRemaining:context.remaining,depositHeld:context.deposit_held,rentalRefundable:context.rental_refundable??0,
         items:{...page,rows:page.rows.map(row=>{

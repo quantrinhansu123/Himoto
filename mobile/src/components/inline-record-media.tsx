@@ -15,6 +15,7 @@ import { videoOperation, type MobileVideoCloudReceipt } from "../../../shared/mo
 import type { MobileVideoBrowserReceipt } from "../../../shared/mobile-video-upload";
 import { nextPhotoInGroup, photoBaseSlot } from "../../../shared/photo-slot-groups";
 import { isRentalTransactionSlot, isSignedContractPhoto, nextSignedContractPhotoSlot } from "../../../shared/contract-photos";
+import { contractReturnGuide } from "../../../shared/contract-return-guide";
 import { useSession } from "@/providers/session";
 import { ApiError } from "@/lib/api";
 import { haptics } from "@/lib/haptics";
@@ -85,6 +86,7 @@ export function InlineRecordMedia({
   disabled = false,
   defaultCollapsed = false,
   rentalTransaction = false,
+  returnDocuments = false,
   onBusyChange,
   onPendingChange,
   onChanged,
@@ -98,6 +100,7 @@ export function InlineRecordMedia({
   disabled?: boolean;
   defaultCollapsed?: boolean;
   rentalTransaction?: boolean;
+  returnDocuments?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
   onChanged?: () => void;
@@ -231,7 +234,7 @@ export function InlineRecordMedia({
     }
   }
 
-  async function pickAndUploadPhotos(baseSlot: MobileMediaSlot | null, camera: boolean) {
+  async function pickAndUploadPhotos(baseSlot: MobileMediaSlot | null, camera: boolean, documents = false) {
     if (!api || !session || running.current || disabled || !canWrite) return;
     running.current = true;
     setBusySlot(baseSlot?.slot ?? "quick");
@@ -241,7 +244,7 @@ export function InlineRecordMedia({
     abortRef.current = controller;
     let uploadedCount = 0;
     const occupied = new Set([...savedRows.map(row => row.slot), ...queueRef.current.map(row => row.slot)]);
-    const prefix = rentalTransaction ? "rental" : `return-${target.referenceId}`;
+    const prefix = rentalTransaction ? "rental" : `return-${target.referenceId}${documents ? "-document" : ""}`;
     let nextIndex = 1;
     const nextQuickSlot = () => {
       while (occupied.has(`${prefix}-${nextIndex}`)) nextIndex++;
@@ -599,6 +602,7 @@ export function InlineRecordMedia({
 
       {expanded && (
         <>
+          {returnDocuments && <Text accessibilityRole="header" style={{ color: theme.text, fontWeight: "700" }}>Ảnh và video của lượt này</Text>}
           {query.isPending && (
             <Text style={{ color: theme.muted, fontSize: 13 }}>
               Đang tải ảnh/video đã lưu…
@@ -753,7 +757,7 @@ export function InlineRecordMedia({
               </Text>
               {!quickReturn && canWrite && nextAvailableVideoSlot && (
                 <View style={{ flexDirection: "row", gap: 8 }}>
-                  {!rentalTransaction && Platform.OS !== "web" && (
+                  {!rentalTransaction && !returnDocuments && Platform.OS !== "web" && (
                     <Button
                       size="sm"
                       equalWidth
@@ -835,6 +839,19 @@ export function InlineRecordMedia({
                 })}
             </View>
           )}
+          {returnDocuments && <CollapsibleList collapse count={1} title="Giấy tờ và hướng dẫn bổ sung (tuỳ chọn)" summary="">
+            <Text accessibilityRole="header" style={{ color: theme.text, fontWeight: "700" }}>Hồ sơ hợp đồng & giấy tờ khách hàng</Text>
+            <Text style={{ color: theme.muted }}>Có thể bỏ qua giấy tờ không áp dụng. CCCD, GPLX và ảnh xe đã có không cần tải lại.</Text>
+            <CollapsibleList collapse count={1} title="Hồ sơ cần kiểm tra khi trả xe" summary="">
+              {contractReturnGuide().map(item => <Text key={item} style={{ color: theme.muted }}>• {item}</Text>)}
+            </CollapsibleList>
+            <Text style={{ color: theme.text, fontWeight: "700" }}>Ảnh hồ sơ bổ sung · riêng với ảnh xe</Text>
+            {savedTarget && <PhotoGrid>
+              {savedRows.filter(photo => photo.kind === "image" && /-document-/.test(photo.slot)).map(photo => renderImage(photo, photo.label))}
+            </PhotoGrid>}
+            {canWrite && <Button size="sm" secondary label="Tải thêm loạt ảnh hồ sơ hợp đồng" disabled={disabled || isBusy}
+              onPress={() => { void pickAndUploadPhotos(null, false, true); }} />}
+          </CollapsibleList>}
         </>
       )}
 

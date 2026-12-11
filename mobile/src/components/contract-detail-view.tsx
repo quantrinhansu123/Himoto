@@ -606,10 +606,12 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
 
 export function ContractDetailView({
   record,
+  confirmHideOnOpen = false,
   isRefetching,
   onRefresh,
 }: {
   record: MobileRecord;
+  confirmHideOnOpen?: boolean;
   isRefetching: boolean;
   onRefresh: () => Promise<unknown>;
 }) {
@@ -624,7 +626,10 @@ export function ContractDetailView({
     Alert.alert("Ảnh / video chưa lưu", "Quay lại tab Ảnh thuê / trả xe để lưu hoặc bỏ các tệp đã chọn.");
   });
   const [callError, setCallError] = useState("");
-  const [hideConfirm, setHideConfirm] = useState(false);
+  const [hideConfirm, setHideConfirm] = useState(
+    confirmHideOnOpen && record.status === "completed" && !!session?.user.permissions.includes("contracts.delete")
+      && record.contractMenu?.some(item => item.key === "delete" && !item.blockedReason) === true,
+  );
   const [hideBusy, setHideBusy] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 

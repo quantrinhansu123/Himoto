@@ -2,6 +2,7 @@ import "server-only";
 import { contractWorkspace } from "../../../shared/mobile-contract-workspaces";
 import { OVERDUE_BUCKETS } from "@/lib/management/contract-overdue";
 import { isRemindableContract } from "@/lib/management/debt-reminders";
+import { contractRowMenu } from "@/lib/management/contract-row-menu";
 import {
   hasPermission,
   type AccessPermission,
@@ -61,6 +62,7 @@ const number = (value: unknown): number | null =>
 export function mobileRecord(
   kind: CatalogueKind,
   row: ManagementRow,
+  user?: SessionUser,
 ): MobileRecord {
   // Explicit projection: never return draft payloads, identity documents, signed
   // URLs, GPS coordinates, revisions or arbitrary columns added to the web API.
@@ -71,6 +73,7 @@ export function mobileRecord(
     status: row.status,
     ...(kind === "contracts" ? {
       reminderEligible: isRemindableContract(row),
+      ...(user ? { contractMenu: contractRowMenu(row, user) } : {}),
       ...(text(row.approval_at) ? { approvedAt: text(row.approval_at) } : {}),
       ...(text(row.hold_until) ? { holdUntil: text(row.hold_until) } : {}),
     } : {}),
@@ -268,7 +271,7 @@ export async function readMobilePage(
       const thumbnailRevisions = new Map(thumbnails.rows.map(row => [Number(row.entity_id), String(row.revision)]));
       await client.query("COMMIT");
       return {
-        rows: data.rows.map((row) => ({ ...mobileRecord(kind, row), ...(kind === 'vehicles' ? { thumbnailRevision: thumbnailRevisions.get(row.id) ?? null } : {}) })),
+        rows: data.rows.map((row) => ({ ...mobileRecord(kind, row, user), ...(kind === 'vehicles' ? { thumbnailRevision: thumbnailRevisions.get(row.id) ?? null } : {}) })),
         total: data.total,
         ...(query.get("statistics_only") === "1" || kind !== "contracts" ? { tabCount: data.tabCount } : {}),
         page: data.page,
@@ -333,7 +336,7 @@ export async function readMobileRecord(
         404,
         "NOT_FOUND",
       );
-    return mobileRecord(kind, row);
+    return mobileRecord(kind, row, user);
   });
 }
 export async function readMobileWorkspace(

@@ -70,39 +70,44 @@ function reset() {
   statisticsPage = { ...listPage, active: 0, overdue: 0, tabCount: 10, statusCounts: [['renting', 4], ['overdue', 2], ['bad_debt', 1], ['completed', 3]] };
 }
 const { RecordActionsModal } = load('mobile/src/components/record-actions-modal.tsx');
+const { mobileRecord } = loadDomain(path.join(root,'src/lib/server/mobile-catalogue'));
 const record = { id: 101, code: 'QA-101', name: 'Same Name', status: 'renting', license: 'QA-TEST', reminderEligible: true };
 function actionMenu(kind, row, permissions) {
   const previous=user;
   user={...user,permissions};
   try {
-    return RecordActionsModal({ visible: true, onClose() {}, kind, record: row, permissions });
+    const account = { id: user.id, role: user.role, access_role: user.role, store_id: user.storeId, scope_all: user.allStores, permissions };
+    const raw = { ...row, total_amount: 200000, paid_amount: row.reminderEligible ? 0 : 200000, rental_type: row.monitoring?.rentalType,
+      store_kind: row.storeKind, approval_at: row.approvedAt, billing_plan_json: row.billingPlan, collection_overdue: row.collectionOverdue };
+    const projected = kind === 'contracts' ? { ...row, contractMenu: mobileRecord(kind, raw, account).contractMenu } : row;
+    return RecordActionsModal({ visible: true, onClose() {}, kind, record: projected, permissions });
   } finally { user=previous; }
 }
 function actions(kind, row = record, permissions = user.permissions) {
-  return nodes(actionMenu(kind,row,permissions)).filter(n => n.type === 'Pressable' && n.key);
+  return nodes(actionMenu(kind,row,permissions)).filter(n => n.key && (n.type === 'Pressable' || n.type === 'View' && n.props.accessible));
 }
 function actionKeys(kind, row, permissions) { return actions(kind, row, permissions).map(n => n.key); }
 async function main() {
   reset();
   assert.deepEqual(actionKeys('contracts'), ['view','telegram','print','qr']);
-  assert(text(actionMenu('contracts',record,user.permissions)).includes('Tài khoản chưa được cấp quyền Lập / sửa hợp đồng.'));
-  for (const [permission, enabled] of [['contracts.return',['return','swap']], ['contracts.renew',['renew']], ['finance.write',['payment','reminder']], ['contracts.draft',['reminder','battery','contract_edit']]]) {
+  assert(text(actionMenu('contracts',record,user.permissions)).includes('Sửa hợp đồng') === false);
+  for (const [permission, enabled] of [['contracts.return',['return','vehicle']], ['contracts.renew',['renew']], ['finance.write',['payment','reminder']], ['contracts.draft',['reminder','battery','edit']]]) {
     const keys = actionKeys('contracts', record, ['contracts.read',permission]);
-    for (const key of ['return','swap','renew','payment','reminder','battery','contract_edit']) assert.equal(keys.includes(key), enabled.includes(key), permission + ': ' + key);
+    for (const key of ['return','vehicle','renew','payment','reminder','battery','edit']) assert.equal(keys.includes(key), enabled.includes(key), permission + ': ' + key);
     for (const extra of ['payment_settlement','battery_swap','bad_debt_recovery','collection_followup']) assert(!keys.includes(extra), 'Extra non-web action must not appear in row menu: ' + extra);
   }
-  assert(!actionKeys('contracts', { ...record, status: 'draft' }).includes('draft_edit'));
-  assert(actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read','contracts.draft']).includes('draft_edit'));
+  assert(!actionKeys('contracts', { ...record, status: 'draft' }).includes('edit'));
+  assert(actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read','contracts.draft']).includes('edit'));
   assert(!actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read']).includes('telegram'));
   assert(!actionKeys('contracts', { ...record, reminderEligible: false }, ['contracts.read','finance.write']).includes('reminder'));
   const overdueRow = { ...record, status: 'overdue' };
-  const markBadDebt = actions('contracts', overdueRow, ['contracts.read','contracts.return']).find(n => n.key === 'mark_bad_debt');
+  const markBadDebt = actions('contracts', overdueRow, ['contracts.read','contracts.return']).find(n => n.key === 'mark-bad-debt');
   assert(markBadDebt, 'Overdue contract must expose Chuyển sang Nợ xấu in row menu');
   markBadDebt.props.onPress(); assert.deepEqual(pushed.pop(), { pathname: '/contract-lifecycle/[id]', params: { id: '101', action: 'mark_bad_debt' } });
   const ownershipRow = { ...record, monitoring: { rentalType: 'ownership' } };
-  assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership_terms'));
+  assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership-terms'));
   user.role = 'ownership_staff';
-  assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership_terms'));
+  assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership-terms'));
   user.role = 'staff';
   assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.finalize']).includes('approve'));
   user.role = 'branch_manager';
@@ -121,9 +126,27 @@ async function main() {
   assert.deepEqual(actionKeys('customers', record, ['customers.read']), ['view']);
   checks.push('Row menus match web DataTable actions and require each projected write grant; read-only accounts keep only readable actions, draft/reminder/bad-debt/ownership eligibility is preserved');
 
+  const menuAdmin = { ...record, reminderEligible: false };
+  user = { ...user, id:202, role:'admin', allStores:true };
+  const adminGrants = ['contracts.read','contracts.finalize','contracts.return','contracts.draft','finance.write','contracts.settle'];
+  assert.deepEqual(actionKeys('contracts', menuAdmin, adminGrants), [
+    'view','telegram','print','qr','payment','handover','return','renew','vehicle','battery','edit','rental-terms',
+  ]);
+  const items = actions('contracts', menuAdmin, adminGrants);
+  assert.match(items.find(item=>item.key==='handover').props.accessibilityLabel,/Xe đã giao/);
+  items.find(item=>item.key==='payment').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname:'/contract-operation/[action]/[id]', params:{ action:'payment_settlement',id:'101' } });
+  user.allStoreOperations = true;
+  actions('contracts',menuAdmin,adminGrants).find(item=>item.key==='payment').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname:'/payment/[id]', params:{ id:'101',purpose:'debt',fromMenu:'1' } });
+  reset();
+  actions('contracts',record,['contracts.read','finance.write']).find(item=>item.key==='payment').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname:'/payment/[id]', params:{ id:'101',purpose:'debt',fromMenu:'1' } });
   const bad = { ...record, status: 'bad_debt' };
-  assert(!actionKeys('contracts', bad, ['contracts.read']).includes('close_bad_debt'));
-  const close = actions('contracts', bad, ['contracts.read','contracts.settle']).find(n => n.key === 'close_bad_debt');
+  assert(!actionKeys('contracts', bad, ['contracts.read']).includes('close-bad-debt'));
+  user = { ...user, id:202, role:'admin', allStores:true };
+  const close = actions('contracts', bad, ['contracts.read','contracts.settle']).find(n => n.key === 'close-bad-debt');
+  reset();
   close.props.onPress(); assert.deepEqual(pushed.pop(), { pathname: '/contract-lifecycle/[id]', params: { id: '101', action: 'close_bad_debt' } });
   const { default: Lifecycle } = load('mobile/src/app/contract-lifecycle/[id].tsx', { '@/components/contract-lifecycle-editor': { ContractLifecycleEditor: 'Lifecycle' } });
   params = { id: '101', action: 'close_bad_debt' }; assert.equal(Lifecycle().props.initialAction, 'close_bad_debt');
