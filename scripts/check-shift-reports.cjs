@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+globalThis.AsyncLocalStorage ??= require('node:async_hooks').AsyncLocalStorage;
 const { NextRequest } = require('next/server');
+const { workAsyncStorage } = require('next/dist/server/app-render/work-async-storage.external');
 const { load, root } = require('./lib/load-typescript.cjs');
 const { parseShiftInput, SHIFT_PHOTOS, emptyShiftSummary, shiftVehicleTotal } = load(path.join(root, 'lib/management/shift-reports'));
 const base = { store_id: 1, date: '2026-10-21', staff: 'Chu Văn Tú, Nguyễn Anh Tú', vehicles: 19, batteries: 4, charged: 2, transfers: 1, cash: 1865000, personal: 64300134, company: 26790959, electricity_off: false, notes: 'Không' };
@@ -36,19 +38,23 @@ async function main() {
       session.userFromSession=async()=>({id:7,access_role:'admin',scope_all:true,permissions:[]});
       Object.defineProperty(database.himotoPool,'connect',{configurable:true,value:async()=>({release(){},query:async(sql,params)=>{
         statements.push(sql);
-        if(sql==='SELECT id FROM himoto.stores WHERE id=$1')return {rows:[{id:1}],rowCount:1};
+        if(sql==='SELECT kind FROM himoto.stores WHERE id=$1')return {rows:[{kind:'physical'}],rowCount:1};
         if(sql.startsWith('SELECT * FROM himoto.management_shift_reports'))return {rows:[{id:1,status:locked?'submitted':'draft',revision:1,store_id:1,payload:base}]};
         if(sql.startsWith('UPDATE himoto.management_shift_reports SET app_snapshot')||sql.startsWith('UPDATE himoto.management_shift_reports SET submitted_at'))return {rows:[]};
         if(sql.startsWith('UPDATE himoto.management_shift_reports')){assert.equal(params[1],'submitted');return {rows:[{id:1,revision:2}]};}
         if(sql.startsWith('INSERT INTO himoto.management_shift_reports')){assert.equal(params[4],'submitted');return {rows:[{id:2,revision:1}]};}
         return {rows:[]};
       }})});
-      const submit=(electricity_off,id=1)=>POST(new NextRequest('http://localhost/api/auth/shift-reports',{method:'POST',headers:{origin:'http://localhost','Content-Type':'application/json'},body:JSON.stringify({id,revision:1,payload:{...base,electricity_off},status:'submitted'})}));
+      const afterJobs=[];
+      const submit=(electricity_off,id=1)=>workAsyncStorage.run({afterContext:{after:job=>afterJobs.push(job)}},()=>POST(
+        new NextRequest('http://localhost/api/auth/shift-reports',{method:'POST',headers:{origin:'http://localhost','Content-Type':'application/json'},body:JSON.stringify({id,revision:1,payload:{...base,electricity_off},status:'submitted'})}),
+      ));
       assert.equal((await submit(true)).status,200);
       assert.equal((await submit(false)).status,400);
       assert.equal((await submit(true,null)).status,200);
       locked=true;assert.equal((await submit(true)).status,409);
-      assert(!statements.some(sql=>sql.includes('management_shift_photos')));
+      assert(afterJobs.length>=2);
+      assert(!statements.some(sql=>/^(?:INSERT INTO|UPDATE|DELETE FROM) himoto\.management_shift_photos/i.test(sql)));
       console.log('PASS: chốt không có ảnh, vẫn cần xác nhận tắt điện và khóa báo cáo đã chốt.');
     } finally {session.userFromSession=original;Object.defineProperties(database.himotoPool,descriptors);}
   }
