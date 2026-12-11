@@ -48,6 +48,17 @@ async function main(){
     await queueReportTelegram(db,'shift:legacy-own',23,'Legacy ownership fixture','ownership_new',[photos[0]]);
     const legacyDestinations=[];await deliverReportTelegram('shift:legacy-own',db,async(_url,options)=>{legacyDestinations.push(options.body instanceof FormData?options.body.get('chat_id'):JSON.parse(options.body).chat_id);return Response.json({ok:true,result:{message_id:++id}});});assert.deepEqual(legacyDestinations,['fixture-ownership','fixture-ownership']);
     checks.push('KTNB and ownership shift reports route to ownership_renewal while legacy ownership_new deliveries still resolve their original group');
+    const inventoryText='Thuê sở hữu:\nBÁO CÁO KIỂM KÊ PGD THUÊ SỞ HỮU';
+    await queueReportTelegram(db,'shift:inventory',23,inventoryText,'ownership_renewal');
+    await deliverReportTelegram('shift:inventory',db,async(url,options)=>{
+      assert(url.endsWith('/sendMessage'));
+      const body=JSON.parse(options.body);
+      assert.equal(body.text,inventoryText);
+      assert.deepEqual(body.entities,[{type:'bold',offset:0,length:'Thuê sở hữu:'.length}]);
+      return Response.json({ok:true,result:{message_id:++id}});
+    });
+    assert.equal((await db.query("SELECT status FROM himoto.management_report_deliveries WHERE delivery_key='shift:inventory'")).rows[0].status,'sent');
+    checks.push('Ownership inventory delivery styles only the heading and retains the exact preview text');
     console.log(JSON.stringify({passed:checks.length,checks,fixtureOnly:true,realMessagesSent:0,operationalWrites:0},null,2));
   }finally{await pg.close();}
 }

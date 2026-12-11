@@ -10,6 +10,7 @@ import {
 } from './telegram-delivery';
 import type {Attachment} from './contract-notification-content';
 import {SHIFT_STOCK_CATEGORY} from '../../../shared/shift-stock-check';
+import {OWNERSHIP_SHIFT_HEADING} from '../../../shared/shift-telegram-text';
 import {telegramBotIdentity,type DeliveryTarget} from './telegram-retractions';
 
 type Database=Pick<PoolClient,'query'>;
@@ -136,7 +137,9 @@ export async function deliverReportTelegram(
     if(!row.text_sent){
       const textIds=await withRateLimit(TELEGRAM_TEXT_TIMEOUT_MS,async()=>{
         await db.query("UPDATE himoto.management_report_deliveries SET error_code='DELIVERY_IN_FLIGHT',updated_at=now() WHERE delivery_key=$1",[key]);attempted=true;
-        return telegramCall(token,'sendMessage',{chat_id:target.chat_id,...(target.thread_id?{message_thread_id:Number(target.thread_id)}:{}),text:row.text},send);
+        const entities = row.text.startsWith(`${OWNERSHIP_SHIFT_HEADING}\n`)
+          ? [{type:'bold',offset:0,length:OWNERSHIP_SHIFT_HEADING.length}] : undefined;
+        return telegramCall(token,'sendMessage',{chat_id:target.chat_id,...(target.thread_id?{message_thread_id:Number(target.thread_id)}:{}),text:row.text,entities},send);
       });
       if(!textIds)return;
       await db.query("UPDATE himoto.management_report_deliveries SET status='sent',message_id=$2,text_sent=true,error_code=NULL,updated_at=now() WHERE delivery_key=$1",[key,textIds[0]]);attempted=false;

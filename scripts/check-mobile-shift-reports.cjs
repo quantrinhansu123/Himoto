@@ -74,20 +74,41 @@ async function main(){
     await assert.rejects(api.saveMobileShiftAudit(actor,'1',req(randomUUID(),{...auditBody,revision:1})),e=>e.status===409);snapshotVersion--;
     const confirmed=await api.saveMobileShiftAudit(actor,'1',req(randomUUID(),{...auditBody,revision:1,status:'confirmed'}));assert.equal(confirmed.revision,'2');const confirmedReport=await api.readMobileShift(actor,'1');assert.equal(confirmedReport.audit.status,'confirmed');assert.equal(confirmedReport.payload.vehicles,base.vehicles);assert.equal((await evidence(1,'audit',4)).response.status,409);
     checks.push('Actual KTNB save domain checks report/audit revisions and refreshed snapshot fingerprint, replays original proof, locks confirmed audit/evidence, and preserves the original PGD payload; snapshot source itself is deterministic in this test');
-    const owner=dto.blankOwnershipReport();owner.values=Object.fromEntries(Object.keys(owner.values).map(k=>[k,0]));owner.values.book_income=200;const own=await save({payload:{...base,date:'2026-11-02',ownership_report:owner,electricity_off:true},status:'submitted'});assert.equal(own.deliveryKey,`shift:${own.receipt.id}`);const ownReport=await api.readMobileShift(actor,String(own.receipt.id));assert.equal(ownReport.payload.ownership_report.app.income_day,123);assert.equal(ownReport.payload.ownership_report.values.book_income,200);assert.equal((await query('SELECT * FROM himoto.management_report_deliveries')).rows.length,3);assert.equal((await query("SELECT jsonb_array_length(attachments) AS n FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0].n,1);
+    const owner=dto.blankOwnershipReport();owner.values=Object.fromEntries(Object.keys(owner.values).map(k=>[k,0]));owner.values.book_income=200;owner.values.thu_actual=163690000;owner.values.company_actual=35243000;const own=await save({payload:{...base,date:'2026-11-02',ownership_report:owner,electricity_off:true},status:'submitted'});assert.equal(own.deliveryKey,`shift:${own.receipt.id}`);const ownReport=await api.readMobileShift(actor,String(own.receipt.id));assert.equal(ownReport.payload.ownership_report.app.income_day,123);assert.equal(ownReport.payload.ownership_report.values.book_income,200);assert.equal((await query('SELECT * FROM himoto.management_report_deliveries')).rows.length,3);assert.equal((await query("SELECT jsonb_array_length(attachments) AS n FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0].n,1);
     assert.equal((await resolveMobileWrite(actor,createKey,req(createKey,{operation:'shift.create'}))).status,'committed');
     const ownershipDelivery=(await query('SELECT route,text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[own.deliveryKey])).rows[0];
     assert.equal(ownershipDelivery.route,'ownership_renewal');
-    assert.match(ownershipDelivery.text,/^- Xe điều chuyển: 0$/m);
     const {shiftTelegramText}=load(path.resolve('shared/shift-telegram-text'));
     assert.equal(ownershipDelivery.text,shiftTelegramText(ownReport.payload,[]));
-    assert.match(ownershipDelivery.text,/BÁO CÁO KIỂM KÊ PGD THUÊ SỞ HỮU - NGÀY 02\/11\/2026/);
-    assert.match(ownershipDelivery.text,/Xe đang thuê theo kiểm kê: 0\nĐang cho thuê app: 123\nNhân sự kiểm kê:/);
-    assert.match(ownershipDelivery.text,/TK Công ty mới: 0/);
-    const route={plate:'29A-000.00',from:'TSH',to:'NH',status:'pending'};
-    const preview=shiftTelegramText(ownReport.payload,[route,{...route,plate:'CANCELLED QA',status:'cancelled'}]);
-    assert.match(preview,/29A-000\.00 TSH → NH \(Chờ nhận\)/);
-    assert.doesNotMatch(preview,/CANCELLED QA/);
+    const expected = `Thuê sở hữu:
+BÁO CÁO KIỂM KÊ PGD THUÊ SỞ HỮU - NGÀY 2/11/2026
+1: Xe đang thuê : 0
+Đang cho thuê app : 123
+
+2: Xe điều chuyển:
+
+Không có xe điều chuyển
+
+3: TK Cá nhân:
+163,690,000
+TK Công ty mới :
+35,243,000
+
+Nhân sự kiểm kê: QA Ca tối`;
+    assert.equal(ownershipDelivery.text,expected);
+    const route={plate:'29A-000.00',from:'CS Thuê sở hữu',to:'Nguyễn Hoàng',status:'pending'};
+    const preview=shiftTelegramText(ownReport.payload,[route,
+      {...route,plate:'29A-000.01',from:'Trụ sở chính',to:'Thuê sở hữu',status:'received'},
+      {...route,plate:'CANCELLED QA',status:'cancelled'},
+      {...route,plate:'REJECTED QA',status:'rejected'}]);
+    assert.equal(preview,expected.replace('Không có xe điều chuyển','29A-000.00 TSH -> NH (Chờ nhận)\n29A-000.01 TSC -> TSH'));
+    const longTransfers=shiftTelegramText(ownReport.payload,Array(1000).fill(route));
+    assert(longTransfers.length<=3900);
+    assert.match(longTransfers,/… còn \d+ dòng/);
+    assert(longTransfers.endsWith('Nhân sự kiểm kê: QA Ca tối'));
+    const midShift=shiftTelegramText({...ownReport.payload,report_type:'mid_shift'},[route]);
+    assert.match(midShift,/^Em gửi a\/c báo cáo ngày /);
+    assert.doesNotMatch(midShift,/BÁO CÁO KIỂM KÊ|29A-000\.00/);
     const ownShot=await api.readMobileShiftSnapshot(actor,String(own.receipt.id));
     await api.saveMobileShiftAudit(actor,String(own.receipt.id),req(randomUUID(),{input:{...dto.emptyAuditInput(),book:{...values},actual:{...values}},revision:0,report_revision:ownReport.revision,status:'confirmed',fingerprint:ownShot.fingerprint}));
     const ownAuditDelivery=(await query('SELECT route FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift-audit:${own.receipt.id}`])).rows[0];
@@ -243,7 +264,7 @@ async function main(){
     assert.match(midDelivery.text,/^Xe điều chuyển: 3$/m);
     assert.deepEqual(midDelivery.attachments.map(attachment=>attachment.slot),[`shift-pgd-${midPhoto.file}`]);
     checks.push('Mid-shift submission queues saved PGD evidence and end-shift submission queues one verified plate photo per captured vehicle, including old paired captures');
-    checks.push('Telegram includes the saved transfer count for mid-shift, end-shift and ownership reports, including zero');
+    checks.push('Standard Telegram reports retain the saved transfer count; ownership end-shift reports list active transfer routes');
     const out=process.argv.indexOf('--fixture-output');if(out>=0){const file=path.resolve(process.argv[out+1]);assert(file.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(file));const seeded=await save({payload:{...base,date:'2026-11-01'},status:'draft'});const record=await api.readMobileShift(actor,String(seeded.receipt.id));const options=await api.readMobileShiftOptions(actor);options.canReview=false;fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({fixtureOnly:true,source:'Actual shared SQL report domain with deterministic analytics source; no operational data or messaging',options,record,auditReport:confirmedReport,exported,snapshot:snapshot(),stock:{record:{...record,payload:currentPayload},inventory:initialStock}},null,2));}
     console.log(JSON.stringify({passed:checks.length,checks,operationalWrites:0,realMessagesSent:0,snapshotSource:'Deterministic QA adapter; real analytics/RLS/multi-session acceptance remains separate'},null,2));
   }finally{snap.readShiftSnapshot=originalSnapshot;ownership.readOwnershipReport=originalOwnership;ocr.extractPhoto=originalOcr;sessions.userFromSession=originalSession;for(const[k,d]of Object.entries(descriptors)){if(d)Object.defineProperty(db.himotoPool,k,d);else delete db.himotoPool[k];}await sql.close();}
