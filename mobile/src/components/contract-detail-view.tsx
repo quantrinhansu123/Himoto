@@ -35,6 +35,8 @@ import {
 } from "lucide-react-native";
 import type { MobileRecord } from "@himoto/mobile-contract";
 import { NOTICE_STATUS_LABELS } from "../../../shared/contract-telegram";
+import { contractIssuedEditBlockReason } from "../../../shared/access-permissions";
+import { CONTRACT_RENTAL_PERIOD_HEADERS } from "../../../shared/contract-rental-periods";
 import { rentalDayCount } from "../../../shared/rental-time";
 import { formatDate, formatDateTime } from "../../../shared/vietnam-format-date";
 import { paymentMethodLabel, type PaymentMethod } from "../../../shared/payment-methods";
@@ -50,6 +52,7 @@ import { SectionTabs } from "./section-tabs";
 import { ContractApprovalSummary } from "./contract-approval-summary";
 import { ContractPhotosTab } from "./contract-photos-tab";
 import { CollapsibleList } from "./collapsible-list";
+import { FileExportButton } from "./file-export-button";
 import { toast } from "./toast";
 
 // Exact 11 tabs matching Web ContractDetail.tsx (SECTIONS) in order and labels.
@@ -673,7 +676,8 @@ export function ContractDetailView({
   const isInstallment = Boolean(detail?.hasBillingPlan);
   const canRecoverVehicle = (isBadDebt || Boolean(detail?.badDebtClosedAt)) && permissions.includes("contracts.return");
   const isOwnership = ["ownership", "ownership_cd"].includes(detail?.rentalType || record.monitoring?.rentalType || "");
-  const canEdit = session?.user.role === "admin" || permissions.includes("contracts.draft");
+  const editBlock = contractIssuedEditBlockReason(session?.user);
+  const canEdit = !editBlock;
   const canPay = status !== "draft" && status !== "cancelled" && permissions.includes("finance.write");
   const issued = status !== "draft" && status !== "cancelled";
   const canEditRentalTerms = issued && !isOwnership && !isInstallment && canEdit;
@@ -681,6 +685,8 @@ export function ContractDetailView({
   const paidAmount = detail?.paidAmount ?? record.paidAmount;
   const remaining = !detail?.paymentMismatch && totalAmount != null && paidAmount != null ? Math.max(totalAmount - paidAmount, 0) : null;
   const depositHeld = detail?.depositHeld ?? null;
+  const rentalPeriods = detail?.rentalPeriods ?? [];
+  const openCashbook = () => router.push({ pathname: "/payment/[id]", params: { id, cashbook: "1" } });
 
   const vehicles = detail?.vehicles.length
     ? detail.vehicles
@@ -734,6 +740,7 @@ export function ContractDetailView({
     icon?: React.ReactNode;
     primary?: boolean;
     danger?: boolean;
+    blockedReason?: string | null;
     onPress: () => void;
   };
   const allActions: FooterAction[] = [];
@@ -785,12 +792,12 @@ export function ContractDetailView({
       icon: <MessageCircle size={15} color={theme.text} />,
       onPress: () => openTab("telegram"),
     });
-    if (canEdit) {
+    if (permissions.includes("contracts.finalize")) {
       allActions.push({
         key: "edit-profile",
         label: "Bổ sung hồ sơ hợp đồng cọc",
         icon: <FilePenLine size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "profile" } }),
+        onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
       });
     }
     if (canPay) {
@@ -798,12 +805,12 @@ export function ContractDetailView({
         key: "finance",
         label: "Điền sổ quỹ",
         icon: <Wallet size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/finance/[id]", params: { id } }),
+        onPress: openCashbook,
       });
     }
     allActions.push({
       key: "qr",
-      label: "Mã QR",
+      label: "QR thu tiền",
       icon: <QrCode size={15} color={theme.text} />,
       onPress: () => router.push({ pathname: "/contract-qr/[id]", params: { id } }),
     });
@@ -874,9 +881,9 @@ export function ContractDetailView({
         onPress: () => router.push({ pathname: "/recovery-editor/[id]", params: { id } }),
       });
     }
-    allActions.push({
+    if (status !== "cancelled") allActions.push({
       key: "telegram",
-      label: status === "cancelled" ? "Lịch sử Telegram" : "Gửi Telegram",
+      label: "Gửi Telegram",
       icon: <MessageCircle size={15} color={theme.text} />,
       onPress: () => openTab("telegram"),
     });
@@ -893,23 +900,15 @@ export function ContractDetailView({
         key: "finance",
         label: "Điền sổ quỹ",
         icon: <Wallet size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/finance/[id]", params: { id } }),
+        onPress: openCashbook,
       });
     }
     if (status !== "cancelled") {
       allActions.push({
         key: "qr",
-        label: "Nhập phiếu chi",
+        label: "QR thu tiền",
         icon: <Wallet size={15} color={theme.text} />,
         onPress: () => router.push({ pathname: "/contract-qr/[id]", params: { id } }),
-      });
-    }
-    if (canEdit) {
-      allActions.push({
-        key: "edit",
-        label: "Sửa hợp đồng",
-        icon: <FilePenLine size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id } }),
       });
     }
     if (canEditOwnershipTerms) {
@@ -960,6 +959,13 @@ export function ContractDetailView({
     }
   }
 
+  if (status !== "draft") allActions.push({
+    key: "edit",
+    label: "Sửa hợp đồng",
+    icon: <FilePenLine size={15} color={theme.text} />,
+    blockedReason: editBlock,
+    onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id } }),
+  });
   const actionOrder = ["edit-profile", "handover", "no-show", "close", "edit", "ownership-terms", "delete-deposit", "edit-draft", "finalize", "telegram", "reminder", "return", "swap", "renew", "return-history", "close-bad-debt", "recover", "lifecycle", "battery", "finance", "qr", "hide-draft", "hide-contract", "print"];
   const close: FooterAction = { key: "close", label: "Đóng", onPress: () => {
     if (router.canGoBack()) router.back();
@@ -1241,6 +1247,14 @@ export function ContractDetailView({
         {/* TAB 05: CHI PHÍ */}
         {activeTab === "payment" && (
           <View style={{ gap: 12 }}>
+            {api && rentalPeriods.length > 0 && (
+              <Card style={{ gap: 8 }}>
+                <Text style={[styles.cardTitle, { color: theme.text }]}>Thời gian thuê theo xe</Text>
+                <FileExportButton label="Tải Excel thời gian thuê" disabled={detailQuery.isFetching} load={signal =>
+                  api.exportWorkbook({ filename: `himoto-thoi-gian-thue-${id}`, headers: [...CONTRACT_RENTAL_PERIOD_HEADERS], rows: rentalPeriods }, signal)
+                } />
+              </Card>
+            )}
             <Card style={{ gap: 12 }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Phí thuê xe & Tiền cọc</Text>
@@ -1357,7 +1371,7 @@ export function ContractDetailView({
                     equalWidth
                     label="Điền sổ quỹ"
                     icon={<Wallet size={15} color={theme.primaryText} />}
-                    onPress={() => router.push({ pathname: "/finance/[id]", params: { id } })}
+                    onPress={openCashbook}
                   />
                 )}
                 {status !== "cancelled" && (
@@ -1365,7 +1379,7 @@ export function ContractDetailView({
                     size="sm"
                     equalWidth
                     secondary
-                    label="Mã QR"
+                    label="QR thu tiền"
                     icon={<QrCode size={15} color={theme.text} />}
                     onPress={() => router.push({ pathname: "/contract-qr/[id]", params: { id } })}
                   />
@@ -1483,9 +1497,10 @@ export function ContractDetailView({
         <ScrollView style={{ flexGrow: 0, maxHeight: 224 }} contentContainerStyle={styles.stickyBarInner}>
           {actions.map(act => (
             <View key={act.key} style={{ flexBasis: "30%", flexGrow: 1 }}>
-              <Button size="sm" secondary={!act.primary && act.key !== "print"} danger={act.danger}
+              <Button size="sm" secondary={!act.primary && act.key !== "print"} danger={act.danger} disabled={Boolean(act.blockedReason)}
                 label={act.label} icon={act.key === "print" ? <Printer size={15} color={theme.primaryText} /> : act.icon}
                 onPress={act.onPress} />
+              {act.blockedReason && <Text style={{ color: theme.muted, fontSize: 12, marginTop: 4 }}>{act.blockedReason}</Text>}
             </View>
           ))}
         </ScrollView>

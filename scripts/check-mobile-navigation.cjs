@@ -71,13 +71,21 @@ function reset() {
 }
 const { RecordActionsModal } = load('mobile/src/components/record-actions-modal.tsx');
 const record = { id: 101, code: 'QA-101', name: 'Same Name', status: 'renting', license: 'QA-TEST', reminderEligible: true };
+function actionMenu(kind, row, permissions) {
+  const previous=user;
+  user={...user,permissions};
+  try {
+    return RecordActionsModal({ visible: true, onClose() {}, kind, record: row, permissions });
+  } finally { user=previous; }
+}
 function actions(kind, row = record, permissions = user.permissions) {
-  return nodes(RecordActionsModal({ visible: true, onClose() {}, kind, record: row, permissions })).filter(n => n.type === 'Pressable' && n.key);
+  return nodes(actionMenu(kind,row,permissions)).filter(n => n.type === 'Pressable' && n.key);
 }
 function actionKeys(kind, row, permissions) { return actions(kind, row, permissions).map(n => n.key); }
 async function main() {
   reset();
   assert.deepEqual(actionKeys('contracts'), ['view','telegram','print','qr']);
+  assert(text(actionMenu('contracts',record,user.permissions)).includes('Tài khoản chưa được cấp quyền Lập / sửa hợp đồng.'));
   for (const [permission, enabled] of [['contracts.return',['return','swap']], ['contracts.renew',['renew']], ['finance.write',['payment','reminder']], ['contracts.draft',['reminder','battery','contract_edit']]]) {
     const keys = actionKeys('contracts', record, ['contracts.read',permission]);
     for (const key of ['return','swap','renew','payment','reminder','battery','contract_edit']) assert.equal(keys.includes(key), enabled.includes(key), permission + ': ' + key);

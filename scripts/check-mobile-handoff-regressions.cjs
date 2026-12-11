@@ -20,9 +20,7 @@ const deps = {
   '@/providers/session': { useSession: () => ({ api: {}, session: { user: { permissions: ['contracts.read'] } } }) },
   '@/theme': { useTheme: () => primitive, dateTime: String, money: String }, './ui': { Button: 'Button', Card: 'Card', InfoBanner: 'InfoBanner', InlineError: 'InlineError', KeyValueRow: 'KeyValueRow', StateView: 'StateView', StatusBadge: 'StatusBadge' },
   './editor-sheet': { ConfirmEdit: 'ConfirmEdit' }, './toast': { toast: { success() {}, info() {}, warning() {}, error() {}, show() {} } },
-  '../../../shared/contract-telegram': domain(path.resolve('shared/contract-telegram')),
-  '../../../shared/rental-time': domain(path.resolve('shared/rental-time')),
-  '../../../shared/payment-methods': domain(path.resolve('shared/payment-methods')),
+  './file-export-button': { FileExportButton: 'FileExportButton' },
   './section-tabs': { SectionTabs: 'SectionTabs' }, './contract-approval-summary': { ContractApprovalSummary: 'Approval' }, './contract-photos-tab': { ContractPhotosTab: 'ContractPhotosTab' }, './collapsible-list': { CollapsibleList: 'CollapsibleList' }, './form-fields': { ChoiceField: 'ChoiceField' }, './print-paper': { PrintPaper: 'PrintPaper' },
   '@tanstack/react-query': { useQuery: ({ queryKey } = {}) => ({ data: queryKey?.[0] === 'contract-detail' ? undefined : document }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
   'expo-file-system': { File: class {}, Paths: { cache: { uri: 'file:///cache/' } } }, expo: { uuid: {} },
@@ -30,7 +28,10 @@ const deps = {
 };
 function load(file) {
   const mod = { exports: {} }, code = ts.transpileModule(fs.readFileSync(file,'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
-  new Function('require','module','exports',code)(name => { assert(Object.hasOwn(deps,name),name); return deps[name]; },mod,mod.exports);
+  new Function('require','module','exports',code)(name => {
+    if (name.startsWith('../../../shared/')) return domain(path.resolve('shared',name.slice('../../../shared/'.length)));
+    assert(Object.hasOwn(deps,name),name); return deps[name];
+  },mod,mod.exports);
   return mod.exports;
 }
 function nodes(value) { return !value || typeof value !== 'object' ? [] : Array.isArray(value) ? value.flatMap(nodes) : [value,...nodes(value.props?.children)]; }

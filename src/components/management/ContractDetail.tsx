@@ -5,6 +5,8 @@ import { BatteryCharging, Bike, CalendarPlus, Eye, LoaderCircle, MessageCircle, 
 import { Dialog } from './Dialog';
 import { CashflowColumns, cashflowTotals } from './CashflowColumns';
 import { useManagement } from './ManagementProvider';
+import { CONTRACT_RENTAL_PERIOD_HEADERS, contractRentalPeriods, rentalDays } from '../../../shared/contract-rental-periods';
+import { defaultCashbookPaymentPurpose } from '../../../shared/mobile-finance';
 import { ContractSectionTabs } from '@/components/contracts/ContractSectionTabs';
 import { contractStaffStoreId, createContractDraft } from '@/lib/management/contract-document';
 import { contractVehicleDisplay } from '@/lib/management/contract-vehicle-display';
@@ -56,17 +58,6 @@ const date = (value: string) => {
   const formatted = formatDate(value);
   return formatted === '--' ? value : formatted;
 };
-const millis = (value: unknown) => {
-  const raw = value == null ? '' : String(value);
-  return raw ? new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw) ? `${raw}:00+07:00` : raw).getTime() : NaN;
-};
-function rentalDays(start: unknown, end: unknown) {
-  const from = millis(start), to = millis(end);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return '—';
-  const minutes = Math.round((to - from) / 60_000);
-  const days = Math.floor(minutes / 1440), hours = Math.ceil((minutes % 1440) / 60);
-  return hours === 24 ? `${days + 1} ngày` : `${days} ngày${hours ? ` ${hours} giờ` : ''}`;
-}
 
 import { FilteredExcelButton } from './FilteredExcelButton';
 
@@ -106,9 +97,7 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
   const displayedVehicles = contractVehicleDisplay(row, draft);
   const savedDraft = Boolean(row.draft_json);
   const pricing = savedDraft ? draft : row;
-  const legacyVehicles = JSON.parse(String(row.legacy_items_json || '[]')) as Record<string, unknown>[];
-  const liveVehicles = JSON.parse(String(row.vehicles_json || '[]')) as Record<string, unknown>[];
-  const sourceVehicles = row.status !== 'draft' && liveVehicles.length ? liveVehicles : legacyVehicles.length ? legacyVehicles : liveVehicles;
+  const rentalPeriods = contractRentalPeriods(row);
   const representative = dataset?.staff.find(person => String(person.id) === draft.staff_id);
   const store = dataset?.stores.find(store => String(store.id) === draft.store_id);
   const canOperateRental = ['renting', 'overdue', 'wait_payment'].includes(row.status);
@@ -186,19 +175,15 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
         <div className="mg-contract-cost-section"><h3>Thời gian thuê</h3>{fields([
           ['Thuê lúc', dateTime(draft.start_date)], ['Hẹn trả', dateTime(draft.end_date)], ['Số ngày thuê', rentalDays(draft.start_date, draft.end_date)],
         ])}
-          {sourceVehicles.some(vehicle => vehicle.rent_at) && <div className="mg-mobile-records"><ul className="mg-mobile-card-list">{sourceVehicles.map((vehicle, index) => <MobileDetailsCard key={index} title={text(vehicle.license || vehicle.name)}
-            summary={<><span>{rentalDays(vehicle.rent_at, vehicle.completed_at || vehicle.return_at)}</span><span>{vehicle.completed_at ? 'Đã trả' : 'Đang thuê'}</span></>}
-            fields={[["Thuê lúc", dateTime(String(vehicle.rent_at || ''))], ["Hẹn trả / Đã trả", dateTime(String(vehicle.completed_at || vehicle.return_at || ''))], ["Số ngày thuê", rentalDays(vehicle.rent_at, vehicle.completed_at || vehicle.return_at)]]} />)}</ul></div>}
-          {sourceVehicles.some(vehicle => vehicle.rent_at) && <FilteredExcelButton disabled={false} filename={`himoto-thoi-gian-thue-${row.id}`}
-            headers={['Xe','Thuê lúc','Hẹn trả / Đã trả','Số ngày thuê','Trạng thái']}
-            getRows={()=>sourceVehicles.map(v=>[text(v.license || v.name),dateTime(String(v.rent_at || '')),dateTime(String(v.completed_at || v.return_at || '')),rentalDays(v.rent_at,v.completed_at || v.return_at),v.completed_at?'Đã trả':'Đang thuê'])}/>}
-          {sourceVehicles.some(vehicle => vehicle.rent_at) && <table className="mg-contract-days mg-desktop-records">
+          {rentalPeriods.length > 0 && <div className="mg-mobile-records"><ul className="mg-mobile-card-list">{rentalPeriods.map(([vehicle, start, end, days, status], index) => <MobileDetailsCard key={index} title={vehicle}
+            summary={<><span>{days}</span><span>{status}</span></>}
+            fields={[["Thuê lúc", start], ["Hẹn trả / Đã trả", end], ["Số ngày thuê", days]]} />)}</ul></div>}
+          {rentalPeriods.length > 0 && <FilteredExcelButton disabled={false} filename={`himoto-thoi-gian-thue-${row.id}`}
+            headers={[...CONTRACT_RENTAL_PERIOD_HEADERS]} getRows={()=>rentalPeriods}/>}
+          {rentalPeriods.length > 0 && <table className="mg-contract-days mg-desktop-records">
             <thead><tr><th>Xe</th><th>Thuê lúc</th><th>Hẹn trả / Đã trả</th><th>Số ngày thuê</th></tr></thead>
-            <tbody>{sourceVehicles.map((vehicle, index) => {
-              const end = vehicle.completed_at || vehicle.return_at;
-              return <tr key={index}><td>{text(vehicle.license || vehicle.name)}</td><td>{dateTime(String(vehicle.rent_at || ''))}</td>
-                <td>{dateTime(String(end || ''))}{vehicle.completed_at ? ' (đã trả)' : ''}</td><td>{rentalDays(vehicle.rent_at, end)}</td></tr>;
-            })}</tbody></table>}
+            <tbody>{rentalPeriods.map(([vehicle, start, end, days, status], index) => <tr key={index}><td>{vehicle}</td><td>{start}</td>
+              <td>{end}{status === 'Đã trả' ? ' (đã trả)' : ''}</td><td>{days}</td></tr>)}</tbody></table>}
         </div>
         <div className="mg-contract-cost-section"><h3>Tiền cọc (tách riêng, không trừ vào tiền thuê)</h3>{fields([
           ['Số tiền đặt cọc', money(pricing.deposit_amount)], ['Hình thức đặt cọc', text(pricing.deposit_payment_method)],
@@ -273,7 +258,7 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
       </>)}
       {panel('cashflow', 'Lịch sử thu chi', <>
         <div className="mg-contract-history-toolbar"><p>Tất cả phiếu thu / chi gắn với hợp đồng trong Sổ quỹ / Sổ két. Nút điền sổ quỹ mở phiếu đã gắn hợp đồng, nghiệp vụ và số tiền theo cấu trúc.</p><div>
-          {onQr && row.status !== 'cancelled' && <button type="button" className="mg-button" onClick={onQr}><Wallet size={15} />Nhập phiếu chi</button>}
+          {onQr && row.status !== 'cancelled' && <button type="button" className="mg-button" onClick={onQr}><Wallet size={15} />QR thu tiền</button>}
           {canPay && <button type="button" className="mg-button mg-button-primary" onClick={() => onPayment?.(remaining && remaining > 0 ? 'debt' : 'extra')}><Plus size={15} />Điền phiếu thu</button>}
           {refreshButton}
           {canPay && <><button type="button" className="mg-button" disabled={remaining === 0} title={remaining === 0 ? 'Hợp đồng không còn công nợ tiền thuê cần thu.' : undefined} onClick={() => onPayment?.('debt')}><Wallet size={15} />Thu công nợ{remaining && remaining > 0 ? ` (${formatMoney(remaining)})` : ''}</button>
@@ -327,8 +312,8 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
       {(row.status==='bad_debt'||row.status==='completed'&&Boolean(row.bad_debt_closed_at))&&can('contracts.return')&&<button type="button" className="mg-button" onClick={()=>setRecoveryOpen(true)}><RotateCcw size={15}/>Thu hồi xe nợ xấu</button>}
       {source==='api'&&!['draft','cancelled'].includes(row.status)&&<button type="button" className="mg-button" onClick={()=>setSection('lifecycle')}>Trạng thái &amp; xử lý</button>}
       {canRentBattery && <button type="button" className="mg-button" onClick={onBatteryRent}><BatteryCharging size={15} />Thuê pin / sạc</button>}
-      {canPay && <button type="button" className="mg-button" onClick={() => onPayment?.(remaining && remaining > 0 ? 'debt' : depositHeld != null && depositHeld > 0 ? 'deposit_refund' : 'extra')}><Wallet size={15} />Điền sổ quỹ</button>}
-      {onQr && row.status !== 'cancelled' && <button type="button" className="mg-button" onClick={onQr}><Wallet size={15} />Nhập phiếu chi</button>}
+      {canPay && <button type="button" className="mg-button" onClick={() => onPayment?.(defaultCashbookPaymentPurpose(remaining, depositHeld))}><Wallet size={15} />Điền sổ quỹ</button>}
+      {onQr && row.status !== 'cancelled' && <button type="button" className="mg-button" onClick={onQr}><Wallet size={15} />QR thu tiền</button>}
       <button type="button" className="mg-button mg-button-primary" onClick={onPrint}><Printer size={16} />In hợp đồng</button></div>
     {badDebtCloseOpen&&<ContractBadDebtCloseDialog id={row.id} code={row.code} onClose={()=>setBadDebtCloseOpen(false)} onDone={context=>{applyLifecycle(context);setBadDebtCloseOpen(false);setLifecycleReload(value=>value+1);}}/>}
   </Dialog>;

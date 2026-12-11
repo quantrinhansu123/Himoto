@@ -1,17 +1,15 @@
 import type { ContractDraft } from './contract-document';
 import { contractNumberError, paperContractNumber } from './contract-number';
-import { hasPermission, isAdminAccount, type PermissionAccount } from './permissions';
+import { contractIssuedEditBlockReason as issuedEditReason, type PermissionAccount } from './permissions';
 
 /** Nhân viên có contracts.draft được sửa HĐ đã phát hành; phạm vi cơ sở do RLS / phân quyền xem quyết định. */
 export function canEditIssuedContract(account:PermissionAccount|null|undefined,_storeId?:unknown) {
-  return isAdminAccount(account) || hasPermission(account,'contracts.draft');
+  return !issuedEditReason(account);
 }
 
 /** null = được sửa. Lý do tiếng Việt khi nút Sửa bị chặn. */
 export function contractIssuedEditBlockReason(account:PermissionAccount|null|undefined,_storeId?:unknown) {
-  if (canEditIssuedContract(account,_storeId)) return null;
-  if (!account) return 'Đăng nhập để sửa hợp đồng.';
-  return 'Tài khoản chưa được cấp quyền Lập / sửa hợp đồng.';
+  return issuedEditReason(account);
 }
 export function issuedContractNumberError(value:string) {
   return contractNumberError(value) || (!value.trim() || !paperContractNumber(value) ? 'Nhập số HĐ giấy, không dùng mã NHAP-/EXCEL-.' : null);

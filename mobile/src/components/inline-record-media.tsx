@@ -3,14 +3,15 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Camera, ChevronDown, ChevronUp, ImagePlus, Trash2, Video } from "lucide-react-native";
-import type {
-  MobileMediaIdentity,
-  MobileMediaPhoto,
-  MobileMediaSlot,
-  MobileMediaSlotInfo,
-  MobileMediaTarget,
+import {
+  mediaOperation,
+  type MobileMediaIdentity,
+  type MobileMediaPhoto,
+  type MobileMediaSlot,
+  type MobileMediaSlotInfo,
+  type MobileMediaTarget,
 } from "../../../shared/mobile-record-media";
-import type { MobileVideoCloudReceipt } from "../../../shared/mobile-video";
+import { videoOperation, type MobileVideoCloudReceipt } from "../../../shared/mobile-video";
 import type { MobileVideoBrowserReceipt } from "../../../shared/mobile-video-upload";
 import { nextPhotoInGroup, photoBaseSlot } from "../../../shared/photo-slot-groups";
 import { isRentalTransactionSlot, isSignedContractPhoto, nextSignedContractPhotoSlot } from "../../../shared/contract-photos";
@@ -44,6 +45,7 @@ type QueuedMedia = {
   key: string;
   bound?: MobileMediaTarget;
   info?: MobileMediaSlotInfo;
+  attempted?: boolean;
 } & ({ kind: "image"; file: RecordMediaPhoto } | {
   kind: "video";
   file: RecordVideo;
@@ -84,6 +86,7 @@ export function InlineRecordMedia({
   defaultCollapsed = false,
   rentalTransaction = false,
   onBusyChange,
+  onPendingChange,
   onChanged,
 }: {
   target: MobileMediaIdentity;
@@ -96,6 +99,7 @@ export function InlineRecordMedia({
   defaultCollapsed?: boolean;
   rentalTransaction?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  onPendingChange?: (pending: boolean) => void;
   onChanged?: () => void;
 }) {
   const { api, session } = useSession();
@@ -133,9 +137,12 @@ export function InlineRecordMedia({
   }, []);
 
   const isBusy = Boolean(busySlot) || deleting;
+  const returnMedia = target.kind === "return" && !slotFilter;
+  const deferred = target.kind === "return" || rentalTransaction;
   useEffect(() => {
-    onBusyChange?.(isBusy || pending.length > 0);
-  }, [isBusy, pending.length, onBusyChange]);
+    onBusyChange?.(isBusy || !onPendingChange && pending.length > 0);
+    onPendingChange?.(pending.length > 0);
+  }, [isBusy, pending.length, onBusyChange, onPendingChange]);
 
   const query = useQuery({
     queryKey: [
@@ -195,6 +202,34 @@ export function InlineRecordMedia({
     updateQueue(queueRef.current.filter(row => row !== item));
   }
 
+  async function discardReturnFiles(items: QueuedMedia[]) {
+    if (!api || running.current) return;
+    running.current = true;
+    setBusySlot("discard");
+    setError("");
+    let committed = 0;
+    try {
+      for (const item of items) {
+        if (item.attempted) {
+          const operation = item.kind === "video" ? videoOperation(target.id) : mediaOperation(target.entity, target.id);
+          const result = await api.resolveWrite(item.key, operation);
+          if (result.status === "committed") committed++;
+        }
+        if (!alive.current) return;
+        clearPending(item);
+      }
+      if (committed) toast.success(`${committed} tệp đã được máy chủ lưu trước đó.`);
+    } catch (cause) {
+      if (alive.current) setError((cause as Error).message || "Chưa đối chiếu được tệp đã gửi. Kiểm tra mạng rồi thử lại.");
+    } finally {
+      running.current = false;
+      if (alive.current) {
+        setBusySlot(null);
+        if (committed) invalidateAll();
+      }
+    }
+  }
+
   async function pickAndUploadPhotos(baseSlot: MobileMediaSlot | null, camera: boolean) {
     if (!api || !session || running.current || disabled || !canWrite) return;
     running.current = true;
@@ -213,12 +248,12 @@ export function InlineRecordMedia({
     };
     try {
       await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
-        if (rentalTransaction && alive.current && !controller.signal.aborted) {
+        if (deferred && alive.current && !controller.signal.aborted) {
           setStatusText(`Đang chuẩn bị ảnh ${index + 1}/${total}…`);
           const slot = !baseSlot ? nextQuickSlot() : isSignedContractPhoto(baseSlot.slot)
             ? nextSignedContractPhotoSlot([...occupied]) : nextPhotoInGroup(baseSlot.slot, [...occupied]);
           occupied.add(slot);
-          addPending({slot, key: uuid.v4().toLowerCase(), kind: "image", file: photo});
+          addPending({slot, key: uuid.v4().toLowerCase(), kind: "image", file: photo, ...(target.kind === "return" ? {bound:savedTarget} : {})});
           return;
         }
         try {
@@ -343,6 +378,11 @@ export function InlineRecordMedia({
       });
       if (!video || !alive.current) return;
       const key = uuid.v4().toLowerCase();
+      if (deferred) {
+        addPending({ slot: videoSlot.slot, key, kind: "video", file: video, bound: savedTarget });
+        video = null;
+        return;
+      }
       setStatusText("Đang kiểm tra ô video…");
       const info = await api.mediaSlotInfo(target, videoSlot.slot, controller.signal);
       if (!alive.current) return;
@@ -392,7 +432,7 @@ export function InlineRecordMedia({
           file.dispose();
           return;
         }
-        addPending({ slot: available[index++].slot, key: uuid.v4().toLowerCase(), kind: "video", file });
+        addPending({ slot: available[index++].slot, key: uuid.v4().toLowerCase(), kind: "video", file, ...(target.kind === "return" ? {bound:savedTarget} : {}) });
       }, percent => { if (alive.current) setStatusText(`Đang xử lý video (${percent}%)…`); });
     } catch (cause) {
       if (alive.current) setError((cause as Error).message || "Chưa chọn được video.");
@@ -422,10 +462,12 @@ export function InlineRecordMedia({
           const bytes = await item.file.bytes();
           if (!alive.current || controller.signal.aborted) break;
           item.bound ??= savedTarget;
+          item.attempted = true;
           await api.uploadRecordMedia(item.bound, item.slot, null, bytes, item.key);
         } else {
           const info = item.info ?? await api.mediaSlotInfo(target,item.slot,controller.signal);
           if (!alive.current || controller.signal.aborted) break;
+          if (item.bound && info.target.snapshot !== item.bound.snapshot) throw Error("Hồ sơ lượt trả đã thay đổi. Kiểm tra xe và chọn lại tệp.");
           if (!item.info && info.photo) throw Error("Ô video này vừa được lưu trên thiết bị khác. Làm mới rồi chọn ô còn trống.");
           item.info = info;
           if (!item.cloud) {
@@ -434,6 +476,7 @@ export function InlineRecordMedia({
             finally { clearTimeout(timeout); }
           }
           if (!alive.current || controller.signal.aborted) break;
+          item.attempted = true;
           await api.saveRecordVideo(info,item.cloud,item.key);
         }
         if (!alive.current) break;
@@ -506,7 +549,11 @@ export function InlineRecordMedia({
   const visibleImagesCount = new Set([...visibleImages.map(item=>item.slot), ...pending.filter(item=>item.kind==="image").map(item=>item.slot)]).size;
   const videoCount = new Set([...savedVideos.map(item=>item.slot), ...pending.filter(item=>item.kind==="video").map(item=>item.slot)]).size;
   const totalVisibleCount = visibleImagesCount + videoCount;
-  const returnMedia = target.kind === "return" && !slotFilter;
+  const collapsedDescription = pending.length > 0
+    ? `${pending.length} tệp chưa lưu. Chạm để xem.`
+    : totalVisibleCount > 0
+      ? `Đã lưu ${visibleImages.length} ảnh${savedVideos.length ? ` · ${savedVideos.length} video` : ""}. Chạm để xem / bổ sung.`
+      : "Chưa có tệp. Chạm để chụp hoặc chọn thêm.";
   const transactionTabs = returnMedia || rentalTransaction;
   const quickReturn = transactionTabs && uploadTab === "quick";
   const renderImage = (photo: MobileMediaPhoto, caption: string) =>
@@ -542,7 +589,7 @@ export function InlineRecordMedia({
           </Text>
           {!!description && (
             <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
-              {expanded ? description : totalVisibleCount > 0 ? `Đã lưu ${visibleImagesCount} ảnh${savedVideos.length ? ` · ${savedVideos.length} video` : ""}. Chạm để xem / bổ sung.` : "Chưa có tệp. Chạm để chụp hoặc chọn thêm."}
+              {expanded ? description : collapsedDescription}
             </Text>
           )}
         </View>
@@ -598,7 +645,7 @@ export function InlineRecordMedia({
                   <Button size="sm" secondary icon={<ImagePlus size={14} color={theme.text} />} label="Chọn nhiều ảnh" disabled={disabled || isBusy} onPress={() => void pickAndUploadPhotos(null, false)} />
                   {Platform.OS !== "web" && <Button size="sm" secondary icon={<Camera size={14} color={theme.text} />} label="Chụp ảnh" disabled={disabled || isBusy} onPress={() => void pickAndUploadPhotos(null, true)} />}
                   {groupedSlots.videoSlots.length > 0 && <Button size="sm" secondary label="Chọn video" disabled={disabled || isBusy || !nextAvailableVideoSlot} onPress={() => {
-                    if (rentalTransaction) void chooseTransactionVideos();
+                    if (deferred) void chooseTransactionVideos();
                     else if (nextAvailableVideoSlot) void pickAndUploadVideo(nextAvailableVideoSlot, false);
                   }} />}
                 </View>
@@ -619,10 +666,15 @@ export function InlineRecordMedia({
           {pending.length > 0 && <View style={{ gap: 8 }}>
             <Text accessibilityLiveRegion="polite" style={{ color: theme.muted }}>Còn {pending.length} tệp mới chưa lưu — bấm «Lưu ảnh / video» để gắn vào hồ sơ.</Text>
             <Button size="sm" label="Lưu ảnh / video" loading={busySlot === "save"} disabled={disabled || isBusy || !canWrite} onPress={() => void saveTransaction()} />
+            {target.kind === "return" && <Button size="sm" secondary label="Bỏ các tệp đang chờ" disabled={isBusy}
+              onPress={() => void discardReturnFiles([...queueRef.current])} />}
             <CollapsibleList collapse count={pending.length} title="Tệp đã chọn" summary="Chưa lưu">
               {pending.map(item => <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text style={{ flex: 1, color: theme.text }}>{groupedSlots.imageSlots.find(slot => photoBaseSlot(item.slot) === slot.slot)?.label || groupedSlots.videoSlots.find(slot => slot.slot === item.slot)?.label || (isSignedContractPhoto(item.slot) ? "Hợp đồng đã ký" : "Ảnh bổ sung")}</Text>
-                <Button size="sm" secondary label="Bỏ tệp đã chọn" disabled={isBusy} onPress={() => clearPending(item)} />
+                <Button size="sm" secondary label="Bỏ tệp đã chọn" disabled={isBusy} onPress={() => {
+                  if (target.kind === "return") void discardReturnFiles([item]);
+                  else clearPending(item);
+                }} />
               </View>)}
             </CollapsibleList>
           </View>}
@@ -723,7 +775,7 @@ export function InlineRecordMedia({
                     disabled={disabled || isBusy}
                     loading={busySlot === nextAvailableVideoSlot.slot && Platform.OS === "web"}
                     onPress={() => {
-                      if (rentalTransaction) void chooseTransactionVideos();
+                      if (deferred) void chooseTransactionVideos();
                       else void pickAndUploadVideo(nextAvailableVideoSlot, false);
                     }}
                   />

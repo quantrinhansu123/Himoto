@@ -1,4 +1,5 @@
 import "server-only";
+import { contractRentalPeriods } from '../../../shared/contract-rental-periods';
 import { hasPermission } from "@/lib/management/permissions";
 import { mapApiRow } from "@/lib/management/repository";
 import { contractStaffStoreId, createContractDraft } from "@/lib/management/contract-document";
@@ -183,6 +184,7 @@ export async function readMobileContractDetail(
           relatives: draft.relatives.filter((r) => r.name || r.phone),
         },
         vehicles,
+        rentalPeriods: contractRentalPeriods(row),
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});

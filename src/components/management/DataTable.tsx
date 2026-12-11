@@ -152,7 +152,7 @@ export function DataTable({ config, columns, rows, offset, sortKey, sortDirectio
       else if(!canCancelVehicleTransfer(row,accessUser?.id)&&can('vehicles.receive'))actions.splice(1,0,{key:'receive',label:'Nhận xe',icon:<Bike size={16}/>,onSelect:()=>onVehicleAction(row,'receive')},{key:'reject',label:'Từ chối điều chuyển',icon:<RotateCcw size={16}/>,onSelect:()=>onVehicleAction(row,'reject')});
     }
     if (isContract && onPrint) actions.push({ key: 'print', label: 'Điền và in hợp đồng', icon: <Printer size={16} />, onSelect: () => onPrint(row) });
-    if(isContract&&onQr&&row.status!=='cancelled')actions.push({key:'qr',label:'Nhập phiếu chi',icon:<Wallet size={16}/>,onSelect:()=>onQr(row)});
+    if(isContract&&onQr&&row.status!=='cancelled')actions.push({key:'qr',label:'QR thu tiền',icon:<Wallet size={16}/>,onSelect:()=>onQr(row)});
     if(isContract&&onReminder&&isRemindableContract(row))actions.push({key:'reminder',label:'Nhắc nợ',icon:<MessageCircle size={16}/>,onSelect:()=>onReminder(row)});
     if (isContract && onPayment && row.status!=='draft') actions.push({ key: 'payment', label: 'Thanh toán', icon: <Wallet size={16} />, onSelect: () => onPayment(row) });
     if (isContract && onHandover) {

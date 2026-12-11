@@ -155,16 +155,17 @@ function ReturnForm({ id }: { id: string }) {
   const [overpaymentPrompt, setOverpaymentPrompt] = useState<{ totalIncrease: number } | null>(null);
   const [overpaymentAck, setOverpaymentAck] = useState(false);
   const [submitting, setSubmitting] = useState(false), [error, setError] = useState(''), [resolving, setResolving] = useState(false);
+  const [mediaBusy, setMediaBusy] = useState(false), [mediaPending, setMediaPending] = useState(false);
   const alive = useRef(true), running = useRef(false), abort = useRef<AbortController | null>(null);
-  const hasUserChanges = (lines.length > 0 && (lineTouched || lines.length !== 1 || lines[0].vehicle.id !== autoPickedLineId)) || receipts.length > 0 || !!rentalRefund || !!depositRefund || !!depositRefundTransfer;
+  const hasUserChanges = mediaBusy || mediaPending || (lines.length > 0 && (lineTouched || lines.length !== 1 || lines[0].vehicle.id !== autoPickedLineId)) || receipts.length > 0 || !!rentalRefund || !!depositRefund || !!depositRefundTransfer;
   const action = useReturnWrite(id, hasUserChanges);
   const query = useQuery({
     queryKey: ['return-preparation', session?.user.id, session?.user.storeId, session?.user.allStores, id, page],
     queryFn: ({ signal }) => api!.returnPreparation(id, page, signal), enabled: !!api && action.checked && !action.key, placeholderData: keepPreviousData,
     staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false, refetchOnReconnect: false
   });
-  const [mediaBusy, setMediaBusy] = useState(false);
-  const data = query.data, locked = mediaBusy || submitting || action.busy || !action.checked || !!action.key;
+  const data = query.data, writeLocked = submitting || action.busy || !action.checked || !!action.key;
+  const locked = mediaBusy || writeLocked, vehicleChoiceLocked = locked || mediaPending;
   const pull = usePullToRefresh(query.refetch);
   const [qrPending, setQrPending] = useState<Record<string, boolean>>({});
   useEffect(() => { alive.current = true; return () => { alive.current = false; abort.current?.abort(); }; }, []);
@@ -324,7 +325,10 @@ function ReturnForm({ id }: { id: string }) {
       top();
       return;
     }
-    if (mediaBusy) return;
+    if (mediaPending) {
+      setError('Lưu hoặc bỏ các tệp đã chọn trước khi xác nhận trả xe.');
+      return;
+    }
     Keyboard.dismiss();
     setError('');
     try {
@@ -633,9 +637,9 @@ function ReturnForm({ id }: { id: string }) {
           if (alive.current) { setFees(null); setFeeInput(null); setFeeSig(''); clearReview(); }
         });
       }} />}
-    {action.exit && <ConfirmEdit title={action.busy ? 'Đang ghi trả xe' : 'Rời bước trả xe?'} busy={action.busy}
-      message={action.busy ? 'Chờ máy chủ xác nhận kết quả.' : 'Nội dung chưa gửi sẽ mất. Mã yêu cầu đã gửi vẫn được giữ để đối chiếu.'}
-      confirmLabel="Rời bước trả xe" onCancel={action.dismissExit} onConfirm={action.leave} />}
+    {action.exit && <ConfirmEdit title={action.busy || mediaBusy ? 'Đang xử lý lượt trả xe' : 'Rời bước trả xe?'} busy={action.busy || mediaBusy}
+      message={action.busy || mediaBusy ? 'Chờ máy chủ xác nhận kết quả.' : 'Nội dung chưa gửi sẽ mất. Mã yêu cầu đã gửi vẫn được giữ để đối chiếu.'}
+      confirmLabel="Rời bước trả xe" onCancel={action.dismissExit} onConfirm={() => { if (!mediaBusy) action.leave(); }} />}
   </>;
   if (!action.checked) return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
     <KeyboardFormScrollView contentContainerStyle={{ padding: 16 }}><Card style={{ gap: 14 }}>
@@ -689,8 +693,8 @@ function ReturnForm({ id }: { id: string }) {
             summary={`${data.items.total} xe · Đã chọn ${lines.length} · Trang ${data.items.page}/${data.items.pages}`}>
             {data.items.rows.map(row => {
               const checked = lines.some(line => line.vehicle.id === row.id);
-              return <Pressable key={row.id} accessibilityRole="checkbox" accessibilityLabel={'Chọn trả xe ' + (row.license || row.name || row.vehicleId)} accessibilityState={{ checked, disabled: locked || !row.available || query.isPlaceholderData }}
-                disabled={locked || !row.available || query.isPlaceholderData} onPress={() => {
+              return <Pressable key={row.id} accessibilityRole="checkbox" accessibilityLabel={'Chọn trả xe ' + (row.license || row.name || row.vehicleId)} accessibilityState={{ checked, disabled: vehicleChoiceLocked || !row.available || query.isPlaceholderData }}
+                disabled={vehicleChoiceLocked || !row.available || query.isPlaceholderData} onPress={() => {
                   if (!checked && lines.length >= 50) { setError('Mỗi lượt chọn tối đa 50 xe.'); return; }
                   setLineTouched(true);
                   setLines(old => {
@@ -718,8 +722,8 @@ function ReturnForm({ id }: { id: string }) {
             {lines.length > 1 ? `Xe ${safeLineIndex + 1}/${lines.length} · ` : ''}{selected.vehicle.license || selected.vehicle.name}
           </Text>
           {lines.length > 1 && <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Button size="sm" equalWidth label="Xe trước" secondary disabled={safeLineIndex <= 0 || locked} onPress={() => setLineIndex(i => Math.max(0, i - 1))} />
-            <Button size="sm" equalWidth label="Xe tiếp" secondary disabled={safeLineIndex >= lines.length - 1 || locked} onPress={() => setLineIndex(i => Math.min(lines.length - 1, i + 1))} />
+            <Button size="sm" equalWidth label="Xe trước" secondary disabled={safeLineIndex <= 0 || vehicleChoiceLocked} onPress={() => setLineIndex(i => Math.max(0, i - 1))} />
+            <Button size="sm" equalWidth label="Xe tiếp" secondary disabled={safeLineIndex >= lines.length - 1 || vehicleChoiceLocked} onPress={() => setLineIndex(i => Math.min(lines.length - 1, i + 1))} />
           </View>}
           <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 21 }}>
             Hạn trả {dateTime(selected.vehicle.returnAt ?? '')} · giá ngày {selected.vehicle.dailyPrice === null ? 'cần đối chiếu' : money(selected.vehicle.dailyPrice)}
@@ -1078,9 +1082,11 @@ function ReturnForm({ id }: { id: string }) {
           title={`Ảnh trả xe và hồ sơ · ${selected.vehicle.license || selected.vehicle.name}`}
           description="Tải nhanh ảnh xe. Ảnh hợp đồng đã ký và bill chuyển khoản nằm ở tab Tải ảnh chi tiết."
           onBusyChange={setMediaBusy}
-          disabled={locked}
+          onPendingChange={setMediaPending}
+          disabled={writeLocked}
         />
       )}
+      {mediaPending && <Text style={{ color: theme.muted }}>Lưu hoặc bỏ các tệp đã chọn trước khi đổi xe hoặc xác nhận trả.</Text>}
       {overpaymentPrompt && (
         <Card style={{ gap: 10 }}>
           <InfoBanner
@@ -1103,7 +1109,7 @@ function ReturnForm({ id }: { id: string }) {
         label={lines.length > 1 ? `Xác nhận trả ${lines.length} xe` : 'Xác nhận trả xe'}
         loading={submitting || action.busy}
         disabled={
-          locked ||
+          locked || mediaPending ||
           !lines.length ||
           !data.available ||
           query.isError ||

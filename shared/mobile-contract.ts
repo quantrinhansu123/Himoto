@@ -1,5 +1,6 @@
 /** Public mobile API v1. This module must have no server or framework dependencies. */
 import type { MobileContractMonitoring, MobileContractScope } from "./mobile-contract-workspaces";
+import type { ContractRentalPeriod } from "./contract-rental-periods";
 export type CatalogueKind = "vehicles" | "contracts" | "customers";
 export interface MobileUser {
   id: number;
@@ -163,6 +164,7 @@ export interface MobileContractIssueInput {
   acknowledge_reservation_overlap?: true;
 }
 export interface MobileContractDetail {
+  rentalPeriods?: ContractRentalPeriod[];
   id: number;
   code: string;
   status: string;

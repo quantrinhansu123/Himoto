@@ -16,6 +16,7 @@ import { validateBackfillPayment } from "../../../shared/mobile-backfill";
 import { validDraftTime } from "@himoto/mobile-draft-validation";
 import {
   PAYMENT_PURPOSE_LABELS,
+  defaultCashbookPaymentPurpose,
   paymentImpact,
   type MobileFinanceContext,
   type MobilePaymentInput,
@@ -91,12 +92,14 @@ export function PaymentEditor({
   id,
   backfill = false,
   initialPurpose,
+  fromCashbook = false,
   fromSwap = false,
   swapId,
 }: {
   id: string;
   backfill?: boolean;
   initialPurpose?: MobilePaymentPurpose;
+  fromCashbook?: boolean;
   fromSwap?: boolean;
   swapId?:number;
 }) {
@@ -114,10 +117,11 @@ export function PaymentEditor({
     );
   return (
     <PaymentForm
-      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}:${swapId??''}`}
+      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}:${fromCashbook}:${swapId??''}`}
       id={id}
       backfill={backfill}
       initialPurpose={initialPurpose}
+      fromCashbook={fromCashbook}
       fromSwap={fromSwap}
       swapId={swapId}
     />
@@ -128,12 +132,14 @@ function PaymentForm({
   id,
   backfill,
   initialPurpose,
+  fromCashbook,
   fromSwap,
   swapId,
 }: {
   id: string;
   backfill: boolean;
   initialPurpose?: MobilePaymentPurpose;
+  fromCashbook: boolean;
   fromSwap: boolean;
   swapId?:number;
 }) {
@@ -210,9 +216,11 @@ function PaymentForm({
   const availablePurposes = (data?.purposes ?? []).filter(
     (p) => !backfill || p !== "renewal",
   );
+  const preferred = purpose ?? (fromCashbook && data
+    ? defaultCashbookPaymentPurpose(data.rentalRemaining, data.depositHeld) : null);
   const selected: MobilePaymentPurpose =
-    purpose && (!data || availablePurposes.includes(purpose))
-      ? purpose
+    preferred && (!data || availablePurposes.includes(preferred))
+      ? preferred
       : availablePurposes[0] ?? "debt";
   const isRefund = isRefundPurpose(selected);
   const effectiveAmount = amountTouched
