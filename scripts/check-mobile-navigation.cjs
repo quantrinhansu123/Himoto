@@ -33,6 +33,7 @@ const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, '
   '@/components/ui': components, './ui': components,
   '@/providers/branch': { useGlobalBranch: (fallback = 'all') => { const [selectedStore, selectStore] = hooks.useState(fallback); return { selectedStore, selectStore }; } },
   '@/lib/catalogue-config': config, '../../../shared/mobile-contract-workspaces': workspaces,
+  '@/lib/contract-payment-entry': loadDomain(path.join(root,'mobile/src/lib/contract-payment-entry')),
   '@/lib/catalogue-pages': loadDomain(path.join(root,'mobile/src/lib/catalogue-pages')),
   '../../../shared/mobile-backfill': loadDomain(path.join(root, 'shared/mobile-backfill')),
   '../../../../shared/mobile-backfill': loadDomain(path.join(root, 'shared/mobile-backfill')),

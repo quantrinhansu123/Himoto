@@ -4,6 +4,8 @@ import {router,useFocusEffect} from 'expo-router';
 import {useQueryClient} from '@tanstack/react-query';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import type {MobileReturnReceipt} from '../../../shared/mobile-return-write';
+import type {MobilePaymentPurpose} from '../../../shared/mobile-finance';
+import {contractPaymentEntry} from '@/lib/contract-payment-entry';
 import {useSession} from '@/providers/session';
 import {pendingWrites} from '@/lib/pending-writes';
 import {dateTime,money,useTheme} from '@/theme';
@@ -63,7 +65,7 @@ function Recovery({id,receiptKey}:{id:string;receiptKey?:string}) {
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}
     finally{running.current=false;if(alive.current&&epoch.current===current)setBusy(false);}
   }
-  async function acknowledge(target?:{itemId?:string;telegram?:boolean;refundItemId?:string;cashbook?:boolean}){
+  async function acknowledge(target?:{itemId?:string;telegram?:boolean;refundItemId?:string;payment?:MobilePaymentPurpose}){
     if(!key||!receipt||receipt.requestId!==key||running.current)return;
     running.current=true;setBusy(true);setError('');const current=epoch.current;
     try{
@@ -72,11 +74,11 @@ function Recovery({id,receiptKey}:{id:string;receiptKey?:string}) {
       for(const queryKey of [['record'],['catalogue'],['overview'],['finance'],['cashbook'],['cashbook-accounts'],['contract-history'],['return-preparation'],['vehicle-profile'],['vehicle-history'],['fleet-inventory']])void cache.invalidateQueries({queryKey});
       if(target?.itemId)router.replace({pathname:'/return-correction/[id]',params:{id,itemId:target.itemId}});
       else if(target?.telegram){
-        const itemIds=receipt.review.fees.items.map(r=>r.id).join(',');
-        router.replace({pathname:'/contract-telegram/[id]',params:{id,event:`return:${id}:${itemIds}`,eventKind:'return',...(receipt.review.fees.items[0]?{returnItemId:String(receipt.review.fees.items[0].id)}:{})}});
+        const itemIds=receipt.review.fees.items.map(r=>r.id).sort((a,b)=>a-b).join(',');
+        router.replace({pathname:'/contract-telegram/[id]',params:{id,event:`return:${id}:${itemIds}`,eventKind:'return',onlyEvent:'1',...(receipt.review.fees.items[0]?{returnItemId:String(receipt.review.fees.items[0].id)}:{})}});
       }
       else if(target?.refundItemId)router.replace({pathname:'/deposit-refund/[id]/[itemId]',params:{id,itemId:target.refundItemId}});
-      else if(target?.cashbook)router.replace('/cashbook');
+      else if(target?.payment)router.replace(contractPaymentEntry(id,target.payment,session?.user));
       else router.dismissTo({pathname:'/record/[kind]/[id]',params:{kind:'contracts',id}});
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}
     finally{running.current=false;if(alive.current&&epoch.current===current)setBusy(false);}
@@ -127,15 +129,19 @@ function Recovery({id,receiptKey}:{id:string;receiptKey?:string}) {
             ['Xe còn thuê',String(receipt.review.after.remainingItems)],
           ].map(([label,value])=><KeyValueRow key={label} label={String(label)} value={String(value)}/>)}
         </Card>
-        <Button label="Xác nhận đã kiểm tra phiếu trả xe" loading={busy} onPress={()=>{void acknowledge();}}/>
         <Button secondary label="Gửi Telegram trả xe" disabled={busy} onPress={()=>{void acknowledge({telegram:true});}}/>
         {!!receipt.review.fees.items[0]&&<Button label="Sửa hồ sơ trả xe" secondary disabled={busy}
           onPress={()=>{void acknowledge({itemId:String(receipt.review.fees.items[0].id)});}}/>}
-        <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-          {!!receipt.review.fees.items[0]&&receipt.review.after.closesRental&&receipt.review.after.depositHeld>0&&<Button size="sm" equalWidth secondary label="Bổ sung hoàn cọc" disabled={busy} onPress={()=>{void acknowledge({refundItemId:String(receipt.review.fees.items[0].id)});}}/>}
-          <Button size="sm" equalWidth secondary label="Điền thu/chi vào sổ quỹ" disabled={busy} onPress={()=>{void acknowledge({cashbook:true});}}/>
-        </View>
-        <Button label="Tải lại phiếu trả xe" secondary loading={busy} onPress={()=>{void load();}}/>
+        {!!receipt.review.fees.items[0]&&receipt.review.after.closesRental&&<Button size="sm" secondary label="Bổ sung hoàn cọc" disabled={busy}
+          onPress={()=>{void acknowledge({refundItemId:String(receipt.review.fees.items[0].id)});}}/>}
+        {session?.user.permissions.includes('finance.write') && (receipt.review.after.rentalRemaining > 0 || receipt.review.after.depositHeld > 0 || receipt.review.after.rentalRefundable > 0) && <>
+          {receipt.review.after.rentalRemaining > 0
+            ? <Button secondary label="Điền thu công nợ vào sổ quỹ" disabled={busy} onPress={()=>{void acknowledge({payment:'debt'});}}/>
+            : <Button secondary label="Điền phiếu thu thêm vào sổ quỹ" disabled={busy} onPress={()=>{void acknowledge({payment:'extra'});}}/>}
+          {receipt.review.after.depositHeld > 0 && <Button secondary label="Điền chi trả cọc vào sổ quỹ" disabled={busy} onPress={()=>{void acknowledge({payment:'deposit_refund'});}}/>}
+          {receipt.review.after.rentalRefundable > 0 && <Button secondary label="Điền chi hoàn tiền thuê trả sớm vào sổ quỹ" disabled={busy} onPress={()=>{void acknowledge({payment:'rental_refund'});}}/>}
+        </>}
+        <Button label={receiptKey?'Đóng':'Xác nhận đã kiểm tra phiếu trả xe'} loading={busy} onPress={()=>{void acknowledge();}}/>
       </>}
     </ScrollView>
     {confirm&&<ConfirmEdit title="Đối chiếu trả xe?" message="Nếu đã ghi, mở đúng phiếu gốc để kiểm tra. Nếu chưa ghi, máy chủ khóa mã cũ để chặn yêu cầu đến muộn. Xe và khoản tiền đã ghi được giữ nguyên."

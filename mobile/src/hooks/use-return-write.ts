@@ -51,15 +51,9 @@ export function useReturnWrite(id:string,dirty:boolean) {
       await api.recordReturn(id,input,pending.key);
       await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
       if(alive.current){
-        invalidate();
-        disablePrevention();
         haptics.success();
-        toast.success('Đã ghi nhận trả xe — kiểm tra ảnh cuối cùng để gửi Telegram.');
-        const firstItemId = input.items?.[0]?.item_id;
-        router.replace({
-          pathname:'/contract-telegram/[id]',
-          params:{id, eventKind:'return', ...(firstItemId ? { returnItemId: String(firstItemId) } : {})},
-        });
+        toast.success('Đã ghi nhận trả xe.');
+        openReceipt(pending.key);
       }
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}

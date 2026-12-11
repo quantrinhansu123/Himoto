@@ -36,6 +36,7 @@ import type { CatalogueKind, ContractRowMenuItem, MobileRecord } from "@himoto/m
 import { isAdminAccount } from "../../../shared/mobile-managed-accounts";
 import { useSession } from "@/providers/session";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
+import { contractPaymentEntry } from "@/lib/contract-payment-entry";
 import { StatusBadge } from "@/components/ui";
 import { statuses, useTheme } from "@/theme";
 
@@ -226,16 +227,13 @@ export function RecordActionsModal({
   if (kind === "contracts") {
     const view = { pathname: "/record/[kind]/[id]", params: { kind: "contracts", id } } as const;
     const print = { pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } } as const;
-    const payment = has("contracts.settle") && !session?.user.allStoreOperations
-      ? { pathname: "/contract-operation/[action]/[id]", params: { action: "payment_settlement", id } } as const
-      : { pathname: "/payment/[id]", params: { id, purpose: "debt", fromMenu: "1" } } as const;
     const options: Record<ContractRowMenuItem["key"], [RecordActionItem["icon"], Href]> = {
       view: [Eye, view],
       telegram: [MessageCircle, { pathname: "/contract-telegram/[id]", params: { id, ...(status === "completed" || status === "wait_payment" ? { eventKind: "return" } : {}) } }],
       print: [Printer, print],
       qr: [QrCode, { pathname: "/contract-qr/[id]", params: { id } }],
       reminder: [MessageCircle, { pathname: "/reminder-editor/[id]", params: { id } }],
-      payment: [Wallet, payment],
+      payment: [Wallet, contractPaymentEntry(id, "debt", session?.user)],
       handover: [ShieldCheck, { pathname: "/contract/[id]", params: { id } }],
       "continue-reservation": [FilePenLine, print],
       return: [RotateCcw, { pathname: "/return-editor/[id]", params: { id } }],
