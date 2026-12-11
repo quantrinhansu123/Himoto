@@ -232,6 +232,7 @@ function Settlement({ data, write, initialMode }: {
 
   return <>
     <Card style={{ gap: 8 }}>
+      <KeyValueRow label="Hợp đồng" value={data.code} emphasize />
       <KeyValueRow label="Giá trị hợp đồng" value={data.total === null ? 'Chưa đối chiếu' : money(data.total)} />
       <KeyValueRow label="Đã thanh toán" value={data.paid === null ? 'Chưa đối chiếu' : money(data.paid)} />
       <KeyValueRow label="Công nợ còn lại" value={data.remaining === null ? 'Chưa đối chiếu' : money(data.remaining)} emphasize />
@@ -307,7 +308,7 @@ function Operation({ id, action, swapId, initialMode }: { id: string; action: Co
     ...(action === 'no_show' ? { eventKind: 'reservation' } : {}),
   };
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
-    <Stack.Screen options={{ title: settlement ? `Thanh toán & đóng hợp đồng${data ? ' · ' + data.code : ''}` : CONTRACT_OPERATIONS[action] }} />
+    <Stack.Screen options={{ title: settlement ? 'Thanh toán & đóng hợp đồng' : CONTRACT_OPERATIONS[action] }} />
     <KeyboardFormScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
       {!!data && !settlement && <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 21, fontWeight: '800' }}>HĐ {data.code}</Text>}
       {!!write.error && <InlineError message={write.error} />}
