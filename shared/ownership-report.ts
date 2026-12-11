@@ -25,9 +25,15 @@ export function parseOwnershipReport(raw:unknown):OwnershipReport {
   return {values:Object.fromEntries(ownershipKeys.map(k=>[k,normalizedVal(b.values as Record<string,unknown>,k)])) as OwnershipValues,app:Object.fromEntries(ownershipKeys.map(k=>[k,normalizedVal(b.app as Record<string,unknown>,k)])) as OwnershipValues,manual:[...new Set(b.manual)],thu_balance:b.thu_balance,company_balance:b.company_balance,read_at:b.read_at,sources:[...b.sources]};
 }
 export const reconciliation=(actual:number|null,app:number|null)=>actual===null||app===null?'Chưa đối chiếu':actual===app?'Khớp':`Lệch ${(actual-app).toLocaleString('vi-VN')}`;
-export function ownershipReportText(date:string,report:OwnershipReport,transfers?:number) {
+export function ownershipReportText(date:string,report:OwnershipReport,transfers?:number,staff?:string) {
   const v=report.values,m=(key:OwnershipReportKey)=>v[key]===null?'Chưa nhập / chưa có nguồn':v[key]!.toLocaleString('vi-VN'),month=Number(date.slice(5,7));
   return [`Em gửi a/c báo cáo ngày ${date.split('-').reverse().join('/')}`,
+    ...(staff!==undefined?[
+      `BÁO CÁO KIỂM KÊ PGD THUÊ SỞ HỮU - NGÀY ${date.split('-').reverse().join('/')}`,
+      `Xe đang thuê theo kiểm kê: ${m('running')}`,
+      `Đang cho thuê app: ${report.app.running?.toLocaleString('vi-VN')??'Chưa có nguồn'}`,
+      `Nhân sự kiểm kê: ${staff.trim()||'Chưa nhập'}`,
+    ]:[]),
     `1. Xe thuê sở hữu đang chạy: ${m('running')} xe - Kho xe sở hữu ${m('stock')}`,
     ...(Number.isInteger(transfers)?[`- Xe điều chuyển: ${transfers}`]:[]),
     ...(['24','18','12','6'] as const).map(term=>`+ Thuê ${term} tháng: ${m(`term_${term}`)}`),
@@ -36,7 +42,7 @@ export function ownershipReportText(date:string,report:OwnershipReport,transfers
     `- HĐMM: ${m('new_day')} - Tổng HĐMM tháng ${month}: ${m('new_month')}`,
     '2. Doanh thu sở hữu:',`+ Tổng thu trong ngày: ${m('income_day')}`,`+ Thu cọc: ${m('deposit_day')}`,`+ Trả cọc: ${m('refund_day')}`,`+ Lãi thuê xe: ${m('rental_day')}`,...(v.outside_day!==undefined?[`+ Thu ngoài của khách: ${m('outside_day')}`]:[]),`+ Tổng doanh thu: ${m('revenue_month')}`,
     `3. Tổng doanh thu thuê pin + sạc: ${m('battery_revenue_month')}`,`+ Tổng thu trong ngày: ${m('battery_income_day')}`,`+ Lãi thuê pin: ${m('battery_rental_day')}`,`+ Thu cọc: ${m('battery_deposit_day')}`,`+ Hoàn cọc: ${m('battery_refund_day')}`,`+ Bán pin: ${m('battery_sale_day')}`,`+ Bán sạc: ${m('charger_sale_day')}`,
-    '4. Tài khoản:',`+ TK THU: ${m('thu_actual')} (${reconciliation(v.thu_actual,report.thu_balance)})`,`+ TK CTY: ${m('company_actual')} (${reconciliation(v.company_actual,report.company_balance)})`,`+ TM thực tế CH: ${m('cash_actual')}`,
+    '4. Tài khoản:',`+ ${staff===undefined?'TK THU':'TK Cá nhân'}: ${m('thu_actual')} (${reconciliation(v.thu_actual,report.thu_balance)})`,`+ ${staff===undefined?'TK CTY':'TK Công ty mới'}: ${m('company_actual')} (${reconciliation(v.company_actual,report.company_balance)})`,`+ TM thực tế CH: ${m('cash_actual')}`,
     `- APP: ${report.app.income_day===null?'Chưa có nguồn':report.app.income_day.toLocaleString('vi-VN')} app và ${m('book_income')} sổ (${reconciliation(v.book_income,report.app.income_day)})`,
   ].join('\n');
 }

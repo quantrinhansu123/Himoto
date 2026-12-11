@@ -57,7 +57,30 @@ export async function selectRecordVideo(camera:boolean, signal:AbortSignal,maxDu
   };
   const result=await(camera?ImagePicker.launchCameraAsync(options):ImagePicker.launchImageLibraryAsync(options));
   if(result.canceled||signal.aborted)return null;
-  const asset=result.assets[0];
+  return prepareRecordVideoAsset(result.assets[0],signal,maxDuration,onProgress);
+}
+
+export async function selectContractVideos(limit:number,signal:AbortSignal,onVideo:(video:RecordVideo)=>void,onProgress?:(percent:number)=>void) {
+  const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['videos'],allowsEditing:false,
+    allowsMultipleSelection:limit>1,selectionLimit:limit,orderedSelection:true,
+    ...(Platform.OS==='ios'?{videoQuality:ImagePicker.UIImagePickerControllerQualityType.Medium,videoExportPreset:ImagePicker.VideoExportPreset.H264_1280x720}:{}),
+  });
+  if(result.canceled||signal.aborted)return;
+  if(result.assets.length>limit)throw Error(`Còn ${limit} ô video trống.`);
+  const failures:string[]=[];
+  for(const [index,asset] of result.assets.entries()){
+    if(signal.aborted)return;
+    try{
+      const video=await prepareRecordVideoAsset(asset,signal,MOBILE_CONTRACT_VIDEO_SECONDS,onProgress);
+      if(!video)return;
+      if(signal.aborted)video.dispose();
+      else onVideo(video);
+    }catch(error){if(!signal.aborted)failures.push(`Video ${index+1}: ${(error as Error).message}`);}
+  }
+  if(failures.length)throw Error(failures.join('\n'));
+}
+
+async function prepareRecordVideoAsset(asset:ImagePicker.ImagePickerAsset,signal:AbortSignal,maxDuration:number,onProgress?:(percent:number)=>void):Promise<RecordVideo|null> {
   if(!asset?.uri||asset.type!=='video')throw Error('Cần chọn một video.');
   const duration=typeof asset.duration==='number'&&Number.isFinite(asset.duration)&&asset.duration>0?asset.duration/1000:null;
   if(duration!==null&&duration>maxDuration)throw Error(maxDuration===60?'Video hợp đồng tối đa 60 giây. Chọn video ngắn hơn.':'Video ca tối đa 3 phút. Chọn video ngắn hơn.');

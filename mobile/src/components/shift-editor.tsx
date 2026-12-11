@@ -15,7 +15,6 @@ import {
   blankOwnershipReport,
   validateOwnershipSubmission,
   reconciliation,
-  ownershipReportText,
   type ShiftInput,
   type ShiftMedia,
   type ShiftReport,
@@ -25,6 +24,7 @@ import {
   type ShiftAutofillSection,
   type ShiftTransfer,
 } from "../../../shared/mobile-shift-reports";
+import { shiftTelegramText } from "../../../shared/shift-telegram-text";
 import { SHIFT_REPORT_TABS } from "../../../shared/shift-report-workflow";
 import { MOBILE_SHIFT_VIDEO_SECONDS } from "../../../shared/mobile-video";
 import { compareShiftStock, unexplainedShiftStock, isShiftStockDay } from "../../../shared/shift-stock-check";
@@ -373,7 +373,8 @@ export function ShiftEditor({
       : undefined;
 
   useEffect(() => {
-    if (!api || tab !== "inventory" || inventoryTab !== "transfers" || !input.store_id || !input.date || autofilledTransfers) {
+    const needsTransfers = tab === "inventory" && inventoryTab === "transfers" || tab === "ownership" && input.report_type !== "mid_shift";
+    if (!api || !needsTransfers || !input.store_id || !input.date || autofilledTransfers) {
       return;
     }
     if (transferPreview.key === transferStamp) return;
@@ -399,7 +400,7 @@ export function ShiftEditor({
       if (loadingTransferRef.current === transferStamp) loadingTransferRef.current = "";
       controller.abort();
     };
-  }, [api, tab, inventoryTab, input.store_id, input.date, autofilledTransfers, transferStamp, transferPreview.key, transferPreview.rows]);
+  }, [api, tab, inventoryTab, input.report_type, input.store_id, input.date, autofilledTransfers, transferStamp, transferPreview.key, transferPreview.rows]);
 
   const transfers = autofilledTransfers ?? (transferPreview.key === transferStamp ? transferPreview.rows : undefined);
   const outgoingTransfers = transfers ? transfers.filter((item) => item.direction === "out").length : 0;
@@ -1666,8 +1667,13 @@ export function ShiftEditor({
                   <Text style={{ color: theme.text, fontWeight: "700", fontSize: 16 }}>
                     Xem trước tin báo cáo Telegram
                   </Text>
+                  {endShift && !!input.store_id && !!input.date && !transfers && (
+                    <Text accessibilityLiveRegion="polite" style={{ color: theme.muted }}>
+                      {transferPreview.key === transferStamp && transferPreview.error ? transferPreview.error : "Đang tải chi tiết điều chuyển…"}
+                    </Text>
+                  )}
                   <Text selectable style={{ color: theme.text, fontSize: 13.5, lineHeight: 21 }}>
-                    {ownershipReportText(input.date, input.ownership_report, input.transfers)}
+                    {shiftTelegramText(input, transfers)}
                   </Text>
                   <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 19 }}>
                     Chốt báo cáo sẽ tự gửi một lần vào nhóm Báo cáo thuê sở hữu (Thuê sở hữu · Gia hạn) đang cấu hình.

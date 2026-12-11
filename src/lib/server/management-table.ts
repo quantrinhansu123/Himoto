@@ -1,4 +1,4 @@
-import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL, savedContractCustomerNameSql } from './contract-customer-read';
+import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL, CONTRACT_DRIVER_CUSTOMER_SQL, savedContractCustomerNameSql } from './contract-customer-read';
 import 'server-only';
 import type { PoolClient } from 'pg';
 import { MANAGEMENT_CONFIG } from '@/lib/management/config';
@@ -292,7 +292,7 @@ function contractHydrateSql() {
     ${BAD_DEBT_CUTOFF_SQL} AS bad_debt_at, ${PAYMENT_CLOSURE_TOTAL_SQL} AS payment_closure_total,${BAD_DEBT_CLOSED_AT_SQL} AS bad_debt_closed_at,
     CASE WHEN o.order_status='renting' AND COALESCE(o.return_at,ov.end_date) < now() THEN 'overdue' ELSE o.order_status END AS status,
     o.customer_id, c.status AS customer_status,
-    ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name, ${CONTRACT_CUSTOMER_PHONE_SQL} AS customer_phone,
+    ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name, ${CONTRACT_CUSTOMER_PHONE_SQL} AS customer_phone, ${CONTRACT_DRIVER_CUSTOMER_SQL},
     o.store_id, s.store_name, s.kind AS store_kind,
     COALESCE(o.rent_at,ov.start_date) AS start_date, COALESCE(o.return_at,ov.end_date) AS end_date,
     CASE WHEN o.order_status='draft'
@@ -327,10 +327,12 @@ function contractHydrateSql() {
     LEFT JOIN (SELECT DISTINCT ON (user_id) user_id,full_name FROM himoto.staff_account_attribution ORDER BY user_id,id) fallback_staff
       ON fallback_staff.user_id=o.contract_responsible_user_id
     LEFT JOIN LATERAL (
-      SELECT json_agg(json_build_object('id', v.id, 'name', v.name, 'license', v.license,
+      SELECT json_agg(json_build_object('id', d.vehicle_id, 'line_id', d.id, 'name', v.name, 'license', v.license,
         'brand', v.brand, 'type', v.type, 'year', v.year, 'color', v.color,
         'owner_store_id',v.store_id,'owner_store_name',owner_store.store_name,
-        'warehouse_store_id',warehouse.store_id,'warehouse_store_name',warehouse.store_name,'completed_at',d.completed_at) ORDER BY d.id) AS vehicles,
+        'warehouse_store_id',warehouse.store_id,'warehouse_store_name',warehouse.store_name,'completed_at',d.completed_at,
+        'driver_name',d.driver_name,'driver_license_number',d.driver_license_number,'driver_license_issued_on',d.driver_license_issued_on,
+        'borrow_hats',d.borrow_hats,'borrow_raincoats',d.borrow_raincoats,'rent_at',d.rent_at,'return_at',d.return_at) ORDER BY d.id) AS vehicles,
         min(d.rent_at) AS start_date, max(d.return_at) AS end_date
       FROM himoto.order_vehicle_details d LEFT JOIN himoto.vehicles v ON v.id = d.vehicle_id
       LEFT JOIN himoto.stores owner_store ON owner_store.id=v.store_id

@@ -43,6 +43,9 @@ export function isContractCustomerPhoto(slot: string) {
 export function isContractVehiclePhoto(slot: string) {
   return /^(rental|handover)-(?:[1-9]\d{0,14}|video-[1-3])$/.test(photoBaseSlot(slot));
 }
+export function isRentalTransactionSlot(slot: string) {
+  return slot.startsWith('rental-') && isContractTransactionPhoto(slot);
+}
 export function isContractDocumentPhoto(slot: string) {
   const base = photoBaseSlot(slot);
   return isSignedContractPhoto(base) || /^(rental|handover)-document-[1-9]\d{0,14}$/.test(base);

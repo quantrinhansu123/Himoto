@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
-import { SHIFT_SUMMARY_FIELDS,OWNERSHIP_REPORT_GROUPS,reconciliation,ownershipReportText,shiftReportTypeLabel,shiftVehicleTotal,type ShiftReport,type ShiftTransfer } from "../../../shared/mobile-shift-reports";
+import { SHIFT_SUMMARY_FIELDS,OWNERSHIP_REPORT_GROUPS,reconciliation,shiftReportTypeLabel,shiftVehicleTotal,type ShiftReport,type ShiftTransfer } from "../../../shared/mobile-shift-reports";
+import { shiftTelegramText } from "../../../shared/shift-telegram-text";
 import { useSession } from "@/providers/session";
 import { useTheme,money,dateTime } from "@/theme";
 import { Card, KeyValueRow, StatusBadge } from "./ui";
@@ -73,7 +74,9 @@ export function ShiftSummary({report}:{report:ShiftReport}){
     {OWNERSHIP_REPORT_GROUPS.map(group=><Card key={group.title} style={{gap:6,padding:14}}><Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>{group.title}</Text>{group.fields.map(([key,label])=><KeyValueRow key={key} label={label} value={`${p.ownership_report!.values[key]==null?"Chưa ghi nhận":p.ownership_report!.values[key]?.toLocaleString("vi-VN")} (App: ${p.ownership_report!.app[key]==null?"Chưa có nguồn":p.ownership_report!.app[key]?.toLocaleString("vi-VN")})`}/>)}</Card>)}
     <Card style={{gap:8,padding:14}}>
       <Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>Nội dung báo cáo Telegram thuê sở hữu</Text>
-      <Text selectable style={{color:theme.text,fontSize:13.5,lineHeight:21}}>{ownershipReportText(p.date,p.ownership_report,p.transfers)}</Text>
+      {p.report_type!=="mid_shift"&&transferQuery.isFetching&&<Text style={{color:theme.muted}}>Đang tải chi tiết điều chuyển…</Text>}
+      {p.report_type!=="mid_shift"&&transferQuery.isError&&<Text style={{color:theme.muted}}>Chưa tải được chi tiết điều chuyển.</Text>}
+      <Text selectable style={{color:theme.text,fontSize:13.5,lineHeight:21}}>{shiftTelegramText(p,transfers)}</Text>
     </Card>
   </>}
   </>;

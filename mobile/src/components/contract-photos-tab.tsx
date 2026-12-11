@@ -5,6 +5,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Camera, Film, RefreshCw, Trash2 } from "lucide-react-native";
 import type { MobileMediaPhoto, MobileMediaTarget } from "../../../shared/mobile-record-media";
+import { isRentalTransactionSlot } from "../../../shared/contract-photos";
 import { useSession } from "@/providers/session";
 import { haptics } from "@/lib/haptics";
 import { dateTime, useTheme } from "@/theme";
@@ -13,12 +14,14 @@ import { ConfirmEdit } from "./editor-sheet";
 import { toast } from "./toast";
 import { Button, Card, InlineError, SkeletonList, StatusBadge } from "./ui";
 import { CollapsibleList } from "./collapsible-list";
+import { InlineRecordMedia } from "./inline-record-media";
 
-export function ContractPhotosTab({ id }: { id: string }) {
+export function ContractPhotosTab({ id, onBusyChange }: { id: string; onBusyChange?: (busy: boolean) => void }) {
   const { api, session } = useSession();
   const theme = useTheme();
   const cache = useQueryClient();
   const [historyMode, setHistoryMode] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ target: MobileMediaTarget; photo: MobileMediaPhoto } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -26,17 +29,22 @@ export function ContractPhotosTab({ id }: { id: string }) {
   const scope = [session?.user.id, session?.user.storeId, session?.user.allStores];
 
   const targetsQuery = useQuery({
-    queryKey: ["contract-photos-tab", "targets", ...scope, id, historyMode],
-    queryFn: ({ signal }) =>
-      historyMode
-        ? api!.mediaHistoryTargets(id, 1, signal)
-        : api!.mediaTargets("contracts", id, 1, signal),
+    queryKey: ["contract-photos-tab", "targets", ...scope, id],
+    queryFn: ({ signal }) => api!.mediaTargets("contracts", id, 1, signal),
     enabled: !!api,
     staleTime: 15_000,
     retry: false,
   });
 
-  const targetRows = targetsQuery.data?.rows ?? [];
+  const historyQuery = useQuery({
+    queryKey: ["contract-photos-tab", "history", ...scope, id],
+    queryFn: ({ signal }) => api!.mediaHistoryTargets(id, 1, signal),
+    enabled: !!api && historyMode,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const activeTargets = historyMode ? historyQuery : targetsQuery;
+  const targetRows = activeTargets.data?.rows ?? [];
 
   const galleryQueries = useQueries({
     queries: targetRows.map((target) => ({
@@ -51,21 +59,21 @@ export function ContractPhotosTab({ id }: { id: string }) {
       ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api!.recordMedia(target, 1, signal),
-      enabled: !!api,
+      enabled: !!api && showHistory,
       staleTime: 15_000,
       retry: false,
     })),
   });
 
   const isRefreshing =
-    targetsQuery.isFetching || galleryQueries.some((q) => q.isFetching);
+    activeTargets.isFetching || galleryQueries.some((q) => q.isFetching);
+  const rental = targetsQuery.data?.rows.find(target => target.kind === "rental");
 
   function refreshAll() {
     setDeleteError("");
-    void targetsQuery.refetch();
-    for (const q of galleryQueries) {
-      void q.refetch();
-    }
+    void activeTargets.refetch();
+    void cache.invalidateQueries({queryKey:["inline-record-media", api?.origin, session?.user.id, "contracts", Number(id)]});
+    if (showHistory) for (const q of galleryQueries) void q.refetch();
   }
 
   async function confirmInlineDelete() {
@@ -122,29 +130,16 @@ export function ContractPhotosTab({ id }: { id: string }) {
             }
             onPress={() => setHistoryMode((v) => !v)}
           />
-          {!historyMode && (
-            <Button
-              size="sm"
-              secondary
-              label="Lấy giấy tờ từ hồ sơ khách"
-              onPress={() =>
-                router.push({
-                  pathname: "/customer-photo-copy/[id]",
-                  params: { id },
-                })
-              }
-            />
-          )}
         </View>
       </Card>
 
-      {targetsQuery.isError && (
-        <InlineError message={targetsQuery.error.message} />
+      {activeTargets.isError && (
+        <InlineError message={activeTargets.error.message} />
       )}
 
-      {targetsQuery.isPending && <SkeletonList count={2} lines={3} />}
+      {activeTargets.isPending && <SkeletonList count={2} lines={3} />}
 
-      {!targetsQuery.isPending && !targetsQuery.isError && targetRows.length === 0 && (
+      {!activeTargets.isPending && !activeTargets.isError && targetRows.length === 0 && (
         <Card style={{ gap: 10 }}>
           <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 20 }}>
             {historyMode
@@ -166,12 +161,23 @@ export function ContractPhotosTab({ id }: { id: string }) {
         </Card>
       )}
 
+      {rental && <>
+        <InlineRecordMedia target={rental} rentalTransaction title="Tải ảnh khi thuê xe" onBusyChange={onBusyChange}
+          description="Tải nhanh ảnh xe. Ảnh hợp đồng đã ký và bill chuyển khoản nằm ở tab Tải ảnh chi tiết. Lưu ảnh ở đây; gửi cả bộ Telegram ở bước cuối." />
+        <CollapsibleList collapse count={1} summary="" title="Giấy tờ và hướng dẫn bổ sung (tuỳ chọn)">
+          <InlineRecordMedia target={rental} title="Ảnh hồ sơ bổ sung · riêng với ảnh xe" allowVideo={false}
+            slotFilter={slot => /^rental-document-(?:[3-9]|[1-9][0-9]+)$/.test(slot.slot)} />
+          <Button size="sm" secondary label="Lấy giấy tờ từ hồ sơ khách" onPress={() => router.push({ pathname: "/customer-photo-copy/[id]", params: { id } })} />
+        </CollapsibleList>
+      </>}
+
       <CollapsibleList key={String(historyMode)} title="Danh sách hồ sơ ảnh và video" count={targetRows.length}
+        collapse expanded={showHistory} onExpandedChange={setShowHistory}
         summary={`${targetRows.length} lượt ghi nhận`}>
       {targetRows.map((target, index) => {
         const galleryQuery = galleryQueries[index];
         const gallery = galleryQuery?.data;
-        const photos = gallery?.rows ?? [];
+        const photos = gallery?.rows.filter(photo => target.kind !== "rental" || !isRentalTransactionSlot(photo.slot)) ?? [];
         const openUpload = () =>
           router.push({
             pathname: "/record-media/[entity]/[id]",

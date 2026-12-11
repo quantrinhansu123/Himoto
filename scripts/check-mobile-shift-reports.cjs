@@ -79,6 +79,15 @@ async function main(){
     const ownershipDelivery=(await query('SELECT route,text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[own.deliveryKey])).rows[0];
     assert.equal(ownershipDelivery.route,'ownership_renewal');
     assert.match(ownershipDelivery.text,/^- Xe điều chuyển: 0$/m);
+    const {shiftTelegramText}=load(path.resolve('shared/shift-telegram-text'));
+    assert.equal(ownershipDelivery.text,shiftTelegramText(ownReport.payload,[]));
+    assert.match(ownershipDelivery.text,/BÁO CÁO KIỂM KÊ PGD THUÊ SỞ HỮU - NGÀY 02\/11\/2026/);
+    assert.match(ownershipDelivery.text,/Xe đang thuê theo kiểm kê: 0\nĐang cho thuê app: 123\nNhân sự kiểm kê:/);
+    assert.match(ownershipDelivery.text,/TK Công ty mới: 0/);
+    const route={plate:'29A-000.00',from:'TSH',to:'NH',status:'pending'};
+    const preview=shiftTelegramText(ownReport.payload,[route,{...route,plate:'CANCELLED QA',status:'cancelled'}]);
+    assert.match(preview,/29A-000\.00 TSH → NH \(Chờ nhận\)/);
+    assert.doesNotMatch(preview,/CANCELLED QA/);
     const ownShot=await api.readMobileShiftSnapshot(actor,String(own.receipt.id));
     await api.saveMobileShiftAudit(actor,String(own.receipt.id),req(randomUUID(),{input:{...dto.emptyAuditInput(),book:{...values},actual:{...values}},revision:0,report_revision:ownReport.revision,status:'confirmed',fingerprint:ownShot.fingerprint}));
     const ownAuditDelivery=(await query('SELECT route FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift-audit:${own.receipt.id}`])).rows[0];

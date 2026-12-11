@@ -20,6 +20,21 @@ const template = JSON.parse(
 const clone = (v) => structuredClone(v),
   checks = [],
   statements = [];
+{
+  const {contractVehicleDisplay} = load(path.join(root, "lib/management/contract-vehicle-display"));
+  const registered = {name:"KHÁCH MẪU ĐÃ SỬA",driver_license_number:"",driver_license_issued_on:""};
+  const signed = {name:"KHÁCH MẪU CŨ",driver_license_number:"123",driver_license_issued_on:"2024-05-27"};
+  const vehicle = {id:303,name:"QA",type:"xe_ga",driver_name:signed.name,driver_license_number:signed.driver_license_number,borrow_hats:0};
+  const row = {id:101,code:"QA-101",name:"QA-101",status:"renting",linked_customer_name:registered.name,signed_customer_name:signed.name,
+    vehicles_json:JSON.stringify([{...vehicle,line_id:10}, {...vehicle,line_id:11,driver_name:"NGƯỜI LÁI KHÁC",driver_license_number:"456"}])};
+  const draft = {customer:signed,vehicles:[]};
+  const vehicles = contractVehicleDisplay(row,draft);
+  assert.deepEqual(vehicles.map(v=>[v.driverName,v.driverLicenseNumber,v.stockStoreName,v.borrowHats]),
+    [[registered.name,"","","0"],["NGƯỜI LÁI KHÁC","456","","0"]]);
+  assert.equal(contractVehicleDisplay({...row,vehicles_json:JSON.stringify([{...vehicle,id:304,driver_name:null}])},draft)[0].driverName,registered.name);
+  assert.equal(contractVehicleDisplay({...row,status:"draft"},{...draft,vehicles:[{id:"303",driver_name:signed.name}]})[0].driverName,signed.name);
+  checks.push("Web and app resolve corrected inherited driver fields on exact issued lines without relabeling another driver or altering a signed draft");
+}
 const user = {
   id: 7,
   name: "QA",

@@ -22,6 +22,11 @@ async function run(){
     assert.deepEqual(matched, ['customer', 'vehicle', 'document'].map(group => group === expected), slot);
   }
   checks.push('Issued contract galleries classify customer documents, vehicle media and signed documents into distinct slots');
+  const rentalSlots = ['rental-1','rental-26','rental-1-extra-2','rental-document-2','rental-document-15','rental-signed-2','rental-video-3'];
+  const otherEvidence = ['customer-id-front','driver-license','handover-1','return-301-1','vehicle-swap-2-1','plate-303'];
+  assert.deepEqual([...otherEvidence,...rentalSlots].filter(groups.isRentalTransactionSlot),rentalSlots);
+  assert.equal(groups.nextSignedContractPhotoSlot(['rental-document-1','rental-signed-2','rental-video-3']),'rental-signed-3');
+  checks.push('Inline rental count includes saved numbered photos, bill, signed pages and rental videos while excluding ID, handover, return and swap evidence');
   const {orderContractPhotoUploads}=load(path.resolve(root,'../shared/mobile-contract-photo-order'));
   const selected=['rental-document-1','rental-signed-2','driver-license','handover-1','plate-304','driver-license-extra-2','customer-id-back-extra-2','plate-303','customer-id-front','rental-1'].map((slot,index)=>({slot,index,phase:'untrusted'}));
   const ordered=orderContractPhotoUploads(selected,101,['303','304']);

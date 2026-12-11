@@ -7,6 +7,7 @@ import { CashflowColumns, cashflowTotals } from './CashflowColumns';
 import { useManagement } from './ManagementProvider';
 import { ContractSectionTabs } from '@/components/contracts/ContractSectionTabs';
 import { contractStaffStoreId, createContractDraft } from '@/lib/management/contract-document';
+import { contractVehicleDisplay } from '@/lib/management/contract-vehicle-display';
 import { CHANGE_LABELS, ContractHistory, loadContractHistory } from '@/lib/management/contract-history';
 import { paymentMethodLabel, type PaymentPurpose } from '@/lib/management/contract-payments';
 import { ManagementRow } from '@/lib/management/types';
@@ -102,6 +103,7 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
     return () => controller.abort();
   }, [wantsHistory, history, source, fetchHistory]);
   const draft = createContractDraft(dataset || { stores: [], staff: [], customers: [], contracts: [], vehicles: [] }, 'all', row);
+  const displayedVehicles = contractVehicleDisplay(row, draft);
   const savedDraft = Boolean(row.draft_json);
   const pricing = savedDraft ? draft : row;
   const legacyVehicles = JSON.parse(String(row.legacy_items_json || '[]')) as Record<string, unknown>[];
@@ -148,14 +150,13 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
       <ContractSectionTabs prefix="contract-detail" sections={SECTIONS} active={section} onChange={setSection} />
       {panel('vehicle', 'Thông tin phương tiện', <>
         {fields([['Thuê lúc', dateTime(draft.start_date)], ['Hẹn trả', dateTime(draft.end_date)]])}
-        {draft.vehicles.map((vehicle, index) => <div className="mg-composer-vehicle" key={index}>
+        {displayedVehicles.map((vehicle, index) => <div className="mg-composer-vehicle" key={index}>
           <div className="mg-composer-vehicle-header"><strong>Thông tin xe thuê số {index + 1}</strong></div>
-          {fields([['Tên xe', text(vehicle.name)], ['Biển số', text(vehicle.license)], ['Cơ sở quản lý xe lúc lập hợp đồng', text(vehicle.stock_store_name)], ['Màu xe', text(vehicle.color)],
-            ['Loại xe', text(vehicle.type_text)], ['Hãng xe', text(vehicle.brand)], ['Đời xe', text(vehicle.year)],
-            ['Tên người lái', text(vehicle.driver_name)], ['Số GP lái xe', text(vehicle.driver_license_number)],
-            ['Ngày cấp GPLX', date(vehicle.driver_license_issued_on)],
-            ['Số mũ mượn', text(savedDraft ? vehicle.borrow_hats : sourceVehicles[index]?.borrow_hats)],
-            ['Số áo mưa', text(savedDraft ? vehicle.borrow_raincoats : sourceVehicles[index]?.borrow_raincoats)]])}
+          {fields([['Tên xe', text(vehicle.name)], ['Biển số', text(vehicle.license)], ['Cơ sở quản lý xe lúc lập hợp đồng', text(vehicle.stockStoreName)], ['Màu xe', text(vehicle.color)],
+            ['Loại xe', text(vehicle.typeText)], ['Hãng xe', text(vehicle.brand)], ['Đời xe', text(vehicle.year)],
+            ['Tên người lái', text(vehicle.driverName)], ['Số GP lái xe', text(vehicle.driverLicenseNumber)],
+            ['Ngày cấp GPLX', date(vehicle.driverLicenseIssuedOn)],
+            ['Số mũ mượn', text(vehicle.borrowHats)], ['Số áo mưa', text(vehicle.borrowRaincoats)]])}
         </div>)}
       </>)}
       {panel('contract', 'Thông tin hợp đồng & Pháp lý', <>{fields([

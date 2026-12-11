@@ -1,7 +1,7 @@
 import React, { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
+  Alert,
   Linking,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { router } from "expo-router";
+import { router, usePreventRemove } from "expo-router";
 import { uuid } from "expo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,7 +23,6 @@ import {
   FileSpreadsheet,
   FileText,
   MessageCircle,
-  MoreHorizontal,
   Phone,
   Printer,
   QrCode,
@@ -37,6 +36,7 @@ import {
 import type { MobileRecord } from "@himoto/mobile-contract";
 import { NOTICE_STATUS_LABELS } from "../../../shared/contract-telegram";
 import { rentalDayCount } from "../../../shared/rental-time";
+import { formatDate, formatDateTime } from "../../../src/lib/formatters";
 import { paymentMethodLabel, type PaymentMethod } from "../../../shared/payment-methods";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { haptics } from "@/lib/haptics";
@@ -615,10 +615,14 @@ export function ContractDetailView({
   const cache = useQueryClient();
   // First useState MUST remain activeTab so regression tests targeting 'customer' stay compatible.
   const [activeTab, setActiveTab] = useState<ContractTab>("vehicle");
+  const [photosVisited, setPhotosVisited] = useState(false);
+  const [photosPending, setPhotosPending] = useState(false);
+  usePreventRemove(photosPending, () => {
+    Alert.alert("Ảnh / video chưa lưu", "Quay lại tab Ảnh thuê / trả xe để lưu hoặc bỏ các tệp đã chọn.");
+  });
   const [callError, setCallError] = useState("");
   const [hideConfirm, setHideConfirm] = useState(false);
   const [hideBusy, setHideBusy] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const id = String(record.id);
@@ -685,7 +689,7 @@ export function ContractDetailView({
           id: "",
           name: record.vehicleName || "",
           license: record.license || "",
-          stockStoreName: record.storeName || "",
+          stockStoreName: "",
           color: "",
           typeText: "",
           brand: "",
@@ -720,6 +724,7 @@ export function ContractDetailView({
 
   function openTab(tab: ContractTab) {
     haptics.selection();
+    if (tab === "photos") setPhotosVisited(true);
     setActiveTab(tab);
   }
 
@@ -830,8 +835,7 @@ export function ContractDetailView({
       allActions.push({
         key: "renew",
         label: "Gia hạn",
-        primary: true,
-        icon: <CalendarPlus size={15} color={theme.primaryText} />,
+        icon: <CalendarPlus size={15} color={theme.text} />,
         onPress: () => router.push({ pathname: "/renewal/[id]", params: { id } }),
       });
     }
@@ -895,8 +899,8 @@ export function ContractDetailView({
     if (status !== "cancelled") {
       allActions.push({
         key: "qr",
-        label: "Mã QR / Nhập phiếu chi",
-        icon: <QrCode size={15} color={theme.text} />,
+        label: "Nhập phiếu chi",
+        icon: <Wallet size={15} color={theme.text} />,
         onPress: () => router.push({ pathname: "/contract-qr/[id]", params: { id } }),
       });
     }
@@ -956,36 +960,26 @@ export function ContractDetailView({
     }
   }
 
-  const barActions = allActions.slice(0, 2);
-  const sheetActions = allActions.slice(2);
+  const actionOrder = ["edit-profile", "handover", "no-show", "close", "edit", "ownership-terms", "delete-deposit", "edit-draft", "finalize", "telegram", "reminder", "return", "swap", "renew", "return-history", "close-bad-debt", "recover", "lifecycle", "battery", "finance", "qr", "hide-draft", "hide-contract", "print"];
+  const close: FooterAction = { key: "close", label: "Đóng", onPress: () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)/contracts");
+  } };
+  const actions = [close, ...allActions].sort((a,b) => actionOrder.indexOf(a.key) - actionOrder.indexOf(b.key));
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
-      {/* Contract Top Header */}
-      <View style={styles.headerCard}>
-        <View style={styles.headerTop}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ color: theme.primary, fontSize: 12, fontWeight: "800", letterSpacing: 0.5 }}>
-              HỢP ĐỒNG THUÊ XE{detail?.contractTypeName ? ` · ${detail.contractTypeName.toUpperCase()}` : ""}
+      <View style={{ backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+        <View style={styles.headerCard}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>
+              Chi tiết hợp đồng: {detail?.code || record.code}
             </Text>
-            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 21, fontWeight: "800" }}>
-              {detail?.code || record.code}
-            </Text>
+            <Text style={{ color: theme.muted }}>{contextualStatusLabel("contracts", status)}</Text>
           </View>
-          <StatusBadge
-            status={status}
-            label={contextualStatusLabel("contracts", status)}
-          />
-        </View>
-
-        <View style={styles.vehicleSummaryRow}>
-          <Bike size={15} color={theme.primary} />
-          <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
-            {detail?.vehicles.length
-              ? detail.vehicles.map((v) => v.license || v.name).filter(Boolean).join(", ")
-              : record.license || record.vehicleName || "Chưa có xe bàn giao"}
-          </Text>
-          <Text style={{ color: theme.muted, fontSize: 12.5 }}>· {detail?.storeName || record.storeName}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Đóng chi tiết hợp đồng" onPress={close.onPress} style={styles.closeButton}>
+            <X size={22} color={theme.muted} />
+          </Pressable>
         </View>
       </View>
 
@@ -1030,47 +1024,40 @@ export function ContractDetailView({
         {/* TAB 01: THÔNG TIN PHƯƠNG TIỆN */}
         {activeTab === "vehicle" && (
           <View style={{ gap: 12 }}>
-            <Card style={{ gap: 4 }}>
-              <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 4 }]}>Thời gian thuê</Text>
-              <KeyValueRow label="Thuê lúc" value={dateTime(detail?.startDate || record.startsAt)} />
-              <KeyValueRow label="Hẹn trả" strong value={dateTime(detail?.endDate || record.endsAt)} />
-              {!!(detail?.startDate || record.startsAt) && !!(detail?.endDate || record.endsAt) && (
-                <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(detail?.startDate || record.startsAt, detail?.endDate || record.endsAt)} />
-              )}
+            <Card style={{ gap: 8 }}>
+              <Text accessibilityRole="header" style={[styles.cardTitle, { color: theme.text }]}>Thông tin phương tiện</Text>
+              <View style={styles.vehicleFields}>
+                {[["Thuê lúc", detail?.startDate || record.startsAt], ["Hẹn trả", detail?.endDate || record.endsAt]].map(([label, value]) => (
+                  <View key={label} style={[styles.vehicleField, { backgroundColor: theme.background }]}>
+                    <Text style={{ color: theme.muted, fontSize: 13 }}>{label}</Text>
+                    <Text style={{ color: theme.text, fontWeight: "700" }}>{value ? formatDateTime(value) : "—"}</Text>
+                  </View>
+                ))}
+              </View>
               {record.monitoring?.basis === "return" && (record.monitoring.overdueMinutes ?? 0) > 0 && !!record.monitoring.overdueDueAt && dateTime(record.monitoring.overdueDueAt) !== dateTime(detail?.endDate || record.endsAt) && (
                 <KeyValueRow label="Mốc tính quá hạn" strong valueColor={theme.warning} value={dateTime(record.monitoring.overdueDueAt)} />
               )}
             </Card>
-            <CollapsibleList title="Thông tin xe trong hợp đồng" count={vehicles.length}
-              summary={`${vehicles.length} xe`} collapse={vehicles.length > 2}>
             {vehicles.map((vehicle, index) => (
-              <Card key={`${vehicle.id}:${index}`} style={{ gap: 4 }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                  <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>
-                    Thông tin xe thuê số {index + 1}
-                  </Text>
-                  {vehicle.swappedAt ? <StatusBadge status="pending" label="Đã đổi" /> : vehicle.completedAt ? <StatusBadge status="completed" label="Đã trả" /> : null}
+              <Card key={`${vehicle.id}:${index}`} style={{ gap: 8 }}>
+                <Text accessibilityRole="header" style={[styles.cardTitle, { color: theme.text }]}>Thông tin xe thuê số {index + 1}</Text>
+                <View style={styles.vehicleFields}>
+                  {[
+                    ["Tên xe", vehicle.name], ["Biển số", vehicle.license],
+                    ["Cơ sở quản lý xe lúc lập hợp đồng", vehicle.stockStoreName], ["Màu xe", vehicle.color],
+                    ["Loại xe", vehicle.typeText], ["Hãng xe", vehicle.brand], ["Đời xe", vehicle.year],
+                    ["Tên người lái", vehicle.driverName], ["Số GP lái xe", vehicle.driverLicenseNumber],
+                    ["Ngày cấp GPLX", vehicle.driverLicenseIssuedOn ? formatDate(vehicle.driverLicenseIssuedOn) : ""],
+                    ["Số mũ mượn", vehicle.borrowHats], ["Số áo mưa", vehicle.borrowRaincoats],
+                  ].map(([label, value]) => (
+                    <View key={label} style={styles.vehicleField}>
+                      <Text style={{ color: theme.muted, fontSize: 13 }}>{label}</Text>
+                      <Text selectable style={{ color: theme.text, fontWeight: "700" }}>{value || "—"}</Text>
+                    </View>
+                  ))}
                 </View>
-                <KeyValueRow label="Tên xe" strong value={vehicle.name} />
-                <KeyValueRow label="Biển số" strong valueColor={theme.primary} selectable value={vehicle.license} />
-                <KeyValueRow label="Cơ sở quản lý xe lúc lập hợp đồng" value={vehicle.stockStoreName} />
-                {!!vehicle.color && <KeyValueRow label="Màu xe" value={vehicle.color} />}
-                {!!vehicle.typeText && <KeyValueRow label="Loại xe" value={vehicle.typeText} />}
-                {!!vehicle.brand && <KeyValueRow label="Hãng xe" value={vehicle.brand} />}
-                {!!vehicle.year && <KeyValueRow label="Đời xe" value={vehicle.year} />}
-                {!!vehicle.driverName && <KeyValueRow label="Tên người lái" value={vehicle.driverName} />}
-                {!!vehicle.driverLicenseNumber && <KeyValueRow label="Số GP lái xe" value={vehicle.driverLicenseNumber} />}
-                {!!vehicle.driverLicenseIssuedOn && <KeyValueRow label="Ngày cấp GPLX" value={vehicle.driverLicenseIssuedOn} />}
-                {!!vehicle.borrowHats && <KeyValueRow label="Số mũ mượn" value={vehicle.borrowHats} />}
-                {!!vehicle.borrowRaincoats && <KeyValueRow label="Số áo mưa" value={vehicle.borrowRaincoats} />}
-                <KeyValueRow label="Thuê lúc" value={vehicle.rentAt ? dateTime(vehicle.rentAt) : "—"} />
-                <KeyValueRow label={vehicle.swappedAt ? "Đã đổi" : vehicle.completedAt ? "Đã trả" : "Hẹn trả"} strong value={vehicle.swappedAt ? dateTime(vehicle.swappedAt) : vehicle.completedAt ? dateTime(vehicle.completedAt) : vehicle.returnAt ? dateTime(vehicle.returnAt) : "—"} />
-                {!!vehicle.rentAt && !!(vehicle.swappedAt || vehicle.completedAt || vehicle.returnAt) && (
-                  <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(vehicle.rentAt, vehicle.swappedAt || vehicle.completedAt || vehicle.returnAt) } />
-                )}
               </Card>
             ))}
-            </CollapsibleList>
             <Button
               size="sm"
               secondary
@@ -1484,95 +1471,25 @@ export function ContractDetailView({
         )}
 
         {/* TAB 10: ẢNH THUÊ / TRẢ XE */}
-        {activeTab === "photos" && <ContractPhotosTab id={id} />}
+        {photosVisited && <View style={{ display: activeTab === "photos" ? "flex" : "none" }}>
+          <ContractPhotosTab id={id} onBusyChange={setPhotosPending} />
+        </View>}
 
         {/* TAB 11: TELEGRAM */}
         {activeTab === "telegram" && <InlineTelegramTab id={id} status={status} />}
       </ScrollView>
 
-      {/* Sticky Web-Matched Bottom Action Bar (replaces oversized mid-page card) */}
-      {allActions.length > 0 && (
-        <View style={[styles.stickyBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
-          <View style={styles.stickyBarInner}>
-            {barActions.map((act) => (
-              <View key={act.key} style={{ flex: 1 }}>
-                <Button
-                  size="sm"
-                  secondary={!act.primary}
-                  danger={act.danger}
-                  label={act.label}
-                  icon={act.icon}
-                  onPress={() => {
-                    haptics.light();
-                    act.onPress();
-                  }}
-                />
-              </View>
-            ))}
-            {sheetActions.length > 0 && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Thao tác khác"
-                onPress={() => {
-                  haptics.selection();
-                  setMoreOpen(true);
-                }}
-                style={({ pressed }) => [
-                  styles.moreBtn,
-                  {
-                    borderColor: theme.border,
-                    backgroundColor: theme.background,
-                    opacity: pressed ? 0.72 : 1,
-                  },
-                ]}
-              >
-                <MoreHorizontal size={20} color={theme.text} />
-              </Pressable>
-            )}
-          </View>
-        </View>
-      )}
-
-      {/* Overflow Action Sheet matching remaining Web ContractDetail footer buttons */}
-      <Modal visible={moreOpen} transparent animationType="fade" onRequestClose={() => setMoreOpen(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)}>
-          <Pressable
-            onPress={(e) => e.stopPropagation()}
-            style={[styles.sheetBody, { backgroundColor: theme.surface, borderColor: theme.border }]}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-              <Text style={{ color: theme.text, fontSize: 16, fontWeight: "800" }}>
-                Thao tác hợp đồng · {detail?.code || record.code}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Đóng"
-                onPress={() => setMoreOpen(false)}
-                style={{ padding: 6 }}
-              >
-                <X size={20} color={theme.muted} />
-              </Pressable>
+      <View style={[styles.stickyBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
+        <ScrollView style={{ flexGrow: 0, maxHeight: 224 }} contentContainerStyle={styles.stickyBarInner}>
+          {actions.map(act => (
+            <View key={act.key} style={{ flexBasis: "30%", flexGrow: 1 }}>
+              <Button size="sm" secondary={!act.primary && act.key !== "print"} danger={act.danger}
+                label={act.label} icon={act.key === "print" ? <Printer size={15} color={theme.primaryText} /> : act.icon}
+                onPress={act.onPress} />
             </View>
-            <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
-              {sheetActions.map((act) => (
-                <Button
-                  key={act.key}
-                  size="sm"
-                  secondary={!act.primary}
-                  danger={act.danger}
-                  label={act.label}
-                  icon={act.icon}
-                  onPress={() => {
-                    haptics.light();
-                    setMoreOpen(false);
-                    act.onPress();
-                  }}
-                />
-              ))}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          ))}
+        </ScrollView>
+      </View>
 
       {hideConfirm && (
         <ConfirmEdit
@@ -1590,28 +1507,23 @@ export function ContractDetailView({
 
 const styles = StyleSheet.create({
   headerCard: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 6,
-    gap: 6,
+    padding: 16,
+    gap: 8,
     maxWidth: 760,
     width: "100%",
     alignSelf: "center",
-  },
-  headerTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 8,
-  },
-  vehicleSummaryRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
+  },
+  closeButton: {
+    width: 44,
+    height: 44,
+    justifyContent: "center",
+    alignItems: "center",
   },
   tabContainer: {
     paddingHorizontal: 16,
+    paddingTop: 8,
     paddingBottom: 6,
     maxWidth: 760,
     width: "100%",
@@ -1632,35 +1544,23 @@ const styles = StyleSheet.create({
   },
   stickyBarInner: {
     flexDirection: "row",
-    alignItems: "center",
+    flexWrap: "wrap",
     gap: 8,
     maxWidth: 760,
     width: "100%",
     alignSelf: "center",
   },
-  moreBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
-    justifyContent: "flex-end",
-  },
-  sheetBody: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: 1,
-    padding: 18,
-    paddingBottom: 28,
+  vehicleFields: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
-    maxWidth: 760,
-    width: "100%",
-    alignSelf: "center",
+  },
+  vehicleField: {
+    width: "48%",
+    flexGrow: 1,
+    padding: 8,
+    gap: 4,
+    borderRadius: 6,
   },
   cardTitle: {
     fontSize: 15.5,

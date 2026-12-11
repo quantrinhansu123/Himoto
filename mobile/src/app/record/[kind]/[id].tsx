@@ -590,8 +590,8 @@ export default function RecordDetail() {
 
   if (params.kind === "contracts") {
     return (
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
-        <Stack.Screen options={{ title: `HĐ ${row.code}` }} />
+      <SafeAreaView edges={["top", "bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
+        <Stack.Screen options={{ headerShown: false }} />
         <ContractDetailView
           record={row}
           isRefetching={query.isRefetching}
