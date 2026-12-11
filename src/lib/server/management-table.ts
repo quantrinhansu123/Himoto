@@ -1,4 +1,4 @@
-import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL } from './contract-customer-read';
+import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL, savedContractCustomerNameSql } from './contract-customer-read';
 import 'server-only';
 import type { PoolClient } from 'pg';
 import { MANAGEMENT_CONFIG } from '@/lib/management/config';
@@ -212,12 +212,14 @@ function likeNeedle(search:string) {
 const foldedSql=(value:string)=>`lower(translate(regexp_replace(normalize(COALESCE(${value},''),NFD) COLLATE "C",'[\u0300-\u036f]','','g'),'đĐ','dD'))`;
 export function contractSearchSql(search:string) {
   if(!search.trim())return {sql:'',value:undefined as string|undefined};
-  if(usesScopedDatabase())return{sql:' AND o.id IN(SELECT matched.id FROM himoto.contract_search_order_ids($3) matched)',value:likeNeedle(search)};
+  if(usesScopedDatabase())return{sql:` AND (o.id IN(SELECT matched.id FROM himoto.contract_search_order_ids($3) matched)
+    OR ${foldedSql(savedContractCustomerNameSql())} LIKE ${foldedSql('$3')})`,value:likeNeedle(search)};
   // Collect matching IDs before applying the contract scope;
   // each branch retains its ordinary RLS visibility and contains no user SQL.
   return {sql:` AND o.id IN (
     SELECT matched.id FROM himoto.orders matched WHERE matched.contract_number ILIKE $3 OR matched.draft_reference ILIKE $3
-      OR ${foldedSql('matched.customer_name')} LIKE ${foldedSql('$3')} OR COALESCE(matched.customer_phone,'') ILIKE $3
+      OR ${foldedSql('matched.customer_name')} LIKE ${foldedSql('$3')} OR ${foldedSql(savedContractCustomerNameSql('matched'))} LIKE ${foldedSql('$3')}
+      OR COALESCE(matched.customer_phone,'') ILIKE $3
       OR COALESCE(matched.customer_idnumber,'') ILIKE $3
     UNION SELECT linked_order.id FROM himoto.orders linked_order JOIN himoto.customers linked_customer ON linked_customer.id=linked_order.customer_id
       WHERE ${foldedSql('linked_customer.name')} LIKE ${foldedSql('$3')} OR COALESCE(linked_customer.phone,'') ILIKE $3 OR COALESCE(linked_customer.id_card,'') ILIKE $3

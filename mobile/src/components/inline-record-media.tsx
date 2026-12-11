@@ -84,6 +84,7 @@ export function InlineRecordMedia({
   const theme = useTheme();
   const cache = useQueryClient();
   const [expanded, setExpanded] = useState(!defaultCollapsed);
+  const [uploadTab, setUploadTab] = useState<"quick" | "detail">("quick");
   const [busySlot, setBusySlot] = useState<string | null>(null);
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState("");
@@ -157,24 +158,39 @@ export function InlineRecordMedia({
     onChanged?.();
   }
 
-  async function pickAndUploadPhotos(baseSlot: MobileMediaSlot, camera: boolean) {
+  async function pickAndUploadPhotos(baseSlot: MobileMediaSlot | null, camera: boolean) {
     if (!api || !session || running.current || disabled || !canWrite) return;
     running.current = true;
-    setBusySlot(baseSlot.slot);
+    setBusySlot(baseSlot?.slot ?? "quick");
     setStatusText("Đang chuẩn bị ảnh…");
     setError("");
     const controller = new AbortController();
     abortRef.current = controller;
     let uploadedCount = 0;
+    const occupied = new Set(savedRows.map(row => row.slot));
+    let nextReturnIndex = 1;
+    const nextReturnSlot = () => {
+      while (occupied.has(`return-${target.referenceId}-${nextReturnIndex}`)) nextReturnIndex++;
+      return `return-${target.referenceId}-${nextReturnIndex++}`;
+    };
     try {
       await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
         try {
           if (!alive.current || controller.signal.aborted) return;
           setStatusText(`Đang tải ảnh ${index + 1}/${total}…`);
-          let info = await api.mediaSlotInfo(target, baseSlot.slot, controller.signal);
+          if (!baseSlot && savedTarget) {
+            const slot = nextReturnSlot();
+            const bytes = await photo.bytes();
+            if (!alive.current || controller.signal.aborted) return;
+            await api.uploadRecordMedia(savedTarget, slot, null, bytes, uuid.v4().toLowerCase());
+            uploadedCount += 1;
+            return;
+          }
+          let info = await api.mediaSlotInfo(target, baseSlot?.slot ?? nextReturnSlot(), controller.signal);
           while (info.photo) {
-            if (!info.nextSlot) throw Error(`Nhóm "${baseSlot.label}" đã đầy số lượng ảnh tối đa.`);
-            info = await api.mediaSlotInfo(target, info.nextSlot, controller.signal);
+            occupied.add(info.slot);
+            if (baseSlot && !info.nextSlot) throw Error(`Nhóm "${baseSlot.label}" đã đầy số lượng ảnh tối đa.`);
+            info = await api.mediaSlotInfo(target, baseSlot ? info.nextSlot! : nextReturnSlot(), controller.signal);
           }
           const bytes = await photo.bytes();
           if (!alive.current || controller.signal.aborted) return;
@@ -196,6 +212,7 @@ export function InlineRecordMedia({
       running.current = false;
       if (alive.current) {
         if (uploadedCount > 0) invalidateAll();
+        else if (!baseSlot) void query.refetch();
         setBusySlot(null);
         setStatusText("");
       }
@@ -346,11 +363,29 @@ export function InlineRecordMedia({
     [savedRows, groupedSlots.videoSlots],
   );
 
-  const visibleImagesCount = useMemo(() => {
+  const visibleImages = useMemo(() => {
     const allowedBases = new Set(groupedSlots.imageSlots.map((s) => photoBaseSlot(s.slot)));
-    return savedRows.filter((r) => r.kind === "image" && allowedBases.has(photoBaseSlot(r.slot))).length;
+    return savedRows.filter((r) => r.kind === "image" && allowedBases.has(photoBaseSlot(r.slot)));
   }, [savedRows, groupedSlots.imageSlots]);
+  const visibleImagesCount = visibleImages.length;
   const totalVisibleCount = visibleImagesCount + savedVideos.length;
+  const returnMedia = target.kind === "return" && !slotFilter;
+  const quickReturn = returnMedia && uploadTab === "quick";
+  const renderImage = (photo: MobileMediaPhoto, caption: string) =>
+    savedTarget && <PhotoGridCell key={photo.slot}>
+      {photo.readable ? (
+        <BillPhoto compact context="hồ sơ"
+          previewSource={api!.recordMediaImageSource(savedTarget, photo, true)}
+          source={api!.recordMediaImageSource(savedTarget, photo)}
+          label={photo.label} caption={caption}
+          onDelete={canWrite ? () => setDeleteTarget(photo) : undefined}
+          deleteDisabled={disabled || isBusy} />
+      ) : (
+        <View style={{ padding: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.background, aspectRatio: 1, justifyContent: "center" }}>
+          <Text style={{ color: theme.muted, fontSize: 11, textAlign: "center" }} numberOfLines={3}>{photo.blockedReason || photo.label}</Text>
+        </View>
+      )}
+    </PhotoGridCell>;
 
   return (
     <Card style={{ gap: 12 }}>
@@ -406,7 +441,28 @@ export function InlineRecordMedia({
           )}
           {!!error && <InlineError message={error} />}
 
-          {groupedSlots.imageSlots.map((slot) => {
+          {returnMedia && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <Button size="sm" secondary={!quickReturn} label="Tải nhanh / Hàng loạt" onPress={() => setUploadTab("quick")} />
+              <Button size="sm" secondary={quickReturn} label="Tải ảnh chi tiết" onPress={() => setUploadTab("detail")} />
+            </View>
+          )}
+          {quickReturn && query.data && (
+            <View style={{ gap: 8 }}>
+              {canWrite && (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <Button size="sm" secondary label="Chọn nhiều ảnh" disabled={disabled || isBusy} onPress={() => void pickAndUploadPhotos(null, false)} />
+                  {Platform.OS !== "web" && <Button size="sm" secondary label="Chụp ảnh" disabled={disabled || isBusy} onPress={() => void pickAndUploadPhotos(null, true)} />}
+                  {nextAvailableVideoSlot && <Button size="sm" secondary label="Chọn video" disabled={disabled || isBusy} onPress={() => void pickAndUploadVideo(nextAvailableVideoSlot, false)} />}
+                </View>
+              )}
+              <Text style={{ color: theme.muted, fontSize: 13 }}>{visibleImagesCount} ảnh · {savedVideos.length} / {groupedSlots.videoSlots.length} video</Text>
+              <Text style={{ color: theme.muted, fontSize: 13 }}>Chọn nhiều ảnh cùng lúc, không cần phân loại. Có thể lưu thiếu ảnh và bổ sung sau.</Text>
+              {visibleImagesCount > 0 && <PhotoGrid>{visibleImages.map((photo, index) => renderImage(photo, `Ảnh ${index + 1}`))}</PhotoGrid>}
+            </View>
+          )}
+
+          {!quickReturn && groupedSlots.imageSlots.map((slot) => {
             const base = photoBaseSlot(slot.slot);
             const photos = savedRows.filter(
               (r) => r.kind === "image" && photoBaseSlot(r.slot) === base,
@@ -458,35 +514,14 @@ export function InlineRecordMedia({
                 )}
                 {savedTarget && photos.length > 0 && (
                   <PhotoGrid>
-                    {photos.map((photo, idx) => (
-                      <PhotoGridCell key={photo.slot}>
-                        {photo.readable ? (
-                          <BillPhoto
-                            compact
-                            context="hồ sơ"
-                            previewSource={api!.recordMediaImageSource(savedTarget, photo, true)}
-                            source={api!.recordMediaImageSource(savedTarget, photo)}
-                            label={photo.label || `${slot.label} ${idx + 1}`}
-                            caption={`Ảnh ${idx + 1}`}
-                            onDelete={canWrite ? () => setDeleteTarget(photo) : undefined}
-                            deleteDisabled={disabled || isBusy}
-                          />
-                        ) : (
-                          <View style={{ padding: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.background, aspectRatio: 1, justifyContent: "center" }}>
-                            <Text style={{ color: theme.muted, fontSize: 11, textAlign: "center" }} numberOfLines={3}>
-                              {photo.blockedReason || photo.label}
-                            </Text>
-                          </View>
-                        )}
-                      </PhotoGridCell>
-                    ))}
+                    {photos.map((photo, idx) => renderImage(photo, `Ảnh ${idx + 1}`))}
                   </PhotoGrid>
                 )}
               </View>
             );
           })}
 
-          {allowVideo && groupedSlots.videoSlots.length > 0 && (
+          {allowVideo && groupedSlots.videoSlots.length > 0 && (!quickReturn || savedVideos.length > 0) && (
             <View
               style={{
                 gap: 8,
@@ -498,7 +533,7 @@ export function InlineRecordMedia({
               <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700" }}>
                 Video minh chứng ({savedVideos.length}/{groupedSlots.videoSlots.length} · tối đa 60s / 45 MB)
               </Text>
-              {canWrite && nextAvailableVideoSlot && (
+              {!quickReturn && canWrite && nextAvailableVideoSlot && (
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   {Platform.OS !== "web" && (
                     <Button

@@ -1073,10 +1073,10 @@ function ReturnForm({ id }: { id: string }) {
       </>}
       {selected && (
         <InlineRecordMedia
+          key={selected.vehicle.id}
           target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: selected.vehicle.id }}
-          title={`Ảnh & video trả xe (${selected.vehicle.license || selected.vehicle.name})`}
-          description="Tùy chọn chụp ảnh/quay video xe lúc khách trả tại đây."
-          defaultCollapsed
+          title={`Ảnh trả xe và hồ sơ · ${selected.vehicle.license || selected.vehicle.name}`}
+          description="Tải nhanh ảnh xe. Ảnh hợp đồng đã ký và bill chuyển khoản nằm ở tab Tải ảnh chi tiết."
           onBusyChange={setMediaBusy}
           disabled={locked}
         />

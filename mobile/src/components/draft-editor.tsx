@@ -11,7 +11,6 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, Stack } from "expo-router";
-import { uuid } from "expo";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, Plus, Search, UserPlus } from "lucide-react-native";
 import type {
@@ -441,15 +440,10 @@ function DraftForm({
         setPhotoStage(true);
         return true;
       }
-      if (inputRef.current.draft.customer_id && api) {
-        void api
-          .customerPhotoCopyReview(result.id)
-          .then((copyReview) =>
-            copyReview.missingCount > 0
-              ? api.copyCustomerPhotos(copyReview, uuid.v4().toLowerCase())
-              : undefined,
-          )
-          .catch(() => {});
+      if (inputRef.current.draft.customer_id &&
+        !work?.getHead()?.work.attempts.some(row => row.kind === 'copy' && row.state === 'committed' && row.acknowledged)) {
+        setCopyStage(true);
+        return true;
       }
       return false;
     },

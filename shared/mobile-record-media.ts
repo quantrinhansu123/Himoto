@@ -1,4 +1,5 @@
 import type {MobileWriteReceipt} from './mobile-contract';
+export const DRAFT_PHOTO_REVIEW_LIMIT=40;
 export type MobileMediaEntity='contracts'|'vehicles'|'customers';
 export type MobileMediaKind='return'|'swap'|'transfer'|'receive'|'customer'|'rental'|'plate'|'vehicle'|'renewal'|'renewal_receipt'|'battery_swap';
 export interface MobileMediaIdentity {entity:MobileMediaEntity;id:number;kind:MobileMediaKind;referenceId:number}

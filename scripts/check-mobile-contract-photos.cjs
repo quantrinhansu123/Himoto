@@ -99,6 +99,33 @@ async function run(){
       const save=(prepared,key=randomUUID())=>writer.uploadMobileRecordMedia(user,rawTarget(prepared.target),prepared.slot,new NextRequest('https://fixture.invalid/photo',{method:'PUT',headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':prepared.target.revision,'X-Reference-Revision':prepared.target.referenceRevision,'X-Media-Snapshot':prepared.target.snapshot,'X-Photo-Revision':prepared.photo?.revision||'0'},body:bytes}));
       const getInfo=()=>service.readMobileMediaSlotInfo(user,rawTarget(rental),'rental-document-1',req);
       const prepared=await getInfo(),key=randomUUID(),proof=await save(prepared,key);assert(proof.current);assert.deepEqual(await save(prepared,key),{...proof,replayed:true});
+      const batchSlots=['rental-document-1','plate-303',...Array.from({length:20},(_,i)=>`rental-${i+1}`)];
+      const batch=await service.reviewMobileDraftPhotos(user,'101',batchSlots);
+      assert.deepEqual(batch.map(row=>row.review.slot),batchSlots);
+      assert.deepEqual(batch[0].receipt,{...proof,replayed:true});
+      assert.equal(batch[0].review.photo.revision,proof.photoRevision);
+      assert(batch.slice(1).every(row=>row.review.photo===null&&row.receipt===null));
+      const foreign=await service.reviewMobileDraftPhotos({...user,id:8},'101',batchSlots);
+      assert(foreign[0].review.photo&&foreign[0].receipt===null);
+      await assert.rejects(()=>service.reviewMobileDraftPhotos(user,'999',['rental-1']),e=>e.status===404);
+      await assert.rejects(()=>service.reviewMobileDraftPhotos(user,'101',['plate-505']),e=>e.status===404);
+      await assert.rejects(()=>service.reviewMobileDraftPhotos(user,'101',['rental-1','rental-1']),e=>e.status===400);
+      checks.push('One scoped 22-slot review includes only the actor-owned receipt of the current photo and rejects unrelated orders, plates or duplicate slots');
+      const {CONTRACT_CUSTOMER_NAME_SQL}=load(path.join(root,'lib/server/contract-customer-read'));
+      const snapshot=structuredClone(require('./fixtures/mobile-draft.json').draft);
+      snapshot.customer.name='Khach snapshot QA';
+      const {mapApiRow}=load(path.join(root,'lib/management/repository'));
+      const {createContractDraft}=load(path.join(root,'lib/management/contract-document'));
+      for(const corrected of ['', 'Khach correction QA']){
+        const payload={management_composer:{draft:snapshot,...(corrected?{profile:{customer:{...snapshot.customer,name:corrected}}}:{})}};
+        const result=await pg.query(`SELECT ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name FROM
+          (SELECT $1::jsonb AS draft_payload,'Khach old QA'::text AS customer_name) o, (SELECT 'Khach directory QA'::text AS name) c`,[JSON.stringify(payload)]);
+        const row={id:9411,code:'009411',status:'renting',customer_name:result.rows[0].customer_name};
+        const detail=createContractDraft({stores:[],staff:[],customers:[],contracts:[],vehicles:[]},'all',mapApiRow('contracts',{...row,draft_payload:payload}));
+        assert.equal(mapApiRow('contracts',row).customer_name,corrected||snapshot.customer.name);
+        assert.equal(detail.customer.name,corrected||snapshot.customer.name);
+      }
+      checks.push('Contract list projection and web detail agree on the saved customer name when the directory differs or a correction exists');
       assert((await service.readMobileRecordMedia(user,rawTarget(rental),req)).slots.some(s=>s.slot==='rental-signed-2'));
       const reconcile=key=>resolve.resolveMobileWrite(user,key,new NextRequest('https://fixture.invalid/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'media.contract:101'})}));
       assert.equal((await reconcile(key)).status,'committed');assert.equal((await writer.readMobileMediaReceipt({...user,id:8},key)).receipt,null);

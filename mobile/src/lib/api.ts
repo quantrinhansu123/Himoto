@@ -833,6 +833,11 @@ export function createApi(
       {method:'POST',body:'{}',headers:{'Idempotency-Key':key,'X-Record-Revision':review.revision,'X-Customer-Photo-Snapshot':review.snapshot}}),
     customerPhotoCopyReceipt:(id:number,key:string)=>request<{receipt:MobileCustomerPhotoCopyReceipt|null}>(`/record-media/contracts/${id}/copy-customer/${encodeURIComponent(key)}`,
       (value):value is {receipt:MobileCustomerPhotoCopyReceipt|null}=>!!value&&typeof value==='object'&&'receipt' in value&&(value.receipt===null||isCustomerPhotoCopyReceipt(value.receipt)&&value.receipt.id===id&&value.receipt.requestId===key)),
+    draftPhotoReview:(id:number,slots:string[])=>request<{review:MobileMediaSlotInfo;receipt:MobileMediaReceipt|null}[]>(`/record-media/contracts/${id}/draft-photo-review`,
+      (value):value is {review:MobileMediaSlotInfo;receipt:MobileMediaReceipt|null}[]=>Array.isArray(value)&&value.length===slots.length&&value.every((row,index)=>
+        !!row&&isMobileMediaSlotInfo(row.review)&&row.review.target.entity==='contracts'&&row.review.target.id===id&&row.review.slot===slots[index]&&
+        (row.receipt===null||isMobileMediaReceipt(row.receipt)&&matchesMobileMediaTarget(row.receipt.target,row.review.target)&&row.receipt.slot===row.review.slot)),
+      {method:'POST',body:JSON.stringify({slots})}),
     mediaSlotInfo:(target:MobileMediaIdentity,slot:string,signal?:AbortSignal)=>request<MobileMediaSlotInfo>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(slot)}`,
       (value):value is MobileMediaSlotInfo=>isMobileMediaSlotInfo(value)&&matchesMobileMediaTarget(value.target,target)&&value.slot===slot,{signal}),
     uploadRecordMedia:(target:MobileMediaTarget,slot:string,expectedPhotoRevision:string|null,bytes:ArrayBuffer,key:string)=>

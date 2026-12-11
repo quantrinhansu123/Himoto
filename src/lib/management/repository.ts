@@ -211,7 +211,7 @@ export function mapApiRow(kind: ManagementKind, raw: ApiRow): ManagementRow {
     const customer = object(snapshot.customer);
     const vehicles = Array.isArray(snapshot.vehicles) ? snapshot.vehicles.map(object) : [];
     return { ...mapped, draft_json: snapshot.customer || vehicles.length ? JSON.stringify(snapshot) : mapped.draft_json, rental_type: text(saved.rental_type) || mapped.rental_type, notes: text(saved.notes) || mapped.notes,
-      staff_id: number(snapshot.staff_id) ?? mapped.staff_id, customer_id: number(snapshot.customer_id) ?? mapped.customer_id, customer_name: text(customer.name) || mapped.customer_name,
+      staff_id: number(snapshot.staff_id) ?? mapped.staff_id, customer_id: number(snapshot.customer_id) ?? mapped.customer_id, customer_name: text(object(object(saved.profile).customer).name) || text(customer.name) || mapped.customer_name,
       customer_phone: text(customer.phone) || mapped.customer_phone, customer_id_card: text(customer.id_card) || mapped.customer_id_card, vehicle_id: number(vehicles[0]?.id) ?? mapped.vehicle_id,
       vehicle_name: vehicles.map(vehicle => text(vehicle.name)).filter(Boolean).join(', ') || mapped.vehicle_name, license: vehicles.map(vehicle => text(vehicle.license)).filter(Boolean).join(', ') || mapped.license,
       // Draft money lives in the composer payload until finalize; keep it for draft list display (not doanh thu).

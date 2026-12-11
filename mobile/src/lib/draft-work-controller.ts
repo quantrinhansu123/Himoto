@@ -73,6 +73,13 @@ export function createDraftWorkController({store,scope,workId,baseDraftId,initia
     discardUnsentPhotos(){return serial(async()=>{if(!head)return;for(const photo of head.work.photos.filter(p=>!p.discarded&&!head!.work.attempts.some(a=>a.kind==='photo'&&a.photoId===p.id&&a.state==='committed')))await update({type:'remove-photo',photoId:photo.id});});},
     reserveMetadata(input:MobileDraftInput){return serial(async()=>{await flushNow({input:clone(input),step:reader?.().step??0});return reserve({type:'plan-metadata',key:makeUuid()});});},
     reservePhoto(photoId:string,review:MobileMediaSlotInfo){return serial(async()=>reserve({type:'plan-photo',key:makeUuid(),photoId,review:clone(review)}));},
+    recoverPhoto(photoId:string,review:MobileMediaSlotInfo,receipt:MobileMediaReceipt){return serial(async()=>{
+      const photo=head?.work.photos.find(row=>row.id===photoId);
+      if(!photo||!receipt.current||receipt.actorId!==scope.userId||receipt.sha256!==photo.sha256||receipt.bytes!==photo.bytes)
+        throw new ContractWorkRuleError('Phiếu khôi phục không khớp ảnh đang soạn.');
+      await update({type:'plan-photo',key:receipt.requestId,photoId,review});
+      await settle(receipt.requestId,{type:'committed',key:receipt.requestId,receipt});
+    });},
     reserveCopy(review:MobileCustomerPhotoCopyReview){return serial(async()=>reserve({type:'plan-copy',key:makeUuid(),review:clone(review)}));},
     observeMetadata(key:string,receipt:MobileWriteReceipt){return serial(async()=>{if(!head?.work.attempts.some(a=>a.key===key&&a.kind==='metadata'))throw new ContractWorkRuleError('Phiếu không thuộc bản đang soạn này.');await update({type:'committed',key,receipt});});},
     settleMetadata(key:string,receipt:MobileWriteReceipt){return serial(()=>settle(key,{type:'committed',key,receipt}));},
