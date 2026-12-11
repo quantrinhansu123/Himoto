@@ -138,6 +138,11 @@ export function isAdminAccount(account: PermissionAccount | null | undefined) {
   return account.access_role === 'admin' || (!account.access_role && (Number(account.role_id) === 1 || account.role === 'admin' || account.role_slug === 'quan-tri-vien'));
 }
 
+export function contractIssuedEditBlockReason(account: PermissionAccount | null | undefined) {
+  if (isAdminAccount(account) || hasPermission(account, 'contracts.draft')) return null;
+  return account ? 'Tài khoản chưa được cấp quyền Lập / sửa hợp đồng.' : 'Đăng nhập để sửa hợp đồng.';
+}
+
 export function canReviewAttendance(account: PermissionAccount | null | undefined) {
   return account?.has_hr_position === true && hasPermission(account, 'hr.read');
 }

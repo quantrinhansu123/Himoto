@@ -55,7 +55,7 @@ function ContractQr({ id }: { id: string }) {
     }
   }
   const paidInFull = Boolean(p && p.total !== null && p.paid !== null && p.total > 0 && p.paid >= p.total);
-  return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Chuyển khoản theo hợp đồng' }} /><KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+  return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'QR thu tiền' }} /><KeyboardFormScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
     {query.isPending && <StateView title="Đang lấy tài khoản nhận và công nợ" loading />}
     {query.isError && <StateView title="Chưa xác nhận được QR hiện tại" message={(query.error as Error).message} retry={() => void query.refetch()} />}
     {!!error && <InlineError message={error} />}

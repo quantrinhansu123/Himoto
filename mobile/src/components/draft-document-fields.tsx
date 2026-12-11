@@ -32,6 +32,8 @@ type Props<T extends MobileContractFormInput> = {
 const groupThousands = (value: string) =>
   value ? value.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : "";
 const cleanDigits = (value: string) => value.replace(/\D/g, "");
+const normalizeKey = (value: string) =>
+  value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().trim();
 
 export function DraftSection({
   title,
@@ -40,12 +42,12 @@ export function DraftSection({
   const theme = useTheme();
   return (
     <Card style={{ padding: 16, gap: 14 }}>
-      <Text
+      {!!title && <Text
         accessibilityRole="header"
         style={{ color: theme.text, fontSize: 16.5, fontWeight: "800" }}
       >
         {title}
-      </Text>
+      </Text>}
       {children}
     </Card>
   );
@@ -124,16 +126,44 @@ function MoneyField({
   );
 }
 
+function ComposerSuggest({ label, placeholder, value, disabled, hint, choices, onChange, onPick }: {
+  label: string;
+  placeholder?: string;
+  value: string;
+  disabled: boolean;
+  hint?: string;
+  choices: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  onPick: (value: string) => void;
+}) {
+  const theme = useTheme(), [open, setOpen] = useState(false);
+  const blur = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(blur.current), []);
+  const filtered = choices.filter(row => row.value && normalizeKey(row.label).includes(normalizeKey(value))).slice(0, 8);
+  return <View style={{ gap: 4 }}>
+    <FormField label={label} value={value} placeholder={placeholder} editable={!disabled} hint={hint} maxLength={191}
+      onChangeText={onChange} onFocus={() => { clearTimeout(blur.current); setOpen(true); }}
+      onBlur={() => { blur.current = setTimeout(() => setOpen(false), 180); }} />
+    {open && !disabled && filtered.map(row => <Pressable key={row.value} accessibilityRole="button"
+      style={{ minHeight: 44, padding: 10, backgroundColor: theme.background }}
+      onPress={() => { clearTimeout(blur.current); onPick(row.value); setOpen(false); Keyboard.dismiss(); }}>
+      <Text style={{ color: theme.text }}>{row.label}</Text>
+    </Pressable>)}
+  </View>;
+}
+
 export function DraftPeople<T extends MobileContractFormInput>({
   input,
   change,
   disabled,
   staff,
   representative = false,
+  composer = false,
 }: Omit<Props<T>, "errors"> & {
   staff: MobileDraftStaff[];
   stores: MobileDraftOptions["vehicleStores"];
   representative?: boolean;
+  composer?: boolean;
 }) {
   const theme = useTheme();
   const d = input.draft;
@@ -337,6 +367,61 @@ export function DraftPeople<T extends MobileContractFormInput>({
     })),
   ];
 
+  function selectSource(val: string) {
+    if (!val) {
+      changeSource("");
+      return;
+    }
+    if (!val.startsWith("staff:")) {
+      changeSource(val);
+      return;
+    }
+    const staffId = val.slice(6);
+    const row = staff.find((item) => String(item.id) === staffId);
+    if (!row) return;
+    const pureTls = isPureTls(row);
+    set({
+      customer_source: pureTls ? "TLS" : row.sourceLabel || row.name,
+      ...(salesFollowsSource.current && commissionStaff.includes(row)
+        ? pureTls
+          ? { sales_staff_id: "", sales_staff_name: "", tls_staff_id: String(row.id) }
+          : { sales_staff_id: String(row.id), sales_staff_name: row.name, tls_staff_id: "" }
+        : {}),
+    });
+  }
+  function selectSales(val: string) {
+    salesFollowsSource.current = !val;
+    setManualTls(val === 'TLS');
+    if (!val) {
+      set({ sales_staff_id: "", sales_staff_name: "", tls_staff_id: "" });
+      return;
+    }
+    if (val === "TLS") {
+      set({
+        sales_staff_id: "",
+        sales_staff_name: "",
+        tls_staff_id: d.tls_staff_id,
+        customer_source: "TLS",
+      });
+      return;
+    }
+    const person = staff.find((row) => String(row.id) === val);
+    if (person) {
+      set({
+        sales_staff_id: String(person.id),
+        sales_staff_name: person.name,
+        tls_staff_id: "",
+      });
+    }
+  }
+  if (composer) return <>
+    <ComposerSuggest label="Nguồn khách" placeholder="Tự nhập nguồn khách hoặc chọn gợi ý"
+      value={d.customer_source} disabled={disabled} choices={sourcePickerChoices} onChange={changeSource} onPick={selectSource}
+      hint='Nguồn telesale ghi chung TLS. Tên nhân sự kèm phòng (PGD), ví dụ "Nguyễn Hải Đăng _PKD 1". Có thể tự nhập nguồn khác.' />
+    <ComposerSuggest label="NVKD / TPKD / TLS ghi nhận doanh số" placeholder="Gõ tên hoặc chọn NVKD / TPKD / TLS"
+      value={salesValue} disabled={disabled} choices={salesPickerChoices} onChange={changeSalesText} onPick={selectSales}
+      hint="PKD và trụ sở chính được chọn mọi cơ sở. TLS hiện đúng nhãn TLS. Tự nhập họ tên NVKD nếu chưa có trong danh sách." />
+  </>;
   return (
     <View style={{ gap: 14 }}>
       {representative && (
@@ -382,28 +467,7 @@ export function DraftPeople<T extends MobileContractFormInput>({
             disabled={disabled}
             searchable
             choices={sourcePickerChoices}
-            onChange={(val) => {
-              if (!val) {
-                changeSource("");
-                return;
-              }
-              if (!val.startsWith("staff:")) {
-                changeSource(val);
-                return;
-              }
-              const staffId = val.slice(6);
-              const row = staff.find((item) => String(item.id) === staffId);
-              if (!row) return;
-              const pureTls = isPureTls(row);
-              set({
-                customer_source: pureTls ? "TLS" : row.sourceLabel || row.name,
-                ...(salesFollowsSource.current && commissionStaff.includes(row)
-                  ? pureTls
-                    ? { sales_staff_id: "", sales_staff_name: "", tls_staff_id: String(row.id) }
-                    : { sales_staff_id: String(row.id), sales_staff_name: row.name, tls_staff_id: "" }
-                  : {}),
-              });
-            }}
+            onChange={selectSource}
           />
         )}
       </View>
@@ -425,31 +489,7 @@ export function DraftPeople<T extends MobileContractFormInput>({
           disabled={disabled}
           searchable
           choices={salesPickerChoices}
-          onChange={(val) => {
-            salesFollowsSource.current = !val;
-            setManualTls(val === 'TLS');
-            if (!val) {
-              set({ sales_staff_id: "", sales_staff_name: "", tls_staff_id: "" });
-              return;
-            }
-            if (val === "TLS") {
-              set({
-                sales_staff_id: "",
-                sales_staff_name: "",
-                tls_staff_id: d.tls_staff_id,
-                customer_source: "TLS",
-              });
-              return;
-            }
-            const person = staff.find((row) => String(row.id) === val);
-            if (person) {
-              set({
-                sales_staff_id: String(person.id),
-                sales_staff_name: person.name,
-                tls_staff_id: "",
-              });
-            }
-          }}
+          onChange={selectSales}
         />
       </View>
       {false && <Text style={{ color: theme.muted }} />}
@@ -463,10 +503,20 @@ export function DraftRepresentative<T extends MobileContractFormInput>({
   disabled,
   staff,
   error,
-}: Omit<Props<T>, "errors"> & { staff: MobileDraftStaff[]; error?: string }) {
+  composer = false,
+}: Omit<Props<T>, "errors"> & { staff: MobileDraftStaff[]; error?: string; composer?: boolean }) {
   const d = input.draft;
   const set = (id: string, name: string) =>
     change({ ...input, draft: { ...d, staff_id: id, staff_name: name } });
+  if (composer) return <ComposerSuggest
+    label={`Người làm hợp đồng / đại diện Bên A${d.document_requirements?.representative ? " · cần khi in" : ""}`}
+    value={d.staff_name || staff.find(person => String(person.id) === d.staff_id)?.name || ""}
+    disabled={disabled} choices={staff.map(person => ({ value: String(person.id), label: person.name }))}
+    hint="Có thể nhập nhân viên mới hoặc nhân viên cơ sở khác đến hỗ trợ. Tên được lưu cùng hợp đồng."
+    onChange={name => {
+      const matches = staff.filter(person => normalizeKey(person.name) === normalizeKey(name));
+      set(matches.length === 1 ? String(matches[0].id) : "", name);
+    }} onPick={id => { const person = staff.find(row => String(row.id) === id); if (person) set(id, person.name); }} />;
   return (
     <View style={{ gap: 8 }}>
       <FormField
@@ -519,11 +569,13 @@ export function DraftParty<T extends MobileContractFormInput>({
   identityPhotos,
   allowCustomerTypeEdit = true,
   editingIssued = false,
+  composer = false,
 }: Props<T> & {
   licensePhotos?: ReactNode;
   identityPhotos?: ReactNode;
   allowCustomerTypeEdit?: boolean;
   editingIssued?: boolean;
+  composer?: boolean;
 }) {
   const theme = useTheme();
   const d = input.draft;
@@ -606,7 +658,7 @@ export function DraftParty<T extends MobileContractFormInput>({
               editable={!disabled}
               maxLength={1000}
             />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {!composer && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {["WhatsApp", "Facebook", "Email", "Điện thoại quốc tế"].map((ch) => (
                 <Chip
                   key={ch}
@@ -616,7 +668,7 @@ export function DraftParty<T extends MobileContractFormInput>({
                   onPress={() => set("contact_channel", ch)}
                 />
               ))}
-            </View>
+            </View>}
             <FormField
               label={`Số / tài khoản / liên kết liên hệ${!customer.phone.trim() ? " *" : ""}`}
               value={customer.contact_detail}
@@ -699,7 +751,7 @@ export function DraftParty<T extends MobileContractFormInput>({
           onChangeText={(value) => set("address", value)}
           editable={!disabled}
           autoComplete="off"
-          multiline
+          multiline={!composer}
           maxLength={4000}
           hint="Ghi số nhà, phường/xã, quận/huyện."
           error={errors.address}
@@ -709,9 +761,9 @@ export function DraftParty<T extends MobileContractFormInput>({
       {identityPhotos}
 
       <Card style={{ gap: 14 }}>
-        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800" }}>
+        {!composer && <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800" }}>
           Thông tin người thân
-        </Text>
+        </Text>}
         {d.relatives.map((row, index) => (
           <View
             key={index}
@@ -724,10 +776,10 @@ export function DraftParty<T extends MobileContractFormInput>({
           >
             <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "700" }}>
               Người thân {index + 1}
-              {!d.reservation && index < requirements.relatives ? " · cần khi in" : ""}
+              {!composer && !d.reservation && index < requirements.relatives ? " · cần khi in" : ""}
             </Text>
             <FormField
-              label={`Họ tên người thân ${index + 1}`}
+              label={`Họ tên người thân ${index + 1}${composer && !d.reservation && index < requirements.relatives ? ' · cần khi in' : ''}`}
               value={row.name}
               editable={!disabled}
               onChangeText={(value) => relative(index, "name", value)}
@@ -735,7 +787,7 @@ export function DraftParty<T extends MobileContractFormInput>({
               error={errors[`relative_${index}_name`]}
             />
             <FormField
-              label={`Quan hệ người thân ${index + 1}`}
+              label={`Quan hệ người thân ${index + 1}${composer && !d.reservation && index < requirements.relatives ? ' · cần khi in' : ''}`}
               value={row.relationship}
               editable={!disabled}
               onChangeText={(value) => relative(index, "relationship", value)}
@@ -743,7 +795,7 @@ export function DraftParty<T extends MobileContractFormInput>({
               error={errors[`relative_${index}_relationship`]}
             />
             <FormField
-              label={`SĐT người thân ${index + 1}`}
+              label={`SĐT người thân ${index + 1}${composer && !d.reservation && index < requirements.relatives ? ' · cần khi in' : ''}`}
               value={row.phone}
               editable={!disabled}
               onChangeText={(value) => relative(index, "phone", value)}
@@ -770,9 +822,13 @@ export function DraftVehicleLines<T extends MobileContractFormInput>({
   errors,
   onPickVehicle,
   branchName,
+  composer = false,
+  vehicleStatus,
 }: Props<T> & {
   onPickVehicle?: (index: number) => void;
   branchName?: string;
+  composer?: boolean;
+  vehicleStatus?: (vehicleId: string) => ReactNode;
 }) {
   const theme = useTheme();
   const d = input.draft;
@@ -787,7 +843,7 @@ export function DraftVehicleLines<T extends MobileContractFormInput>({
             >
               Thông tin xe thuê số {index + 1}
             </Text>
-            {(d.vehicles.length > 1 || row.id) && (
+            {(d.vehicles.length > 1 || (!composer && row.id)) && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Bỏ xe ${index + 1}`}
@@ -815,6 +871,7 @@ export function DraftVehicleLines<T extends MobileContractFormInput>({
             )}
           </View>
 
+          {composer && <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>Chọn xe thuê *</Text>}
           {onPickVehicle && (
             <Button
               size="sm"
@@ -867,6 +924,7 @@ export function DraftVehicleLines<T extends MobileContractFormInput>({
             </Text>
           )}
 
+          {!!row.id && vehicleStatus?.(row.id)}
           <FormField
             label="Tên người lái"
             value={row.driver_name}
@@ -1057,10 +1115,12 @@ export function DraftFees<T extends MobileContractFormInput>({
   disabled,
   errors,
   editingIssued = false,
+  composer = false,
   evidencePhotos,
   pickedVehiclePricing,
 }: Props<T> & {
   editingIssued?: boolean;
+  composer?: boolean;
   evidencePhotos?: ReactNode;
   pickedVehiclePricing?: { dailyPrice?: number | null; monthlyPrice?: number | null } | null;
 }) {
@@ -1123,7 +1183,7 @@ export function DraftFees<T extends MobileContractFormInput>({
       unit_price: resolvedUnitPrice,
     };
     let nextTotal = d.total_amount;
-    if (!editingIssued) {
+    if (!editingIssued && !composer) {
       if (d.reservation) {
         if (resolvedUnitPrice && /^\d+$/.test(resolvedUnitPrice) && (!d.total_amount || d.total_amount === "0")) {
           nextTotal = resolvedUnitPrice;
@@ -1168,9 +1228,9 @@ export function DraftFees<T extends MobileContractFormInput>({
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean);
-    return (
+    const methods = (
       <View style={{ gap: 6 }}>
-        <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>{label}</Text>
+        {!composer && <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>{label}</Text>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {EXPECTED_METHODS.map((method) => {
             const active = selected.includes(method);
@@ -1195,6 +1255,7 @@ export function DraftFees<T extends MobileContractFormInput>({
         </View>
       </View>
     );
+    return composer ? <View style={{ gap: 4 }}><Text style={{color:theme.text,fontWeight:"600"}}>{label}</Text><Disclosure title="Chọn một hoặc nhiều hình thức">{methods}</Disclosure></View> : methods;
   }
 
   const totalDue = (d.reservation ? 0 : depositAmountNum) + totalAmountNum;
@@ -1215,6 +1276,7 @@ export function DraftFees<T extends MobileContractFormInput>({
       <DraftSection title="Phí thuê xe">
         <ChoiceField
           label="Kỳ tính tiền thuê"
+          mode={composer ? "modal" : undefined}
           value={d.package_name}
           disabled={disabled}
           choices={[
@@ -1238,7 +1300,7 @@ export function DraftFees<T extends MobileContractFormInput>({
           disabled={disabled}
           error={errors.unit_price}
           hint={
-            !editingIssued
+            !editingIssued && !composer
               ? `Đơn giá cho toàn bộ xe trong hợp đồng / ${unitLabel}. Không nhân thêm số xe.`
               : "Đơn giá và tổng tiền theo hợp đồng đã lưu."
           }
@@ -1253,7 +1315,7 @@ export function DraftFees<T extends MobileContractFormInput>({
         />
         {renderExpectedMethods("payment_method", "Hình thức dự kiến thu thuê/phí")}
 
-        {vehicleCount > 1 && !editingIssued && unitPriceNum > 0 && (
+        {vehicleCount > 1 && !editingIssued && !composer && unitPriceNum > 0 && (
           <Button
             size="sm"
             secondary
@@ -1265,7 +1327,7 @@ export function DraftFees<T extends MobileContractFormInput>({
           />
         )}
 
-        {suggestedBase > 0 && (
+        {suggestedBase > 0 && (!composer || quote?.total_amount === totalAmountNum) && (
           <View
             style={{
               padding: 10,
@@ -1399,7 +1461,7 @@ export function DraftFees<T extends MobileContractFormInput>({
         />
       </DraftSection>
 
-      <DraftSection title="Tổng giá trị hợp đồng">
+      <DraftSection title={composer ? "" : "Tổng giá trị hợp đồng"}>
         <MoneyField
           label="Tổng tiền thuê và phí khác (VNĐ)"
           value={d.total_amount}
@@ -1423,14 +1485,14 @@ export function DraftFees<T extends MobileContractFormInput>({
               : "Gồm cọc + tiền thuê + phí khác. Đây là số cần thu, chưa phải tiền đã nhận."
           }
         />
-        {!editingIssued && (
+        {(!editingIssued || composer) && (
           <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
-            Bấm Hoàn tất & thanh toán để xác nhận tiền đã nhận, chọn tài khoản/tiền mặt và lưu hợp đồng.
+            Bấm Hoàn tất & thanh toán để xác nhận tiền đã nhận, chọn tài khoản/tiền mặt và lưu hợp đồng. Có thể ghi nhận đã thanh toán đủ, thu một phần hoặc chưa thu.
           </Text>
         )}
       </DraftSection>
 
-      {(d.ownership ||
+      {!composer && (d.ownership ||
         input.rental_type === "ownership" ||
         input.rental_type === "ownership_cd" ||
         !!d.custom_installments?.length) && (

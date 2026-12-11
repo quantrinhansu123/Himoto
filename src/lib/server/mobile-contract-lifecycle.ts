@@ -61,6 +61,7 @@ function project(context: ContractLifecycleContext, user: SessionUser): MobileLi
   if (context.status === 'reserved') { try { suggestedResumeEnd = resumedHoldEnd(context, localLifecycleTime()); } catch { suggestedResumeEnd = addRentalMonths(localLifecycleTime(), 1); } }
   const result = {
     id: context.id, code: context.code, status: context.status, revision: context.revision, ownership: context.ownership, overdue: context.overdue,
+    rentalType: context.rental_type, contractTypeName: context.contract_type_name,
     items: context.items.map(i => ({ id: i.id, vehicleId: i.vehicle_id, name: i.name, license: i.license, startsAt: i.rent_at, endsAt: i.return_at, completedAt: i.completed_at, reconciled: i.return_reconciled === true })),
     allReturned: context.all_returned, returnedCount: context.returned_count, totalAmount: context.total_amount, rentalPaid: context.paid_amount, remaining: context.remaining,
     depositHeld: context.deposit_held, overpayment: context.overpayment, settled: context.settled, settlementNote: context.settlement_note,

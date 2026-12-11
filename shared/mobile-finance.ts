@@ -2,6 +2,10 @@ import type { MobileCollectionMethod, MobileWriteReceipt } from "./mobile-contra
 
 export const MOBILE_PAYMENT_PURPOSES = ["debt", "renewal", "deposit", "extra", "deposit_refund", "rental_refund"] as const;
 export type MobilePaymentPurpose = (typeof MOBILE_PAYMENT_PURPOSES)[number];
+export function defaultCashbookPaymentPurpose(remaining: number | null, depositHeld: number | null) {
+  if (remaining !== null && remaining > 0) return "debt";
+  return depositHeld !== null && depositHeld > 0 ? "deposit_refund" : "extra";
+}
 export const PAYMENT_PURPOSE_LABELS: Record<MobilePaymentPurpose, string> = {
   debt: "Thu công nợ còn thiếu", deposit: "Thu tiền cọc còn thiếu", extra: "Thêm phiếu thu (thu khác)",
   renewal: "Thu tiền gia hạn",

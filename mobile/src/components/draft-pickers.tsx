@@ -357,6 +357,7 @@ export function DraftVehiclePicker({
   initialStore,
   selectedIds,
   lifecycleId,
+  composerId,
   rentalWindow,
   ownershipStoreIds,
   historical = false,
@@ -368,6 +369,7 @@ export function DraftVehiclePicker({
   initialStore: string;
   selectedIds: string[];
   lifecycleId?: string;
+  composerId?: string;
   rentalWindow?: { startsAt: string; endsAt: string; draftId?: number };
   ownershipStoreIds?: number[];
   historical?: boolean;
@@ -390,6 +392,7 @@ export function DraftVehiclePicker({
       "draft-vehicle-picker",
       session?.user.id,
       lifecycleId,
+      composerId,
       effectiveStore,
       settled,
     ],
@@ -401,6 +404,7 @@ export function DraftVehiclePicker({
         page: String(pageParam),
         search: settled,
         ...(effectiveStore ? { store: effectiveStore } : {}),
+        ...(composerId ? { for_contract: composerId } : {}),
       }).toString();
       return lifecycleId ? api!.lifecycleInventory(lifecycleId, params, signal) : api!.draftInventory(params, signal);
     },
@@ -413,8 +417,8 @@ export function DraftVehiclePicker({
     queries: api && checkWindow ? pages.filter(page => page.rows.length > 0).map(page => {
       const input = { ...checkWindow, vehicleIds: page.rows.map(row => Number(row.vehicle.id)) };
       return {
-        queryKey: ["draft-vehicle-picker-availability", session?.user.id, input],
-        queryFn: ({ signal }: { signal: AbortSignal }) => api.draftAvailability(input, signal),
+        queryKey: ["draft-vehicle-picker-availability", session?.user.id, composerId, input],
+        queryFn: ({ signal }: { signal: AbortSignal }) => api.draftAvailability(input, signal, composerId),
         gcTime: 0,
         retry: false,
       };

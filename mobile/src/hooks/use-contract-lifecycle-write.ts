@@ -34,7 +34,7 @@ export function useContractLifecycleWrite(id: string) {
     }
   });
   const entry = pending || query.data?.entry || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['vehicle'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
+  function invalidate() { for (const queryKey of [['record'], ['contract-detail'], ['contract-detail-lifecycle'], ['catalogue'], ['overview'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['vehicle'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
   async function save(input: MobileLifecycleInput) {
     if (!api || !scope || query.isError || entry || running.current || !query.data?.context) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');

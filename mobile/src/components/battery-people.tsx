@@ -1,19 +1,35 @@
 import {useEffect,useRef,useState} from 'react';
-import {Text,View} from 'react-native';
+import {Pressable,Text,View} from 'react-native';
 import {useQuery} from '@tanstack/react-query';
 import type {MobileDraftCustomer} from '../../../shared/mobile-contract';
+import {batterySearchFold} from '../../../shared/battery-contracts';
 import {batteryCustomerValues,batteryCustomerSnapshot,missingBatteryCustomer,type BatteryCustomerValues} from '../../../shared/battery-customer';
 import {useSession} from '@/providers/session';
 import {useTheme} from '@/theme';
 import {Button,Card,InlineError} from './ui';
-import {ChoiceField,FormField} from './form-fields';
+import {FormField} from './form-fields';
 
 export function BatteryStaffPicker({value,onChange,disabled}:{value:string;onChange:(name:string)=>void;disabled:boolean}){
-  const{api,session}=useSession(),theme=useTheme(),query=useQuery({queryKey:['battery-staff',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores],queryFn:({signal})=>api!.batteryStaff(signal),retry:false});
-  return <View style={{gap:12}}><FormField label="Nhân viên ký hợp đồng pin" value={value} onChangeText={onChange} editable={!disabled} maxLength={120}/>
-    <ChoiceField label="Gợi ý nhân viên ký hợp đồng pin" value="" choices={[{value:'',label:query.isPending?'Đang đọc nhân viên…':'Chọn nhân viên hoặc nhập trực tiếp'},...(query.data?.rows||[]).map(p=>({value:String(p.id),label:p.name}))]} disabled={disabled||query.isPending||query.isError} searchable onChange={id=>{const person=query.data?.rows.find(p=>String(p.id)===id);if(person)onChange(person.name);}}/>
-    {query.isError&&<><InlineError message={query.error.message}/><Button secondary label="Tải lại gợi ý nhân viên pin" disabled={disabled} onPress={()=>void query.refetch()}/></>}
-    <Text style={{color:theme.muted,fontSize:13,lineHeight:21}}>Chọn gợi ý chỉ điền tên nhân viên trên hợp đồng. Có thể tiếp tục sửa tên đang nhập.</Text>
+  const {api,session}=useSession(), theme=useTheme();
+  const [open,setOpen]=useState(false);
+  const blur=useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const query=useQuery({
+    queryKey:['battery-staff',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores],
+    queryFn:({signal})=>api!.batteryStaff(signal), enabled:open&&!disabled, retry:false,
+  });
+  useEffect(() => () => clearTimeout(blur.current), []);
+  const matches=(query.data?.rows||[]).filter(person => batterySearchFold(person.name).includes(batterySearchFold(value.trim()))).slice(0,8);
+  return <View style={{gap:4}}>
+    <FormField label="Nhân viên (NV)" value={value} onChangeText={onChange} editable={!disabled} maxLength={120}
+      onFocus={() => { clearTimeout(blur.current); setOpen(true); }}
+      onBlur={() => { blur.current=setTimeout(() => setOpen(false),180); }} />
+    {open && !disabled && matches.length > 0 && <View accessibilityRole="list" style={{borderWidth:1,borderColor:theme.border,borderRadius:8}}>
+      {matches.map(person => <Pressable key={person.id} accessibilityRole="button" onPress={() => {
+        clearTimeout(blur.current); onChange(person.name); setOpen(false);
+      }} style={{minHeight:44,justifyContent:'center',paddingHorizontal:10}}>
+        <Text style={{color:theme.text}}>{person.name}</Text>
+      </Pressable>)}
+    </View>}
   </View>;
 }
 export function BatteryCustomerPicker({value,onChange,disabled}:{value:BatteryCustomerValues;onChange:(next:BatteryCustomerValues)=>void;disabled:boolean}){
@@ -39,8 +55,8 @@ export function BatteryCustomerPicker({value,onChange,disabled}:{value:BatteryCu
   },[api,input,retry,allowed]);
   if(!allowed)return <Text style={{color:theme.muted,lineHeight:24}}>Tài khoản chưa có quyền tra cứu khách hàng. Nhập thông tin bên thuê trực tiếp.</Text>;
   function choose(person:MobileDraftCustomer){if(disabled)return;onChange(batteryCustomerValues(person.id,person.details));setMatches([]);setHasMore(false);setKept(false);setState('found');}
-  return <View style={{gap:14}}><FormField label="Tra cứu CCCD hoặc SĐT khách thuê pin" value={input} onChangeText={next=>{setInput(next);setState('idle');setMatches([]);setHasMore(false);setKept(false);setError('');}} editable={!disabled} keyboardType="number-pad" maxLength={32} hint="Nhập đủ 9–13 số để tra cứu chính xác trên tất cả cơ sở."/>
-    <Text accessibilityLiveRegion="polite" style={{color:theme.muted,lineHeight:24}}>{state==='loading'?'Đang tra cứu khách hàng…':state==='found'?`Đã chọn khách hàng #${value.customer_id} · Thông tin đã tự điền`:state==='missing'?'Chưa có khách hàng này trong hệ thống. Nhập thông tin bên thuê bên dưới.':state==='matches'?`Tìm thấy ${matches.length} hồ sơ. Chọn đúng khách hàng bên dưới.`:'Nhập CCCD/CMND hoặc số điện thoại để tự điền thông tin khách.'}</Text>
+  return <View style={{gap:14}}><FormField label="Tra cứu theo CCCD / CMND hoặc SĐT" placeholder="CCCD/CMND hoặc SĐT · Tất cả cơ sở" value={input} onChangeText={next=>{setInput(next);setState('idle');setMatches([]);setHasMore(false);setKept(false);setError('');}} editable={!disabled} keyboardType="number-pad" maxLength={32}/>
+    <Text accessibilityLiveRegion="polite" style={{color:theme.muted,lineHeight:24}}>{state==='loading'?'Đang tra cứu khách hàng…':state==='found'?`Đã chọn khách hàng #${value.customer_id} · Thông tin đã tự động điền`:state==='missing'?'Chưa có khách hàng này trong hệ thống. Nhập thông tin Bên B bên dưới.':state==='matches'?`Tìm thấy ${matches.length} hồ sơ. Chọn đúng khách hàng bên dưới.`:'Nhập CCCD/CMND hoặc số điện thoại (9–13 số) để tự điền thông tin khách.'}</Text>
     {kept&&<Text style={{color:theme.muted,lineHeight:24}}>Đã giữ thông tin anh vừa sửa trong khi tra cứu. Chọn hồ sơ bên dưới nếu muốn thay thông tin bên thuê.</Text>}
     {matches.map(person=><Card key={person.id} style={{gap:10}}><Text style={{color:theme.text,fontSize:18,fontWeight:'700'}}>{person.details.name||'Chưa có tên'} · #{person.id}</Text><Text style={{color:theme.muted,lineHeight:23}}>{person.details.phone||'Chưa có SĐT'} · CCCD {person.details.id_card||'Chưa có'} · {person.storeName||'Chưa có cơ sở'}</Text><Button secondary label={`Chọn khách thuê pin #${person.id}`} disabled={disabled} onPress={()=>choose(person)}/></Card>)}
     {hasMore&&<Text style={{color:theme.muted,lineHeight:24}}>Còn hồ sơ cùng thông tin tra cứu. Kiểm tra mã khách và cơ sở trước khi chọn.</Text>}

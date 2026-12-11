@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { Platform, Text, View } from 'react-native';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { uuid } from 'expo';
 import { Camera, Film, ImagePlus, RotateCcw, Trash2, Video } from 'lucide-react-native';
 import type { MobileDraftVehicle } from '@himoto/mobile-contract';
 import type { useContractPhotos } from '@/hooks/use-contract-photos';
@@ -13,6 +16,10 @@ import { useTheme } from '@/theme';
 import { Button, Card, InlineError } from './ui';
 import { BillPhoto, PhotoGrid, PhotoGridCell } from './bill-photo';
 import { ChoiceField } from './form-fields';
+import { useSession } from '@/providers/session';
+import type { MobileMediaIdentity, MobileMediaPhoto } from '../../../shared/mobile-record-media';
+import { RecordVideoPlayer } from './record-video-player';
+import { ConfirmEdit } from './editor-sheet';
 
 export type ContractPhotoMode = 'customer' | 'license' | 'plates' | 'vehicle' | 'evidence';
 
@@ -35,6 +42,7 @@ export function ContractPhotoFields({
   foreign = false,
   canOcr,
   hint,
+  composerId,
 }: {
   photos: ReturnType<typeof useContractPhotos>;
   vehicles: MobileDraftVehicle[];
@@ -44,8 +52,49 @@ export function ContractPhotoFields({
   foreign?: boolean;
   canOcr: boolean;
   hint?: string;
+  composerId?: number;
 }) {
   const theme = useTheme();
+  const { api, session } = useSession();
+  const cache = useQueryClient();
+  const [removing, setRemoving] = useState<MobileMediaPhoto | null>(null), [deleting, setDeleting] = useState(false);
+  const [viewingVideo, setViewingVideo] = useState(''), [savedError, setSavedError] = useState('');
+  const target: MobileMediaIdentity = { entity: 'contracts', id: composerId || 0, kind: 'rental', referenceId: composerId || 0 };
+  const saved = useQuery({
+    queryKey: ['composer-media', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, composerId],
+    enabled: !!composerId && !!api, retry: false, staleTime: 30000,
+    queryFn: async ({ signal }) => {
+      const first = await api!.recordMedia(target, 1, signal);
+      const rows = [...first.rows];
+      let more = first.hasMore;
+      for (let page = 2; more; page++) {
+        const next = await api!.recordMedia(target, page, signal);
+        if (next.target.snapshot !== first.target.snapshot) throw Error('Hồ sơ ảnh vừa thay đổi. Làm mới để xem lại.');
+        rows.push(...next.rows);
+        more = next.hasMore;
+      }
+      return rows;
+    },
+  });
+  const savedRows = saved.data || [];
+  async function deleteSaved() {
+    if (!removing || deleting || !api) return;
+    setDeleting(true);
+    setSavedError('');
+    try {
+      const info = await api.mediaSlotInfo(target, removing.slot);
+      if (info.photo?.revision !== removing.revision) throw Error('Tệp đã thay đổi. Làm mới rồi chọn lại.');
+      await api.deleteRecordMedia(info, uuid.v4().toLowerCase());
+      for (const queryKey of [['composer-media'], ['record-media'], ['contract-photos-tab'], ['telegram']]) {
+        void cache.invalidateQueries({ queryKey });
+      }
+      setRemoving(null);
+    } catch (cause) {
+      setSavedError((cause as Error).message);
+      setRemoving(null);
+      void saved.refetch();
+    } finally { setDeleting(false); }
+  }
   const resolvedMode: ContractPhotoMode = mode ?? (plates ? 'plates' : 'evidence');
   const locked = disabled || photos.picking || photos.pickingVideo;
 
@@ -71,7 +120,7 @@ export function ContractPhotoFields({
             .map((v) => ({ key: `plate-${v.id}`, label: `Biển số ${v.license || v.name}` })),
         ];
       case 'vehicle': {
-        const filledKeys = new Set(photos.photos.map((p) => photoBaseSlot(p.slot)));
+        const filledKeys = new Set([...photos.photos, ...savedRows].map((p) => photoBaseSlot(p.slot)));
         let lastVisible = 5;
         ALL_VEHICLE_SLOTS.forEach((slot, idx) => {
           if (filledKeys.has(slot.key) && idx + 1 > lastVisible) {
@@ -96,6 +145,8 @@ export function ContractPhotoFields({
     slots.some((s) => matchesSlot(p.slot, s.key)),
   );
   const sectionVideos = resolvedMode === 'vehicle' ? photos.videos : [];
+  const savedImages = savedRows.filter(row => row.kind === 'image' && slots.some(slot => matchesSlot(row.slot, slot.key)));
+  const savedVideos = resolvedMode === 'vehicle' ? savedRows.filter(row => row.kind === 'video' && /^rental-video-[1-3]$/.test(row.slot)) : [];
 
   const title = (() => {
     switch (resolvedMode) {
@@ -117,20 +168,20 @@ export function ContractPhotoFields({
     (() => {
       switch (resolvedMode) {
         case 'customer':
-          return 'Tối đa 2 ảnh mỗi mục. Chọn nhiều ảnh từ thư viện hoặc chụp từng mặt. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.';
+          return composerId ? 'Tối đa 2 ảnh. Chọn nhiều ảnh từ thư viện. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.' : 'Tối đa 2 ảnh mỗi mục. Chọn nhiều ảnh từ thư viện hoặc chụp từng mặt. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.';
         case 'license':
-          return 'Chụp hoặc chọn ảnh giấy phép lái xe để AI tự điền số và ngày cấp.';
+          return composerId ? 'Tối đa 1 ảnh. Chọn nhiều ảnh từ thư viện. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.' : 'Chụp hoặc chọn ảnh giấy phép lái xe để AI tự điền số và ngày cấp.';
         case 'plates':
-          return 'Quét biển số chỉ tự chọn khi kho có đúng một xe khớp. Ảnh chưa đối chiếu vẫn được giữ trong bản nháp.';
+          return composerId ? 'Tối đa 2 ảnh. Chọn nhiều ảnh từ thư viện. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.' : 'Quét biển số chỉ tự chọn khi kho có đúng một xe khớp. Ảnh chưa đối chiếu vẫn được giữ trong bản nháp.';
         case 'vehicle':
           return 'Không giới hạn số ảnh. Có thể tải thêm nhiều đợt. Tối đa 3 video; mỗi video tối đa 60 giây / 45 MB. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.';
         case 'evidence':
-          return 'Chụp hợp đồng giấy đã ký và bill CK / tổng tiền mặt. Lưu cùng bản nháp, gửi Telegram khi bấm Gửi toàn bộ.';
+          return composerId ? 'Không giới hạn số ảnh. Có thể tải thêm nhiều đợt. Chọn nhiều ảnh từ thư viện. Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.' : 'Chụp hợp đồng giấy đã ký và bill CK / tổng tiền mặt. Lưu cùng bản nháp, gửi Telegram khi bấm Gửi toàn bộ.';
       }
     })();
 
   const hasBulkPhotos =
-    resolvedMode === 'customer' || resolvedMode === 'vehicle' || resolvedMode === 'evidence';
+    (!composerId && resolvedMode === 'customer') || resolvedMode === 'vehicle' || resolvedMode === 'evidence';
   const showOcrFeedback =
     resolvedMode === 'customer' || resolvedMode === 'license' || resolvedMode === 'plates';
 
@@ -140,8 +191,12 @@ export function ContractPhotoFields({
         <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>
           {title}
         </Text>
-        <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{description}</Text>
+        {!!composerId && resolvedMode === 'evidence' && <Text style={{ color: theme.muted, fontSize: 13 }}>
+          Bộ hợp đồng: {[...sectionPhotos, ...savedImages].filter(row => matchesSlot(row.slot, 'rental-document-1')).length} ảnh. Có thể chọn nhiều ảnh cho bộ hợp đồng 4 tờ và bổ sung sau.
+        </Text>}
+        {(!composerId || hasBulkPhotos) && <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{description}</Text>}
       </View>
+      {!!(savedError || saved.error) && <InlineError message={savedError || saved.error!.message} />}
 
       {hasBulkPhotos && (
         <View style={{ gap: 8 }}>
@@ -159,7 +214,7 @@ export function ContractPhotoFields({
                   const targetKeys =
                     resolvedMode === 'vehicle'
                       ? ALL_VEHICLE_SLOTS.map((s) => s.key)
-                      : slots.map((s) => s.key);
+                      : composerId && resolvedMode === 'evidence' ? ['rental-document-1'] : slots.map((s) => s.key);
                   void photos.pickMany(targetKeys);
                 }}
               />
@@ -171,7 +226,7 @@ export function ContractPhotoFields({
                 secondary
                 icon={<Video size={15} color={theme.text} />}
                 label="Chọn video"
-                disabled={locked || sectionVideos.length >= 3}
+                disabled={locked || sectionVideos.length + savedVideos.length >= 3}
                 loading={photos.pickingVideo}
                 onPress={() => {
                   void photos.pickVideo(undefined, false);
@@ -181,8 +236,8 @@ export function ContractPhotoFields({
           </View>
           <Text style={{ color: theme.muted, fontSize: 12.5 }}>
             {resolvedMode === 'vehicle'
-              ? `${sectionPhotos.length} ảnh · ${sectionVideos.length} / 3 video`
-              : `${sectionPhotos.length} ảnh đã chọn`}
+              ? `${sectionPhotos.length + savedImages.length} ảnh · ${sectionVideos.length + savedVideos.length} / 3 video`
+              : `${sectionPhotos.length + savedImages.length} ảnh${composerId ? '' : ' đã chọn'}`}
           </Text>
         </View>
       )}
@@ -221,8 +276,11 @@ export function ContractPhotoFields({
           >
             <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>
               {slot.label}
-              {slotRows.length > 0 ? ` (${slotRows.length})` : ''}
+              {!composerId && slotRows.length > 0 ? ` (${slotRows.length})` : ''}
             </Text>
+            {savedImages.filter(row => row.readable && matchesSlot(row.slot, slot.key)).map(row => <BillPhoto key={row.slot}
+              compact context="hợp đồng" source={api!.recordMediaImageSource(target, row)} label={slot.label}
+              onDelete={disabled ? undefined : () => setRemoving(row)} deleteDisabled={locked || deleting} />)}
             {scanBlocked && (
               <Text style={{ color: theme.warning, fontSize: 12.5, lineHeight: 18 }}>
                 Bấm “Thêm xe” tạo dòng trống trước khi quét biển số mới, hoặc chọn ô biển số của xe đã chọn bên dưới.
@@ -254,6 +312,9 @@ export function ContractPhotoFields({
                 }}
               />
             </View>
+            {!!composerId && <Text style={{ color: theme.muted, fontSize: 12 }}>
+              Có thể chọn nhiều ảnh cùng lúc hoặc chụp thêm, ảnh mới được thêm vào hồ sơ.
+            </Text>}
             {slotRows.length > 0 && (
               <PhotoGrid>
                 {slotRows.map((row, index) => (
@@ -314,10 +375,11 @@ export function ContractPhotoFields({
       {resolvedMode === 'vehicle' && (
         <View style={{ gap: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.border }}>
           <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: '800' }}>
-            Video tình trạng xe ({sectionVideos.length}/3)
+            {!composerId && `Video tình trạng xe (${sectionVideos.length}/3)`}
           </Text>
           {VEHICLE_VIDEO_SLOTS.map((slot) => {
             const vid = sectionVideos.find((v) => v.slot === slot.key);
+            const savedVideo = savedVideos.find(row => row.slot === slot.key);
             return (
               <View
                 key={slot.key}
@@ -333,6 +395,10 @@ export function ContractPhotoFields({
                 <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>
                   {slot.label}
                 </Text>
+                {savedVideo?.readable && (viewingVideo === savedVideo.slot
+                  ? <RecordVideoPlayer source={api!.recordVideoSource(target, savedVideo)} label={slot.label} />
+                  : <Button size="sm" secondary label="Xem video" onPress={() => setViewingVideo(savedVideo.slot)} />)}
+                {savedVideo && !disabled && <Button size="sm" secondary danger label="Xóa video" onPress={() => setRemoving(savedVideo)} />}
                 {vid ? (
                   <>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -352,7 +418,7 @@ export function ContractPhotoFields({
                       onPress={() => { void photos.removeVideo(vid.id); }}
                     />
                   </>
-                ) : (
+                ) : !savedVideo && (
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     {Platform.OS !== 'web' && (
                       <Button
@@ -385,6 +451,8 @@ export function ContractPhotoFields({
           })}
         </View>
       )}
+      {removing && <ConfirmEdit title="Xóa tệp đã lưu?" message={removing.label} confirmLabel="Xóa tệp"
+        busy={deleting} onCancel={() => setRemoving(null)} onConfirm={() => void deleteSaved()} />}
     </Card>
   );
 }

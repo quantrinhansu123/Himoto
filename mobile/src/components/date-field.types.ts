@@ -4,6 +4,8 @@ export interface DateFieldProps {
   onChange: (value: string) => void;
   disabled?: boolean;
   error?: string;
+  hideLabel?: boolean;
+  showClear?: boolean;
 }
 export function dateLabel(value: string) {
   return value ? value.split("-").reverse().join("/") : "Chọn ngày";

@@ -7,6 +7,7 @@ const { printFailure } = domain(path.resolve('mobile/src/lib/print-feedback'));
 const checks = [], pushed = [], states = [], printed = [];
 let cursor = 0, tab = 'customer', printError = null, pdfCalls = 0;
 const document = { id: 17, code: 'QA-17', revision: '123', version: '', versionLabel: 'Hợp đồng hiện tại', html: '<!doctype html><html><body>QA contract</body></html>', portrait: false, preview: false, qrIncluded: false, notices: [], versions: [], generatedAt: '2026-11-17T00:00:00Z' };
+const contractDetail = { id: 17, code: 'QA-17', status: 'renting', customer: { id: 21 }, vehicles: [], platePhotos: [{ vehicleId: '42', label: 'Biển số QA-42' }] };
 const react = { useEffect() {}, useRef: value => ({ current: value }), useState(value) {
   const at = cursor++; return [at === 0 && tab ? tab : value, next => { states[at] = next; }];
 } };
@@ -20,26 +21,33 @@ const deps = {
   '@/providers/session': { useSession: () => ({ api: {}, session: { user: { permissions: ['contracts.read'] } } }) },
   '@/theme': { useTheme: () => primitive, dateTime: String, money: String }, './ui': { Button: 'Button', Card: 'Card', InfoBanner: 'InfoBanner', InlineError: 'InlineError', KeyValueRow: 'KeyValueRow', StateView: 'StateView', StatusBadge: 'StatusBadge' },
   './editor-sheet': { ConfirmEdit: 'ConfirmEdit' }, './toast': { toast: { success() {}, info() {}, warning() {}, error() {}, show() {} } },
-  '../../../shared/contract-telegram': domain(path.resolve('shared/contract-telegram')),
-  '../../../shared/rental-time': domain(path.resolve('shared/rental-time')),
-  '../../../shared/payment-methods': domain(path.resolve('shared/payment-methods')),
+  './file-export-button': { FileExportButton: 'FileExportButton' },
+  './inline-record-media': { InlineRecordMedia: 'InlineRecordMedia' },
+  './contract-detail-panels': Object.fromEntries(['ContractCustomerPanel','ContractCostsPanel','ContractLifecyclePanel','ContractBatteryPanel'].map(name => [name, name])),
   './section-tabs': { SectionTabs: 'SectionTabs' }, './contract-approval-summary': { ContractApprovalSummary: 'Approval' }, './contract-photos-tab': { ContractPhotosTab: 'ContractPhotosTab' }, './collapsible-list': { CollapsibleList: 'CollapsibleList' }, './form-fields': { ChoiceField: 'ChoiceField' }, './print-paper': { PrintPaper: 'PrintPaper' },
-  '@tanstack/react-query': { useQuery: ({ queryKey } = {}) => ({ data: queryKey?.[0] === 'contract-detail' ? undefined : document }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
+  '@tanstack/react-query': { useQuery: ({ queryKey } = {}) => ({ data: queryKey?.[0] === 'contract-detail' ? contractDetail : document }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
   'expo-file-system': { File: class {}, Paths: { cache: { uri: 'file:///cache/' } } }, expo: { uuid: {} },
   'expo-print': { Orientation: { portrait: 'portrait', landscape: 'landscape' }, async printAsync(options) { printed.push(options); if (printError) throw printError; }, async printToFileAsync() { pdfCalls++; throw Error('Synthetic PDF failure'); } },
 };
 function load(file) {
   const mod = { exports: {} }, code = ts.transpileModule(fs.readFileSync(file,'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
-  new Function('require','module','exports',code)(name => { assert(Object.hasOwn(deps,name),name); return deps[name]; },mod,mod.exports);
+  new Function('require','module','exports',code)(name => {
+    if (name.startsWith('../../../shared/')) return domain(path.resolve('shared',name.slice('../../../shared/'.length)));
+    assert(Object.hasOwn(deps,name),name); return deps[name];
+  },mod,mod.exports);
   return mod.exports;
 }
 function nodes(value) { return !value || typeof value !== 'object' ? [] : Array.isArray(value) ? value.flatMap(nodes) : [value,...nodes(value.props?.children)]; }
 async function main() {
   const { ContractDetailView } = load('mobile/src/components/contract-detail-view.tsx');
   const detail = ContractDetailView({ record: { id: 17, code: 'QA-17', name: 'Synthetic QA', phone: '', status: 'renting' }, onRefresh() {} });
-  nodes(detail).find(n => n.props?.label === 'Giấy tờ và CCCD trong hợp đồng').props.onPress();
-  assert.deepEqual(pushed.pop(), { pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id: '17', kind: 'rental', referenceId: '17' } });
-  checks.push('Contract documents bind the contract rental album, never a customer with the same numeric ID');
+  const identity = nodes(detail).find(n => n.type === 'InlineRecordMedia' && n.props.title === 'Ảnh CCCD');
+  assert.deepEqual(identity.props.target, { entity: 'customers', id: 21, kind: 'customer', referenceId: 21 });
+  assert.deepEqual(identity.props.detailPhotoSlots.map(s => s.slot), ['id_front', 'id_back']);
+  const plate = nodes(detail).find(n => n.type === 'InlineRecordMedia' && n.props.title === 'Ảnh biển số xe');
+  assert.deepEqual(plate.props.target, { entity: 'contracts', id: 17, kind: 'plate', referenceId: 42 });
+  assert(!nodes(detail).some(n => n.props?.label === 'Ảnh biển số xe' || n.props?.label === 'Giấy tờ và CCCD trong hợp đồng'));
+  checks.push('Contract detail shows customer ID and plate photos inline, with distinct customer, vehicle and contract identities');
   assert(config.catalogueStatuses('customers','',true).includes('draft'));
   assert(!config.catalogueStatuses('contracts','overdue',true).includes('renting'));
   assert.equal(config.catalogueAllLabel('vehicles'),'Đang quản lý');

@@ -42,6 +42,7 @@ const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, '
   '../../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),
   '../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),
   '../../../../shared/mobile-contract-workspaces': workspaces,
+  '../../../../shared/mobile-contract-lifecycle': loadDomain(path.join(root, 'shared/mobile-contract-lifecycle')),
   '@/providers/session': { useSession: () => ({ session: { user }, api, logout: async () => {}, restore: async () => {} }) },
   '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
   '@/hooks/use-pull-to-refresh': { usePullToRefresh: (onRefresh) => ({ refreshing: false, onRefresh }) },
@@ -71,27 +72,43 @@ function reset() {
 }
 const { RecordActionsModal } = load('mobile/src/components/record-actions-modal.tsx');
 const record = { id: 101, code: 'QA-101', name: 'Same Name', status: 'renting', license: 'QA-TEST', reminderEligible: true };
+function actionMenu(kind, row, permissions) {
+  const previous=user;
+  user={...user,permissions};
+  try {
+    return RecordActionsModal({ visible: true, onClose() {}, kind, record: row, permissions });
+  } finally { user=previous; }
+}
 function actions(kind, row = record, permissions = user.permissions) {
-  return nodes(RecordActionsModal({ visible: true, onClose() {}, kind, record: row, permissions })).filter(n => n.type === 'Pressable' && n.key);
+  return nodes(actionMenu(kind,row,permissions)).filter(n => n.type === 'Pressable' && n.key);
 }
 function actionKeys(kind, row, permissions) { return actions(kind, row, permissions).map(n => n.key); }
 async function main() {
   reset();
   assert.deepEqual(actionKeys('contracts'), ['view','telegram','print','qr']);
-  for (const [permission, enabled] of [['contracts.return',['return','swap']], ['contracts.renew',['renew']], ['finance.write',['payment','reminder']], ['contracts.draft',['reminder','battery','contract_edit']]]) {
+  actions('contracts').find(n => n.key === 'print').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname: '/contract-edit/[id]', params: { mode: 'print', id: '101' } });
+  assert(text(actionMenu('contracts',record,user.permissions)).includes('Tài khoản chưa được cấp quyền Lập / sửa hợp đồng.'));
+  for (const [permission, enabled] of [['contracts.return',['return','swap']], ['contracts.renew',['renew']], ['finance.write',['payment','reminder']], ['contracts.draft',['reminder','battery','contract_edit','rental_terms']]]) {
     const keys = actionKeys('contracts', record, ['contracts.read',permission]);
-    for (const key of ['return','swap','renew','payment','reminder','battery','contract_edit']) assert.equal(keys.includes(key), enabled.includes(key), permission + ': ' + key);
+    for (const key of ['return','swap','renew','payment','reminder','battery','contract_edit','rental_terms']) assert.equal(keys.includes(key), enabled.includes(key), permission + ': ' + key);
     for (const extra of ['payment_settlement','battery_swap','bad_debt_recovery','collection_followup']) assert(!keys.includes(extra), 'Extra non-web action must not appear in row menu: ' + extra);
   }
   assert(!actionKeys('contracts', { ...record, status: 'draft' }).includes('draft_edit'));
   assert(actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read','contracts.draft']).includes('draft_edit'));
   assert(!actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read']).includes('telegram'));
+  const editPermissions = ['contracts.read','contracts.draft'];
+  actions('contracts', record, editPermissions).find(n => n.key === 'battery').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname: '/battery-editor/[id]', params: { id: 'new', source: '101' } });
+  assert(!actionKeys('contracts', { ...record, status: 'draft' }, editPermissions).includes('battery'));
+  assert(!actionKeys('contracts', { ...record, monitoring: { rentalType: 'daily', hasBillingPlan: true } }, editPermissions).includes('rental_terms'));
   assert(!actionKeys('contracts', { ...record, reminderEligible: false }, ['contracts.read','finance.write']).includes('reminder'));
   const overdueRow = { ...record, status: 'overdue' };
   const markBadDebt = actions('contracts', overdueRow, ['contracts.read','contracts.return']).find(n => n.key === 'mark_bad_debt');
   assert(markBadDebt, 'Overdue contract must expose Chuyển sang Nợ xấu in row menu');
   markBadDebt.props.onPress(); assert.deepEqual(pushed.pop(), { pathname: '/contract-lifecycle/[id]', params: { id: '101', action: 'mark_bad_debt' } });
   const ownershipRow = { ...record, monitoring: { rentalType: 'ownership' } };
+  assert(!actionKeys('contracts', ownershipRow, editPermissions).includes('rental_terms'));
   assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership_terms'));
   user.role = 'ownership_staff';
   assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership_terms'));
@@ -120,8 +137,12 @@ async function main() {
   const { default: Lifecycle } = load('mobile/src/app/contract-lifecycle/[id].tsx', { '@/components/contract-lifecycle-editor': { ContractLifecycleEditor: 'Lifecycle' } });
   params = { id: '101', action: 'close_bad_debt' }; assert.equal(Lifecycle().props.initialAction, 'close_bad_debt');
   params = { id: '101', action: 'mark_bad_debt' }; assert.equal(Lifecycle().props.initialAction, 'mark_bad_debt');
+  for (const action of ['settle', 'hold', 'update_hold', 'resume', 'complete_hold']) {
+    params = { id: '101', action };
+    assert.equal(Lifecycle().props.initialAction, action);
+  }
   params = { id: '101', action: 'arbitrary' }; assert.equal(Lifecycle().props.initialAction, undefined);
-  checks.push('Lifecycle presets accept close_bad_debt and mark_bad_debt for server review while arbitrary action presets are ignored');
+  checks.push('Lifecycle presets accept the seven approved actions from contract detail and ignore arbitrary action names');
 
   actions('customers').find(n => n.key === 'history').props.onPress();
   const history = pushed.pop(); assert.equal(history.params.customer_id, '101'); assert.equal(history.params.status, 'all'); assert(!Object.hasOwn(history.params, 'search'));

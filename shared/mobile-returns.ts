@@ -18,6 +18,7 @@ export interface MobileReturnPreview {
 
 export interface MobileReturnPreparation {
   id:number;code:string;status:string;storeId:number;revision:string;
+  customerName?:string;activeItemCount?:number;
   available:boolean;blockedReason:string|null;ownership:boolean;holdActive:boolean;completedFromHold:boolean;depositOffsetAllowed?:boolean;
   totalAmount:number|null;rentalPaid:number|null;rentalRemaining:number|null;depositHeld:number;rentalRefundable:number;
   items:{page:number;pages:number;total:number;rows:{
@@ -39,6 +40,7 @@ export function isMobileReturnPreparation(value:unknown):value is MobileReturnPr
     ![value.ownership,value.holdActive,value.completedFromHold].every(row=>typeof row==='boolean')||(value.depositOffsetAllowed!==undefined&&typeof value.depositOffsetAllowed!=='boolean')||!time(value.observedAt)||
     ![value.totalAmount,value.rentalPaid,value.rentalRemaining].every(row=>row===null||money(row))||!money(value.depositHeld)||!money(value.rentalRefundable))return false;
   if(value.available&&(!['renting','overdue','wait_payment'].includes(value.status)||value.totalAmount===null||value.rentalPaid===null||value.rentalRemaining===null))return false;
+  if(value.customerName!==undefined&&!text(value.customerName)||value.activeItemCount!==undefined&&(!money(value.activeItemCount)||value.activeItemCount>1000000))return false;
   if(value.totalAmount!==null&&value.rentalPaid!==null&&value.rentalRemaining!==Math.max((value.totalAmount as number)-(value.rentalPaid as number),0))return false;
   const items=value.items,accounts=value.accounts;
   return object(items)&&positive(items.page)&&positive(items.pages)&&items.page<=items.pages&&money(items.total)&&items.total<=1000000&&(!value.available||items.total>0)&&

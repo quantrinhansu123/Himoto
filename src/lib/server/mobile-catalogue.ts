@@ -100,6 +100,7 @@ export function mobileRecord(
     odometer: kind === "vehicles" ? number(row.odometer) : null,
     ...(kind === "contracts" ? { monitoring: {
       rentalType: text(row.rental_type),
+      hasBillingPlan: Boolean(row.billing_plan_json),
       contractTypeName: text(row.contract_type_name),
       nextDueAt: text(row.billing_next_due_at),
       overdueAt: text(row.billing_overdue_at),

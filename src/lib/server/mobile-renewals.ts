@@ -81,6 +81,7 @@ export async function readMobileRenewalPreparation(user: SessionUser, value: str
         id: context.id, code: context.code, status: context.status, storeId: context.store_id, revision: context.revision,
         available: blockedReason === null, blockedReason, nextVersion,...(backfill?{backfill:true as const}:{}),
         totalAmount: context.total_amount, unitPrice, rentalPaid: context.paid_amount, rentalRemaining: context.remaining,
+        depositPaid: context.deposit_paid, depositHeld: context.deposit_held,
         items: { page, pages, total: items.length, rows: items.slice((page-1)*25, page*25) },
         accounts: (["cash", "transfer", "company_transfer"] as const).flatMap(method => paymentAccounts(context, method).map(account => ({id:account.id,method,label:account.label}))),
         evidence: {requiredForCollection:true,slot,present:!!evidence.rowCount}, revenueSource, observedAt:new Date().toISOString(),

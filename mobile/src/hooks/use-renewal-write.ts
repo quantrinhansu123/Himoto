@@ -25,7 +25,7 @@ export function useRenewalWrite(id: string, dirty: boolean) {
   const disablePrevention = usePreventRemove(!receipt && (dirty || busy || !!key), ({ repeat }) => setExit(() => repeat));
   const current = (at: string | undefined) => alive.current && at === token.current;
   function invalidate() {
-    for (const queryKey of [["renewal-preparation"], ["renewal-bill"], ["finance"], ["record"], ["catalogue"], ["overview"], ["contract-preparation"], ["cashbook"], ["cashbook-accounts"], ["contract-history"]])
+    for (const queryKey of [["renewal-preparation"], ["renewal-bill"], ["finance"], ["record"], ["catalogue"], ["overview"], ["contract-preparation"], ["cashbook"], ["cashbook-accounts"], ["contract-history"], ["contract-photos-tab"], ["telegram"]])
       void cache.invalidateQueries({ queryKey });
   }
   function accept(found: MobileRenewalReceipt) {

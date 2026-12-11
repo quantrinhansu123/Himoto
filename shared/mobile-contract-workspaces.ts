@@ -27,6 +27,7 @@ export function contractWorkspace(value: unknown) {
 }
 export interface MobileContractMonitoring {
   rentalType: string;
+  hasBillingPlan?: boolean;
   contractTypeName: string;
   nextDueAt: string;
   overdueAt: string;
@@ -44,6 +45,7 @@ export function isContractMonitoring(value: unknown): value is MobileContractMon
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
   return ["rentalType", "contractTypeName", "nextDueAt", "overdueAt"].every(key => typeof row[key] === "string")
+    && (row.hasBillingPlan === undefined || typeof row.hasBillingPlan === "boolean")
     && ["dueAmount", "rentalDebt", "lateFeeEstimate", "overdueMinutes", "companyPaidAmount"].every(key => row[key] === null || typeof row[key] === "number" && Number.isFinite(row[key]) && Number(row[key]) >= 0)
     && typeof row.collectionOverdue === "boolean" && ["payment", "return"].includes(String(row.basis))
     && (row.overdueDueAt === undefined || typeof row.overdueDueAt === "string");

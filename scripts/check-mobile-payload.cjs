@@ -10,11 +10,14 @@ async function main() {
   const actor = { id: 7, role: 'staff', permissions: ['vehicles.read'], store_id: 23, scope_all: false };
   try {
     await pg.exec(`CREATE SCHEMA himoto; CREATE ROLE himoto_scoped; GRANT USAGE ON SCHEMA himoto TO himoto_scoped;
+      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,code text);
+      INSERT INTO himoto.stores VALUES(23,'HQ'),(24,'QA'),(25,'DEMO');
       CREATE TABLE himoto.fixture_vehicles(id bigint,name text,license text,type text,status text,store_id bigint,store_name text,from_store_name text,to_store_name text,available boolean);
       INSERT INTO himoto.fixture_vehicles SELECT i,'Xe điện Đỏ '||i,'QA-'||i,'electric',CASE WHEN i%2=0 THEN 'ready' ELSE 'renting' END,
         CASE WHEN i<=250 THEN 23 ELSE 24 END,CASE WHEN i<=250 THEN 'Cơ sở Đà Nẵng' ELSE 'Cơ sở B' END,'','',i%2=0 FROM generate_series(1,500) i;
       CREATE FUNCTION himoto.vehicle_inventory() RETURNS SETOF himoto.fixture_vehicles LANGUAGE sql STABLE AS $$ SELECT * FROM himoto.fixture_vehicles ORDER BY store_name,license,id $$;
-      GRANT SELECT ON himoto.fixture_vehicles TO himoto_scoped;`);
+      INSERT INTO himoto.fixture_vehicles VALUES(501,'Xe Demo','DEMO-501','electric','ready',25,'Demo','','',true);
+      GRANT SELECT ON himoto.fixture_vehicles,himoto.stores TO himoto_scoped;`);
     const page = await readMobileFleetInventory(actor, new URLSearchParams('page=1'));
     assert.equal(page.total, 500); assert.equal(page.scopeCount, 500); assert.equal(page.rows.length, 25); assert.equal(page.pages, 20);
     assert.equal(statements.length, 1); assert(!statements[0].includes('vehicle_rental_blockers')); assert(!statements[0].includes('draft_payload'));
@@ -25,6 +28,9 @@ async function main() {
     const last = await readMobileFleetInventory(actor, new URLSearchParams('page=999999')); assert.equal(last.page, 20); assert.equal(last.rows.length, 25);
     const filtered = await readMobileFleetInventory(actor, new URLSearchParams('store=23&availability=ready&search=da+nang'));
     assert.equal(filtered.total, 125); assert(filtered.rows.every(row => row.available && row.storeId === 23)); assert.equal(filtered.scopeCount, 500);
+    assert(filtered.stores.every(store => store.id !== 25));
+    const demo = await readMobileFleetInventory(actor, new URLSearchParams('store=25'));
+    assert.equal(demo.total, 1); assert.equal(demo.rows[0].id, 501);
     const plate = await readMobileFleetInventory(actor, new URLSearchParams('search=QA500')); assert.equal(plate.total, 1); assert.equal(plate.rows[0].id, 500);
     const none = await readMobileFleetInventory(actor, new URLSearchParams('search=%25')); assert.equal(none.rows.length, 0); assert.equal(none.pages, 1); assert.equal(none.total, 0);
     await assert.rejects(() => readMobileFleetInventory(null, new URLSearchParams()), error => error.status === 403);

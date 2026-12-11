@@ -1,4 +1,6 @@
-import { isContractCustomerPhoto, isContractDocumentPhoto, isContractVehiclePhoto } from '../../../shared/contract-photos';
+import { mergeCustomerOcr } from '../../../shared/mobile-customer-ocr';
+import { plateSelectionIndex } from '../../../shared/mobile-plate-ocr';
+import { contractIssuedEditBlockReason, canAdjustIssuedRentalWindow } from '../../../shared/access-permissions';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,22 +11,28 @@ import type { MobileContractDraft } from '@himoto/mobile-contract';
 import type { MobileContractEditInput } from '../../../shared/mobile-contract-edit';
 import { issuedContractStatuses } from '../../../shared/mobile-contract-edit';
 import { addRentalDays, rentalDayCount } from '../../../shared/rental-time';
-import { canAdjustIssuedRentalWindow } from '../../../shared/access-permissions';
 import { useSession } from '@/providers/session';
-import { dateTime, money, useTheme } from '@/theme';
+import { useTheme } from '@/theme';
 import { useContractEditWrite } from '@/hooks/use-contract-edit-write';
-import { addDraftVehicle, changeDraftTime, chooseDraftCustomer, chooseDraftType, draftSteps, emptyDraftVehicle, shiftDraftStartDate } from '@/lib/draft-form';
+import { addDraftVehicle, changeDraftTime, chooseDraftCustomer, chooseDraftType, clearDraftCustomer, draftSteps, emptyDraftVehicle, shiftDraftStartDate } from '@/lib/draft-form';
+import { isContractCustomerPhoto } from '../../../shared/contract-photos';
 import { contextualStatusLabel } from '@/lib/catalogue-config';
-import { Button, Card, InfoBanner, InlineError, KeyValueRow, SegmentedBar, StateView } from './ui';
+import { Button, Card, InlineError, StateView } from './ui';
 import { ChoiceField, FormField } from './form-fields';
 import { DateField } from './date-field';
 import { RentalDateTime } from './rental-date-time';
 import { ConfirmEdit, EditorSheet } from './editor-sheet';
 import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
 import { PrintPaper } from './print-paper';
-import { DraftCustomerPicker, DraftVehiclePicker } from './draft-pickers';
+import { DraftVehiclePicker } from './draft-pickers';
 import { CustomerCreateSheet } from './customer-editor';
-import { InlineRecordMedia } from './inline-record-media';
+import { useContractPhotos } from '@/hooks/use-contract-photos';
+import { ContractPhotoFields, type ContractPhotoMode } from './contract-photo-fields';
+import { ContractPhotoSave } from './contract-photo-save';
+import { ApiError } from '@/lib/api';
+import { ComposerCustomerLookup } from './composer-customer-lookup';
+import { GPS_POLL_INTERVAL_MS, GPS_STATE_LABELS, GPS_SYNC_STALE_MS } from '../../../shared/gps';
+import { formatDateTime } from '../../../shared/vietnam-format-date';
 import {
   DraftFees,
   DraftParty,
@@ -36,17 +44,27 @@ import {
   DraftVehicleLines,
 } from './draft-document-fields';
 
-export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; initialMode?: 'full' | 'profile' }) {
-  const write = useContractEditWrite(id), theme = useTheme(), cache = useQueryClient();
-  const [editMode, setEditMode] = useState<'full' | 'profile'>(initialMode);
+export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; initialMode?: 'full' | 'profile' | 'print' }) {
+  const printing = initialMode === 'print', profileOnly = initialMode === 'profile';
+  const write = useContractEditWrite(id, printing), theme = useTheme(), cache = useQueryClient();
   const [profileBusy, setProfileBusy] = useState(false);
   const [daysDraft, setDaysDraft] = useState<string | null>(null);
   const [input, setInput] = useState<MobileContractEditInput | null>(null);
   const [step, setStep] = useState(0);
-  const [customerPicker, setCustomerPicker] = useState(false), [vehiclePickerIndex, setVehiclePickerIndex] = useState<number | null>(null), [customerCreate, setCustomerCreate] = useState(false);
+  const [vehiclePickerIndex, setVehiclePickerIndex] = useState<number | null>(null), [customerCreate, setCustomerCreate] = useState(false);
+  const [newIdentity, setNewIdentity] = useState('');
   const [localError, setLocalError] = useState('');
   const [exit, setExit] = useState<(() => void) | null>(null);
   const [printHtml, setPrintHtml] = useState(''), [previewBusy, setPreviewBusy] = useState(false);
+  const [printingPaper, setPrintingPaper] = useState(false), [printError, setPrintError] = useState('');
+  const printingNow = useRef(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [profileRevision, setProfileRevision] = useState('');
+  const [printBaseline, setPrintBaseline] = useState<MobileContractEditInput | null>(null);
+  const [attachmentRevision, setAttachmentRevision] = useState('');
+  const [attachmentSaved, setAttachmentSaved] = useState('');
+  const [profileNotice, setProfileNotice] = useState('');
+  const [reloading, setReloading] = useState(false);
   const { api, session } = useSession(), scroll = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
@@ -58,27 +76,63 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
 
   const profile = write.query.data?.profile, options = write.query.data?.options;
   const value = input || profile?.input, d = value?.draft;
-  const dirty = !!input && JSON.stringify(input) !== JSON.stringify(profile?.input);
-  const disablePrevention = usePreventRemove(write.busy || (dirty && !write.proof), ({ repeat }) => setExit(() => repeat));
-  const editTime = canAdjustIssuedRentalWindow(session?.user);
+  const canSaveProfile = !contractIssuedEditBlockReason(session?.user) && profile?.input.status !== 'draft';
+  const photos = useContractPhotos({
+    draftId: Number(id),
+    getVehicleIds: () => d?.vehicles.map(row => row.id) || [],
+    onVehicle: ({ vehicle, storeId }, before, scan) => {
+      if (!value || !d) return;
+      const ids = d.vehicles.map(row => row.id);
+      const index = plateSelectionIndex(before, ids, vehicle.id, scan);
+      if (ids[index] === vehicle.id) return;
+      const line = addDraftVehicle({ ...value, draft: { ...d, vehicles: [d.vehicles[index]] } }, vehicle).draft.vehicles[0];
+      change({ ...value, draft: { ...d, ...(index === 0 && storeId ? { vehicle_store_id: String(storeId) } : {}),
+        vehicles: d.vehicles.map((row, i) => i === index ? line : row) } });
+    },
+    getCustomer: d ? () => d.customer : undefined,
+    onCustomerOcr: (fields, before, previous) => {
+      if (!value || !d) return {};
+      const merged = mergeCustomerOcr(d.customer, fields, before, previous);
+      change({ ...value, draft: { ...d, customer: { ...d.customer, ...merged.applied } } });
+      return merged.applied;
+    },
+  });
+  const attachmentPending = photos.photos.some(row => row.savedTo !== Number(id)) || photos.videos.some(row => row.savedTo !== Number(id));
+  const mediaBusy = photos.picking || photos.pickingVideo || photos.reading;
+  const dirty = attachmentPending || !!input && JSON.stringify(input) !== JSON.stringify(printBaseline || profile?.input);
+  const disablePrevention = usePreventRemove(write.busy || profileBusy || !!attachmentRevision || (dirty && !write.proof), ({ repeat }) => setExit(() => repeat));
+  const editTime = printing || canAdjustIssuedRentalWindow(session?.user);
   const staff = useQuery({
     queryKey: ['draft-staff', session?.user.id],
     queryFn: ({ signal }) => api!.draftStaff(signal),
-    enabled: !!api && !!value && (step === 0 || step === 1),
+    enabled: !!api && !!value && !!session?.user.permissions.includes('contracts.draft') && (step === 0 || step === 1),
     staleTime: 60000,
     gcTime: 60000,
   });
-  const disabled = write.busy || profileBusy || !!write.key || customerCreate;
+  const disabled = previewBusy || write.busy || profileBusy || !!write.key || customerCreate || !!attachmentRevision || !!attachmentSaved || reloading;
+  const selectedIds = [...new Set(d?.vehicles.map(row => row.id).filter(Boolean) || [])].sort();
+  const gps = useQuery({
+    queryKey: ['composer-gps', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, selectedIds],
+    queryFn: ({ signal }) => api!.selectedVehicleGps(selectedIds, signal),
+    enabled: !!api && !!session?.user.permissions.includes('vehicles.read') && step === 2 && selectedIds.length > 0,
+    refetchInterval: GPS_POLL_INTERVAL_MS, refetchIntervalInBackground: false, retry: false,
+  });
 
   async function previewPrint() {
-    if (!api || !value || previewBusy) return;
+    if (!api || !value || previewBusy || mediaBusy) return;
     setPreviewBusy(true);
     setLocalError('');
     Keyboard.dismiss();
     try {
-      const preview = await api.draftPrintPreview(value as any, undefined, id);
+      const preview = await api.draftPrintPreview({ ...value, status: 'draft' }, undefined, id, printing);
+      setPrintError('');
       setPrintHtml(preview.html);
     } catch (cause) {
+      if (cause instanceof ApiError && cause.fields) {
+        setFieldErrors(cause.fields);
+        const key = Object.keys(cause.fields)[0] || '';
+        jump(/^(vehicle|start_date|end_date|rental_days)/.test(key) ? 2 : /^(unit_price|total_amount|charge_|deposit)/.test(key) ? 3 : /^(name|id_card|phone|address|relative|staff_)/.test(key) ? 1 : 0);
+      }
       setLocalError((cause as Error).message);
     } finally {
       setPreviewBusy(false);
@@ -86,40 +140,44 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
   }
 
   async function saveProfileOnly(current: MobileContractEditInput) {
-    if (!api || !profile || !profile.revision || profileBusy) return;
+    if (!api || !profile || !canSaveProfile || profileBusy || mediaBusy) return;
     setProfileBusy(true);
     setLocalError('');
     try {
       const dr = current.draft;
-      await api.saveContractProfile(id, {
-        revision: profile.revision,
-        contract_number: dr.contract_number,
-        notes: current.notes,
-        status: current.status,
-        profile: {
-          customer: dr.customer,
-          relatives: dr.relatives,
-          staff_id: dr.staff_id,
-          staff_name: dr.staff_name,
-          signed_on: dr.signed_on,
-          created_on: dr.created_on,
-          authorization_date: dr.authorization_date,
-          collateral_description: dr.collateral_description,
-          customer_source: dr.customer_source,
-          sales_staff_id: dr.sales_staff_id || '',
-          sales_staff_name: dr.sales_staff_name || '',
-          tls_staff_id: dr.tls_staff_id || '',
-          ...(dr.ownership_term_months ? { ownership_term_months: dr.ownership_term_months } : {}),
-          ...(dr.document_requirements ? { document_requirements: dr.document_requirements } : {}),
-        },
+      const savedFields = {
+        customer: dr.customer,
+        relatives: dr.relatives,
+        staff_id: dr.staff_id,
+        staff_name: dr.staff_name,
+        signed_on: dr.signed_on,
+        created_on: dr.created_on,
+        authorization_date: dr.authorization_date,
+        collateral_description: dr.collateral_description,
+        customer_source: dr.customer_source,
+        sales_staff_id: dr.sales_staff_id || '',
+        sales_staff_name: dr.sales_staff_name || '',
+        tls_staff_id: dr.tls_staff_id || '',
+        ...(dr.ownership_term_months ? { ownership_term_months: dr.ownership_term_months } : {}),
+        ...(dr.document_requirements ? { document_requirements: dr.document_requirements } : {}),
+      };
+      const saved = await api.saveContractProfile(id, {
+        revision: profileRevision || profile.revision,
+        ...(profileOnly ? { contract_number: dr.contract_number, notes: current.notes, status: current.status } : {}),
+        profile: savedFields,
       });
       await Promise.all([
         cache.invalidateQueries({ queryKey: ['record'] }),
         cache.invalidateQueries({ queryKey: ['contract-detail'] }),
         cache.invalidateQueries({ queryKey: ['catalogue'] }),
       ]);
-      disablePrevention();
-      router.replace({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+      setProfileRevision(saved.revision);
+      if (printing) {
+        const baseline = printBaseline || profile.input;
+        setPrintBaseline({ ...baseline, draft: { ...baseline.draft, ...savedFields } });
+      }
+      if (attachmentPending) startAttachmentSave(saved.revision);
+      else finishSave();
     } catch (cause) {
       setLocalError((cause as Error).message);
     } finally {
@@ -127,7 +185,44 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
     }
   }
 
-  function change(next: MobileContractEditInput) { if (!disabled) { setInput(next); setLocalError(''); } }
+  function close() {
+    if (router.canGoBack()) router.back();
+    else router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+  }
+  function finishSave() {
+    setAttachmentRevision('');
+    setAttachmentSaved('');
+    if (printing) {
+      setProfileNotice('Đã lưu hồ sơ, ảnh và yêu cầu khi in. Tiền, công nợ và kho xe giữ theo giao dịch đã ghi.');
+      return;
+    }
+    disablePrevention();
+    close();
+  }
+  function startAttachmentSave(revision: string) {
+    setAttachmentSaved(revision);
+    setAttachmentRevision(revision);
+  }
+  async function reload() {
+    if (disabled || mediaBusy) return;
+    setReloading(true);
+    try {
+      const next = await write.query.refetch();
+      if (!next.isSuccess || !next.data.profile) return;
+      await photos.clear();
+      setInput(null);
+      setDaysDraft(null);
+      setProfileRevision('');
+      setPrintBaseline(null);
+      setProfileNotice('');
+      setFieldErrors({});
+      setLocalError('');
+      jump(0);
+      void cache.invalidateQueries({ queryKey: ['composer-media'] });
+    } catch (cause) { setLocalError((cause as Error).message); }
+    finally { setReloading(false); }
+  }
+  function change(next: MobileContractEditInput) { if (!disabled) { setInput(next); setLocalError(''); setFieldErrors({}); } }
   const set = <K extends keyof MobileContractDraft>(key: K, field: MobileContractDraft[K]) => {
     if (value) change({ ...value, draft: { ...value.draft, [key]: field } });
   };
@@ -160,7 +255,8 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
 
   function requestSaveConfirm() {
     Keyboard.dismiss();
-    if (!value) return;
+    if (!value || disabled || mediaBusy) return;
+    if (printing) { void saveProfileOnly(value); return; }
     const numErr = validateContractNumber(value.draft.contract_number);
     const keepEmptyReservationCode = profile?.input.status === 'deposit_contract' && !value.draft.contract_number.trim();
     if (numErr && !keepEmptyReservationCode) {
@@ -170,8 +266,11 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
       return;
     }
     setLocalError('');
-    if (editMode === 'profile') void saveProfileOnly(value);
-    else void write.save(value);
+    if (profileOnly) void saveProfileOnly(value);
+    else void write.save(value, revision => {
+      if (attachmentPending) startAttachmentSave(revision);
+      else finishSave();
+    });
   }
 
   const keepEmptyReservationCode = profile?.input.status === 'deposit_contract' && !d?.contract_number.trim();
@@ -183,69 +282,34 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
       ? [{ value: value.status, label: contextualStatusLabel('contracts', value.status) || value.status }]
       : []),
   ];
-  const editErrors: Record<string, string> = contractNumberError ? { contract_number: contractNumberError } : {};
+  const editErrors = { ...fieldErrors, ...(!printing && contractNumberError ? { contract_number: contractNumberError } : {}) };
   const props = value ? { input: value, change, disabled, errors: editErrors } : null;
 
   const footer = value && !write.key ? (
-    <View style={{ padding: 14, gap: 8, backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border }}>
-      <View style={{ maxWidth: 724, width: '100%', alignSelf: 'center', gap: 8 }}>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {step > 0 && <Button size="sm" equalWidth secondary label="Quay lại" disabled={write.busy} onPress={() => jump(step - 1)} />}
-          {step < 4 && <Button size="sm" equalWidth secondary label="Tiếp tục" disabled={write.busy} onPress={() => jump(step + 1)} />}
-          <Button size="sm" equalWidth secondary label="Xem mẫu in" loading={previewBusy} disabled={disabled} onPress={() => { void previewPrint(); }} />
-        </View>
-        <Button
-          label={editMode === 'profile' ? 'Lưu bổ sung hồ sơ (giữ tiền & kho)' : 'Lưu hợp đồng'}
-          loading={write.busy || profileBusy}
-          disabled={disabled || write.query.isError || write.query.isFetching}
-          onPress={requestSaveConfirm}
-        />
+    <View style={{ padding: 12, gap: 6, backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border }}>
+      <Text style={muted}>{printing ? '* Theo yêu cầu hồ sơ khi in' : 'Lưu toàn bộ hồ sơ, xe, tiền và thời gian thuê. Mỗi lần sửa được ghi vào lịch sử hợp đồng.'}</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 }}>
+        <Button size="sm" secondary label="Làm mới" loading={reloading} disabled={disabled || mediaBusy} onPress={() => void reload()} />
+        <Button size="sm" secondary label="Đóng" disabled={disabled} onPress={close} />
+        {(!printing || canSaveProfile) && <Button size="sm" secondary={printing} label={printing || profileOnly ? 'Lưu hồ sơ hợp đồng' : 'Lưu hợp đồng'}
+          loading={write.busy || profileBusy} disabled={disabled || mediaBusy || previewBusy || write.query.isError || write.query.isFetching} onPress={requestSaveConfirm} />}
+        <Button size="sm" secondary={!printing} label="Xem mẫu in" loading={previewBusy}
+          disabled={disabled || mediaBusy || customerCreate} onPress={() => { void previewPrint(); }} />
       </View>
     </View>
   ) : undefined;
-
+  const media = (mode: ContractPhotoMode) => d && <ContractPhotoFields photos={photos} vehicles={d.vehicles} mode={mode} composerId={Number(id)}
+    foreign={d.customer.customer_type === 'foreign'} disabled={disabled || !canSaveProfile} canOcr={canSaveProfile} />;
   return (
     <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <Stack.Screen options={{ title: profile ? `Sửa ${profile.code}` : 'Sửa hợp đồng đã phát hành' }} />
-      {value && d && (
-        <View style={{ backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border }}>
-          <View style={{ maxWidth: 760, alignSelf: 'center', width: '100%', paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row', gap: 4 }}>
-            {draftSteps.map((name, index) => (
-              <Pressable
-                key={name}
-                accessibilityRole="button"
-                accessibilityLabel={`Bước ${index + 1}: ${name}`}
-                accessibilityState={{ selected: index === step, disabled: write.busy || profileBusy }}
-                disabled={write.busy || profileBusy}
-                onPress={() => jump(index)}
-                style={{
-                  flex: 1,
-                  minHeight: 52,
-                  paddingHorizontal: 4,
-                  paddingVertical: 5,
-                  gap: 3,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderRadius: 10,
-                  backgroundColor: index === step ? theme.tint : theme.surface,
-                }}
-              >
-                <Text style={{ fontSize: 13.5, fontWeight: '800', color: index === step ? theme.primary : theme.muted }}>{index + 1}</Text>
-                <Text style={{ fontSize: 11, fontWeight: '600', textAlign: 'center', color: index === step ? theme.primary : theme.muted }}>{name}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      )}
+      <Stack.Screen options={{ title: printing ? 'Điền và in hợp đồng' : profileOnly ? 'Bổ sung hồ sơ hợp đồng cọc' : 'Chỉnh sửa hợp đồng' }} />
       <KeyboardFormScrollView
         ref={scroll}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center', paddingBottom: 24 }}
         footer={footer}
       >
-        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: '800' }}>
-          {editMode === 'profile' ? 'Sửa thông tin khách / hồ sơ' : 'Sửa đầy đủ hợp đồng'}
-        </Text>
+        {profile && <Text style={muted}>{profile.code} · ID {profile.id}</Text>}
         {!!(write.error || write.query.error || localError) && (
           <InlineError message={localError || write.error || write.query.error?.message || 'Chưa tải được hợp đồng.'} />
         )}
@@ -263,7 +327,6 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                 <Text style={text}>Hợp đồng #{write.proof.receipt.id} · phiên bản ghi nhận {write.proof.receipt.revision}.</Text>
                 <Text style={muted}>Hồ sơ có thể đã được sửa tiếp trên web. Mở hồ sơ để xem trạng thái hiện tại.</Text>
                 <Button label="Đã kiểm tra, mở hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention)} />
-                <Button secondary label="Gửi Telegram hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention, () => router.replace({ pathname: '/contract-telegram/[id]', params: { id } }))} />
               </>
             ) : (
               <>
@@ -273,36 +336,34 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
             )}
           </Card>
         )}
-        {value && d && props && options && (
+        {!!attachmentSaved && !attachmentRevision && <Button size="sm" label="Tiếp tục lưu ảnh / video" onPress={() => setAttachmentRevision(attachmentSaved)} />}
+        {!write.key && profile && value && d && props && options && (
           <>
-            <SegmentedBar
-              value={editMode}
-              onChange={setEditMode}
-              disabled={disabled}
-              options={[
-                { value: 'full', label: 'Sửa đầy đủ HĐ' },
-                { value: 'profile', label: 'Bổ sung hồ sơ nhẹ' },
-              ]}
-            />
-            <Card style={{ gap: 8, borderColor: editMode === 'profile' ? theme.info : theme.warning }}>
-              <Text style={text}>
-                {editMode === 'profile'
-                  ? 'Chế độ Bổ sung hồ sơ nhẹ chỉ cập nhật thông tin khách hàng, người thân, nhân sự, nguồn khách, số HĐ giấy, tài sản thế chấp, ghi chú — KHÔNG đổi tiền/kho và KHÔNG xóa duyệt thuê sở hữu.'
-                  : 'Sửa toàn bộ thông tin hợp đồng: hồ sơ, xe, tiền cọc, đơn giá, phí và thời gian thuê. Các khoản đã thu được đối chiếu theo phiếu thu.'}
-              </Text>
-            </Card>
-            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>
-              {step + 1}. {draftSteps[step]}
-            </Text>
-
+            <View style={{ padding: 10, backgroundColor: theme.tint, borderWidth: 1, borderColor: theme.border, borderRadius: 8 }}>
+              <Text style={muted}>{printing ? 'Điền thông tin để xem và in mẫu hợp đồng.'
+                : profileOnly ? 'Điền thông tin khách, giấy tờ và người làm hợp đồng. Tiền cọc và tiền thuê giữ theo giao dịch đã ghi.'
+                : 'Sửa toàn bộ thông tin hợp đồng: hồ sơ, xe, tiền cọc, đơn giá, phí và thời gian thuê. Bấm Lưu hợp đồng để ghi nhận các thay đổi. Các khoản đã thu được đối chiếu theo phiếu thu.'}</Text>
+            </View>
+            <View accessibilityRole="tablist" style={{ flexDirection: 'row', backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 8 }}>
+              {draftSteps.map((name, index) => (
+                <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} aria-selected={index === step}
+                  accessibilityState={{ selected: index === step, disabled }} disabled={disabled} onPress={() => jump(index)}
+                  style={{ flex: 1, minHeight: 48, padding: 4, justifyContent: 'center', alignItems: 'center',
+                    borderBottomWidth: 2, borderBottomColor: index === step ? theme.primary : 'transparent' }}>
+                  <Text style={{ fontSize: 11, fontWeight: index === step ? '700' : '500', textAlign: 'center',
+                    color: index === step ? theme.primary : theme.muted }}>{name}</Text>
+                </Pressable>
+              ))}
+            </View>
             {step === 0 && (
               <>
                 <DraftSection title="Thông tin hợp đồng & Pháp lý">
                   <ChoiceField
                     label="Loại hợp đồng"
+                    mode="modal"
                     value={d.contract_type_id || ''}
                     choices={typeChoices}
-                    disabled={disabled || editMode === 'profile' || !editTime}
+                    disabled={disabled || profileOnly || !editTime}
                     onChange={typeId => {
                       const type = types.find(t => t.id === typeId);
                       if (type) change(chooseDraftType(value, type));
@@ -320,68 +381,69 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                       onChange={term => set('ownership_term_months', term as MobileContractDraft['ownership_term_months'])}
                     />
                   )}
-                  <FormField
-                    label="Mã hợp đồng / Số HĐ giấy *"
-                    value={d.contract_number}
-                    editable={!disabled}
-                    maxLength={32}
-                    hint="Nhập đúng số trên hợp đồng giấy, giữ nguyên số 0 đầu."
-                    error={contractNumberError || undefined}
-                    onChangeText={v => set('contract_number', v)}
-                  />
-                  <DateField label="Ngày ký hợp đồng" value={d.signed_on} disabled={disabled} onChange={v => set('signed_on', v)} />
-                  <DateField label="Ngày tạo / nhập hợp đồng *" value={d.created_on} disabled={disabled} onChange={v => set('created_on', v)} />
-                  <Text style={muted}>Ngày nhập hồ sơ trên hệ thống. Không đổi ngày thuê, tiền hay kho xe.</Text>
-                  <ChoiceField
-                    label="Liên kết nguồn khách"
-                    value={d.store_id}
-                    choices={stores.map(s => ({ value: String(s.id), label: s.name }))}
-                    disabled={disabled || editMode === 'profile' || !session?.user.allStores}
-                    onChange={v =>
-                      change({
-                        ...value,
-                        draft: {
-                          ...d,
-                          store_id: v,
-                          customer_source_url: stores.find(s => String(s.id) === v)?.name ?? '',
-                        },
-                      })
-                    }
-                    searchable
-                  />
-                  {staff.isError && <InlineError message="Chưa tải được nhân sự. Có thể giữ thông tin hiện tại hoặc nhập tên." />}
-                  <DraftPeople input={value} change={change} disabled={disabled} staff={staff.data?.rows || []} stores={options.vehicleStores} representative={false} />
-                  {d.backfill && (
-                    <>
-                      <ChoiceField
-                        label="Tình trạng thực tế của hợp đồng lịch sử"
-                        value={d.backfill.returned_at === undefined ? 'ongoing' : 'returned'}
-                        choices={[{ value: 'ongoing', label: 'Khách còn đang thuê' }, { value: 'returned', label: 'Khách đã trả xe từ trước' }]}
-                        disabled={disabled || editMode === 'profile' || !editTime}
-                        onChange={v => set('backfill', { note: d.backfill!.note, ...(v === 'returned' ? { returned_at: '' } : {}) })}
-                      />
-                      {d.backfill.returned_at !== undefined && (
-                        <RentalDateTime label="trả xe thực tế" value={d.backfill.returned_at} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => set('backfill', { ...d.backfill!, returned_at: v })} />
-                      )}
-                      <FormField label="Lý do nhập bổ sung" value={d.backfill.note} editable={!disabled && editMode !== 'profile'} multiline maxLength={1000} onChangeText={v => set('backfill', { ...d.backfill!, note: v })} />
-                    </>
-                  )}
+                    <FormField
+                      label="Mã hợp đồng / Số HĐ giấy"
+                      value={d.contract_number}
+                      editable={!disabled}
+                      maxLength={32}
+                      hint="Nhập đúng số trên hợp đồng giấy, giữ nguyên số 0 đầu."
+                      error={editErrors.contract_number}
+                      onChangeText={v => set('contract_number', v)}
+                    />
+                    <DateField label="Ngày ký hợp đồng *" showClear={false} value={d.signed_on} disabled={disabled} onChange={v => set('signed_on', v)} />
+                    <DateField label="Ngày tạo / nhập hợp đồng" value={d.created_on} disabled={disabled} onChange={v => set('created_on', v)} />
+                    <Text style={muted}>Ngày nhập hồ sơ trên hệ thống. Gợi ý hôm nay, có thể chọn ngày khác.</Text>
+                    <ChoiceField
+                      label="Liên kết nguồn khách"
+                      value={d.store_id}
+                      choices={stores.map(s => ({ value: String(s.id), label: s.name }))}
+                      disabled={disabled || profileOnly || !session?.user.allStores}
+                      onChange={v =>
+                        change({
+                          ...value,
+                          draft: {
+                            ...d,
+                            store_id: v,
+                            customer_source_url: stores.find(s => String(s.id) === v)?.name ?? '',
+                          },
+                        })
+                      }
+                      searchable
+                    />
+                    <Text style={muted}>Cơ sở ghi nhận doanh thu hợp đồng, gợi ý theo hồ sơ khách.</Text>
+                    {staff.isError && <InlineError message="Chưa tải được nhân sự. Có thể giữ thông tin hiện tại hoặc nhập tên." />}
+                    <DraftPeople input={value} change={change} disabled={disabled} staff={staff.data?.rows || []} stores={options.vehicleStores} representative={false} composer />
+                    {d.backfill && (
+                      <>
+                        <ChoiceField
+                          label="Tình trạng thực tế của hợp đồng lịch sử"
+                          value={d.backfill.returned_at === undefined ? 'ongoing' : 'returned'}
+                          choices={[{ value: 'ongoing', label: 'Khách còn đang thuê' }, { value: 'returned', label: 'Khách đã trả xe từ trước' }]}
+                          disabled={disabled || profileOnly || !editTime}
+                          onChange={v => set('backfill', { note: d.backfill!.note, ...(v === 'returned' ? { returned_at: '' } : {}) })}
+                        />
+                        {d.backfill.returned_at !== undefined && (
+                          <RentalDateTime label="trả xe thực tế" value={d.backfill.returned_at} disabled={disabled || profileOnly || !editTime} onChange={v => set('backfill', { ...d.backfill!, returned_at: v })} />
+                        )}
+                        <FormField label="Lý do nhập bổ sung" value={d.backfill.note} editable={!disabled && !profileOnly} multiline maxLength={1000} onChangeText={v => set('backfill', { ...d.backfill!, note: v })} />
+                      </>
+                    )}
+                  <DraftRequirements {...props} />
+                  {!printing && !profileOnly && <View style={{ gap: 8 }}>
+                    <ChoiceField
+                      label="Trạng thái hợp đồng"
+                      value={value.status}
+                      disabled={disabled || statusLocked}
+                      choices={statusChoices}
+                      onChange={status => change({ ...value, status })}
+                    />
+                    <Text style={muted}>
+                      {statusLocked
+                        ? 'Chỉ quản trị viên được đóng qua thao tác Đóng hợp đồng nợ xấu sau khi trả đủ xe; công nợ tiếp tục được theo dõi.'
+                        : 'Chỉ đổi nhãn trạng thái trên hợp đồng; không tự trả xe hay chỉnh kho.'}
+                    </Text>
+                  </View>}
                 </DraftSection>
-                <DraftRequirements {...props} />
-                <Card style={{ gap: 10 }}>
-                  <ChoiceField
-                    label="Trạng thái hợp đồng"
-                    value={value.status}
-                    disabled={disabled || statusLocked}
-                    choices={statusChoices}
-                    onChange={status => change({ ...value, status })}
-                  />
-                  <Text style={muted}>
-                    {statusLocked
-                      ? 'Chỉ quản trị viên được đóng qua thao tác Đóng hợp đồng nợ xấu sau khi trả đủ xe; công nợ tiếp tục được theo dõi.'
-                      : 'Chỉ đổi nhãn trạng thái trên hợp đồng; không tự trả xe hay chỉnh kho.'}
-                  </Text>
-                </Card>
               </>
             )}
 
@@ -392,43 +454,71 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                     label="Cửa hàng xe *"
                     value={d.vehicle_store_id || d.store_id}
                     choices={options.vehicleStores.map(s => ({ value: String(s.id), label: s.name }))}
-                    disabled={disabled || editMode === 'profile'}
+                    disabled={disabled || profileOnly}
                     onChange={v => set('vehicle_store_id', v)}
                     searchable
                   />
-                  <DraftRepresentative input={value} change={change} disabled={disabled} staff={staff.data?.rows || []} />
+                  <Text style={muted}>Chọn cửa hàng có xe (mọi cơ sở).</Text>
+                  <DraftRepresentative input={value} change={change} disabled={disabled} staff={staff.data?.rows || []} composer />
+                  <ComposerCustomerLookup key={profile.revision} contractId={id} customerId={Number(d.customer_id) || null} branchName={branchName}
+                    initial={d.customer_lookup || d.customer.id_card || d.customer.phone || d.customer.contact_detail}
+                    disabled={disabled || mediaBusy} onSearchChange={search => {
+                      for (const row of photos.photos) {
+                        if (row.savedTo !== Number(id) && isContractCustomerPhoto(row.slot)) void photos.remove(row.id);
+                      }
+                      change(clearDraftCustomer(value, search));
+                    }} onPick={row => change(chooseDraftCustomer(value, row))}
+                    onCreate={canSaveProfile && session?.user.permissions.includes('customers.write') ? search => {
+                      const identity=search.trim().replace(/\s+/g,'');
+                      setNewIdentity(d.customer.customer_type === 'foreign' || /^\d{9}$|^\d{12}$/.test(identity) ? identity : '');
+                      setCustomerCreate(true);
+                    } : undefined} />
                 </DraftSection>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {session?.user.permissions.includes('customers.read') && <Button size="sm" equalWidth secondary label="Chọn hồ sơ khách" disabled={disabled || editMode === 'profile'} onPress={() => setCustomerPicker(true)} />}
-                  {session?.user.permissions.includes('customers.read') && session.user.permissions.includes('customers.write') && <Button size="sm" equalWidth secondary label="Thêm khách mới" disabled={disabled || editMode === 'profile'} onPress={() => setCustomerCreate(true)} />}
-                </View>
-                <DraftParty {...props} editingIssued />
-                <InlineRecordMedia
-                  target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
-                  title="Ảnh giấy tờ khách hàng (CCCD / GPLX)"
-                  slotFilter={s => isContractCustomerPhoto(s.slot)}
-                  allowVideo={false}
-                  defaultCollapsed
-                  disabled={disabled}
-                />
+                <DraftParty {...props} composer editingIssued={!printing} disabled={disabled || (printing && !d.customer_id)}
+                  allowCustomerTypeEdit={!disabled} licensePhotos={d.customer_id ? media('license') : undefined}
+                  identityPhotos={d.customer_id ? media('customer') : undefined} />
               </>
             )}
 
             {step === 2 && (
               <>
-                <DraftSection title="Thời gian thuê">
-                  <RentalDateTime label="thuê lúc" value={d.start_date} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => { setDaysDraft(null); change(shiftDraftStartDate(value, v)); }} />
-                  <RentalDateTime label="hẹn trả" value={d.end_date} disabled={disabled || editMode === 'profile' || !editTime} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'end_date', v)); }} />
-                  <FormField label="Số ngày thuê" value={daysDraft ?? rentalDayCount(d.start_date, d.end_date)} keyboardType="number-pad" maxLength={4} editable={!disabled && editMode !== 'profile' && editTime} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(d.start_date, v.trim()); if (nextEnd) { setDaysDraft(null); change(changeDraftTime(value, 'end_date', nextEnd)); } }} />
-                  <Text style={muted}>Giữ nguyên dòng xe đã trả và lịch riêng khi không đổi lịch chung. Thêm hoặc bỏ xe sẽ cập nhật dòng xe và kho theo trạng thái hợp đồng.</Text>
+                <DraftSection title="Thông tin phương tiện">
+                  <RentalDateTime label="thuê lúc" combinedLabel="Thuê lúc *" value={d.start_date} disabled={disabled || profileOnly || !editTime} onChange={v => { setDaysDraft(null); change(shiftDraftStartDate(value, v)); }} />
+                  <RentalDateTime label="hẹn trả" combinedLabel="Hẹn trả *" value={d.end_date} disabled={disabled || profileOnly || !editTime} onChange={v => { setDaysDraft(null); change(changeDraftTime(value, 'end_date', v)); }} />
+                  <Text style={muted}>Có thể chọn ngày trước để khớp doanh thu. Doanh thu theo lượt thuê lấy giờ thuê. Khi hoàn tất, thời điểm nhận tiền lấy cùng giờ đó nếu thuộc ngày trước, và đó là ngày doanh thu thực thu.</Text>
+                  <FormField hint="Nhập số ngày để tự tính ngày trả, giữ cùng giờ thuê. Có thể sửa hẹn trả trực tiếp." label="Số ngày thuê" value={daysDraft ?? rentalDayCount(d.start_date, d.end_date)} keyboardType="number-pad" maxLength={4} editable={!disabled && !profileOnly && editTime} onChangeText={v => { setDaysDraft(v); const nextEnd = addRentalDays(d.start_date, v.trim()); if (nextEnd) { setDaysDraft(null); change(changeDraftTime(value, 'end_date', nextEnd)); } }} />
+                  <ChoiceField label="Cửa hàng xe" mode="modal" value={d.vehicle_store_id || d.store_id}
+                    choices={options.vehicleStores.map(store => ({value:String(store.id),label:store.name}))}
+                    disabled={disabled || profileOnly} onChange={v => set('vehicle_store_id', v)} />
+                  <Text style={muted}>Cửa hàng có xe (mọi cơ sở) và gợi ý nhân viên làm hợp đồng. Lựa chọn được lưu cùng hợp đồng.</Text>
+                  <View style={{ alignItems: 'flex-start' }}><Button size="sm" secondary label="Làm mới kho xe"
+                    disabled={disabled || profileOnly} onPress={() => { void cache.invalidateQueries({ queryKey: ['draft-vehicle-picker'] }); }} /></View>
+                  <Text style={muted}>Thời gian thuê và hẹn trả áp dụng cho các xe trong hợp đồng.</Text>
                 </DraftSection>
                 <DraftVehicleLines
                   {...props}
-                  disabled={disabled || editMode === 'profile'}
+                  disabled={disabled || profileOnly}
                   branchName={branchName}
-                  onPickVehicle={editMode === 'profile' ? undefined : index => setVehiclePickerIndex(index)}
+                  composer
+                  vehicleStatus={vehicleId => {
+                    if (!session?.user.permissions.includes('vehicles.read')) return null;
+                    const row = gps.data?.find(item => String(item.vehicle_id) === vehicleId);
+                    if (!row) return <Text style={muted}>{gps.isPending ? 'Đang kiểm tra GPS…' : 'Chưa tải được GPS'}</Text>;
+                    const old = !!row.position_at && Date.now() - Date.parse(row.position_at) > GPS_SYNC_STALE_MS;
+                    return <View style={{gap:2}}>
+                      <Text style={{ color:theme.warning,fontWeight:'600' }}>GPS: {GPS_STATE_LABELS[row.status] || row.status}</Text>
+                      {(row.synced_at || row.heartbeat_at || row.position_at) && <Text style={muted}>
+                        {[
+                          row.synced_at ? `HIMOTO đọc: ${formatDateTime(row.synced_at)}` : 'Chưa có thời điểm đồng bộ',
+                          row.heartbeat_at ? `Tín hiệu thiết bị: ${formatDateTime(row.heartbeat_at)}` : 'Chưa có thời điểm tín hiệu',
+                          row.position_at ? `${old ? 'Vị trí GPS cũ' : 'Vị trí GPS'}: ${formatDateTime(row.position_at)}` : 'Chưa có thời điểm vị trí',
+                        ].join('\n')}
+                      </Text>}
+                    </View>;
+                  }}
+                  onPickVehicle={profileOnly ? undefined : index => setVehiclePickerIndex(index)}
                 />
-                {editMode !== 'profile' && (
+                {!profileOnly && (
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Button
                       size="sm"
@@ -439,121 +529,84 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
                       disabled={disabled || d.vehicles.length >= 50}
                       onPress={() => change({ ...value, draft: { ...d, vehicles: [...d.vehicles, { ...emptyDraftVehicle(), rent_at: d.start_date, return_at: d.end_date }] } })}
                     />
-                    <Button
-                      size="sm"
-                      equalWidth
-                      secondary
-                      label="Làm mới kho xe"
-                      disabled={disabled}
-                      onPress={() => { void cache.invalidateQueries({ queryKey: ['draft-vehicle-picker'] }); }}
-                    />
                   </View>
                 )}
-                <InlineRecordMedia
-                  target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
-                  title="Ảnh & video xe khi lập/giao hợp đồng"
-                  slotFilter={s => isContractVehiclePhoto(s.slot)}
-                  defaultCollapsed
-                  disabled={disabled}
-                />
+                {media('plates')}
+                {media('vehicle')}
+                <Text style={muted}>Ảnh/video được lưu cùng bản nháp và tập hợp ở bước cuối với CCCD, GPLX và ảnh biển số. Chỉ gửi Telegram khi chủ động bấm Gửi toàn bộ.</Text>
               </>
             )}
 
             {step === 3 && (
               <>
-                {editMode === 'profile' && <InfoBanner tone="info" title="Chế độ Bổ sung hồ sơ nhẹ" message="Các trường đơn giá, tổng tiền, tiền cọc được khóa để giữ nguyên tài chính và trạng thái duyệt thuê sở hữu." />}
-                {!d.ownership && value.rental_type !== 'ownership' && value.rental_type !== 'ownership_cd' && (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    <Button size="sm" equalWidth secondary label="Sửa tiền / ngày thuê" disabled={disabled} onPress={() => router.push({ pathname: '/rental-terms/[id]', params: { id } })} />
-                    {session?.user.permissions.some(p => p === 'contracts.draft' || p === 'finance.write') && (
-                      <Button size="sm" equalWidth secondary label="Sửa phiếu thu đã ghi" disabled={disabled} onPress={() => router.push({ pathname: '/contract-correction/[kind]/[id]', params: { kind: 'receipts', id } })} />
-                    )}
-                  </View>
-                )}
-                <DraftFees {...props} editingIssued={editMode === 'full'} disabled={disabled || editMode === 'profile'} />
-                <Card style={{ gap: 8 }}>
-                  <KeyValueRow label="Tiền thuê đã thu theo phiếu" value={money(profile?.rentalPaid ?? null)} emphasize />
-                  <KeyValueRow label="Tiền cọc đã thu theo phiếu" value={money(profile?.depositPaid ?? null)} emphasize />
-                  <Text style={muted}>Sửa đơn giá, tổng hoặc cọc hợp đồng không ghi đè số tiền thực nhận. Thu/chi điều chỉnh tại luồng phiếu.</Text>
-                </Card>
+                <DraftSection title="Chi phí">
+                  {!printing && !profileOnly && !d.ownership && value.rental_type !== 'ownership' && value.rental_type !== 'ownership_cd' && (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      <Button size="sm" equalWidth secondary label="Sửa tiền / ngày thuê" disabled={disabled} onPress={() => router.push({ pathname: '/rental-terms/[id]', params: { id } })} />
+                      {session?.user.permissions.some(p => p === 'contracts.draft' || p === 'finance.write') && (
+                        <Button size="sm" equalWidth secondary label="Sửa phiếu thu đã ghi" disabled={disabled} onPress={() => router.push({ pathname: '/contract-correction/[kind]/[id]', params: { kind: 'receipts', id } })} />
+                      )}
+                    </View>
+                  )}
+                  <DraftFees {...props} composer editingIssued={!printing && !profileOnly} disabled={disabled || profileOnly} evidencePhotos={media('evidence')} />
+                </DraftSection>
               </>
             )}
 
             {step === 4 && (
               <>
-                <DraftSigning {...props} editingIssued customerFound representativeName={resolvedRepName} />
-                <InlineRecordMedia
-                  target={{ entity: 'contracts', id: Number(id), kind: 'rental', referenceId: Number(id) }}
-                  title="Ảnh bộ hợp đồng đã ký & bill chuyển khoản"
-                  slotFilter={s => isContractDocumentPhoto(s.slot)}
-                  allowVideo={false}
-                  defaultCollapsed
-                  disabled={disabled}
-                />
-                <DraftSection title="Kiểm tra trước khi lưu">
-                  <Text style={text}>{d.contract_number || 'Chưa có số hợp đồng'} · {contextualStatusLabel('contracts', value.status)}</Text>
-                  <Text style={text}>Khách: {d.customer.name || 'Chưa nhập'} · Cơ sở: {branchName || d.store_id}</Text>
-                  <Text style={text}>{dateTime(d.start_date)} → {dateTime(d.end_date)}</Text>
-                  {d.vehicles.filter(v => v.id).map((v, i) => <Text key={`${v.id}:${i}`} style={text}>Xe #{v.id}: {v.license} · {v.name}</Text>)}
-                  <Text style={text}>Đơn giá: {money(Number(d.unit_price || 0))} · Tổng: {money(Number(d.total_amount || 0))} · Cọc: {money(Number(d.deposit_amount || 0))}</Text>
-                </DraftSection>
+                <DraftSigning {...props} editingIssued={!printing} customerFound={!!d.customer_id} representativeName={resolvedRepName} evidencePhotos={media('evidence')} />
+                <Text style={muted}>Chụp hợp đồng giấy sau khi ký và bill CK nếu thu chuyển khoản. Ảnh giữ cùng bản nháp.</Text>
               </>
             )}
 
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Button size="sm" equalWidth secondary label="Ảnh & video hợp đồng" disabled={disabled} onPress={() => router.push({ pathname: '/record-media/[entity]/[id]', params: { entity: 'contracts', id } })} />
-              <Button size="sm" equalWidth secondary label="Gửi Telegram" disabled={disabled} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
+            {!!profileNotice && <Text accessibilityLiveRegion="polite" style={muted}>{profileNotice}</Text>}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Text style={[muted, { flex: 1 }]}>Phần {step + 1} / {draftSteps.length}</Text>
+              <Button size="sm" secondary label="Quay lại" disabled={disabled || step === 0} onPress={() => jump(step - 1)} />
+              <Button size="sm" secondary label="Tiếp tục" disabled={disabled || step === 4} onPress={() => jump(step + 1)} />
             </View>
-            <Button size="sm" secondary label="Tải lại bản mới nhất" disabled={disabled || write.query.isFetching} onPress={() => { void write.query.refetch().then(result => { if (result.data?.profile) { setInput(result.data.profile.input); jump(0); } }); }} />
           </>
         )}
       </KeyboardFormScrollView>
 
       {!!printHtml && (
-        <EditorSheet title="Xem mẫu in" onClose={() => setPrintHtml('')}>
+        <EditorSheet title="Xem trước mẫu in hợp đồng" onClose={() => { if (!printingNow.current) setPrintHtml(''); }}>
+          <View style={{ padding: 12, gap: 6 }}>
+            <Text style={muted}>Mẫu cũ · A4 ngang · Bản nháp chưa phát hành</Text>
+            <Text style={muted}>Đối chiếu thông tin với khách trước khi in. Có thể chọn “Lưu dưới dạng PDF” trong hộp thoại in.</Text>
+            {!!printError && <InlineError message={printError} />}
+          </View>
           <View style={{ flex: 1 }}><PrintPaper html={printHtml} /></View>
-          {Platform.OS !== 'web' && (
-            <View style={{ padding: 14, flexDirection: 'row', gap: 10, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.surface }}>
-              <Button
-                size="sm"
-                equalWidth
-                label="Mở hộp thoại in"
-                onPress={() => {
-                  void (async () => {
-                    try {
-                      const Print = await import('expo-print');
-                      await Print.printAsync({ html: printHtml, width: 841.89, height: 595.28, orientation: Print.Orientation.landscape });
-                    } catch (e) { setLocalError((e as Error).message); }
-                  })();
-                }}
-              />
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label="Chia sẻ PDF"
-                onPress={() => {
-                  void (async () => {
-                    try {
-                      const Print = await import('expo-print');
-                      const Sharing = await import('expo-sharing');
-                      const generated = await Print.printToFileAsync({ html: printHtml, width: 841.89, height: 595.28, margins: { top: 0, left: 0, right: 0, bottom: 0 } });
-                      if (await Sharing.isAvailableAsync()) {
-                        await Sharing.shareAsync(generated.uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: 'Himoto · Mẫu in hợp đồng' });
-                      }
-                    } catch (e) { setLocalError((e as Error).message); }
-                  })();
-                }}
-              />
-            </View>
-          )}
+          <View style={{ padding: 12, flexDirection: 'row', justifyContent: 'flex-end', gap: 8, borderTopWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
+            <Button size="sm" secondary label="Đóng xem trước" disabled={printingPaper} onPress={() => setPrintHtml('')} />
+            {Platform.OS !== 'web' && <Button size="sm" label="In hợp đồng" loading={printingPaper}
+              onPress={() => {
+                if (printingNow.current) return;
+                printingNow.current = true;
+                setPrintingPaper(true);
+                setPrintError('');
+                void import('expo-print').then(Print => Print.printAsync({
+                  html: printHtml, width: 841.89, height: 595.28, orientation: Print.Orientation.landscape,
+                })).catch(cause => setPrintError((cause as Error).message)).finally(() => {
+                  printingNow.current = false;
+                  setPrintingPaper(false);
+                });
+              }} />}
+          </View>
         </EditorSheet>
       )}
-      {customerPicker && <DraftCustomerPicker onClose={() => setCustomerPicker(false)} onPick={row => { setCustomerPicker(false); if (value) setInput(chooseDraftCustomer(value, row)); }} />}
-      {customerCreate && d && <CustomerCreateSheet storeId={Number(d.store_id) || null} foreign={d.customer.customer_type === 'foreign'} onClose={() => setCustomerCreate(false)} onPick={row => { setCustomerCreate(false); if (value) setInput(chooseDraftCustomer(value, row)); }} />}
+      {customerCreate && d && <CustomerCreateSheet storeId={Number(d.store_id) || null} idCard={newIdentity} foreign={d.customer.customer_type === 'foreign'}
+        onClose={() => setCustomerCreate(false)} onPick={row => { setCustomerCreate(false); if (value) setInput(chooseDraftCustomer(value, row)); }} />}
+      {!!attachmentRevision && d && <ContractPhotoSave contractId={Number(id)} revision={attachmentRevision} documents={photos} vehicles={d.vehicles} copyAfter={false}
+        onClose={() => setAttachmentRevision('')} onComplete={async () => {
+          await cache.invalidateQueries({ queryKey: ['composer-media'] });
+          finishSave();
+        }} />}
       {vehiclePickerIndex !== null && options && d && value && (
         <DraftVehiclePicker
           stores={options.vehicleStores}
+          composerId={id}
           initialStore={d.vehicle_store_id || d.store_id}
           historical={['completed', 'cancelled'].includes(profile?.input.status || '')}
           monthly={d.package_name === 'Theo tháng'}
@@ -579,7 +632,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
           confirmLabel="Rời màn sửa hợp đồng"
           busy={write.busy}
           onCancel={() => setExit(null)}
-          onConfirm={() => { if (!write.busy) exit(); }}
+          onConfirm={() => { if (!write.busy && !profileBusy) { setExit(null); disablePrevention(); exit(); } }}
         />
       )}
     </SafeAreaView>

@@ -1,7 +1,6 @@
 import React, { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
   Alert,
-  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -20,24 +19,20 @@ import {
   CalendarPlus,
   FileCheck,
   FilePenLine,
-  FileSpreadsheet,
   FileText,
   MessageCircle,
-  Phone,
   Printer,
   QrCode,
   RotateCcw,
   Send,
   Trash2,
-  User,
   Wallet,
   X,
 } from "lucide-react-native";
 import type { MobileRecord } from "@himoto/mobile-contract";
 import { NOTICE_STATUS_LABELS } from "../../../shared/contract-telegram";
-import { rentalDayCount } from "../../../shared/rental-time";
+import { contractIssuedEditBlockReason } from "../../../shared/access-permissions";
 import { formatDate, formatDateTime } from "../../../shared/vietnam-format-date";
-import { paymentMethodLabel, type PaymentMethod } from "../../../shared/payment-methods";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { haptics } from "@/lib/haptics";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
@@ -49,8 +44,17 @@ import { ConfirmEdit } from "./editor-sheet";
 import { SectionTabs } from "./section-tabs";
 import { ContractApprovalSummary } from "./contract-approval-summary";
 import { ContractPhotosTab } from "./contract-photos-tab";
-import { CollapsibleList } from "./collapsible-list";
+import { InlineRecordMedia } from "./inline-record-media";
+import { ContractBatteryPanel, ContractCostsPanel, ContractCustomerPanel, ContractLifecyclePanel } from "./contract-detail-panels";
+import { contractEvidenceSlots } from "../../../shared/contract-photos";
+import type { MobileMediaSlot } from "../../../shared/mobile-record-media";
 import { toast } from "./toast";
+
+const ID_PHOTOS: MobileMediaSlot[] = [
+  { slot: 'id_front', label: 'CCCD mặt trước', kind: 'image' },
+  { slot: 'id_back', label: 'CCCD mặt sau', kind: 'image' },
+];
+const EVIDENCE_PHOTOS: MobileMediaSlot[] = contractEvidenceSlots('rental').map(({ key, label }) => ({ slot: key, label, kind: 'image' }));
 
 // Exact 11 tabs matching Web ContractDetail.tsx (SECTIONS) in order and labels.
 type ContractTab =
@@ -104,29 +108,6 @@ function telegramStatusLabel(status: string | null | undefined, canResume?: bool
   if (canResume) return "Gửi chưa hoàn tất";
   if (!status) return "Chưa gửi";
   return NOTICE_STATUS_LABELS[status] || status;
-}
-
-function parseStampMillis(value: string): number {
-  if (!value) return NaN;
-  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
-    ? `${value}:00+07:00`
-    : /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)
-      ? `${value.slice(0, 10)}T${value.slice(11, 16)}:00+07:00`
-      : value;
-  return Date.parse(normalized);
-}
-
-function formatRentalDuration(start: string, end: string): string {
-  const from = parseStampMillis(start);
-  const to = parseStampMillis(end);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
-    const fallback = rentalDayCount(start.slice(0, 16), end.slice(0, 16));
-    return fallback ? `${fallback} ngày` : "—";
-  }
-  const minutes = Math.round((to - from) / 60_000);
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.ceil((minutes % 1440) / 60);
-  return hours === 24 ? `${days + 1} ngày` : `${days} ngày${hours ? ` ${hours} giờ` : ""}`;
 }
 
 function InlineChangesTab({ id }: { id: string }) {
@@ -617,10 +598,18 @@ export function ContractDetailView({
   const [activeTab, setActiveTab] = useState<ContractTab>("vehicle");
   const [photosVisited, setPhotosVisited] = useState(false);
   const [photosPending, setPhotosPending] = useState(false);
-  usePreventRemove(photosPending, () => {
-    Alert.alert("Ảnh / video chưa lưu", "Quay lại tab Ảnh thuê / trả xe để lưu hoặc bỏ các tệp đã chọn.");
+  const [visitedDetails, setVisitedDetails] = useState<ContractTab[]>(["vehicle"]);
+  const [platePending, setPlatePending] = useState(false);
+  const [identityPending, setIdentityPending] = useState(false);
+  const [evidencePending, setEvidencePending] = useState(false);
+  const pendingDetails = platePending || identityPending || evidencePending;
+  usePreventRemove(photosPending || pendingDetails, ({ repeat }) => {
+    Alert.alert("Ảnh / video chưa lưu", "Lưu ảnh trước khi đóng hoặc bỏ các tệp đã chọn.", [
+      { text: "Ở lại", style: "cancel" },
+      { text: "Bỏ ảnh chưa lưu", style: "destructive", onPress: repeat },
+    ]);
   });
-  const [callError, setCallError] = useState("");
+  const [hideError, setHideError] = useState("");
   const [hideConfirm, setHideConfirm] = useState(false);
   const [hideBusy, setHideBusy] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -637,50 +626,37 @@ export function ContractDetailView({
   });
 
   const detail = detailQuery.data;
-  const displayPhone = detail?.customer.phone || record.phone || "";
-  const cleanPhone = displayPhone.replace(/[\s().-]/g, "");
-  const canCall = /^\+?[0-9]{8,15}$/.test(cleanPhone);
-
-  const handleCall = async () => {
-    if (!canCall) return;
-    setCallError("");
-    try {
-      await Linking.openURL(`tel:${cleanPhone}`);
-    } catch {
-      setCallError("Thiết bị không hỗ trợ cuộc gọi trực tiếp. Vui lòng bấm sao chép số điện thoại.");
-    }
-  };
-
   async function submitHideContract() {
     if (!api || hideBusy) return;
     setHideBusy(true);
     setHideConfirm(false);
-    setCallError("");
+    setHideError("");
     try {
       await api.hideContract(id);
       await cache.invalidateQueries({ queryKey: ["catalogue"] });
       router.replace("/(tabs)/contracts");
     } catch (error) {
-      setCallError((error as Error).message);
+      setHideError((error as Error).message);
       setHideBusy(false);
     }
   }
 
   const status = detail?.status || record.status;
   const isRenting = ["renting", "overdue", "wait_payment"].includes(status);
-  const isDraft = ["draft", "deposit_contract"].includes(status);
   const isBadDebt = status === "bad_debt";
-  const isInstallment = Boolean(detail?.hasBillingPlan);
+  const isInstallment = Boolean(detail?.hasBillingPlan ?? record.monitoring?.hasBillingPlan);
   const canRecoverVehicle = (isBadDebt || Boolean(detail?.badDebtClosedAt)) && permissions.includes("contracts.return");
   const isOwnership = ["ownership", "ownership_cd"].includes(detail?.rentalType || record.monitoring?.rentalType || "");
-  const canEdit = session?.user.role === "admin" || permissions.includes("contracts.draft");
+  const editBlock = contractIssuedEditBlockReason(session?.user);
+  const canEdit = !editBlock;
   const canPay = status !== "draft" && status !== "cancelled" && permissions.includes("finance.write");
   const issued = status !== "draft" && status !== "cancelled";
-  const canEditRentalTerms = issued && !isOwnership && !isInstallment && canEdit;
+  const canEditRentalTerms = status !== "draft" && !isOwnership && !isInstallment && canEdit;
   const totalAmount = detail?.totalAmount ?? record.totalAmount;
   const paidAmount = detail?.paidAmount ?? record.paidAmount;
   const remaining = !detail?.paymentMismatch && totalAmount != null && paidAmount != null ? Math.max(totalAmount - paidAmount, 0) : null;
   const depositHeld = detail?.depositHeld ?? null;
+  const openCashbook = () => router.push({ pathname: "/payment/[id]", params: { id, cashbook: "1" } });
 
   const vehicles = detail?.vehicles.length
     ? detail.vehicles
@@ -706,9 +682,15 @@ export function ContractDetailView({
         },
       ];
 
+  const platePhotos = detail?.platePhotos ?? (detail?.vehicles ?? []).filter(vehicle => vehicle.id).map(vehicle =>
+    ({ vehicleId: vehicle.id, label: 'Biển số ' + (vehicle.license || vehicle.name) }));
+  const plateSlots: MobileMediaSlot[] = platePhotos.map(photo => ({ slot: 'plate-' + photo.vehicleId, label: photo.label, kind: 'image' }));
   const pullRefresh = usePullToRefresh(async () => {
     await onRefresh();
-    await detailQuery.refetch();
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ['contract-detail', session?.user.id, id] }),
+      cache.invalidateQueries({ queryKey: ['contract-detail-lifecycle'] }),
+    ]);
   });
 
   const canEditOwnershipTerms =
@@ -725,6 +707,8 @@ export function ContractDetailView({
   function openTab(tab: ContractTab) {
     haptics.selection();
     if (tab === "photos") setPhotosVisited(true);
+    if (tab === "customer" || tab === "payment") setVisitedDetails(previous =>
+      previous.includes(tab) ? previous : [...previous, tab]);
     setActiveTab(tab);
   }
 
@@ -734,6 +718,7 @@ export function ContractDetailView({
     icon?: React.ReactNode;
     primary?: boolean;
     danger?: boolean;
+    blockedReason?: string | null;
     onPress: () => void;
   };
   const allActions: FooterAction[] = [];
@@ -758,7 +743,7 @@ export function ContractDetailView({
       key: "print",
       label: "In hợp đồng",
       icon: <Printer size={15} color={theme.text} />,
-      onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
+      onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "print" } }),
     });
     if (permissions.includes("contracts.draft")) {
       allActions.push({
@@ -785,7 +770,7 @@ export function ContractDetailView({
       icon: <MessageCircle size={15} color={theme.text} />,
       onPress: () => openTab("telegram"),
     });
-    if (canEdit) {
+    if (permissions.includes("contracts.finalize")) {
       allActions.push({
         key: "edit-profile",
         label: "Bổ sung hồ sơ hợp đồng cọc",
@@ -798,12 +783,12 @@ export function ContractDetailView({
         key: "finance",
         label: "Điền sổ quỹ",
         icon: <Wallet size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/finance/[id]", params: { id } }),
+        onPress: openCashbook,
       });
     }
     allActions.push({
       key: "qr",
-      label: "Mã QR",
+      label: "QR thu tiền",
       icon: <QrCode size={15} color={theme.text} />,
       onPress: () => router.push({ pathname: "/contract-qr/[id]", params: { id } }),
     });
@@ -811,7 +796,7 @@ export function ContractDetailView({
       key: "print",
       label: "In hợp đồng",
       icon: <Printer size={15} color={theme.text} />,
-      onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
+      onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "print" } }),
     });
     if (permissions.includes("contracts.finalize")) {
       allActions.push({
@@ -874,9 +859,9 @@ export function ContractDetailView({
         onPress: () => router.push({ pathname: "/recovery-editor/[id]", params: { id } }),
       });
     }
-    allActions.push({
+    if (status !== "cancelled") allActions.push({
       key: "telegram",
-      label: status === "cancelled" ? "Lịch sử Telegram" : "Gửi Telegram",
+      label: "Gửi Telegram",
       icon: <MessageCircle size={15} color={theme.text} />,
       onPress: () => openTab("telegram"),
     });
@@ -893,23 +878,15 @@ export function ContractDetailView({
         key: "finance",
         label: "Điền sổ quỹ",
         icon: <Wallet size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/finance/[id]", params: { id } }),
+        onPress: openCashbook,
       });
     }
     if (status !== "cancelled") {
       allActions.push({
         key: "qr",
-        label: "Nhập phiếu chi",
+        label: "QR thu tiền",
         icon: <Wallet size={15} color={theme.text} />,
         onPress: () => router.push({ pathname: "/contract-qr/[id]", params: { id } }),
-      });
-    }
-    if (canEdit) {
-      allActions.push({
-        key: "edit",
-        label: "Sửa hợp đồng",
-        icon: <FilePenLine size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id } }),
       });
     }
     if (canEditOwnershipTerms) {
@@ -925,7 +902,7 @@ export function ContractDetailView({
         key: "battery",
         label: "Thuê pin / sạc",
         icon: <BatteryCharging size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/battery-contracts", params: { source: id } }),
+        onPress: () => router.push({ pathname: "/battery-editor/[id]", params: { id: "new", source: id } }),
       });
     }
     if (record.reminderEligible && permissions.some((p) => p === "contracts.draft" || p === "finance.write")) {
@@ -947,7 +924,7 @@ export function ContractDetailView({
       key: "print",
       label: "In hợp đồng",
       icon: <Printer size={15} color={theme.text} />,
-      onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
+      onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "print" } }),
     });
     if (status === "completed" && permissions.includes("contracts.delete")) {
       allActions.push({
@@ -960,6 +937,13 @@ export function ContractDetailView({
     }
   }
 
+  if (status !== "draft") allActions.push({
+    key: "edit",
+    label: "Sửa hợp đồng",
+    icon: <FilePenLine size={15} color={theme.text} />,
+    blockedReason: editBlock,
+    onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id } }),
+  });
   const actionOrder = ["edit-profile", "handover", "no-show", "close", "edit", "ownership-terms", "delete-deposit", "edit-draft", "finalize", "telegram", "reminder", "return", "swap", "renew", "return-history", "close-bad-debt", "recover", "lifecycle", "battery", "finance", "qr", "hide-draft", "hide-contract", "print"];
   const close: FooterAction = { key: "close", label: "Đóng", onPress: () => {
     if (router.canGoBack()) router.back();
@@ -1003,9 +987,14 @@ export function ContractDetailView({
           />
         }
       >
-        {!!callError && <InlineError message={callError} />}
+        {!!hideError && <InlineError message={hideError} />}
+        {(activeTab === "vehicle" || activeTab === "customer" || activeTab === "payment") && detailQuery.isPending &&
+          <Text style={{ color: theme.muted }}>Đang tải chi tiết hợp đồng…</Text>}
+        {(activeTab === "vehicle" || activeTab === "customer" || activeTab === "payment") && detailQuery.isError &&
+          <View style={{ alignItems: 'flex-start', gap: 6 }}><InlineError message={detailQuery.error.message} />
+            <Button size="sm" secondary label="Thử lại" onPress={() => void detailQuery.refetch()} /></View>}
 
-        {!!detail?.holdUntil && (
+        {activeTab !== "lifecycle" && !!detail?.holdUntil && (
           <InfoBanner
             tone="info"
             title="Hợp đồng đang bảo lưu"
@@ -1013,7 +1002,7 @@ export function ContractDetailView({
           />
         )}
 
-        {!!detail?.badDebtClosedAt && (
+        {activeTab !== "lifecycle" && !!detail?.badDebtClosedAt && (
           <InfoBanner
             tone="warning"
             title="Đã đóng hợp đồng nợ xấu"
@@ -1022,8 +1011,7 @@ export function ContractDetailView({
         )}
 
         {/* TAB 01: THÔNG TIN PHƯƠNG TIỆN */}
-        {activeTab === "vehicle" && (
-          <View style={{ gap: 12 }}>
+        <View style={{ display: activeTab === "vehicle" ? "flex" : "none", gap: 12 }}>
             <Card style={{ gap: 8 }}>
               <Text accessibilityRole="header" style={[styles.cardTitle, { color: theme.text }]}>Thông tin phương tiện</Text>
               <View style={styles.vehicleFields}>
@@ -1034,9 +1022,6 @@ export function ContractDetailView({
                   </View>
                 ))}
               </View>
-              {record.monitoring?.basis === "return" && (record.monitoring.overdueMinutes ?? 0) > 0 && !!record.monitoring.overdueDueAt && dateTime(record.monitoring.overdueDueAt) !== dateTime(detail?.endDate || record.endsAt) && (
-                <KeyValueRow label="Mốc tính quá hạn" strong valueColor={theme.warning} value={dateTime(record.monitoring.overdueDueAt)} />
-              )}
             </Card>
             {vehicles.map((vehicle, index) => (
               <Card key={`${vehicle.id}:${index}`} style={{ gap: 8 }}>
@@ -1058,15 +1043,10 @@ export function ContractDetailView({
                 </View>
               </Card>
             ))}
-            <Button
-              size="sm"
-              secondary
-              label="Ảnh biển số xe"
-              icon={<FileText size={14} color={theme.text} />}
-              onPress={() => router.push({ pathname: "/record-media/[entity]/[id]", params: { entity: "contracts", id } })}
-            />
-          </View>
-        )}
+            {!!detail && <InlineRecordMedia title="Ảnh biển số xe" allowVideo={false}
+              target={{ entity: 'contracts', id: record.id, kind: 'plate', referenceId: Number(platePhotos[0]?.vehicleId) || record.id }}
+              detailPhotoSlots={plateSlots} onPendingChange={setPlatePending} />}
+        </View>
 
         {/* TAB 02: HỢP ĐỒNG */}
         {activeTab === "contract" && (
@@ -1110,326 +1090,24 @@ export function ContractDetailView({
           </View>
         )}
 
-        {/* TAB 03: NỢ XẤU / BẢO LƯU */}
-        {activeTab === "lifecycle" && (
-          <View style={{ gap: 12 }}>
-            <Card style={{ gap: 10 }}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Nợ xấu / bảo lưu</Text>
-              {status === "draft" ? (
-                <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
-                  Hợp đồng này đang Lưu nháp, chưa thể bảo lưu hoặc xử lý nợ xấu. Để bảo lưu, chọn hợp đồng thuê sở hữu đã phát hành ở trạng thái Đang thuê hoặc Quá hạn.
-                </Text>
-              ) : (
-                <>
-                  <KeyValueRow label="Trạng thái hiện tại" strong value={contextualStatusLabel("contracts", status)} />
-                  {!!detail?.heldAt && <KeyValueRow label="Bắt đầu bảo lưu" value={dateTime(detail.heldAt)} />}
-                  {!!detail?.holdUntil && <KeyValueRow label="Hạn bảo lưu" strong value={dateTime(detail.holdUntil)} />}
-                  {!!detail?.badDebtClosedAt && <KeyValueRow label="Đóng hợp đồng nợ xấu lúc" value={dateTime(detail.badDebtClosedAt)} />}
-                  <Button
-                    size="sm"
-                    label="Trạng thái & xử lý"
-                    onPress={() => router.push({ pathname: "/contract-lifecycle/[id]", params: { id } })}
-                  />
-                  {permissions.includes("contracts.settle") && ["renting", "overdue", "wait_payment", "bad_debt", "completed"].includes(status) && (
-                    <Button
-                      size="sm"
-                      secondary
-                      label="Thanh toán và đóng hợp đồng"
-                      onPress={() => router.push({ pathname: "/contract-operation/[action]/[id]", params: { id, action: "payment_settlement" } })}
-                    />
-                  )}
-                  <Button
-                    size="sm"
-                    secondary
-                    label="Ghi chú tình trạng khách"
-                    onPress={() => router.push({ pathname: "/collection-followup/[id]", params: { id } })}
-                  />
-                </>
-              )}
-            </Card>
-          </View>
-        )}
+        {activeTab === "lifecycle" && <ContractLifecyclePanel id={id} status={status} detail={detail} canPay={canPay} />}
 
-        {/* TAB 04: KHÁCH HÀNG (BÊN B) */}
-        {activeTab === "customer" && (
-          <View style={{ gap: 12 }}>
-            <Card style={{ gap: 4 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                <Text style={[styles.cardTitle, { color: theme.text }]}>Thông tin khách hàng (Bên B)</Text>
-                <User size={17} color={theme.muted} />
-              </View>
-              {!!detail?.vehicleStoreName && <KeyValueRow label="Cửa hàng xe" value={detail.vehicleStoreName} />}
-              <KeyValueRow label="Cơ sở nguồn khách / doanh thu" value={detail?.storeName || record.storeName} />
-              {!!detail?.staffName && <KeyValueRow label="Đại diện ủy quyền Bên A" value={detail.staffName} />}
-              <KeyValueRow label="Tên khách hàng" strong value={detail?.customer.name || record.name || "Chưa ghi nhận"} />
-              {detail?.customer.customerType === "foreign" && <KeyValueRow label="Phân loại khách" value="Khách nước ngoài" />}
-              {!!detail?.customer.nationality && <KeyValueRow label="Quốc tịch" value={detail.customer.nationality} />}
-              <KeyValueRow label="SĐT" strong selectable valueColor={theme.primary} value={displayPhone} />
-              {!!(detail?.customer.contactChannel || record.contactChannel) && (
-                <KeyValueRow label="Kênh liên hệ" value={detail?.customer.contactChannel || record.contactChannel} />
-              )}
-              {!!(detail?.customer.contactDetail || record.contactDetail) && (
-                <KeyValueRow label="Tài khoản / ID liên hệ" selectable value={detail?.customer.contactDetail || record.contactDetail} />
-              )}
-              <KeyValueRow label={detail?.customer.customerType === "foreign" ? "Số hộ chiếu / giấy tờ" : "Số CMTND/CCCD"} selectable strong value={detail?.customer.idCard} />
-              {!!detail?.customer.idCardIssuedOn && <KeyValueRow label="Ngày cấp CCCD" value={detail.customer.idCardIssuedOn} />}
-              {!!detail?.customer.idCardIssuedBy && <KeyValueRow label="Nơi cấp CCCD" value={detail.customer.idCardIssuedBy} />}
-              {!!detail?.customer.driverLicenseNumber && <KeyValueRow label="Số giấy phép lái xe" selectable value={detail.customer.driverLicenseNumber} />}
-              {!!detail?.customer.driverLicenseIssuedOn && <KeyValueRow label="Ngày cấp GPLX" value={detail.customer.driverLicenseIssuedOn} />}
-              <KeyValueRow label="Nơi ở hiện tại" selectable value={detail?.customer.address || record.address} />
-              {!!detail?.customer.email && <KeyValueRow label="Email" selectable value={detail.customer.email} />}
+        {(activeTab === "customer" || visitedDetails.includes("customer")) && detail && <View style={{ display: activeTab === "customer" ? "flex" : "none", gap: 10 }}>
+          <ContractCustomerPanel detail={detail} />
+          {!!detail.customer.id && <InlineRecordMedia title="Ảnh CCCD" allowVideo={false}
+            target={{ entity: 'customers', id: detail.customer.id, kind: 'customer', referenceId: detail.customer.id }}
+            detailPhotoSlots={ID_PHOTOS} onPendingChange={setIdentityPending} />}
+        </View>}
 
-              {!!(detail?.customer.customerNote || record.customerNote) && (
-                <View style={[styles.noteBox, { backgroundColor: theme.warningBackground, borderColor: theme.warning }]}>
-                  <Text style={{ color: theme.warning, fontSize: 12, fontWeight: "700" }}>Cảnh báo:</Text>
-                  <Text selectable style={{ color: theme.text, fontSize: 13, lineHeight: 19 }}>
-                    {detail?.customer.customerNote || record.customerNote}
-                  </Text>
-                </View>
-              )}
+        {(activeTab === "payment" || visitedDetails.includes("payment")) && detail && <View style={{ display: activeTab === "payment" ? "flex" : "none" }}>
+          <ContractCostsPanel id={id} detail={detail} canEditRentalTerms={canEditRentalTerms} photos={
+            <InlineRecordMedia title="Ảnh hợp đồng đã ký & bill chuyển khoản" allowVideo={false}
+              target={{ entity: 'contracts', id: record.id, kind: 'rental', referenceId: record.id }}
+              detailPhotoSlots={EVIDENCE_PHOTOS} onPendingChange={setEvidencePending} />
+          } />
+        </View>}
 
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 8 }}>
-                {canCall && (
-                  <Button
-                    size="sm"
-                    label={`Gọi ${cleanPhone}`}
-                    icon={<Phone size={14} color={theme.primaryText} />}
-                    onPress={handleCall}
-                  />
-                )}
-                {detail?.customer.id && permissions.includes("customers.read") && (
-                  <Button
-                    size="sm"
-                    secondary
-                    label="Mở hồ sơ khách"
-                    onPress={() => router.push({ pathname: "/record/[kind]/[id]", params: { kind: "customers", id: String(detail.customer.id) } })}
-                  />
-                )}
-                <Button
-                  size="sm"
-                  secondary
-                  label={detail?.customer.id && permissions.includes('customers.read') ? 'Giấy tờ và CCCD khách hàng' : 'Giấy tờ và CCCD trong hợp đồng'}
-                  icon={<FileText size={14} color={theme.text} />}
-                  onPress={() =>
-                    router.push({
-                      pathname: "/record-media/[entity]/[id]",
-                      params: detail?.customer.id && permissions.includes('customers.read')
-                        ? { entity: "customers", id: String(detail.customer.id), kind: "customer", referenceId: String(detail.customer.id) }
-                        : { entity: "contracts", id, kind: "rental", referenceId: id },
-                    })
-                  }
-                />
-              </View>
-            </Card>
-
-            {detail && detail.customer.relatives.length > 0 && (
-              <Card style={{ gap: 6 }}>
-                <Text style={[styles.cardTitle, { color: theme.text }]}>Người thân ({detail.customer.relatives.length})</Text>
-                {detail.customer.relatives.map((rel, idx) => (
-                  <KeyValueRow
-                    key={idx}
-                    label={rel.relationship || `Người thân ${idx + 1}`}
-                    selectable
-                    value={`${rel.name}${rel.phone ? ` · ${rel.phone}` : ""}`}
-                  />
-                ))}
-              </Card>
-            )}
-          </View>
-        )}
-
-        {/* TAB 05: CHI PHÍ */}
-        {activeTab === "payment" && (
-          <View style={{ gap: 12 }}>
-            <Card style={{ gap: 12 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Phí thuê xe & Tiền cọc</Text>
-                {canEditRentalTerms && (
-                  <Button
-                    size="sm"
-                    secondary
-                    label="Sửa giá thuê"
-                    icon={<FilePenLine size={14} color={theme.text} />}
-                    onPress={() => router.push({ pathname: "/rental-terms/[id]", params: { id } })}
-                  />
-                )}
-              </View>
-
-              <View style={styles.grid2}>
-                <View style={[styles.gridCol, { backgroundColor: theme.background, borderColor: theme.border }]}>
-                  <Text style={{ color: theme.muted, fontSize: 12 }}>Tổng phí thuê xe</Text>
-                  <Text style={{ color: theme.text, fontSize: 16, fontWeight: "800", marginTop: 3 }}>
-                    {money(totalAmount)}
-                  </Text>
-                </View>
-
-                <View style={[styles.gridCol, { backgroundColor: theme.background, borderColor: theme.border }]}>
-                  <Text style={{ color: theme.muted, fontSize: 12 }}>Đã thu tiền thuê</Text>
-                  <Text style={{ color: theme.success, fontSize: 16, fontWeight: "800", marginTop: 3 }}>
-                    {money(paidAmount)}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={{ gap: 2 }}>
-                {!!(detail?.startDate || record.startsAt) && !!(detail?.endDate || record.endsAt) && (
-                  <KeyValueRow label="Số ngày thuê" value={formatRentalDuration(detail?.startDate || record.startsAt, detail?.endDate || record.endsAt)} />
-                )}
-                {detail?.returnAdjustmentAmount != null && detail.returnAdjustmentAmount !== 0 && (
-                  <KeyValueRow
-                    label="Phát sinh trả xe (+ trễ / − trả sớm)"
-                    valueColor={detail.returnAdjustmentAmount > 0 ? theme.warning : theme.success}
-                    value={`${detail.returnAdjustmentAmount > 0 ? "+" : "−"}${money(Math.abs(detail.returnAdjustmentAmount))}`}
-                  />
-                )}
-                <KeyValueRow label="Còn thiếu tiền thuê" strong valueColor={remaining && remaining > 0 ? theme.danger : theme.text} value={money(remaining)} />
-                {detail?.packageName ? <KeyValueRow label="Gói thuê / Đơn giá áp dụng" value={`${detail.packageName}${detail.unitPrice != null ? ` · ${money(detail.unitPrice)}` : ""}`} /> : null}
-                <KeyValueRow label="Số tiền đặt cọc" value={money(detail?.depositAmount ?? null)} />
-                <KeyValueRow label="Cọc đã thu" valueColor={theme.success} value={money(detail?.depositPaid ?? null)} />
-                <KeyValueRow label="Đã trả cọc" value={money(detail?.depositRefunded ?? null)} />
-                <KeyValueRow label="Cọc đang giữ" strong valueColor={theme.primary} value={money(detail?.depositHeld ?? null)} />
-                {!!detail?.paymentMethod && <KeyValueRow label="Hình thức thanh toán" value={detail.paymentMethod} />}
-                {!!detail?.depositPaymentMethod && <KeyValueRow label="Hình thức đặt cọc" value={detail.depositPaymentMethod} />}
-              </View>
-
-              {detail?.hasBillingPlan && (
-                <View style={{ gap: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border }}>
-                  <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>Lịch đóng tiền thuê sở hữu</Text>
-                  <KeyValueRow label="Tiền thuê theo lịch (cọc riêng)" value={money(detail.billingExpectedTotal ?? null)} />
-                  <KeyValueRow label="Đã đóng đủ kỳ" value={`${detail.billingPaidPeriods ?? "—"} / ${detail.billingPeriodCount ?? "—"}`} />
-                  <KeyValueRow label="Ngày hẹn cần đóng tiếp theo" value={detail.billingNextDueAt ? dateTime(detail.billingNextDueAt) : "Không còn khoản đến hẹn"} />
-                  <KeyValueRow label="Tiền đến hạn còn thiếu" value={money(detail.billingDueAmount)} />
-                </View>
-              )}
-
-              {detail && detail.extraCharges.length > 0 && (
-                <View style={{ gap: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border }}>
-                  {detail.extraCharges.length <= 4 && <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>Phí khác trong hợp đồng</Text>}
-                  <CollapsibleList title="Phí khác trong hợp đồng" count={detail.extraCharges.length}
-                    summary={`${detail.extraCharges.length} khoản phí`}>
-                  {detail.extraCharges.map((ch, idx) => (
-                    <KeyValueRow key={idx} label={ch.name || `Phí #${idx + 1}`} value={`${money(Number(ch.amount || 0))}${ch.method ? ` · ${paymentMethodLabel(ch.method as PaymentMethod)}` : ""}`} />
-                  ))}
-                  </CollapsibleList>
-                </View>
-              )}
-
-              {detail?.receipts && (
-                <View style={{ gap: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border }}>
-                  <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>Tổng hợp phiếu đã duyệt</Text>
-                  <KeyValueRow label="Tổng thu (đã duyệt)" valueColor={theme.success} value={money(detail.receipts.received)} />
-                  <KeyValueRow label="Tổng chi (đã duyệt)" valueColor={theme.danger} value={money(detail.receipts.spent)} />
-                  <KeyValueRow label="Chênh lệch" strong value={money(detail.receipts.net)} />
-                </View>
-              )}
-
-              {detail?.paymentMismatch && (
-                <InfoBanner
-                  tone="warning"
-                  title="Cần đối chiếu số thu"
-                  message={`Số thu thuê / phí theo phiếu (sau hoàn tiền thuê) là ${money(detail.receiptsPaid)}, khác số tổng hợp ${money(detail.paidAmount)} đang lưu trên hợp đồng. Cần đối chiếu trước khi quyết toán.`}
-                />
-              )}
-
-              {record.monitoring && (
-                <View style={{ gap: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border }}>
-                  {record.monitoring.dueAmount !== null && (
-                    <KeyValueRow
-                      label="Tiền đến hạn còn thiếu"
-                      strong
-                      valueColor={record.monitoring.collectionOverdue ? theme.danger : theme.text}
-                      value={money(record.monitoring.dueAmount)}
-                    />
-                  )}
-                  {record.monitoring.lateFeeEstimate !== null && (
-                    <KeyValueRow label="Phí quá hạn tạm tính" valueColor={theme.warning} value={money(record.monitoring.lateFeeEstimate)} />
-                  )}
-                  {record.monitoring.companyPaidAmount !== null && (
-                    <KeyValueRow label="Đã vào TK công ty (SePay)" value={money(record.monitoring.companyPaidAmount)} />
-                  )}
-                </View>
-              )}
-
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-                {canPay && (
-                  <Button
-                    size="sm"
-                    equalWidth
-                    label="Điền sổ quỹ"
-                    icon={<Wallet size={15} color={theme.primaryText} />}
-                    onPress={() => router.push({ pathname: "/finance/[id]", params: { id } })}
-                  />
-                )}
-                {status !== "cancelled" && (
-                  <Button
-                    size="sm"
-                    equalWidth
-                    secondary
-                    label="Mã QR"
-                    icon={<QrCode size={15} color={theme.text} />}
-                    onPress={() => router.push({ pathname: "/contract-qr/[id]", params: { id } })}
-                  />
-                )}
-              </View>
-
-              {!["draft", "cancelled"].includes(status) && permissions.some((p) => p === "contracts.draft" || p === "finance.write") && (
-                <Button
-                  size="sm"
-                  secondary
-                  label="Sửa tiền cọc / khoản đã thu"
-                  onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "receipts", id } })}
-                />
-              )}
-              {!["draft", "cancelled"].includes(status) && permissions.some((p) => p === "contracts.renew" || p === "finance.write") && (
-                <Button
-                  size="sm"
-                  secondary
-                  label="Sửa ngày / tiền thực thu gia hạn"
-                  onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "renewal", id } })}
-                />
-              )}
-              {issued && permissions.includes("contracts.renew") && (
-                <Button
-                  size="sm"
-                  secondary
-                  label="Xem bill gia hạn đã lưu"
-                  icon={<FileSpreadsheet size={15} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/renewal-bill/[id]", params: { id } })}
-                />
-              )}
-            </Card>
-          </View>
-        )}
-
-        {/* TAB 06: PIN / SẠC */}
-        {activeTab === "battery" && (
-          <Card style={{ gap: 10 }}>
-            <Text style={[styles.cardTitle, { color: theme.text }]}>Hợp đồng pin / sạc liên kết</Text>
-            {status === "draft" ? (
-              <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
-                Phát hành hợp đồng xe trước khi liên kết hợp đồng pin / sạc.
-              </Text>
-            ) : (
-              <>
-                <KeyValueRow label="Số hợp đồng pin / sạc liên kết" strong value={String(detail?.batteryCount ?? 0)} />
-                <Button
-                  size="sm"
-                  label={`Thuê pin / sạc${detail?.batteryCount ? ` (${detail.batteryCount})` : ""}`}
-                  icon={<BatteryCharging size={15} color={theme.primaryText} />}
-                  onPress={() => router.push({ pathname: "/battery-contracts", params: { source: id } })}
-                />
-                {!isDraft && (
-                  <Button
-                    size="sm"
-                    secondary
-                    label="Đổi pin theo hợp đồng xe"
-                    onPress={() => router.push({ pathname: "/contract-operation/[action]/[id]", params: { id, action: "battery_swap" } })}
-                  />
-                )}
-              </>
-            )}
-          </Card>
-        )}
+        {activeTab === "battery" && <ContractBatteryPanel id={id} draft={status === 'draft'} canCreate={canRentBattery} />}
 
         {/* TAB 07: KÝ KẾT & GHI CHÚ */}
         {activeTab === "signing" && (
@@ -1482,10 +1160,11 @@ export function ContractDetailView({
       <View style={[styles.stickyBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
         <ScrollView style={{ flexGrow: 0, maxHeight: 224 }} contentContainerStyle={styles.stickyBarInner}>
           {actions.map(act => (
-            <View key={act.key} style={{ flexBasis: "30%", flexGrow: 1 }}>
-              <Button size="sm" secondary={!act.primary && act.key !== "print"} danger={act.danger}
+            <View key={act.key} style={{ flexShrink: 1, maxWidth: "100%" }}>
+              <Button size="sm" secondary={!act.primary && act.key !== "print"} danger={act.danger} disabled={Boolean(act.blockedReason)}
                 label={act.label} icon={act.key === "print" ? <Printer size={15} color={theme.primaryText} /> : act.icon}
                 onPress={act.onPress} />
+              {act.blockedReason && <Text style={{ color: theme.muted, fontSize: 12, marginTop: 4 }}>{act.blockedReason}</Text>}
             </View>
           ))}
         </ScrollView>
@@ -1545,7 +1224,8 @@ const styles = StyleSheet.create({
   stickyBarInner: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
+    justifyContent: "flex-end",
+    gap: 6,
     maxWidth: 760,
     width: "100%",
     alignSelf: "center",
@@ -1565,22 +1245,5 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 15.5,
     fontWeight: "800",
-  },
-  noteBox: {
-    padding: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    gap: 4,
-    marginTop: 6,
-  },
-  grid2: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  gridCol: {
-    flex: 1,
-    padding: 11,
-    borderRadius: 10,
-    borderWidth: 1,
   },
 });

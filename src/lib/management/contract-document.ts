@@ -179,8 +179,7 @@ export function createContractDraft(dataset: ManagementDataset, storeId: string,
     ...profile,
     ...(row?.deposit_paid != null ? {deposit_paid_amount:value(row.deposit_paid)} : {}), };
 }
-export function normalizeCustomerLookup(input:string) { return /^[+\d\s.()-]+$/.test(input) ? input.replace(/\D/g,'') : input.trim().replace(/\s/g,'').toUpperCase(); }
-export function validCustomerLookup(input:string) { const value=normalizeCustomerLookup(input);return /^\d{6,15}$/.test(value)||value.length>=4&&value.length<=100&&/[A-Z]/.test(value); }
+export { normalizeCustomerLookup, validCustomerLookup } from '../../../shared/customer-lookup';
 export function normalizeIdCard(input: string) { return input.trim().replace(/\s/g, '').toUpperCase(); }
 export function validIdCard(input: string, source: 'demo' | 'api') {
   const normalized = normalizeIdCard(input);

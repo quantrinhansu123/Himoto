@@ -30,8 +30,8 @@ export function useRentalTermsWrite(id: string) {
       return { key: null, result: null, profile, options };
     } });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
-  async function save(input: MobileRentalTermsInput) {
+  function invalidate() { for (const queryKey of [['record'], ['contract-detail'], ['contract-detail-lifecycle'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['contract-history'], ['telegram'], ['print']]) void cache.invalidateQueries({ queryKey }); }
+  async function save(input: MobileRentalTermsInput, onSaved: () => void) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.profile) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     let reservedKey: string | null = null;
@@ -48,7 +48,7 @@ export function useRentalTermsWrite(id: string) {
         invalidate();
         haptics.success();
         toast.success('Đã lưu tiền / ngày thuê mới.');
-        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+        onSaved();
       }
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {

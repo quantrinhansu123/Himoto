@@ -24,6 +24,11 @@ async function main(){
       CREATE FUNCTION himoto.vehicle_inventory() RETURNS SETOF himoto.vehicles LANGUAGE SQL AS 'SELECT * FROM himoto.vehicles';
       CREATE FUNCTION himoto.contract_vehicle_labels() RETURNS SETOF himoto.vehicles LANGUAGE SQL AS 'SELECT * FROM himoto.vehicles';
       CREATE TABLE himoto.order_vehicle_details(id bigint PRIMARY KEY,order_id bigint,vehicle_id bigint,type text,hiring_fee numeric,substitute_unit_price numeric,total_renewal_amount numeric,rent_at timestamptz,return_at timestamptz,deleted_at timestamptz,completed_at timestamptz);
+      CREATE FUNCTION himoto.contract_vehicles_for_orders(order_ids bigint[])
+      RETURNS TABLE(id bigint,name text,license text,brand text,type text,year integer,color text,store_id bigint)
+      LANGUAGE SQL STABLE AS $$SELECT v.id,v.name,v.license,NULL::text,NULL::text,NULL::integer,NULL::text,o.store_id
+        FROM himoto.vehicles v JOIN himoto.order_vehicle_details d ON d.vehicle_id=v.id JOIN himoto.orders o ON o.id=d.order_id
+        WHERE o.id=ANY(order_ids) AND o.deleted_at IS NULL AND d.deleted_at IS NULL$$;
       CREATE TABLE himoto.transactions(id bigint PRIMARY KEY,order_id bigint,type text,status text,name text,value numeric,created_at timestamptz,note text,user_id bigint,bank_id bigint,cash_id bigint,payment_method int,bank_owner_type text);
       CREATE TABLE himoto.banks(id bigint PRIMARY KEY,store_id bigint,owner_type text,bank_name text,account_number text,owner_name text,status text);CREATE TABLE himoto.cash(id bigint PRIMARY KEY,store_id bigint,name text,status text);
       CREATE TABLE himoto.management_contract_payments(transaction_id bigint,renewal_payload jsonb);

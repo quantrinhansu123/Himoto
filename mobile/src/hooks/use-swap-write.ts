@@ -10,13 +10,13 @@ import {haptics} from '@/lib/haptics';
 import {useSession} from '@/providers/session';
 import {toast} from '@/components/toast';
 
-export function useSwapWrite(id:string,dirty:boolean) {
+export function useSwapWrite(id:string,dirty:boolean,previewing=false) {
   const {api,session}=useSession(),cache=useQueryClient(),operation='return.swap:'+id;
   const scope=useMemo(()=>api&&session?{origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores}:null,[api,session]);
   const [checked,setChecked]=useState(false),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[key,setKey]=useState<string|null>(null);
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[exit,setExit]=useState<(()=>void)|null>(null);
   const alive=useRef(true),running=useRef(false);
-  const disablePrevention=usePreventRemove(dirty||busy||!!key,({repeat})=>setExit(()=>repeat));
+  const disablePrevention=usePreventRemove(dirty||busy||previewing||!!key,({repeat})=>setExit(()=>repeat));
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const checkPending=useCallback(async()=>{
     if(!api||!scope||running.current)return;
@@ -48,11 +48,10 @@ export function useSwapWrite(id:string,dirty:boolean) {
       await api.recordSwap(id,input,pending.key);
       await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
       if(alive.current){
-        for(const queryKey of [['swap-preparation'],['swap-candidates'],['record'],['catalogue'],['contract-history']])void cache.invalidateQueries({queryKey});
-        disablePrevention();
+        for(const queryKey of [['swap-preparation'],['swap-candidates'],['record'],['catalogue'],['contract-history'],['contract-photos-tab'],['telegram'],['fleet-inventory'],['vehicle-profile'],['vehicle-history']])void cache.invalidateQueries({queryKey});
         haptics.success();
-        toast.success('Đã ghi nhận đổi xe — kiểm tra ảnh & gửi Telegram.');
-        router.replace({pathname:'/contract-telegram/[id]',params:{id,eventKind:'vehicle_swap'}});
+        toast.success('Đã ghi nhận đổi xe.');
+        openReceipt(pending.key);
       }
     }catch(cause){
       if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}

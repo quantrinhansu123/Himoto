@@ -81,44 +81,45 @@ export async function withMobileDraft<T>(
 export async function readMobileDraftOptions(
   user: SessionUser,
 ): Promise<MobileDraftOptions> {
-  return withMobileDraft(user, "", async (client) => {
-    const headquarters = usesScopedDatabase() && user.store_kind === 'lease_to_own' ? ' OR himoto.ownership_may_use_headquarters_customer_source(id)' : '';
-    const stores = await client.query(
-      `SELECT id,store_name FROM himoto.stores WHERE status='opening'${headquarters} ORDER BY store_name,id`,
-    );
-    const directory = await client.query(
-      "SELECT id,store_name FROM himoto.store_directory() ORDER BY store_name,id",
-    );
-    const types = await listContractTypes(client);
-    const draft = createContractDraft(
-      { stores: [], staff: [], customers: [], contracts: [], vehicles: [] },
-      user.store_id == null ? "all" : String(user.store_id),
-    );
-    draft.staff_name = user.name;
-    return {
-      initial: {
-        draft: mobileDraftDocument(draft),
-        rental_type: "daily",
-        status: "draft",
-        notes: "",
-      },
-      stores: stores.rows.map((row) => ({
-        id: Number(row.id),
-        name: String(row.store_name),
-      })),
-      vehicleStores: directory.rows.map((row) => ({
-        id: Number(row.id),
-        name: String(row.store_name),
-      })),
-      types: types.map((type) => ({
-        id: type.id,
-        label: type.label,
-        rentalType: type.rental_type,
-        termMonths: type.term_months,
-        active: type.active,
-      })),
-    };
-  });
+  return withMobileDraft(user, "", client => projectMobileDraftOptions(client, user));
+}
+export async function projectMobileDraftOptions(client: PoolClient, user: SessionUser): Promise<MobileDraftOptions> {
+  const headquarters = usesScopedDatabase() && user.store_kind === 'lease_to_own' ? ' OR himoto.ownership_may_use_headquarters_customer_source(id)' : '';
+  const stores = await client.query(
+    `SELECT id,store_name FROM himoto.stores WHERE status='opening'${headquarters} ORDER BY store_name,id`,
+  );
+  const directory = await client.query(
+    "SELECT id,store_name FROM himoto.store_directory() ORDER BY store_name,id",
+  );
+  const types = await listContractTypes(client);
+  const draft = createContractDraft(
+    { stores: [], staff: [], customers: [], contracts: [], vehicles: [] },
+    user.store_id == null ? "all" : String(user.store_id),
+  );
+  draft.staff_name = user.name;
+  return {
+    initial: {
+      draft: mobileDraftDocument(draft),
+      rental_type: "daily",
+      status: "draft",
+      notes: "",
+    },
+    stores: stores.rows.map((row) => ({
+      id: Number(row.id),
+      name: String(row.store_name),
+    })),
+    vehicleStores: directory.rows.map((row) => ({
+      id: Number(row.id),
+      name: String(row.store_name),
+    })),
+    types: types.map((type) => ({
+      id: type.id,
+      label: type.label,
+      rentalType: type.rental_type,
+      termMonths: type.term_months,
+      active: type.active,
+    })),
+  };
 }
 export async function readMobileDraft(
   user: SessionUser,

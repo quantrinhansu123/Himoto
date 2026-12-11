@@ -78,6 +78,7 @@ async function run(){
         CREATE FUNCTION himoto.vehicle_inventory() RETURNS TABLE(id bigint,name text,license text,type text,status text,store_id bigint,store_name text) LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,himoto AS $$SELECT v.id,v.name,v.license,v.type,v.status,v.store_id,s.store_name FROM himoto.vehicles v LEFT JOIN himoto.stores s ON s.id=v.store_id WHERE himoto.access_actor() IS NOT NULL$$;
         CREATE FUNCTION himoto.contract_vehicle_labels() RETURNS TABLE(id bigint,name text,license text) LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,himoto AS $$SELECT v.id,v.name,v.license FROM himoto.vehicles v WHERE EXISTS(SELECT 1 FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id WHERE d.vehicle_id=v.id AND himoto.access_store(o.store_id))$$;
         GRANT USAGE ON SCHEMA himoto TO himoto_scoped;GRANT SELECT,UPDATE ON himoto.orders TO himoto_scoped;GRANT SELECT ON himoto.vehicles,himoto.order_vehicle_details,himoto.management_contract_vehicle_swaps,himoto.customers TO himoto_scoped;
+        GRANT UPDATE ON himoto.order_vehicle_details TO himoto_scoped;
         GRANT SELECT,INSERT,UPDATE,DELETE ON himoto.management_record_photos TO himoto_scoped;
         ALTER TABLE himoto.orders ENABLE ROW LEVEL SECURITY;CREATE POLICY scoped ON himoto.orders TO himoto_scoped USING(himoto.access_store(store_id)) WITH CHECK(himoto.access_store(store_id));
         ALTER TABLE himoto.management_record_photos ENABLE ROW LEVEL SECURITY;
@@ -101,7 +102,7 @@ async function run(){
         await assert.rejects(()=>service.readMobileMediaSlotInfo(user,rawTarget({...plate,id:102,referenceId:304}),'plate-304',req),e=>e.status===404);
       }
       checks.push('Scoped SQL lists rental/plate/return without duplicate targets; cross-store draft stock works before issued lines; null/missing/scalar/object legacy drafts preserve issued vehicles without granting unrelated vehicle access; foreign orders stay inaccessible');
-      const save=(prepared,key=randomUUID())=>writer.uploadMobileRecordMedia(user,rawTarget(prepared.target),prepared.slot,new NextRequest('https://fixture.invalid/photo',{method:'PUT',headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':prepared.target.revision,'X-Reference-Revision':prepared.target.referenceRevision,'X-Media-Snapshot':prepared.target.snapshot,'X-Photo-Revision':prepared.photo?.revision||'0'},body:bytes}));
+      const save=(prepared,key=randomUUID(),actor=user)=>writer.uploadMobileRecordMedia(actor,rawTarget(prepared.target),prepared.slot,new NextRequest('https://fixture.invalid/photo',{method:'PUT',headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':prepared.target.revision,'X-Reference-Revision':prepared.target.referenceRevision,'X-Media-Snapshot':prepared.target.snapshot,'X-Photo-Revision':prepared.photo?.revision||'0'},body:bytes}));
       const getInfo=()=>service.readMobileMediaSlotInfo(user,rawTarget(rental),'rental-document-1',req);
       const prepared=await getInfo(),key=randomUUID(),proof=await save(prepared,key);assert(proof.current);assert.deepEqual(await save(prepared,key),{...proof,replayed:true});
       const batchSlots=['rental-document-1','plate-303',...Array.from({length:20},(_,i)=>`rental-${i+1}`)];
@@ -141,6 +142,27 @@ async function run(){
       const before=await getInfo();await pg.query("UPDATE himoto.orders SET draft_payload=jsonb_set(draft_payload,'{management_composer,draft,vehicles}','[{\"id\":\"304\"}]') WHERE id=101");
       await assert.rejects(()=>save(before),e=>e.code==='MEDIA_REVIEW_REQUIRED');assert(!(await writer.readMobileMediaReceipt(user,key)).receipt.current);assert(!(await writer.readMobileMediaReceipt(user,lostKey)).receipt.current);
       checks.push('Authenticated/RLS contract photo rights match web without profile edit grants; upload/replay/actor isolation, rollback, lost commit, tombstones and later-parent changes preserve original proof');
+      const staff={...user,access_role:'branch_staff',permissions:['contracts.read','contracts.return']};
+      const manager={...staff,id:8,access_role:'branch_manager'};
+      const firstReturn={entity:'contracts',id:101,kind:'return',referenceId:301};
+      const secondReturn={...firstReturn,referenceId:305};
+      await pg.query('INSERT INTO himoto.order_vehicle_details VALUES(305,101,304,NULL)');
+      const firstReview=await service.readMobileMediaSlotInfo(staff,rawTarget(firstReturn),'return-301-1',req);
+      const secondReview=await service.readMobileMediaSlotInfo(manager,rawTarget(secondReturn),'return-305-1',req);
+      assert.equal(firstReview.photo,null);assert.equal(secondReview.photo,null);
+      await assert.rejects(()=>save(firstReview,randomUUID(),{...staff,role:'telesale_queue',access_role:'telesale_queue',permissions:[]}),e=>e.status===403);
+      await assert.rejects(()=>save(firstReview,randomUUID(),{...staff,store_id:24}),e=>e.status===404);
+      await assert.rejects(()=>save({...firstReview,slot:'return-305-1'},randomUUID(),manager),e=>e.status===403||e.status===400);
+      const returnKey=randomUUID();lose=true;
+      await assert.rejects(()=>save(firstReview,returnKey,staff),/QA lost commit/);
+      assert((await save(firstReview,returnKey,staff)).replayed);
+      assert((await save(secondReview,randomUUID(),manager)).current);
+      for(const [identity,actor,slot] of [[firstReturn,staff,'return-301-1'],[secondReturn,manager,'return-305-1']]){
+        const result=await service.readMobileRecordMedia(actor,rawTarget(identity),req);
+        assert.deepEqual(result.rows.map(photo=>photo.slot),[slot]);
+      }
+      assert.deepEqual((await pg.query("SELECT slot,updated_by FROM himoto.management_record_photos WHERE slot LIKE 'return-%' ORDER BY slot")).rows.map(row=>[row.slot,Number(row.updated_by)]),[['return-301-1',7],['return-305-1',8]]);
+      checks.push('Return photo writes and final gallery reads keep two rental lines separate for branch staff and branch manager, deny the missing grant and cross-line slot, and replay a lost commit only once');
       const lookups=load(path.join(root,'lib/server/mobile-draft-lookups')),draftActor={...user,permissions:['contracts.read','contracts.draft']};
       let match=await lookups.lookupMobileDraftPlate(draftActor,new URLSearchParams({license:'50A12345'}));assert.equal(match.match,'unique');assert.equal(match.vehicle.vehicle.id,'303');
       assert.equal(match.vehicle.dailyPrice,150000);assert.equal(match.vehicle.monthlyPrice,null);

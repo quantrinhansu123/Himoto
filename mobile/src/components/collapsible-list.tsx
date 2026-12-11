@@ -45,7 +45,7 @@ export function CollapsibleList({
         >
           <View style={styles.label}>
             <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
-            <Text style={[styles.summary, { color: theme.muted }]}>{summary ?? `${count} mục`}</Text>
+            {summary !== "" && <Text style={[styles.summary, { color: theme.muted }]}>{summary ?? `${count} mục`}</Text>}
           </View>
           <Chevron size={20} color={theme.muted} accessible={false} />
         </Pressable>

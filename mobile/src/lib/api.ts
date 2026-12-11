@@ -317,7 +317,7 @@ export function createApi(
     guideManual:(signal?:AbortSignal)=>request<{chapters:{id:string;title:string;body:string}[]}>('/guide-manual',(v):v is {chapters:{id:string;title:string;body:string}[]}=>!!v&&typeof v==='object'&&'chapters' in v&&Array.isArray(v.chapters)&&v.chapters.every(c=>!!c&&typeof c==='object'&&typeof c.id==='string'&&typeof c.title==='string'&&typeof c.body==='string'),{signal}),
     saveGuideFaq:(body:FormData)=>request<{success:true}>('/guide-faq',(v):v is {success:true}=>!!v&&typeof v==='object'&&'success'in v&&v.success===true,{method:'POST',body},60000),
     supportPhoto:(kind:'attendance'|'guide-faq',id:string,side?:'in'|'out')=>({uri:`${origin}/api/mobile/v1/${kind}?photo=${encodeURIComponent(id)}${side?'&side='+side:''}`,headers:authorization()}),
-    refundQr:(id:string,bytes:ArrayBuffer)=>request<{fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}>(`/contracts/${id}/refund-qr`,(v):v is {fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}=>!!v&&typeof v==='object'&&'fields'in v&&!!v.fields&&typeof v.fields==='object'&&Object.entries(v.fields).every(([key,value])=>['recipient_bank','recipient_account','recipient_name'].includes(key)&&typeof value==='string'&&value.length<=150)&&'warnings'in v&&Array.isArray(v.warnings)&&v.warnings.every(w=>typeof w==='string'),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:bytes},60000),
+    refundQr:(id:string,bytes:ArrayBuffer,decodeOnly=false,signal?:AbortSignal)=>request<{fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}>(`/contracts/${id}/refund-qr${decodeOnly?"?decode=1":""}`,(v):v is {fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}=>!!v&&typeof v==='object'&&'fields'in v&&!!v.fields&&typeof v.fields==='object'&&Object.entries(v.fields).every(([key,value])=>['recipient_bank','recipient_account','recipient_name'].includes(key)&&typeof value==='string'&&value.length<=150)&&'warnings'in v&&Array.isArray(v.warnings)&&v.warnings.every(w=>typeof w==='string'),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:bytes,signal},decodeOnly?4000:60000),
     contractTelegram:(id:string,signal?:AbortSignal)=>request<ContractTelegramState>(`/contracts/${id}/telegram`,isMobileContractTelegram,{signal},60000),
     pendingTelegram:(params:string,signal?:AbortSignal)=>request<MobilePendingTelegram>(`/telegram/pending?${params}`,isMobilePendingTelegram,{signal}),
     saveContractTelegram:(id:string,input:MobileTelegramCommand,key:string)=>request<MobileTelegramResult>(`/contracts/${id}/telegram`,(v):v is MobileTelegramResult=>isMobileTelegramResult(v)&&v.key===key&&v.operation===`telegram.contract:${id}`&&v.action===input.action,{method:'POST',body:JSON.stringify(input),headers:{'Idempotency-Key':key}},90000),
@@ -459,6 +459,11 @@ export function createApi(
       {method:'POST',body:bytes,headers:{'Content-Type':'image/jpeg','X-Photo-Kind':'plate','X-Ocr-Request':key},signal},45000),
     plateLookup:(license:string,signal?:AbortSignal)=>request<MobilePlateMatch>(`/drafts/plate-lookup?${new URLSearchParams({license})}`,(v):v is MobilePlateMatch=>isMobilePlateMatch(v,license),{signal}),
     gps:(query:MobileGpsQuery,signal?:AbortSignal)=>request<MobileGpsWorkspace>(`/gps?${gpsQueryString(query)}`,(v):v is MobileGpsWorkspace=>isMobileGpsWorkspace(v,query),{signal}),
+    selectedVehicleGps:(ids: string[], signal?: AbortSignal) => request(`/gps?${new URLSearchParams({vehicle_ids:ids.join(',')})}`,
+      (value): value is {vehicle_id:number;status:string;synced_at:string|null;heartbeat_at:string|null;position_at:string|null}[] =>
+        Array.isArray(value) && value.length <= ids.length && value.every(row => row && ids.includes(String(row.vehicle_id)) &&
+          typeof row.status === 'string' && [row.synced_at,row.heartbeat_at,row.position_at].every(at => at === null || typeof at === 'string' && Number.isFinite(Date.parse(at)))),
+      {signal}),
     gpsDevices:(query:MobileGpsQuery,signal?:AbortSignal)=>request<MobileGpsWorkspace>(`/gps/devices?${gpsQueryString(query)}`,(v):v is MobileGpsWorkspace=>isMobileGpsWorkspace(v,query)&&v.events.length===0&&v.eventDevices.length===0,{signal}),
     gpsHistory:(query:MobileGpsHistoryQuery,signal?:AbortSignal)=>request<MobileGpsHistory>(`/gps/history?${new URLSearchParams(query)}`,(v):v is MobileGpsHistory=>isMobileGpsHistory(v,query),{signal}),
     gpsEventOptions:(store:string,signal?:AbortSignal)=>request<MobileGpsEventOptions>(`/gps/event-options?${new URLSearchParams({store})}`,(v):v is MobileGpsEventOptions=>isMobileGpsEventOptions(v,store),{signal}),
@@ -653,13 +658,13 @@ export function createApi(
         (value):value is MobileCustomerOcr=>isMobileCustomerOcr(value,requestId,kind,expectedIdentity),
         {method:'POST',body,signal,headers:{'X-Photo-Kind':kind,'X-Ocr-Request':requestId,'X-Expected-Identity':expectedIdentity,
           ...(body instanceof FormData?{}:{'Content-Type':'image/jpeg'})}},45000),
-    draftPrintPreview: (input:MobileDraftInput, signal?:AbortSignal, draftId?:string|null)=>
-      request(`/drafts/print-preview${draftId&&/^[1-9]\d{0,14}$/.test(draftId)?`?id=${encodeURIComponent(draftId)}`:''}`,(value):value is {html:string}=>
+    draftPrintPreview: (input:MobileDraftInput, signal?:AbortSignal, draftId?:string|null, printing=false)=>
+      request(`/drafts/print-preview${draftId&&/^[1-9]\d{0,14}$/.test(draftId)?`?id=${encodeURIComponent(draftId)}${printing?'&mode=print':''}`:''}`,(value):value is {html:string}=>
         !!value&&typeof value==='object'&&'html' in value&&typeof value.html==='string'&&
         value.html.length<=2_097_152&&value.html.startsWith('<!doctype html>'),
       {method:'POST',body:JSON.stringify(input),signal},35000),
-    draftOptions: (signal?: AbortSignal) =>
-      request<MobileDraftOptions>("/drafts/options", isMobileDraftOptions, {
+    draftOptions: (signal?: AbortSignal, printId?: string) =>
+      request<MobileDraftOptions>(printId ? `/drafts/options?for_print=${encodeURIComponent(printId)}` : "/drafts/options", isMobileDraftOptions, {
         signal,
       }),
     returnCorrectionOptions: (id: string, page = 1, signal?: AbortSignal) => request<MobileReturnCorrectionOptions>(`/contracts/${encodeURIComponent(id)}/return-corrections?page=${page}`, (v): v is MobileReturnCorrectionOptions => isMobileReturnCorrectionOptions(v) && String(v.id) === id && v.page === Math.min(page, v.pages), { signal }),
@@ -726,8 +731,8 @@ export function createApi(
       if (!v || typeof v !== 'object' || !('result' in v)) return false;
       return v.result === null || isMobileContractCorrectionResult(v.result) && v.result.key === key && v.result.operation.startsWith(`correction.${kind}:`);
     }, { signal }),
-    contractEdit: (id: string, signal?: AbortSignal) => request<MobileContractEditProfile>(`/contracts/${encodeURIComponent(id)}/edit`, (v): v is MobileContractEditProfile => isMobileContractEditProfile(v) && String(v.id) === id, { signal }),
-    contractDetail: (id: string, signal?: AbortSignal) => request<MobileContractDetail>(`/contracts/${encodeURIComponent(id)}/detail`, (v): v is MobileContractDetail => !!v && typeof v === 'object' && 'id' in v && String(v.id) === id && 'vehicles' in v && Array.isArray((v as { vehicles?: unknown }).vehicles), { signal }),
+    contractEdit: (id: string, signal?: AbortSignal, printing = false) => request<MobileContractEditProfile>(`/contracts/${encodeURIComponent(id)}/edit${printing ? '?mode=print' : ''}`, (v): v is MobileContractEditProfile => isMobileContractEditProfile(v) && String(v.id) === id && (printing || v.input.status !== 'draft'), { signal }),
+    contractDetail: (id: string, signal?: AbortSignal, withCashflow = false) => request<MobileContractDetail>(`/contracts/${encodeURIComponent(id)}/detail${withCashflow ? '?view=costs' : ''}`, (v): v is MobileContractDetail => !!v && typeof v === 'object' && 'id' in v && String(v.id) === id && 'vehicles' in v && Array.isArray(v.vehicles) && (!withCashflow || 'costCashflow' in v && Array.isArray(v.costCashflow)), { signal }),
     saveContractProfile: (id: string, body: Record<string, unknown>) => request<{ id: number; revision: string; code: string }>(`/contracts/${encodeURIComponent(id)}/profile`, (v): v is { id: number; revision: string; code: string } => !!v && typeof v === 'object' && 'id' in v && String(v.id) === id && 'revision' in v && typeof v.revision === 'string', { method: 'PATCH', body: JSON.stringify(body) }),
     hideContract: (id: string) => request<{ id: number; hidden: true }>(`/contracts/${encodeURIComponent(id)}/hide`, (v): v is { id: number; hidden: true } => !!v && typeof v === 'object' && 'id' in v && String(v.id) === id && 'hidden' in v && v.hidden === true, { method: 'POST' }),
     saveContractEdit: (id: string, input: MobileContractEditInput, key: string) => request<MobileContractEditResult>(`/contracts/${encodeURIComponent(id)}/edit`, (v): v is MobileContractEditResult => isMobileContractEditResult(v) && v.key === key && String(v.receipt.id) === id, { method: 'PATCH', headers: { 'Idempotency-Key': key }, body: JSON.stringify(input) }),
@@ -991,9 +996,10 @@ export function createApi(
     draftCustomer: (
       input: { id: number } | { query: string },
       signal?: AbortSignal,
+      composerId?: string,
     ) =>
       request<{ rows: MobileDraftCustomer[]; hasMore: boolean }>(
-        "/drafts/customer-lookup",
+        `/drafts/customer-lookup${composerId ? `?for_contract=${encodeURIComponent(composerId)}` : ''}`,
         isMobileDraftCustomers,
         { method: "POST", body: JSON.stringify(input), signal },
       ),
@@ -1005,9 +1011,10 @@ export function createApi(
         draftId?: number;
       },
       signal?: AbortSignal,
+      composerId?: string,
     ) =>
       request<MobileVehicleAvailability>(
-        "/drafts/availability",
+        composerId ? `/drafts/availability?for_contract=${encodeURIComponent(composerId)}` : "/drafts/availability",
         (value): value is MobileVehicleAvailability =>
           isMobileVehicleAvailability(value) &&
           value.startsAt === input.startsAt &&

@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react-native";
 import type { CatalogueKind, MobileRecord } from "@himoto/mobile-contract";
+import { contractIssuedEditBlockReason } from "../../../shared/access-permissions";
 import { isAdminAccount } from "../../../shared/mobile-managed-accounts";
 import { useSession } from "@/providers/session";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
@@ -258,16 +259,16 @@ export function RecordActionsModal({
       icon: Printer,
       onPress: () =>
         router.push({
-          pathname: "/print/[kind]/[id]",
-          params: { kind: "contracts", id },
+          pathname: "/contract-edit/[id]",
+          params: { mode: "print", id },
         }),
     });
 
-    // 4. Nhập phiếu chi (QR SePay — khớp Web DataTable.tsx: ẩn khi đã hủy)
+    // QR thu tiền không khả dụng khi hợp đồng đã hủy.
     if (status !== "cancelled") {
       actions.push({
         id: "qr",
-        label: "Nhập phiếu chi",
+        label: "QR thu tiền",
         description: "Tạo mã QR chuyển khoản SePay theo công nợ",
         icon: QrCode,
         color: "#2563EB",
@@ -479,11 +480,10 @@ export function RecordActionsModal({
       actions.push({
         id: "battery",
         label: "Thuê pin / sạc",
-        description: "Hợp đồng pin / sạc kèm theo",
         icon: BatteryCharging,
         color: "#0D9488",
         onPress: () =>
-          router.push({ pathname: "/battery-contracts", params: { source: id } }),
+          router.push({ pathname: "/battery-editor/[id]", params: { id: "new", source: id } }),
       });
     }
 
@@ -552,25 +552,22 @@ export function RecordActionsModal({
             params: { id },
           }),
       });
-    } else if (has("contracts.draft") && status !== "draft") {
+    } else if (status !== "draft") {
+      const editBlock = contractIssuedEditBlockReason(session?.user);
       actions.push({
         id: "contract_edit",
         label: "Sửa hợp đồng",
         description: "Chỉnh sửa thông tin, tiền cọc, giấy tờ hợp đồng",
+        blockedReason: editBlock ?? undefined,
         icon: FilePenLine,
         color: "#2563EB",
-        onPress: () =>
+        onPress: editBlock ? undefined : () =>
           router.push({
             pathname: "/contract-edit/[id]",
             params: { id },
           }),
       });
-      // Khớp Web DataTable.tsx: Sửa giá thuê cho hợp đồng thuê thường đã phát hành (quản lý / admin)
-      const canEditRentalTerms =
-        !isOwnership &&
-        (isAdminAccount(session?.user) ||
-          userRole === "ownership_manager" ||
-          userRole === "branch_manager");
+      const canEditRentalTerms = !editBlock && !isOwnership && !record.monitoring?.hasBillingPlan;
       if (canEditRentalTerms) {
         actions.push({
           id: "rental_terms",

@@ -349,6 +349,7 @@ export function isMobileDraftCustomers(
         positive(row.id) &&
         (row.storeId === null || positive(row.storeId)) &&
         text(row.storeName) &&
+        (row.firstRentalStoreName === undefined || text(row.firstRentalStoreName)) &&
         text(row.status) &&
         customer(row.details) &&
         relatives(row.relatives),

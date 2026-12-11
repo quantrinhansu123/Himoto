@@ -5,11 +5,12 @@ export interface MobileSwapLine {
   completedAt:string|null;available:boolean;blockedReason:string|null;
 }
 export interface MobileSwapPreparation {
-  id:number;code:string;status:string;storeId:number;revision:string;ownership:boolean;available:boolean;blockedReason:string|null;
+  id:number;code:string;status:string;storeId:number;storeName?:string;revision:string;ownership:boolean;available:boolean;blockedReason:string|null;
   items:{page:number;pages:number;total:number;rows:MobileSwapLine[]};observedAt:string;
 }
 export interface MobileSwapVehicle {
   id:number;revision:string;name:string;license:string;brand:string;type:string;color:string;year:string;storeId:number;storeName:string;
+  dailyPrice?:number|null;
   draftHolds?:{id:number;code:string;customer:string;storeName:string}[];
 }
 export interface MobileSwapCandidates {
@@ -37,7 +38,7 @@ function line(v:unknown):v is MobileSwapLine {
     [v.startsAt,v.returnAt,v.completedAt].every(at=>at===null||time(at))&&gate(v)&&(!v.available||v.completedAt===null);
 }
 export function isMobileSwapPreparation(v:unknown):v is MobileSwapPreparation {
-  if(!object(v)||!positive(v.id)||!text(v.code)||!text(v.status)||!positive(v.storeId)||!revision(v.revision)||typeof v.ownership!=='boolean'||!gate(v)||!time(v.observedAt))return false;
+  if(!object(v)||!positive(v.id)||!text(v.code)||!text(v.status)||!positive(v.storeId)||v.storeName!==undefined&&!text(v.storeName)||!revision(v.revision)||typeof v.ownership!=='boolean'||!gate(v)||!time(v.observedAt))return false;
   if(v.available&&!['renting','overdue','wait_payment'].includes(v.status))return false;
   const items=v.items;
   return object(items)&&positive(items.page)&&positive(items.pages)&&typeof items.total==='number'&&Number.isSafeInteger(items.total)&&items.total>=0&&items.total<=1000000&&
@@ -48,6 +49,7 @@ export function isMobileSwapPreparation(v:unknown):v is MobileSwapPreparation {
 export function isMobileSwapVehicle(v:unknown):v is MobileSwapVehicle {
   return object(v)&&positive(v.id)&&revision(v.revision)&&positive(v.storeId)&&
     [v.name,v.license,v.brand,v.type,v.color,v.year,v.storeName].every(text)&&
+    (v.dailyPrice===undefined||v.dailyPrice===null||v.dailyPrice===0||positive(v.dailyPrice))&&
     (v.draftHolds===undefined||Array.isArray(v.draftHolds)&&v.draftHolds.every(row=>object(row)&&positive(row.id)&&[row.code,row.customer,row.storeName].every(text)));
 }
 export function isMobileSwapCandidates(v:unknown):v is MobileSwapCandidates {

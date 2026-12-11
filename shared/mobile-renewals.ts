@@ -21,6 +21,8 @@ export interface MobileRenewalPreparation {
   unitPrice?: number | null;
   rentalPaid: number | null;
   rentalRemaining: number | null;
+  depositPaid?: number;
+  depositHeld?: number;
   items: {
     page: number;
     pages: number;
@@ -42,6 +44,7 @@ export function isMobileRenewalPreparation(value: unknown): value is MobileRenew
     !text(value.revision, 20) || !/^[1-9]\d{0,19}$/.test(value.revision) || !positive(value.nextVersion) || value.nextVersion < 2 ||
     (value.backfill !== undefined && value.backfill !== true) || typeof value.available !== "boolean" || !(value.blockedReason === null || text(value.blockedReason)) ||
     value.available !== (value.blockedReason === null) || ![value.totalAmount, value.rentalPaid, value.rentalRemaining].every(amount) ||
+    [value.depositPaid, value.depositHeld].some(v => v !== undefined && (!amount(v) || v === null)) ||
     (value.unitPrice !== undefined && !amount(value.unitPrice)) || !text(value.observedAt, 40) || !Number.isFinite(Date.parse(value.observedAt))) return false;
   const items = value.items, evidence = value.evidence, accounts = value.accounts, revenueSource = value.revenueSource;
   const isSource = (row: unknown): row is MobileRenewalRevenueSource =>

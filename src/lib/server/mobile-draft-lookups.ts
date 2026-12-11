@@ -17,6 +17,7 @@ import { CUSTOMER_PROFILE_SQL, CUSTOMER_SEARCH_SQL } from "./customer-search";
 import { ownerDatabase } from "./himoto-database";
 import { readDraftVehicleRentals } from "./draft-vehicle-rentals";
 import { requireMobileDraft, withMobileDraft } from "./mobile-drafts";
+import { withMobileContractPrint } from './mobile-contract-edit';
 import { localRentalTime } from "./mobile-draft-shape";
 import { MobileError } from "./mobile-session";
 import { mobileBody } from "./mobile-writes";
@@ -76,8 +77,8 @@ const positive = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const folded = (sql: string) =>
   `lower(translate(regexp_replace(normalize(COALESCE(${sql},''),NFD) COLLATE "C",'[\u0300-\u036f]','','g'),'đĐ','dD'))`;
-function requireVehicles(user: SessionUser) {
-  requireMobileDraft(user);
+function requireVehicles(user: SessionUser, composerId?: string | null) {
+  if (!composerId) requireMobileDraft(user);
   if (!hasPermission(user, "vehicles.read"))
     throw new MobileError(
       "Tài khoản không có quyền chọn xe.",
@@ -89,7 +90,9 @@ export async function lookupMobileDraftCustomer(
   user: SessionUser,
   request: NextRequest,
 ): Promise<{ rows: MobileDraftCustomer[]; hasMore: boolean }> {
-  requireMobileDraft(user);
+  const composerId = request.nextUrl.searchParams.get('for_contract');
+  const scopedLookup = !!composerId && !hasPermission(user, 'contracts.draft');
+  if (!scopedLookup) requireMobileDraft(user);
   if (!hasPermission(user, "customers.read"))
     throw new MobileError(
       "Tài khoản không có quyền tra cứu khách hàng.",
@@ -114,8 +117,11 @@ export async function lookupMobileDraftCustomer(
     );
   // Exact cross-branch lookup has the same purpose as the existing web
   // composer. Numeric selection is limited to the caller's scoped catalogue.
-  const result =
-    "id" in input
+  const result = scopedLookup
+    ? await withMobileContractPrint(user, composerId, client => "id" in input
+        ? client.query(`${CUSTOMER_PROFILE_SQL} WHERE c.id=$1 LIMIT 1`, [input.id])
+        : client.query(`${CUSTOMER_SEARCH_SQL} LIMIT 11`, [normalizeCustomerLookup(String(input.query))]))
+    : "id" in input
       ? await withMobileDraft(user, "", (client) =>
           client.query(`${CUSTOMER_PROFILE_SQL} WHERE c.id=$1 LIMIT 1`, [
             input.id,
@@ -147,6 +153,7 @@ export async function lookupMobileDraftCustomer(
         id: row.id,
         storeId: row.store_id == null ? null : Number(row.store_id),
         storeName: text(row.store_name),
+        firstRentalStoreName: text(row.first_rental_store_name),
         status: row.status,
         details: customerDetails(row),
         relatives: relativesFromRow(row),
@@ -158,10 +165,11 @@ export async function readMobileDraftInventory(
   user: SessionUser,
   params: URLSearchParams,
 ): Promise<MobileDraftInventory> {
-  requireVehicles(user);
+  const composerId = params.get('for_contract');
+  requireVehicles(user, composerId);
   for (const key of params.keys())
     if (
-      !["search", "store", "page"].includes(key) ||
+      !["search", "store", "page", "for_contract"].includes(key) ||
       params.getAll(key).length !== 1
     )
       throw new MobileError("Bộ lọc xe không hợp lệ.");
@@ -177,7 +185,7 @@ export async function readMobileDraftInventory(
   const needle = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
   const plate = plateKey(normalize(search));
   const stockPlate = "regexp_replace(upper(COALESCE(stock.license,'')),'[^A-Z0-9]','','g')";
-  return withMobileDraft(user, "fleet_read", async (client) => {
+  const read = async (client: import('pg').PoolClient) => {
     const result = await client.query(
       `SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price,NULL::numeric AS monthly_price
       FROM himoto.vehicle_inventory() stock JOIN himoto.vehicles v ON v.id=stock.id
@@ -192,13 +200,15 @@ export async function readMobileDraftInventory(
       hasMore: result.rows.length > 20,
       rows: result.rows.slice(0, 20).map(mapDraftInventoryRow),
     };
-  });
+  };
+  return composerId ? withMobileContractPrint(user, composerId, read, true) : withMobileDraft(user, "fleet_read", read);
 }
 export async function readMobileDraftAvailability(
   user: SessionUser,
   request: NextRequest,
 ): Promise<MobileVehicleAvailability> {
-  requireVehicles(user);
+  const composerId = request.nextUrl.searchParams.get('for_contract');
+  requireVehicles(user, composerId);
   const input = await mobileBody(request, 4096);
   if (
     Object.keys(input).some(
@@ -211,13 +221,14 @@ export async function readMobileDraftAvailability(
     !localRentalTime(input.startsAt) ||
     !localRentalTime(input.endsAt) ||
     input.endsAt <= input.startsAt ||
-    (input.draftId !== undefined && !positive(input.draftId))
+    (input.draftId !== undefined && (!positive(input.draftId) || !!composerId))
   )
     throw new MobileError("Chọn xe và khoảng thời gian thuê hợp lệ.");
   const ids = [...new Set(input.vehicleIds)] as number[];
   const start = input.startsAt,
     end = input.endsAt;
-  return withMobileDraft(user, "fleet_read", async (client) => {
+  const ownId = composerId ? Number(composerId) : input.draftId;
+  const read = async (client: import('pg').PoolClient) => {
     if (input.draftId !== undefined) {
       const own = await client.query(
         "SELECT id FROM himoto.orders WHERE id=$1 AND order_status='draft' AND deleted_at IS NULL",
@@ -246,7 +257,7 @@ export async function readMobileDraftAvailability(
       `SELECT requested.id AS vehicle_id,c.code,c.store_name,c.status,c.rent_at,c.return_at,c.severity
       FROM unnest($1::bigint[]) requested(id)
       CROSS JOIN LATERAL himoto.vehicle_window_conflicts(ARRAY[requested.id],$2,$3::timestamptz,$4::timestamptz) c`,
-      [ids, input.draftId ?? null, `${start}:00+07:00`, `${end}:00+07:00`],
+      [ids, ownId ?? null, `${start}:00+07:00`, `${end}:00+07:00`],
     );
     const drafts = await readDraftVehicleRentals(client, ids);
     return {
@@ -260,7 +271,7 @@ export async function readMobileDraftAvailability(
         );
         const holds = drafts.filter(
           (d) =>
-            d.vehicle_id === Number(row.id) && d.order_id !== input.draftId,
+            d.vehicle_id === Number(row.id) && d.order_id !== ownId,
         );
         return {
           id: Number(row.id),
@@ -293,7 +304,8 @@ export async function readMobileDraftAvailability(
         };
       }),
     };
-  });
+  };
+  return composerId ? withMobileContractPrint(user, composerId, read, true) : withMobileDraft(user, "fleet_read", read);
 }
 
 export function mapDraftInventoryRow(row:Record<string,unknown>):MobileDraftInventory["rows"][number] {return {

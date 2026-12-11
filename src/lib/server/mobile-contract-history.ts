@@ -7,7 +7,12 @@ import { withMobileReadData } from './mobile-context';
 import { himotoPool } from './himoto-database';
 import type { SessionUser } from './management-session';
 import { MobileError } from './mobile-session';
-import { isMobileContractHistory, type MobileContractHistory } from '../../../shared/mobile-contract-history';
+import { isMobileContractHistory, type MobileContractHistory, type MobileHistoryCashflow } from '../../../shared/mobile-contract-history';
+
+export function projectMobileContractCashflow(data: Awaited<ReturnType<typeof readContractHistory>>['cashflow']): MobileHistoryCashflow[] {
+  return data.map(c => ({ id: c.id, at: c.at, type: c.type, reason: c.reason, note: c.note, amount: Number.isSafeInteger(c.amount) ? c.amount : null,
+    method: c.method, account: c.account, actor: c.actor, status: c.status, status_code: c.status_code || '', category: c.category || 'other' }));
+}
 
 /** Display only the web history projection, never its raw composer/audit blobs. */
 export async function readMobileContractHistory(user: SessionUser, value: string, params: URLSearchParams): Promise<MobileContractHistory> {
@@ -23,8 +28,7 @@ export async function readMobileContractHistory(user: SessionUser, value: string
       const data = await readContractHistory(client, id), needle = search.toLocaleLowerCase('vi');
       const changes = data.changes.map(c => ({ id: c.id, kind: c.kind, at: c.at, actor: c.actor, title: c.title, detail: c.detail, amount: c.amount,
         ...(c.version ? { version: { label: c.version.label, return_at: c.version.return_at, total: c.version.total, paid: c.version.paid } } : {}) }));
-      const cashflow = data.cashflow.map(c => ({ id: c.id, at: c.at, type: c.type, reason: c.reason, note: c.note, amount: Number.isSafeInteger(c.amount) ? c.amount : null,
-        method: c.method, account: c.account, actor: c.actor, status: c.status, status_code: c.status_code || '', category: c.category || 'other' }));
+      const cashflow = projectMobileContractCashflow(data.cashflow);
       const filteredChanges = changes.filter(c => !needle || `${c.title} ${c.detail} ${c.actor}`.toLocaleLowerCase('vi').includes(needle));
       const filteredCashflow = cashflow.filter(c => !needle || `#${c.id} ${c.reason} ${c.note} ${c.actor} ${c.account} ${c.status}`.toLocaleLowerCase('vi').includes(needle));
       const total = tab === 'changes' ? filteredChanges.length : filteredCashflow.length, pages = Math.max(1, Math.ceil(total / 25)), current = Math.min(Number(page), pages), offset = (current - 1) * 25;

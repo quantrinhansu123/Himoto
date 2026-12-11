@@ -14,6 +14,7 @@ export function TimeField({
   onChange,
   disabled,
   error,
+  hideLabel,
 }: DateFieldProps) {
   const theme = useTheme();
   const [draft, setDraft] = useState(new Date()),
@@ -43,9 +44,7 @@ export function TimeField({
   }
   return (
     <View style={{ gap: 5 }}>
-      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>
-        {label}
-      </Text>
+      {!hideLabel && <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>{label}</Text>}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}

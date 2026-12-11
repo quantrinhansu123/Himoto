@@ -14,7 +14,7 @@ const amount = (v: unknown) => v === null || typeof v === 'number' && Number.isF
 export function isMobileContractEditProfile(v: unknown): v is MobileContractEditProfile {
   if (!object(v) || !id(v.id) || typeof v.code !== 'string' || !revision(v.revision) || !object(v.input)) return false;
   const input = v.input;
-  return input.revision === v.revision && issuedContractStatuses.includes(input.status as never) &&
+  return input.revision === v.revision && (input.status === 'draft' || issuedContractStatuses.includes(input.status as never)) &&
     typeof input.notes === 'string' && input.notes.length <= 4000 && typeof input.rental_type === 'string' &&
     isMobileContractDraft(input.draft) && amount(v.rentalPaid) && amount(v.depositPaid) && (v.badDebtClosedAt == null || typeof v.badDebtClosedAt === 'string');
 }

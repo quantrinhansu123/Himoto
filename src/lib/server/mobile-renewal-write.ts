@@ -17,6 +17,7 @@ import { renewContractAndCollect } from "./contract-renewal-collection";
 import { nextContractRenewalVersion } from "./contract-renewal-version";
 import { queueContractNotification } from "./contract-notifications";
 import { sameRenewalPeriod } from "./contract-notification-content";
+import { isRenewalPaymentEvidenceSlot, renewalPaymentEvidenceSlot } from "../../../shared/contract-photos";
 import { validBackfillTime } from "../../../shared/contract-backfill";
 
 async function transaction<T>(user:SessionUser,write:boolean,task:(client:PoolClient)=>Promise<T>){
@@ -87,19 +88,21 @@ export async function readMobileRenewalReceipt(user:SessionUser,key:string){
 export async function recordMobileRenewal(user:SessionUser,value:string,request:NextRequest):Promise<MobileRenewalReceipt>{
   requireMobileRenewal(user);
   const id=mobileFinanceId(value),key=mobileRequestKey(request.headers.get("idempotency-key")),body=await mobileBody(request,16384);
-  const version=body.expected_version,billRevision=body.bill_revision;
-  if(Object.keys(body).some(name=>!["item_id","item_revision","order_revision","return_at","amount","expected_amount","daily_rate","outside_amount","outside_name","note","occurred_at","effective_at","source_staff_id","receipt","expected_version","bill_revision"].includes(name))||
+  const version=body.expected_version,billRevision=body.bill_revision,billSlot=body.bill_slot;
+  if(Object.keys(body).some(name=>!["item_id","item_revision","order_revision","return_at","amount","expected_amount","daily_rate","outside_amount","outside_name","note","occurred_at","effective_at","source_staff_id","receipt","expected_version","bill_revision","bill_slot"].includes(name))||
     typeof version!=="number"||!Number.isSafeInteger(version)||version<2||version>999999999999999||
-    (body.receipt!==undefined?!validPaymentRevision(billRevision):billRevision!==undefined))
+    (body.receipt !== undefined
+      ? !validPaymentRevision(billRevision) || billSlot !== undefined && (typeof billSlot !== "string" || !isRenewalPaymentEvidenceSlot(billSlot, version))
+      : billRevision !== undefined || billSlot !== undefined))
     throw new MobileError("Thông tin gia hạn hoặc bill đã rà soát chưa hợp lệ.",400,"INVALID_RENEWAL");
   try{
-    const fields={...body};delete fields.expected_version;delete fields.bill_revision;
+    const fields={...body};delete fields.expected_version;delete fields.bill_revision;delete fields.bill_slot;
     const input=parseRenewalInput({...fields,request_id:key});
     const paidAt = body.receipt && typeof body.receipt === "object" && !Array.isArray(body.receipt) ? (body.receipt as Record<string, unknown>).paid_at : undefined;
-    if ((input.occurred_at && !validBackfillTime(input.occurred_at)) || (input.effective_at && !validBackfillTime(input.effective_at)) || (typeof paidAt === "string" && !validBackfillTime(paidAt)))
+    if ((input.occurred_at && !validBackfillTime(input.occurred_at)) || (typeof paidAt === "string" && !validBackfillTime(paidAt)))
       throw new MobileError("Ngày giờ thực tế không được ở tương lai.",400,"INVALID_RENEWAL");
     return await transaction(user,true,async client=>{
-      const saved=await idempotentMobileWrite(client,user.id,key,`renewal.record:${id}`,{id,version,billRevision:billRevision??null,input},async()=>{
+      const saved=await idempotentMobileWrite(client,user.id,key,`renewal.record:${id}`,{id,version,billRevision:billRevision??null,...(billSlot === undefined ? {} : {billSlot}),input},async()=>{
         const order=(await client.query("SELECT xmin::text AS revision,draft_payload FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id])).rows[0];
         if(!order)throw new MobileError("Không tìm thấy hợp đồng.",404,"NOT_FOUND");
         if(order.revision!==input.order_revision)throw new MobileError("Hợp đồng đã thay đổi. Đối chiếu và tải lại trước khi gia hạn.",409,"RENEWAL_CONFLICT");
@@ -108,6 +111,12 @@ export async function recordMobileRenewal(user:SessionUser,value:string,request:
         const closed=Boolean(composer?.lifecycle?.bad_debt_closure||composer?.lifecycle?.payment_closure);
         const blocked=mobileRenewalBlockedReason(context,!!composer?.installment_plan,backfill,items.length,closed);
         if(blocked)throw new MobileError(blocked,409,"RENEWAL_CONFLICT");
+        if (input.effective_at && !validBackfillTime(input.effective_at)) {
+          const due = Date.parse(items.find(row => row.id === input.item_id)?.returnAt ?? "");
+          const requested = Date.parse(`${input.effective_at}:00+07:00`);
+          if (!Number.isFinite(due) || Math.floor(due / 60_000) * 60_000 !== requested)
+            throw new MobileError("Ngày bắt đầu gia hạn phải khớp hẹn trả hiện tại hoặc là thời điểm đã qua.",400,"INVALID_RENEWAL");
+        }
         if(input.occurred_at){
           const item=items.find(row=>row.id===input.item_id),at=Date.parse(`${input.occurred_at}:00+07:00`);
           if(item && (item.startedAt && at<Date.parse(item.startedAt) || item.completedAt && at>Date.parse(item.completedAt)))
@@ -117,7 +126,7 @@ export async function recordMobileRenewal(user:SessionUser,value:string,request:
           throw new MobileError("Phiên bản gia hạn đã thay đổi. Rà soát lại đúng phiên bản và bill trước khi lưu.",409,"RENEWAL_CONFLICT");
         if(input.receipt){
           const photo=(await client.query(`SELECT xmin::text AS revision,mime_type FROM himoto.management_record_photos
-            WHERE entity_type='contracts' AND entity_id=$1 AND slot=$2 FOR SHARE`,[id,`renewal-${version}-document-1`])).rows[0];
+            WHERE entity_type='contracts' AND entity_id=$1 AND slot=$2 FOR SHARE`,[id,billSlot ?? renewalPaymentEvidenceSlot(version)])).rows[0];
           if(!photo||photo.revision!==billRevision||!["image/jpeg","image/png","image/webp"].includes(photo.mime_type))
             throw new MobileError("Bill đã thay đổi hoặc chưa được lưu. Rà soát ảnh hiện tại trước khi xác nhận đã thu.",409,"RENEWAL_CONFLICT");
         }

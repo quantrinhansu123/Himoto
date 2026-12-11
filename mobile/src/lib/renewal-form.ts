@@ -1,6 +1,7 @@
 import { validDraftTime } from "@himoto/mobile-draft-validation";
 import { validBackfillTime } from '../../../shared/contract-backfill';
 import { renewalRateSuggestion } from '../../../shared/renewal-duration';
+import { isRenewalPaymentEvidenceSlot, renewalPaymentEvidenceSlot } from "../../../shared/contract-photos";
 import { buildRenewalNote } from '../../../shared/renewal-note';
 import type { MobileRenewalPreparation } from "../../../shared/mobile-renewals";
 import type { MobileRenewalInput } from "../../../shared/mobile-renewal-write";
@@ -18,7 +19,7 @@ export function renewalSuggestion(item: RenewalVehicle | null, returnAt: string)
 export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehicle | null, form: {
   returnAt: string; amount: string; outsideAmount: string; outsideName: string; note: string;
   collected: boolean; method: MobileCollectionMethod; account: string; paidAt: string;
-  reviewedBill: { version: number; revision: string } | null;
+  reviewedBill: { version: number; revision: string; slot?: string } | null;
   occurredAt?: string;
   sourceStaffId?: string;
   extraAmount?:string; extraName?:string; unit?:'day'|'hour'; rate?:string; saveDailyRate?:boolean;
@@ -27,7 +28,9 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
   if (!item) throw Error("Chọn xe đang thuê để gia hạn.");
   if (!validDraftTime(form.returnAt)) throw Error("Chọn ngày giờ hẹn trả mới hợp lệ.");
   if (item.returnAt && Date.parse(`${form.returnAt}:00+07:00`) <= Date.parse(item.returnAt)) throw Error("Hẹn trả mới phải sau hẹn trả hiện tại của xe.");
-  if (form.occurredAt !== undefined && !validBackfillTime(form.occurredAt, now)) throw Error("Nhập ngày giờ bắt đầu gia hạn hợp lệ và không ở tương lai.");
+  const followsScheduledReturn = !data.backfill && item.returnAt && validDraftTime(form.occurredAt || "") &&
+    renewalLocalTime(Date.parse(item.returnAt)) === form.occurredAt;
+  if (form.occurredAt !== undefined && !followsScheduledReturn && !validBackfillTime(form.occurredAt, now)) throw Error("Nhập ngày giờ bắt đầu gia hạn hợp lệ và không ở tương lai.");
   if(data.backfill){
     const occurred=form.occurredAt||'',at=Date.parse(`${occurred}:00+07:00`);
     if(!validBackfillTime(occurred,now)||item.startedAt&&at<Date.parse(item.startedAt)||item.completedAt&&at>Date.parse(item.completedAt))throw Error('Ngày bắt đầu gia hạn phải từ lúc bắt đầu thuê, không sau lúc trả xe thực tế và không ở tương lai.');
@@ -70,6 +73,11 @@ export function reviewRenewal(data: MobileRenewalPreparation, item: RenewalVehic
     if (!form.reviewedBill || form.reviewedBill.version !== data.nextVersion || !/^[1-9]\d{0,19}$/.test(form.reviewedBill.revision)) throw Error("Lưu và rà soát bill đúng phiên bản trước khi xác nhận đã thu.");
     input.receipt = { method: form.method, account_id: destination.id, paid_at: paidTime };
     input.bill_revision = form.reviewedBill.revision;
+    const slot = form.reviewedBill.slot;
+    if (slot && slot !== renewalPaymentEvidenceSlot(data.nextVersion)) {
+      if (!isRenewalPaymentEvidenceSlot(slot, data.nextVersion)) throw Error("Ảnh bill không thuộc kỳ gia hạn này.");
+      input.bill_slot = slot;
+    }
   }
   return input;
 }
