@@ -196,7 +196,7 @@ function Navigator() {
           <Stack.Screen name="vehicle-status-editor/[id]" options={{ title: "Đổi trạng thái xe" }} />
           <Stack.Screen name="vehicle-status-result/[key]" options={{ title: "Kết quả đổi trạng thái" }} />
           <Stack.Screen name="swap-editor/[id]" options={{ title: "Đổi xe trong hợp đồng" }} />
-          <Stack.Screen name="return-editor/[id]" options={{ title: "Trả xe và quyết toán" }} />
+          <Stack.Screen name="return-editor/[id]" options={{ title: "Trả xe" }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen
             name="customer/new"

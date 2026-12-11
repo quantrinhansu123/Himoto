@@ -19,7 +19,6 @@ import {
   CalendarPlus,
   FileCheck,
   FilePenLine,
-  FileText,
   MessageCircle,
   Printer,
   QrCode,
@@ -45,7 +44,7 @@ import { SectionTabs } from "./section-tabs";
 import { ContractApprovalSummary } from "./contract-approval-summary";
 import { ContractPhotosTab } from "./contract-photos-tab";
 import { InlineRecordMedia } from "./inline-record-media";
-import { ContractBatteryPanel, ContractCostsPanel, ContractCustomerPanel, ContractLifecyclePanel } from "./contract-detail-panels";
+import { ContractBatteryPanel, ContractCashflowPanel, ContractChangesPanel, ContractCostsPanel, ContractCustomerPanel, ContractLifecyclePanel, ContractSigningPanel } from "./contract-detail-panels";
 import { contractEvidenceSlots } from "../../../shared/contract-photos";
 import type { MobileMediaSlot } from "../../../shared/mobile-record-media";
 import { toast } from "./toast";
@@ -84,259 +83,10 @@ const CONTRACT_TABS = [
   { id: "telegram" as ContractTab, label: "Telegram" },
 ] as const;
 
-const CHANGE_LABELS: Record<string, string> = {
-  created: "Tạo mới",
-  renew: "Gia hạn",
-  payment: "Thu / chi",
-  swap: "Đổi xe",
-  return: "Trả xe",
-  edit: "Chỉnh sửa",
-  status: "Trạng thái",
-};
-
-const CHANGE_TONES: Record<string, string> = {
-  created: "active",
-  renew: "completed",
-  payment: "income",
-  swap: "pending",
-  return: "completed",
-  edit: "warning",
-  status: "overdue",
-};
-
 function telegramStatusLabel(status: string | null | undefined, canResume?: boolean): string {
   if (canResume) return "Gửi chưa hoàn tất";
   if (!status) return "Chưa gửi";
   return NOTICE_STATUS_LABELS[status] || status;
-}
-
-function InlineChangesTab({ id }: { id: string }) {
-  const theme = useTheme();
-  const { api, session } = useSession();
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const query = useQuery({
-    queryKey: ["contract-history-inline", api?.origin, session?.user.id, id, "changes"],
-    queryFn: ({ signal }) => api!.contractHistory(id, new URLSearchParams({ tab: "changes", page: "1" }), signal),
-    enabled: Boolean(api && typeof api.contractHistory === "function"),
-    staleTime: 15_000,
-    retry: false,
-  });
-  const changes = Array.isArray(query.data?.changes) ? query.data!.changes : [];
-  return (
-    <View style={{ gap: 12 }}>
-      <Card style={{ gap: 10 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Danh sách chỉnh sửa hợp đồng</Text>
-          <Button size="sm" secondary label="Làm mới" loading={query.isFetching} onPress={() => void query.refetch()} />
-        </View>
-        <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
-          Ghi nhận tạo hợp đồng, gia hạn, thu thêm, đổi xe và trả xe.
-        </Text>
-        {query.isError && <InlineError message={(query.error as Error).message} />}
-        {query.isPending && !changes.length && <Text style={{ color: theme.muted, fontSize: 13.5 }}>Đang tải lịch sử…</Text>}
-        {!query.isPending && !query.isError && !changes.length && (
-          <Text style={{ color: theme.muted, fontSize: 13.5 }}>Chưa có lần chỉnh sửa nào.</Text>
-        )}
-        {changes.map((change) => (
-          <View
-            key={change.id}
-            style={{
-              borderTopWidth: 1,
-              borderTopColor: theme.border,
-              paddingTop: 10,
-              gap: 6,
-            }}
-          >
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <StatusBadge status={CHANGE_TONES[change.kind] || "active"} label={CHANGE_LABELS[change.kind] || change.kind} />
-              <Text style={{ color: theme.muted, fontSize: 12, flex: 1, textAlign: "right" }}>{dateTime(change.at)} · {change.actor}</Text>
-            </View>
-            <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "700" }}>
-              {change.title}
-              {change.amount ? ` · ${change.amount < 0 ? "−" : ""}${money(Math.abs(change.amount))}` : ""}
-            </Text>
-            {!!change.detail && <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{change.detail}</Text>}
-            {(change.version || ["created", "swap"].includes(change.kind)) && (
-              <View style={{ flexDirection: "row", gap: 8, paddingTop: 2 }}>
-                {change.kind !== "swap" && change.version && (
-                  <Button
-                    size="sm"
-                    equalWidth
-                    secondary
-                    label={expanded === change.id ? "Ẩn" : "Xem"}
-                    onPress={() => setExpanded((cur) => (cur === change.id ? null : change.id))}
-                  />
-                )}
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="In"
-                  icon={<Printer size={14} color={theme.text} />}
-                  onPress={() => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id, version: change.id } })}
-                />
-              </View>
-            )}
-            {expanded === change.id && change.version && (
-              <View style={{ gap: 2, padding: 10, borderRadius: 9, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border }}>
-                <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 }}>{change.version.label}</Text>
-                <KeyValueRow label="Hẹn trả" value={dateTime(change.version.return_at || "")} />
-                <KeyValueRow label="Tiền thuê" value={money(change.version.total)} />
-                <KeyValueRow label="Đã thu" value={money(change.version.paid)} emphasize />
-              </View>
-            )}
-          </View>
-        ))}
-        <Button
-          size="sm"
-          secondary
-          label="Tìm kiếm & xem đầy đủ lịch sử chỉnh sửa"
-          onPress={() => router.push({ pathname: "/contract-history/[id]", params: { id, tab: "changes" } })}
-        />
-      </Card>
-    </View>
-  );
-}
-
-function InlineCashflowTab({
-  id,
-  status,
-  canPay,
-  remaining,
-  depositHeld,
-}: {
-  id: string;
-  status: string;
-  canPay: boolean;
-  remaining: number | null;
-  depositHeld: number | null;
-}) {
-  const theme = useTheme();
-  const { api, session } = useSession();
-  const query = useQuery({
-    queryKey: ["contract-history-inline", api?.origin, session?.user.id, id, "cashflow"],
-    queryFn: ({ signal }) => api!.contractHistory(id, new URLSearchParams({ tab: "cashflow", page: "1" }), signal),
-    enabled: Boolean(api && typeof api.contractHistory === "function"),
-    staleTime: 15_000,
-    retry: false,
-  });
-  const rows = Array.isArray(query.data?.cashflow) ? query.data!.cashflow : [];
-  const receipts = query.data?.receipts;
-
-  return (
-    <View style={{ gap: 12 }}>
-      <Card style={{ gap: 10 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Lịch sử thu chi</Text>
-          <Button size="sm" secondary label="Làm mới" loading={query.isFetching} onPress={() => void query.refetch()} />
-        </View>
-        <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
-          Tất cả phiếu thu / chi gắn với hợp đồng trong Sổ quỹ / Sổ két.
-        </Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          {canPay && (
-            <Button
-              size="sm"
-              equalWidth
-              label="Điền phiếu thu"
-              icon={<Wallet size={14} color={theme.primaryText} />}
-              onPress={() => router.push({ pathname: "/payment/[id]", params: { id } })}
-            />
-          )}
-          {status !== "cancelled" && (
-            <Button
-              size="sm"
-              equalWidth
-              secondary
-              label="Mã QR"
-              icon={<QrCode size={14} color={theme.text} />}
-              onPress={() => router.push({ pathname: "/contract-qr/[id]", params: { id } })}
-            />
-          )}
-        </View>
-        {canPay && (
-          <View style={{ gap: 8 }}>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label={`Thu công nợ${remaining && remaining > 0 ? ` (${money(remaining)})` : ""}`}
-                disabled={remaining === 0}
-                onPress={() => router.push({ pathname: "/payment/[id]", params: { id, purpose: "debt" } })}
-              />
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label={`Trả cọc${depositHeld != null && depositHeld > 0 ? ` (${money(depositHeld)})` : ""}`}
-                disabled={depositHeld == null || depositHeld <= 0}
-                onPress={() => router.push({ pathname: "/payment/[id]", params: { id, purpose: "deposit_refund" } })}
-              />
-            </View>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {["renting", "overdue"].includes(status) && (
-                <Button
-                  size="sm"
-                  equalWidth
-                  secondary
-                  label="Thu gia hạn"
-                  onPress={() => router.push({ pathname: "/payment/[id]", params: { id, purpose: "renewal" } })}
-                />
-              )}
-              <Button
-                size="sm"
-                equalWidth
-                secondary
-                label="Thu thêm"
-                onPress={() => router.push({ pathname: "/payment/[id]", params: { id, purpose: "extra" } })}
-              />
-            </View>
-          </View>
-        )}
-        {receipts && (
-          <View style={{ gap: 2, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 8 }}>
-            <KeyValueRow label="Tổng thu (đã duyệt)" valueColor={theme.success} emphasize value={money(receipts.received)} />
-            <KeyValueRow label="Tổng chi (đã duyệt)" valueColor={theme.danger} emphasize value={money(receipts.spent)} />
-            <KeyValueRow label="Chênh lệch" emphasize value={money(receipts.net)} />
-          </View>
-        )}
-        {query.isError && <InlineError message={(query.error as Error).message} />}
-        {query.isPending && !rows.length && <Text style={{ color: theme.muted, fontSize: 13.5 }}>Đang tải lịch sử thu chi…</Text>}
-        {!query.isPending && !query.isError && !rows.length && (
-          <Text style={{ color: theme.muted, fontSize: 13.5 }}>Chưa có phiếu thu / chi nào cho hợp đồng này.</Text>
-        )}
-        {rows.map((item) => (
-          <View
-            key={item.id}
-            style={{
-              borderTopWidth: 1,
-              borderTopColor: theme.border,
-              paddingTop: 10,
-              gap: 4,
-            }}
-          >
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "700", flex: 1 }}>
-                Phiếu #{item.id} · {item.type === "income" ? "Thu" : "Chi"} {money(item.amount)}
-              </Text>
-              <StatusBadge status={item.status_code} label={item.status} />
-            </View>
-            <KeyValueRow label="Lý do" value={item.reason} />
-            <KeyValueRow label="Thời điểm & người tạo" value={`${dateTime(item.at)} · ${item.actor}`} />
-            <KeyValueRow label="Hình thức & tài khoản" value={`${item.method} · ${item.account}`} />
-            {!!item.note && <KeyValueRow label="Ghi chú" value={item.note} />}
-          </View>
-        ))}
-        <Button
-          size="sm"
-          secondary
-          label="Tìm kiếm & xem đầy đủ lịch sử thu chi"
-          onPress={() => router.push({ pathname: "/contract-history/[id]", params: { id, tab: "cashflow" } })}
-        />
-      </Card>
-    </View>
-  );
 }
 
 function InlineTelegramTab({ id, status }: { id: string; status: string }) {
@@ -584,10 +334,12 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
 
 export function ContractDetailView({
   record,
+  confirmHideOnOpen = false,
   isRefetching,
   onRefresh,
 }: {
   record: MobileRecord;
+  confirmHideOnOpen?: boolean;
   isRefetching: boolean;
   onRefresh: () => Promise<unknown>;
 }) {
@@ -602,7 +354,8 @@ export function ContractDetailView({
   const [platePending, setPlatePending] = useState(false);
   const [identityPending, setIdentityPending] = useState(false);
   const [evidencePending, setEvidencePending] = useState(false);
-  const pendingDetails = platePending || identityPending || evidencePending;
+  const [signingPending, setSigningPending] = useState(false);
+  const pendingDetails = platePending || identityPending || evidencePending || signingPending;
   usePreventRemove(photosPending || pendingDetails, ({ repeat }) => {
     Alert.alert("Ảnh / video chưa lưu", "Lưu ảnh trước khi đóng hoặc bỏ các tệp đã chọn.", [
       { text: "Ở lại", style: "cancel" },
@@ -610,7 +363,10 @@ export function ContractDetailView({
     ]);
   });
   const [hideError, setHideError] = useState("");
-  const [hideConfirm, setHideConfirm] = useState(false);
+  const [hideConfirm, setHideConfirm] = useState(
+    confirmHideOnOpen && record.status === "completed" && !!session?.user.permissions.includes("contracts.delete")
+      && record.contractMenu?.some(item => item.key === "delete" && !item.blockedReason) === true,
+  );
   const [hideBusy, setHideBusy] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
@@ -654,7 +410,6 @@ export function ContractDetailView({
   const canEditRentalTerms = status !== "draft" && !isOwnership && !isInstallment && canEdit;
   const totalAmount = detail?.totalAmount ?? record.totalAmount;
   const paidAmount = detail?.paidAmount ?? record.paidAmount;
-  const remaining = !detail?.paymentMismatch && totalAmount != null && paidAmount != null ? Math.max(totalAmount - paidAmount, 0) : null;
   const depositHeld = detail?.depositHeld ?? null;
   const openCashbook = () => router.push({ pathname: "/payment/[id]", params: { id, cashbook: "1" } });
 
@@ -707,7 +462,7 @@ export function ContractDetailView({
   function openTab(tab: ContractTab) {
     haptics.selection();
     if (tab === "photos") setPhotosVisited(true);
-    if (tab === "customer" || tab === "payment") setVisitedDetails(previous =>
+    if (tab === "customer" || tab === "payment" || tab === "signing") setVisitedDetails(previous =>
       previous.includes(tab) ? previous : [...previous, tab]);
     setActiveTab(tab);
   }
@@ -775,7 +530,7 @@ export function ContractDetailView({
         key: "edit-profile",
         label: "Bổ sung hồ sơ hợp đồng cọc",
         icon: <FilePenLine size={15} color={theme.text} />,
-        onPress: () => router.push({ pathname: "/contract-edit/[id]", params: { id, mode: "profile" } }),
+        onPress: () => router.push({ pathname: "/print/[kind]/[id]", params: { kind: "contracts", id } }),
       });
     }
     if (canPay) {
@@ -988,9 +743,9 @@ export function ContractDetailView({
         }
       >
         {!!hideError && <InlineError message={hideError} />}
-        {(activeTab === "vehicle" || activeTab === "customer" || activeTab === "payment") && detailQuery.isPending &&
+        {(activeTab === "vehicle" || activeTab === "customer" || activeTab === "payment" || activeTab === "signing") && detailQuery.isPending &&
           <Text style={{ color: theme.muted }}>Đang tải chi tiết hợp đồng…</Text>}
-        {(activeTab === "vehicle" || activeTab === "customer" || activeTab === "payment") && detailQuery.isError &&
+        {(activeTab === "vehicle" || activeTab === "customer" || activeTab === "payment" || activeTab === "signing") && detailQuery.isError &&
           <View style={{ alignItems: 'flex-start', gap: 6 }}><InlineError message={detailQuery.error.message} />
             <Button size="sm" secondary label="Thử lại" onPress={() => void detailQuery.refetch()} /></View>}
 
@@ -1109,48 +864,21 @@ export function ContractDetailView({
 
         {activeTab === "battery" && <ContractBatteryPanel id={id} draft={status === 'draft'} canCreate={canRentBattery} />}
 
-        {/* TAB 07: KÝ KẾT & GHI CHÚ */}
-        {activeTab === "signing" && (
-          <View style={{ gap: 12 }}>
-            <Card style={{ gap: 6 }}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Ký kết & Ghi chú</Text>
-              <KeyValueRow label="Tài sản thế chấp / Đặt cọc tài sản" value={detail?.collateralDescription} />
-              <KeyValueRow label="Người ký Bên A (Himoto)" value={detail?.staffName} />
-              <KeyValueRow label="Người ký Bên B (Khách thuê)" value={detail?.customer.name || record.name} />
-              <KeyValueRow label="Ghi chú hợp đồng" selectable value={detail?.notes} />
-              <KeyValueRow label="Cảnh báo" selectable value={detail?.customer.customerNote || record.customerNote} />
-            </Card>
+        {(activeTab === "signing" || visitedDetails.includes("signing")) && detail && <View style={{ display: activeTab === "signing" ? "flex" : "none" }}>
+          <ContractSigningPanel detail={detail} photos={
+            <InlineRecordMedia title="?nh h?p ??ng ?? k? & bill chuy?n kho?n" allowVideo={false}
+              target={{ entity: 'contracts', id: record.id, kind: 'rental', referenceId: record.id }}
+              detailPhotoSlots={EVIDENCE_PHOTOS} onPendingChange={setSigningPending} />
+          } />
+        </View>}
 
-            <Card style={{ gap: 8 }}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Ảnh hợp đồng đã ký & bill chuyển khoản</Text>
-              <Button
-                size="sm"
-                secondary
-                label="Xem / tải ảnh hợp đồng & bill"
-                icon={<FileText size={14} color={theme.text} />}
-                onPress={() => router.push({ pathname: "/record-media/[entity]/[id]", params: { entity: "contracts", id, kind: "rental", referenceId: id } })}
-              />
-            </Card>
-          </View>
-        )}
-
-        {/* TAB 08: LỊCH SỬ CHỈNH SỬA */}
-        {activeTab === "changes" && <InlineChangesTab id={id} />}
-
-        {/* TAB 09: LỊCH SỬ THU CHI */}
-        {activeTab === "cashflow" && (
-          <InlineCashflowTab
-            id={id}
-            status={status}
-            canPay={canPay}
-            remaining={remaining}
-            depositHeld={depositHeld}
-          />
-        )}
+        {activeTab === "changes" && <ContractChangesPanel id={id} detail={detail} />}
+        {activeTab === "cashflow" && <ContractCashflowPanel id={id} status={status} canPay={canPay}
+          remaining={totalAmount != null && paidAmount != null ? Math.max(totalAmount - paidAmount, 0) : null} depositHeld={depositHeld} />}
 
         {/* TAB 10: ẢNH THUÊ / TRẢ XE */}
         {photosVisited && <View style={{ display: activeTab === "photos" ? "flex" : "none" }}>
-          <ContractPhotosTab id={id} onBusyChange={setPhotosPending} />
+          <ContractPhotosTab id={id} active={activeTab === "photos"} onBusyChange={setPhotosPending} />
         </View>}
 
         {/* TAB 11: TELEGRAM */}

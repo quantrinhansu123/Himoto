@@ -8,6 +8,7 @@ export function CollapsibleList({
   count,
   summary,
   collapse = count > 4,
+  keepMounted = false,
   expanded,
   onExpandedChange,
   children,
@@ -16,6 +17,7 @@ export function CollapsibleList({
   count: number;
   summary?: string;
   collapse?: boolean;
+  keepMounted?: boolean;
   expanded?: boolean;
   onExpandedChange?: (open: boolean) => void;
 }>) {
@@ -50,7 +52,7 @@ export function CollapsibleList({
           <Chevron size={20} color={theme.muted} accessible={false} />
         </Pressable>
       )}
-      {(!collapse || isExpanded) && <View style={styles.section}>{children}</View>}
+      {(!collapse || isExpanded || keepMounted) && <View style={[styles.section, collapse && !isExpanded && { display: 'none' }]}>{children}</View>}
     </View>
   );
 }

@@ -10,7 +10,8 @@ import {
   Text,
   View,
 } from "react-native";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
+import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import {
   AlertTriangle,
@@ -31,11 +32,11 @@ import {
   Wallet,
   X,
 } from "lucide-react-native";
-import type { CatalogueKind, MobileRecord } from "@himoto/mobile-contract";
-import { contractIssuedEditBlockReason } from "../../../shared/access-permissions";
+import type { CatalogueKind, ContractRowMenuItem, MobileRecord } from "@himoto/mobile-contract";
 import { isAdminAccount } from "../../../shared/mobile-managed-accounts";
 import { useSession } from "@/providers/session";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
+import { contractPaymentEntry } from "@/lib/contract-payment-entry";
 import { StatusBadge } from "@/components/ui";
 import { statuses, useTheme } from "@/theme";
 
@@ -65,7 +66,7 @@ export function RecordActionsModal({
   onToggleBlacklist?: (record: MobileRecord) => void;
 }) {
   const theme = useTheme();
-  const { session } = useSession();
+  const { api, session } = useSession();
   const reduced = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
   const [lastRecord, setLastRecord] = useState<MobileRecord | null>(incomingRecord);
@@ -76,6 +77,12 @@ export function RecordActionsModal({
     setMounted(true);
   }
   const record = incomingRecord ?? (mounted ? lastRecord : null);
+  const menuQuery = useQuery({
+    queryKey: ["contract-row-menu", api?.origin, session?.user.id, session?.user.storeId, record?.id],
+    queryFn: ({ signal }) => api!.record("contracts", String(record!.id), signal),
+    enabled: Boolean(visible && kind === "contracts" && record && !record.contractMenu && api && session),
+    retry: false,
+  });
   const [translateY] = useState(() => new Animated.Value(visible ? 0 : 420));
   const [backdropOpacity] = useState(() => new Animated.Value(visible ? 1 : 0));
 
@@ -218,390 +225,40 @@ export function RecordActionsModal({
   const actions: RecordActionItem[] = [];
 
   if (kind === "contracts") {
-    const statusText = contextualStatusLabel("contracts", status) || statuses[status] || status || "hiện tại";
-    const isActiveRental = ["renting", "overdue", "wait_payment"].includes(status);
-    const isOwnership =
-      record.monitoring?.rentalType === "ownership" ||
-      record.monitoring?.rentalType === "ownership_cd";
-
-    // 1. Xem chi tiết
-    actions.push({
-      id: "view",
-      label: "Xem chi tiết",
-      icon: Eye,
-      onPress: () =>
-        router.push({
-          pathname: "/record/[kind]/[id]",
-          params: { kind: "contracts", id },
-        }),
-    });
-
-    // 2. Gửi Telegram (khớp Web: ẩn trên bản nháp)
-    if (status !== "draft") {
-      actions.push({
-        id: "telegram",
-        label: status === "cancelled" ? "Lịch sử Telegram / Thu hồi tin" : "Gửi Telegram",
-        description: "Xem trạng thái gửi và gửi thông báo Telegram",
-        icon: MessageCircle,
-        color: "#0284C7",
-        onPress: () =>
-          router.push({
-            pathname: "/contract-telegram/[id]",
-            params: { id, ...(status === "completed" || status === "wait_payment" ? { eventKind: "return" } : {}) },
-          }),
-      });
-    }
-
-    // 3. Điền và in hợp đồng
-    actions.push({
-      id: "print",
-      label: "Điền và in hợp đồng",
-      icon: Printer,
-      onPress: () =>
-        router.push({
-          pathname: "/contract-edit/[id]",
-          params: { mode: "print", id },
-        }),
-    });
-
-    // QR thu tiền không khả dụng khi hợp đồng đã hủy.
-    if (status !== "cancelled") {
-      actions.push({
-        id: "qr",
-        label: "QR thu tiền",
-        description: "Tạo mã QR chuyển khoản SePay theo công nợ",
-        icon: QrCode,
-        color: "#2563EB",
-        onPress: () =>
-          router.push({
-            pathname: "/contract-qr/[id]",
-            params: { id },
-          }),
-      });
-    }
-
-    // 5. Nhắc nợ
-    if (record.reminderEligible && (has("contracts.draft") || has("finance.write"))) {
-      actions.push({
-        id: "reminder",
-        label: "Nhắc nợ",
-        description: "Gửi thông báo công nợ qua Zalo",
-        icon: MessageCircle,
-        color: "#D97706",
-        onPress: () =>
-          router.push({
-            pathname: "/reminder-editor/[id]",
-            params: { id },
-          }),
-      });
-    }
-
-    // 5b. Ghi chú tình trạng khách (khớp Web ContractCollectionNote)
-    if (status !== "draft" && (has("contracts.draft") || has("finance.write"))) {
-      actions.push({
-        id: "customer_followup",
-        label: "Ghi chú tình trạng khách",
-        description: "Xem và cập nhật tình trạng liên hệ, ghi chú khách",
-        icon: FilePenLine,
-        color: "#0284C7",
-        onPress: () =>
-          router.push({
-            pathname: "/collection-followup/[id]",
-            params: { id },
-          }),
-      });
-    }
-
-    // 6. Thanh toán (khớp Web DataTable.tsx 0de4d72: hiển thị trên mọi HĐ không phải nháp, kể cả đã hủy)
-    if (has("finance.write") && status !== "draft") {
-      actions.push({
-        id: "payment",
-        label: "Thanh toán",
-        description: "Ghi nhận phiếu thu / chi sổ quỹ",
-        icon: Wallet,
-        color: "#9333EA",
-        onPress: () =>
-          router.push({
-            pathname: "/payment/[id]",
-            params: { id },
-          }),
-      });
-    }
-
-    // 7. Giao xe & Bổ sung hồ sơ hợp đồng cọc (khớp Web: chỉ hiển thị với deposit_contract)
-    if (has("contracts.finalize") && status === "deposit_contract") {
-      actions.push({
-        id: "finalize_handover",
-        label: "Giao xe",
-        description: "Bàn giao xe từ hợp đồng đặt cọc",
-        icon: ShieldCheck,
-        color: "#16A34A",
-        onPress: () =>
-          router.push({
-            pathname: "/contract/[id]",
-            params: { id },
-          }),
-      });
-      actions.push({
-        id: "profile_edit",
-        label: "Bổ sung hồ sơ / Tiếp tục hợp đồng cọc",
-        description: "Cập nhật nhanh khách hàng, SĐT, CCCD, ghi chú",
-        icon: FilePenLine,
-        color: "#0284C7",
-        onPress: () =>
-          router.push({
-            pathname: "/contract-edit/[id]",
-            params: { id, mode: "profile" },
-          }),
-      });
-    }
-
-    // 8. Trả xe / Hồ sơ trả xe
-    if (has("contracts.return")) {
-      if (status === "completed") {
-        actions.push({
-          id: "return",
-          label: "Hồ sơ trả xe",
-          icon: RotateCcw,
-          color: "#4F46E5",
-          onPress: () => router.push({ pathname: "/return-correction/[id]", params: { id } }),
-        });
-      } else if (isActiveRental) {
-        actions.push({
-          id: "return",
-          label: "Trả xe",
-          description: "Ghi nhận trả xe trực tiếp trên hợp đồng này",
-          icon: RotateCcw,
-          color: "#4F46E5",
-          onPress: () =>
-            router.push({
-              pathname: "/return-editor/[id]",
-              params: { id },
-            }),
-        });
-      } else {
-        actions.push({
-          id: "return",
-          label: "Trả xe",
-          blockedReason: status === "bad_debt"
-            ? "Hợp đồng đang nợ xấu — mở chi tiết để dùng chức năng Thu hồi xe nợ xấu."
-            : `Không thể trả xe khi hợp đồng đang ở trạng thái ${statusText}.`,
-          icon: RotateCcw,
-        });
-      }
-    }
-
-    // 9. Chuyển sang Nợ xấu (khớp Web DataTable.tsx)
-    if (
-      isActiveRental &&
-      has("contracts.return") &&
-      (status === "overdue" || Boolean(record.monitoring?.collectionOverdue))
-    ) {
-      actions.push({
-        id: "mark_bad_debt",
-        label: "Chuyển sang Nợ xấu",
-        description: "Chuyển hợp đồng quá hạn sang Nợ xấu",
-        icon: AlertTriangle,
-        color: "#DC2626",
-        onPress: () =>
-          router.push({
-            pathname: "/contract-lifecycle/[id]",
-            params: { id, action: "mark_bad_debt" },
-          }),
-      });
-    }
-
-    // 10. Đóng hợp đồng nợ xấu (server-projected settle grant)
-    if (status === "bad_debt" && has("contracts.settle")) {
-      actions.push({
-        id: "close_bad_debt",
-        label: "Đóng hợp đồng nợ xấu",
-        description: "Rà soát đủ xe đã nhận; công nợ tiếp tục theo dõi",
-        icon: ShieldCheck,
-        color: "#16A34A",
-        onPress: () =>
-          router.push({
-            pathname: "/contract-lifecycle/[id]",
-            params: { id, action: "close_bad_debt" },
-          }),
-      });
-    }
-
-    // 11. Gia hạn
-    if (has("contracts.renew")) {
-      if (isOwnership) {
-        actions.push({
-          id: "renew",
-          label: "Gia hạn",
-          blockedReason: "Hợp đồng thuê sở hữu đóng tiền theo kỳ — không dùng chức năng gia hạn ngày/giờ.",
-          icon: CalendarPlus,
-        });
-      } else if (["renting", "overdue", "wait_payment", "bad_debt"].includes(status)) {
-        actions.push({
-          id: "renew",
-          label: "Gia hạn",
-          description: "Gia hạn trực tiếp trên hợp đồng",
-          icon: CalendarPlus,
-          color: "#059669",
-          onPress: () =>
-            router.push({
-              pathname: "/renewal/[id]",
-              params: { id },
-            }),
-        });
-      } else {
-        actions.push({
-          id: "renew",
-          label: "Gia hạn",
-          blockedReason: `Chỉ gia hạn hợp đồng đang thuê, quá hạn, chờ thanh toán hoặc nợ xấu (hiện tại: ${statusText}).`,
-          icon: CalendarPlus,
-        });
-      }
-    }
-
-    // 12. Đổi xe (khớp Web: chỉ hiển thị khi đang thuê / quá hạn / chờ thanh toán)
-    if (isActiveRental && has("contracts.return")) {
-      actions.push({
-        id: "swap",
-        label: "Đổi xe",
-        description: "Đổi xe trực tiếp trên hợp đồng",
-        icon: CarFront,
-        color: "#0284C7",
-        onPress: () =>
-          router.push({
-            pathname: "/swap-editor/[id]",
-            params: { id },
-          }),
-      });
-    }
-
-    // 13. Thuê pin / sạc (khớp Web: can('contracts.draft') && !draft/cancelled)
-    if (has("contracts.draft") && !["draft", "cancelled"].includes(status)) {
-      actions.push({
-        id: "battery",
-        label: "Thuê pin / sạc",
-        icon: BatteryCharging,
-        color: "#0D9488",
-        onPress: () =>
-          router.push({ pathname: "/battery-editor/[id]", params: { id: "new", source: id } }),
-      });
-    }
-
-    // 14. Sửa loại HĐ / mức đóng ngày (khớp Web: admin | ownership_manager | ownership_staff + contracts.draft)
-    const userRole = session?.user.role || "";
-    const canEditOwnershipTerms =
-      has("contracts.draft") &&
-      (isAdminAccount(session?.user) ||
-        userRole === "ownership_manager" ||
-        userRole === "ownership_staff");
-    if (
-      !["draft", "cancelled"].includes(status) &&
-      isOwnership &&
-      canEditOwnershipTerms
-    ) {
-      actions.push({
-        id: "ownership_terms",
-        label: "Sửa loại HĐ / mức đóng ngày",
-        description: "Cập nhật thời hạn sở hữu và mức đóng mỗi ngày",
-        icon: FilePenLine,
-        color: "#2563EB",
-        onPress: () =>
-          router.push({
-            pathname: "/ownership-terms/[id]",
-            params: { id },
-          }),
-      });
-    }
-
-    // 15. Duyệt hợp đồng (khớp Web: admin | ownership_manager | branch_manager + contracts.finalize)
-    const canApproveOwnership =
-      has("contracts.finalize") &&
-      (isAdminAccount(session?.user) ||
-        userRole === "ownership_manager" ||
-        userRole === "branch_manager");
-    if (
-      !["draft", "cancelled"].includes(status) &&
-      !record.approvedAt &&
-      isOwnership &&
-      canApproveOwnership
-    ) {
-      actions.push({
-        id: "approve",
-        label: "Duyệt hợp đồng",
-        description: "Xác nhận duyệt hợp đồng thuê sở hữu",
-        icon: ShieldCheck,
-        color: "#16A34A",
-        onPress: () =>
-          router.push({
-            pathname: "/contract-approval/[id]",
-            params: { id },
-          }),
-      });
-    }
-
-    // 16. Tiếp tục sửa bản nháp / Sửa hợp đồng
-    if (has("contracts.draft") && status === "draft") {
-      actions.push({
-        id: "draft_edit",
-        label: "Tiếp tục sửa bản nháp",
-        icon: FilePenLine,
-        color: "#2563EB",
-        onPress: () =>
-          router.push({
-            pathname: "/draft/[id]",
-            params: { id },
-          }),
-      });
-    } else if (status !== "draft") {
-      const editBlock = contractIssuedEditBlockReason(session?.user);
-      actions.push({
-        id: "contract_edit",
-        label: "Sửa hợp đồng",
-        description: "Chỉnh sửa thông tin, tiền cọc, giấy tờ hợp đồng",
-        blockedReason: editBlock ?? undefined,
-        icon: FilePenLine,
-        color: "#2563EB",
-        onPress: editBlock ? undefined : () =>
-          router.push({
-            pathname: "/contract-edit/[id]",
-            params: { id },
-          }),
-      });
-      const canEditRentalTerms = !editBlock && !isOwnership && !record.monitoring?.hasBillingPlan;
-      if (canEditRentalTerms) {
-        actions.push({
-          id: "rental_terms",
-          label: "Sửa giá thuê",
-          description: "Điều chỉnh đơn giá, ngày thuê và tổng tiền hợp đồng",
-          icon: FilePenLine,
-          color: "#0284C7",
-          onPress: () =>
-            router.push({
-              pathname: "/rental-terms/[id]",
-              params: { id },
-            }),
-        });
-      }
-    }
-
-    // 17. Ẩn bản nháp / Xóa hợp đồng cọc / Ẩn hợp đồng
-    if ((status === "draft" ? (has("contracts.delete") || has("contracts.draft")) : has("contracts.delete")) && ["draft", "deposit_contract", "completed"].includes(status)) {
-      actions.push({
-        id: "delete_or_hide",
-        label: status === "draft" ? "Ẩn bản nháp" : status === "deposit_contract" ? "Xóa hợp đồng cọc" : "Ẩn hợp đồng",
-        description: status === "draft" ? "Ẩn bản nháp chưa phát hành khỏi danh sách" : status === "deposit_contract" ? "Ẩn hợp đồng cọc và giải phóng xe" : "Mở chi tiết hợp đồng để xác nhận ẩn",
-        icon: X,
-        color: "#DC2626",
-        onPress: () =>
-          status === "draft"
-            ? router.push({ pathname: "/draft-delete/[id]", params: { id } })
-            : status === "deposit_contract"
-              ? router.push({ pathname: "/contract-operation/[action]/[id]", params: { action: "delete_reservation", id } })
-              : router.push({
-                  pathname: "/record/[kind]/[id]",
-                  params: { kind: "contracts", id },
-                }),
-      });
+    const view = { pathname: "/record/[kind]/[id]", params: { kind: "contracts", id } } as const;
+    const print = { pathname: "/contract-edit/[id]", params: { id, mode: "print" } } as const;
+    const options: Record<ContractRowMenuItem["key"], [RecordActionItem["icon"], Href]> = {
+      view: [Eye, view],
+      telegram: [MessageCircle, { pathname: "/contract-telegram/[id]", params: { id, ...(status === "completed" || status === "wait_payment" ? { eventKind: "return" } : {}) } }],
+      print: [Printer, print],
+      qr: [QrCode, { pathname: "/contract-qr/[id]", params: { id } }],
+      reminder: [MessageCircle, { pathname: "/reminder-editor/[id]", params: { id } }],
+      payment: [Wallet, contractPaymentEntry(id, "debt", session?.user)],
+      handover: [ShieldCheck, { pathname: "/contract/[id]", params: { id } }],
+      "continue-reservation": [FilePenLine, print],
+      return: [RotateCcw, { pathname: "/return-editor/[id]", params: { id } }],
+      "mark-bad-debt": [AlertTriangle, { pathname: "/contract-lifecycle/[id]", params: { id, action: "mark_bad_debt" } }],
+      "close-bad-debt": [ShieldCheck, { pathname: "/contract-lifecycle/[id]", params: { id, action: "close_bad_debt" } }],
+      renew: [CalendarPlus, { pathname: "/renewal/[id]", params: { id } }],
+      vehicle: [CarFront, { pathname: "/swap-editor/[id]", params: { id } }],
+      battery: [BatteryCharging, { pathname: "/battery-editor/[id]", params: { id: "new", source: id } }],
+      "ownership-terms": [FilePenLine, { pathname: "/ownership-terms/[id]", params: { id } }],
+      approve: [ShieldCheck, { pathname: "/contract-approval/[id]", params: { id } }],
+      "approve-draft": [ShieldCheck, { pathname: "/draft/[id]", params: { id } }],
+      edit: [FilePenLine, status === "draft" ? { pathname: "/draft/[id]", params: { id } } : { pathname: "/contract-edit/[id]", params: { id } }],
+      "rental-terms": [FilePenLine, { pathname: "/rental-terms/[id]", params: { id } }],
+      delete: [X, status === "draft"
+        ? { pathname: "/draft-delete/[id]", params: { id } }
+        : status === "deposit_contract"
+          ? { pathname: "/contract-operation/[action]/[id]", params: { action: "delete_reservation", id } }
+          : { ...view, params: { ...view.params, action: "hide" } }],
+    };
+    const menu = record.contractMenu ?? menuQuery.data?.contractMenu ?? ([{ key: "view", label: "Xem chi tiết" }] satisfies ContractRowMenuItem[]);
+    for (const { key, label, blockedReason } of menu) {
+      const option = options[key];
+      if (!option) continue;
+      const [icon, href] = option;
+      actions.push({ id: key, label, icon, blockedReason, onPress: blockedReason ? undefined : () => router.push(href) });
     }
   } else if (kind === "vehicles") {
     // Vehicles actions (khớp Web DataTable.tsx)
@@ -851,6 +508,8 @@ export function RecordActionsModal({
                   <View
                     key={action.id}
                     accessible
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: true }}
                     accessibilityLabel={`${action.label}. ${action.blockedReason || ""}`}
                     style={[
                       styles.actionItem,

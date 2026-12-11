@@ -1,4 +1,5 @@
 import "server-only";
+import { contractRentalPeriods } from '../../../shared/contract-rental-periods';
 import { hasPermission } from "@/lib/management/permissions";
 import { mapApiRow } from "@/lib/management/repository";
 import { contractStaffStoreId, createContractDraft } from "@/lib/management/contract-document";
@@ -16,7 +17,6 @@ import { himotoPool } from "./himoto-database";
 import type { SessionUser } from "./management-session";
 import { MobileError } from "./mobile-session";
 import type { MobileContractDetail } from "../../../shared/mobile-contract";
-import { contractRentalPeriods } from '../../../shared/contract-rental-periods';
 
 const text = (v: unknown) => (v == null ? "" : String(v));
 const num = (v: unknown): number | null =>

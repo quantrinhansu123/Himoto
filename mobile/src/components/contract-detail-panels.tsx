@@ -2,9 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { FilePenLine, RotateCcw } from 'lucide-react-native';
+import { Eye, FilePenLine, Plus, Printer, RotateCcw, Wallet } from 'lucide-react-native';
 import type { MobileContractDetail, MobileDraftRelative } from '../../../shared/mobile-contract';
-import type { MobileHistoryCashflow } from '../../../shared/mobile-contract-history';
+import type { MobileContractHistory, MobileHistoryCashflow } from '../../../shared/mobile-contract-history';
+import type { MobilePaymentPurpose } from '../../../shared/mobile-finance';
 import type { MobileLifecycleAction } from '../../../shared/mobile-contract-lifecycle';
 import { CONTRACT_RENTAL_PERIOD_HEADERS, rentalDays } from '../../../shared/contract-rental-periods';
 import { formatDate, formatDateTime } from '../../../shared/vietnam-format-date';
@@ -36,9 +37,9 @@ function DetailText({ value, strong = false }: { value: string; strong?: boolean
   return <Text style={{ color: strong ? theme.text : theme.muted, fontSize: 13, lineHeight: 19, fontWeight: strong ? '700' : '400' }}>{value}</Text>;
 }
 
-function DetailFields({ rows }: { rows: [string, string, string?][] }) {
+function DetailFields({ rows, wide = [] }: { rows: [string, string, string?][]; wide?: string[] }) {
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 9 }}>
-    {rows.map(([label, value, note], index) => <View key={`${label}:${index}`} style={{ width: '50%', paddingRight: 10, gap: 2 }}>
+    {rows.map(([label, value, note], index) => <View key={`${label}:${index}`} style={{ width: wide.includes(label) ? '100%' : '50%', paddingRight: 10, gap: 2 }}>
       <DetailText value={label} />
       <DetailText strong value={value} />
       {!!note && <DetailText value={note} />}
@@ -71,6 +72,21 @@ export function ContractCustomerPanel({ detail }: { detail: MobileContractDetail
       ['Nơi ở hiện tại', show(customer.address)], ['Người thân 1', show(relativeText(customer.relatives[0]))],
       ['Người thân 2', show(relativeText(customer.relatives[1]))],
     ]} />
+  </Card>;
+}
+
+export function ContractSigningPanel({ detail, photos }: { detail: MobileContractDetail; photos: ReactNode }) {
+  const collateral = 'Tài sản thế chấp / Đặt cọc tài sản';
+  return <Card style={{ gap: 10 }}>
+    <Heading title="Ký kết & Ghi chú" />
+    <DetailFields wide={[collateral, 'Ghi chú hợp đồng', 'Cảnh báo']} rows={[
+      [collateral, show(detail.collateralDescription)],
+      ['Người ký Bên A (Himoto)', show(detail.staffName)],
+      ['Người ký Bên B (Khách thuê)', show(detail.customer.name)],
+      ['Ghi chú hợp đồng', show(detail.notes)],
+      ['Cảnh báo', show(detail.customer.customerNote)],
+    ]} />
+    {photos}
   </Card>;
 }
 
@@ -176,6 +192,142 @@ function CostVouchers({ rows }: { rows: MobileHistoryCashflow[] }) {
       </View>;
     })}
   </View>;
+}
+
+const CHANGE_LABELS: Record<string, string> = {
+  created: 'Tạo hợp đồng', renewal: 'Gia hạn', extra: 'Thu thêm', swap: 'Đổi xe', return: 'Trả xe',
+  reservation_release: 'Gỡ giữ xe', lifecycle: 'Nợ xấu / bảo lưu', edit: 'Sửa hợp đồng',
+};
+
+function useDetailHistory(id: string, tab: MobileContractHistory['tab'], enabled = true) {
+  const { api, session } = useSession();
+  return useQuery({
+    queryKey: ['contract-history', 'detail', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, tab],
+    enabled: !!api && enabled,
+    staleTime: 15_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const load = (page: number) => api!.contractHistory(id, new URLSearchParams({ tab, page: String(page) }), signal);
+      const first = await load(1);
+      const changes = [...first.changes];
+      const cashflow = [...first.cashflow];
+      for (let page = 2; page <= first.pages; page++) {
+        const next = await load(page);
+        if (next.page !== page || next.tab !== tab || next.total !== first.total) {
+          throw Error('Lịch sử vừa thay đổi. Bấm Làm mới để tải lại.');
+        }
+        changes.push(...next.changes);
+        cashflow.push(...next.cashflow);
+      }
+      if (first.page !== 1 || first.tab !== tab ||
+        new Set(changes.map(change => change.id)).size + new Set(cashflow.map(voucher => voucher.id)).size !== first.total) {
+        throw Error('Lịch sử vừa thay đổi. Bấm Làm mới để tải lại.');
+      }
+      return { ...first, changes, cashflow };
+    },
+  });
+}
+
+function HistoryState({ query, empty, message }: {
+  query: ReturnType<typeof useDetailHistory>; empty: boolean; message: string;
+}) {
+  if (query.isError) return <InlineError message={query.error.message} />;
+  if (query.isPending) return <DetailText value="Đang tải lịch sử…" />;
+  return empty ? <DetailText value={message} /> : null;
+}
+
+export function ContractChangesPanel({ id, detail }: { id: string; detail?: MobileContractDetail }) {
+  const theme = useTheme();
+  const [expanded, setExpanded] = useState('');
+  const history = useDetailHistory(id, 'changes');
+  const payments = useDetailHistory(id, 'cashflow', !!expanded);
+  const changes = history.data?.changes ?? [];
+  const versionTimes = changes.filter(change => change.kind === 'created' || change.version)
+    .map(change => Date.parse(change.at)).sort((a, b) => a - b);
+  return <Card style={{ gap: 10 }}>
+    <Heading title="Danh sách chỉnh sửa hợp đồng" />
+    <View style={startAligned}>
+      <DetailText value="Ghi nhận tạo hợp đồng, gia hạn, thu thêm, đổi xe và trả xe." />
+      <Button size="sm" secondary label="Làm mới" icon={<RotateCcw size={14} color={theme.text} />}
+        loading={history.isFetching || !!expanded && payments.isFetching} onPress={() => {
+          void history.refetch();
+          if (expanded) void payments.refetch();
+        }} />
+    </View>
+    <HistoryState query={history} empty={!changes.length} message="Chưa có lần chỉnh sửa nào." />
+    {changes.map(change => {
+      const printable = change.kind === 'created' || change.kind === 'swap' || !!change.version;
+      const open = expanded === change.id;
+      const cutoff = versionTimes.find(at => at > Date.parse(change.at)) ?? Infinity;
+      const receipts = open ? payments.data?.cashflow.filter(row => Date.parse(row.at) < cutoff) ?? [] : [];
+      const due = change.version?.return_at || detail?.endDate;
+      return <View key={change.id} style={{ gap: 6, paddingTop: 9, borderTopWidth: 1, borderTopColor: theme.border }}>
+        <Text style={{ color: theme.muted, fontSize: 12, alignSelf: 'flex-start', backgroundColor: theme.background, borderRadius: 4, paddingHorizontal: 6 }}>{CHANGE_LABELS[change.kind] || change.kind}</Text>
+        <DetailText strong value={change.title + (change.amount ? ` · ${change.amount < 0 ? '−' : ''}${money(Math.abs(change.amount))}` : '')} />
+        {!!change.detail && <DetailText value={change.detail} />}
+        <DetailText value={`${time(change.at)} · ${change.actor}`} />
+        {printable && <View style={actions}>
+          {change.kind !== 'swap' && <Button size="sm" secondary label={open ? 'Ẩn' : 'Xem'}
+            icon={<Eye size={14} color={theme.text} />}
+            onPress={() => setExpanded(open ? '' : change.id)} />}
+          <Button size="sm" secondary label="In" icon={<Printer size={14} color={theme.text} />}
+            onPress={() => router.push({ pathname: '/print/[kind]/[id]', params: { kind: 'contracts', id, ...(change.version ? { version: change.id } : {}) } })} />
+        </View>}
+        {open && <View style={{ backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, borderRadius: 6, padding: 8, gap: 8 }}>
+          <DetailFields rows={[
+            ['Phiên bản', change.version?.label || 'Hợp đồng hiện tại'],
+            ['Thuê lúc', time(detail?.startDate)],
+            ['Hẹn trả', time(due)],
+            ['Tiền thuê', currency(change.version ? change.version.total : detail?.totalAmount)],
+            ['Số ngày thuê', rentalDays(detail?.startDate, due)],
+            ['Xe', show(detail?.vehicles.map(vehicle => vehicle.license || vehicle.name).filter(Boolean).join(', '))],
+          ]} />
+          <Heading title="Lịch sử thanh toán đến thời điểm này" />
+          <HistoryState query={payments} empty={!receipts.length} message="Chưa có phiếu thu / chi." />
+          {receipts.length > 0 && <CostVouchers rows={receipts} />}
+        </View>}
+      </View>;
+    })}
+  </Card>;
+}
+
+export function ContractCashflowPanel({ id, status, canPay, remaining, depositHeld }: {
+  id: string; status: string; canPay: boolean; remaining: number | null; depositHeld: number | null;
+}) {
+  const theme = useTheme();
+  const query = useDetailHistory(id, 'cashflow');
+  const rows = query.data?.cashflow ?? [];
+  const deposit = query.data?.receipts.deposit_held ?? depositHeld;
+  const approved = rows.filter(row => row.status === 'Đã duyệt');
+  const income = approved.filter(row => row.type === 'income').reduce((sum, row) => sum + (row.amount ?? 0), 0);
+  const expense = approved.filter(row => row.type === 'expense').reduce((sum, row) => sum + (row.amount ?? 0), 0);
+  const payment = (purpose: MobilePaymentPurpose) => router.push({ pathname: '/payment/[id]', params: { id, purpose, cashbook: '1' } });
+  const wallet = <Wallet size={14} color={theme.text} />;
+  return <Card style={{ gap: 10 }}>
+    <Heading title="Lịch sử thu chi" />
+    <DetailText value="Tất cả phiếu thu / chi gắn với hợp đồng trong Sổ quỹ / Sổ két. Nút điền sổ quỹ mở phiếu đã gắn hợp đồng, nghiệp vụ và số tiền theo cấu trúc." />
+    <View style={actions}>
+      {status !== 'cancelled' && <Button size="sm" secondary label="QR thu tiền" icon={wallet}
+        onPress={() => router.push({ pathname: '/contract-qr/[id]', params: { id } })} />}
+      {canPay && <Button size="sm" label="Điền phiếu thu" icon={<Plus size={14} color={theme.primaryText} />}
+        onPress={() => payment(remaining != null && remaining > 0 ? 'debt' : 'extra')} />}
+      <Button size="sm" secondary label="Làm mới" icon={<RotateCcw size={14} color={theme.text} />} loading={query.isFetching}
+        onPress={() => void query.refetch()} />
+      {canPay && <>
+        <Button size="sm" secondary icon={wallet} label={`Thu công nợ${remaining != null && remaining > 0 ? ` (${money(remaining)})` : ''}`}
+          disabled={remaining === 0} onPress={() => payment('debt')} />
+        {['renting', 'overdue', 'wait_payment'].includes(status) && <Button size="sm" secondary icon={wallet} label="Thu gia hạn" onPress={() => payment('renewal')} />}
+        <Button size="sm" secondary icon={wallet} label="Thu thêm" onPress={() => payment('extra')} />
+        <Button size="sm" secondary icon={wallet} label={`Trả cọc${deposit != null && deposit > 0 ? ` (${money(deposit)})` : ''}`}
+          disabled={deposit == null || deposit <= 0} onPress={() => payment('deposit_refund')} />
+      </>}
+    </View>
+    {rows.length > 0 && <View style={{ backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, borderRadius: 6, padding: 8 }}>
+      <DetailFields rows={[[ 'Tổng thu (đã duyệt)', money(income) ], [ 'Tổng chi (đã duyệt)', money(expense) ], [ 'Chênh lệch', money(income - expense) ]]} />
+    </View>}
+    <HistoryState query={query} empty={!rows.length} message="Chưa có phiếu thu / chi nào cho hợp đồng này." />
+    {rows.length > 0 && <CostVouchers rows={rows} />}
+  </Card>;
 }
 
 export function ContractCostsPanel({ id, detail, canEditRentalTerms, photos }: {

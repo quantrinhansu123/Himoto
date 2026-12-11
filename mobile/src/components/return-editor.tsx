@@ -810,6 +810,7 @@ function ReturnForm({ id }: { id: string }) {
             target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: vehicle.id }}
             title={`Ảnh trả xe và hồ sơ · ${vehicle.license || vehicle.name}`}
             description="Tải nhanh ảnh xe. Ảnh hợp đồng đã ký và bill chuyển khoản nằm ở tab Tải ảnh chi tiết. Lưu ảnh ở đây; gửi cả bộ Telegram ở bước cuối."
+            returnDocuments
             onBusyChange={busy => updateMedia(vehicle.id, 'busy', busy)}
             onPendingChange={pending => updateMedia(vehicle.id, 'pending', pending)}
             disabled={writeLocked} />)}

@@ -522,7 +522,7 @@ function CustomerDetailScreen({
 }
 
 export default function RecordDetail() {
-  const params = useLocalSearchParams<{ kind: string; id: string }>();
+  const params = useLocalSearchParams<{ kind: string; id: string; action?: string }>();
   const { api, session } = useSession();
   const cache = useQueryClient();
   const theme = useTheme();
@@ -594,6 +594,7 @@ export default function RecordDetail() {
         <Stack.Screen options={{ headerShown: false }} />
         <ContractDetailView
           record={row}
+          confirmHideOnOpen={params.action === "hide"}
           isRefetching={query.isRefetching}
           onRefresh={() => query.refetch()}
         />

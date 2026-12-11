@@ -30,6 +30,13 @@ export interface MobileStore {
   id: number;
   name: string;
 }
+export interface ContractRowMenuItem {
+  key: 'view' | 'telegram' | 'print' | 'qr' | 'reminder' | 'payment' | 'handover' | 'continue-reservation'
+    | 'return' | 'mark-bad-debt' | 'close-bad-debt' | 'renew' | 'vehicle' | 'battery'
+    | 'ownership-terms' | 'approve' | 'approve-draft' | 'edit' | 'rental-terms' | 'delete';
+  label: string;
+  blockedReason?: string;
+}
 export interface MobileRecord {
   id: number;
   code: string;
@@ -55,6 +62,7 @@ export interface MobileRecord {
   customerNote?: string;
   monitoring?: MobileContractMonitoring;
   reminderEligible?: boolean;
+  contractMenu?: ContractRowMenuItem[];
   /** Safe display metadata projected to match Web ManagementMobileList cards (no PII/coordinates). */
   approvedAt?: string;
   holdUntil?: string;

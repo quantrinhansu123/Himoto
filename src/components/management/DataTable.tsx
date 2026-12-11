@@ -7,22 +7,18 @@ import { formatValue } from '@/lib/management/table-utils';
 import { RowAction, RowActionsMenu } from './RowActionsMenu';
 import { ManagementMobileList } from './ManagementMobileList';
 import { useManagement } from './ManagementProvider';
-import { isRemindableContract } from '@/lib/management/debt-reminders';
 import { GpsEvidence } from './GpsEvidence';
 import { ContractMonitoringAmount,ContractGpsIndicator } from './ContractMonitoringCells';
 import { ContractRentalPeriod } from './ContractRentalPeriod';
-import { contractIssuedEditBlockReason } from '@/lib/management/contract-profile';
-import { canEditRentalTerms } from '@/lib/management/rental-terms';
 import { ContractHoldStatus } from './ContractHoldStatus';
 import { ContractCollectionNote } from './ContractCollectionNotes';
 import { ContractApprovalStatus } from './ContractApproval';
-import { canFinalizeRentalContract,requiresOwnershipApproval,canApproveOwnershipContract,isOwnershipApprovalContract } from '@/lib/management/contract-approval';
-import { canEditOwnershipTerms } from '@/lib/management/ownership-terms';
 import { vehicleHolderLabel, vehicleMissingOpenContract } from '@/lib/management/vehicle-holder';
-import { contractHandoverBlockReason, contractRenewBlockReason, contractReturnBlockReason, vehicleTransferBlockReason } from '@/lib/management/blocked-actions';
+import { vehicleTransferBlockReason } from '@/lib/management/blocked-actions';
+import { contractRowMenu } from '@/lib/management/contract-row-menu';
+import type { ContractRowMenuItem } from '../../../shared/mobile-contract';
 import type { OpenVehicleRental } from '@/lib/management/vehicle-reservation-window';
 import {ContractBranches,VehicleOwnerBranch} from './ContractBranches';
-import { canSettleContract } from '@/lib/management/permissions';
 import { canCancelVehicleTransfer } from '@/lib/management/vehicle-history';
 import { VehicleThumbnail } from './VehicleThumbnail';
 import { customerBlacklistBlockReason } from '@/lib/management/customer-blacklist';
@@ -127,10 +123,41 @@ export function DataTable({ config, columns, rows, offset, sortKey, sortDirectio
   const pageSelected = pageIds.filter(id => selectedIds?.has(id)).length;
   const openVehicleRentals=(row:ManagementRow)=>{try{return JSON.parse(String(row.rentals_json||'[]')) as OpenVehicleRental[];}catch{return [];}};
   const rowActions = (row: ManagementRow): RowAction[] => {
-    const isContract = config.kind === 'contracts';
-    const isActiveContract = isContract && ['renting', 'overdue', 'wait_payment'].includes(row.status);
+    if (config.kind === 'contracts') {
+      const handlers: Record<ContractRowMenuItem['key'], [(row: ManagementRow) => void | undefined, typeof Eye]> = {
+        view: [onView, Eye], telegram: [row => onTelegram?.(row), MessageCircle],
+        print: [row => onPrint?.(row), Printer], qr: [row => onQr?.(row), Wallet],
+        reminder: [row => onReminder?.(row), MessageCircle], payment: [row => onPayment?.(row), Wallet],
+        handover: [row => onHandover?.(row), Bike], 'continue-reservation': [row => onPrint?.(row), Pencil],
+        return: [row => onReturn?.(row), RotateCcw], 'mark-bad-debt': [row => onMarkBadDebt?.(row), TriangleAlert],
+        'close-bad-debt': [row => onCloseBadDebt?.(row), ShieldCheck], renew: [row => onRenew?.(row), CalendarPlus],
+        vehicle: [row => onVehicleChange?.(row), Bike], battery: [row => onBatteryRent?.(row), BatteryCharging],
+        'ownership-terms': [row => onOwnershipTerms?.(row), Pencil], approve: [row => onApproveContract?.(row), ShieldCheck],
+        'approve-draft': [onEdit, ShieldCheck], edit: [onEdit, Pencil], 'rental-terms': [row => onRentalTerms?.(row), Pencil],
+        delete: [row => onDelete?.(row), Trash2],
+      };
+      const available = {
+        telegram: onTelegram, print: onPrint, qr: onQr, reminder: onReminder, payment: onPayment,
+        handover: onHandover, 'continue-reservation': onPrint, return: onReturn,
+        'mark-bad-debt': onMarkBadDebt, 'close-bad-debt': onCloseBadDebt, renew: onRenew,
+        vehicle: onVehicleChange, battery: onBatteryRent, 'ownership-terms': onOwnershipTerms,
+        approve: onApproveContract, 'approve-draft': canEditDraft, edit: row.status === 'draft' ? canEditDraft : canEditContract,
+        'rental-terms': onRentalTerms, delete: canDelete && (row.status === 'draft' || canDeleteIssuedContract) && onDelete,
+      };
+      const actions = contractRowMenu(row, accessUser)
+        .filter(({key}) => key === 'view' || available[key])
+        .map(({key, label, blockedReason}): RowAction => {
+          const [select, Icon] = handlers[key];
+          return { key: key === 'approve-draft' ? 'approve' : key, label, icon: <Icon size={16}/>,
+            onSelect: () => { if (!blockedReason) select(row); }, disabled: Boolean(blockedReason),
+            title: blockedReason, danger: key === 'delete' };
+        });
+      if (onClone) actions.splice(actions.findIndex(action => action.key === 'delete') < 0 ? actions.length : actions.findIndex(action => action.key === 'delete'), 0,
+        { key: 'clone', label: cloningId === row.id ? 'Đang sao chép…' : 'Sao chép hợp đồng', disabled: cloningId != null,
+          icon: cloningId === row.id ? <LoaderCircle size={16} className="mg-spin" /> : <Copy size={16} />, onSelect: () => onClone(row) });
+      return actions;
+    }
     const actions: RowAction[] = [{ key: 'view', label: 'Xem chi tiết', icon: <Eye size={16} />, onSelect: () => onView(row) }];
-    if(isContract&&onTelegram&&row.status!=='draft')actions.push({key:'telegram',label:row.status==='cancelled'?'Lịch sử Telegram / Thu hồi tin':'Gửi Telegram',icon:<MessageCircle size={16}/>,onSelect:()=>onTelegram(row)});
     if (config.kind === 'vehicles' && onVehicleAction){
       const rentals=openVehicleRentals(row);
       if (can('vehicles.transfer')) {
@@ -151,56 +178,7 @@ export function DataTable({ config, columns, rows, offset, sortKey, sortDirectio
       if(canCancelVehicleTransfer(row,accessUser?.id)&&can('vehicles.transfer'))actions.splice(1,0,{key:'cancel',label:'Huỷ điều chuyển',icon:<RotateCcw size={16}/>,danger:true,onSelect:()=>onVehicleAction(row,'cancel')});
       else if(!canCancelVehicleTransfer(row,accessUser?.id)&&can('vehicles.receive'))actions.splice(1,0,{key:'receive',label:'Nhận xe',icon:<Bike size={16}/>,onSelect:()=>onVehicleAction(row,'receive')},{key:'reject',label:'Từ chối điều chuyển',icon:<RotateCcw size={16}/>,onSelect:()=>onVehicleAction(row,'reject')});
     }
-    if (isContract && onPrint) actions.push({ key: 'print', label: 'Điền và in hợp đồng', icon: <Printer size={16} />, onSelect: () => onPrint(row) });
-    if(isContract&&onQr&&row.status!=='cancelled')actions.push({key:'qr',label:'QR thu tiền',icon:<Wallet size={16}/>,onSelect:()=>onQr(row)});
-    if(isContract&&onReminder&&isRemindableContract(row))actions.push({key:'reminder',label:'Nhắc nợ',icon:<MessageCircle size={16}/>,onSelect:()=>onReminder(row)});
-    if (isContract && onPayment && row.status!=='draft') actions.push({ key: 'payment', label: 'Thanh toán', icon: <Wallet size={16} />, onSelect: () => onPayment(row) });
-    if (isContract && onHandover) {
-      const handoverBlock = row.status === 'deposit_contract' && !canFinalizeRentalContract(accessUser, row.rental_type)
-        ? 'Tài khoản chưa có quyền giao xe cho loại hợp đồng này.'
-        : contractHandoverBlockReason(String(row.status || ''));
-      actions.push(handoverBlock
-        ? { key: 'handover', label: 'Giao xe', icon: <Bike size={16} />, disabled: true, title: handoverBlock, onSelect: () => {} }
-        : { key: 'handover', label: 'Giao xe', icon: <Bike size={16} />, onSelect: () => onHandover(row) });
-    }
-    if(isContract&&onPrint&&canFinalizeRentalContract(accessUser,row.rental_type)&&row.status==='deposit_contract')actions.push({key:'continue-reservation',label:'Bổ sung hồ sơ / Tiếp tục hợp đồng cọc',icon:<Pencil size={16}/>,onSelect:()=>onPrint(row)});
-    if (isContract && onReturn && row.status === 'completed') {
-      actions.push({ key: 'return', label: 'Hồ sơ trả xe', icon: <RotateCcw size={16} />, onSelect: () => onReturn(row) });
-    } else if (isContract && onReturn) {
-      const returnBlock = contractReturnBlockReason(String(row.status || ''));
-      actions.push(returnBlock
-        ? { key: 'return', label: 'Trả xe', icon: <RotateCcw size={16} />, disabled: true, title: returnBlock, onSelect: () => {} }
-        : { key: 'return', label: 'Trả xe', title: 'Ghi nhận trả xe trực tiếp trên hợp đồng này', icon: <RotateCcw size={16} />, onSelect: () => onReturn(row) });
-    }
-    if(isActiveContract&&onMarkBadDebt&&can('contracts.return')&&(row.status==='overdue'||row.collection_overdue===1))actions.push({key:'mark-bad-debt',label:'Chuyển sang Nợ xấu',icon:<TriangleAlert size={16}/>,onSelect:()=>onMarkBadDebt(row)});
-    if(isContract&&row.status==='bad_debt'&&onCloseBadDebt&&canSettleContract(accessUser))actions.push({key:'close-bad-debt',label:'Đóng hợp đồng nợ xấu',icon:<ShieldCheck size={16}/>,onSelect:()=>onCloseBadDebt(row)});
-    if (isContract && onRenew) {
-      const renewBlock = contractRenewBlockReason(String(row.status || ''), Boolean(row.billing_plan_json));
-      actions.push(renewBlock
-        ? { key: 'renew', label: 'Gia hạn', icon: <CalendarPlus size={16} />, disabled: true, title: renewBlock, onSelect: () => {} }
-        : { key: 'renew', label: 'Gia hạn', title: 'Gia hạn trực tiếp trên hợp đồng', icon: <CalendarPlus size={16} />, onSelect: () => onRenew(row) });
-    }
-    if (isActiveContract && onVehicleChange) actions.push({ key: 'vehicle', label: 'Đổi xe', title: 'Đổi xe trực tiếp trên hợp đồng', icon: <Bike size={16} />, onSelect: () => onVehicleChange(row) });
-    if (isContract && onBatteryRent && !['draft', 'cancelled'].includes(row.status)) actions.push({ key: 'battery', label: 'Thuê pin / sạc', title: 'Lập hợp đồng thuê pin hoặc sạc theo khách và xe của hợp đồng này', icon: <BatteryCharging size={16} />, onSelect: () => onBatteryRent(row) });
-    if (isContract && onOwnershipTerms && !['draft', 'cancelled'].includes(row.status) && requiresOwnershipApproval(row.rental_type) && canEditOwnershipTerms(accessUser)) {
-      actions.push({ key: 'ownership-terms', label: 'Sửa loại HĐ / mức đóng ngày', title: 'Sửa loại hợp đồng thuê sở hữu (6/9/12/18/24 tháng) và cập nhật số tiền đóng mỗi ngày', icon: <Pencil size={16} />, onSelect: () => onOwnershipTerms(row) });
-    }
-    if(isContract && row.status!=='draft' && row.status!=='cancelled' && !row.approval_at && onApproveContract && isOwnershipApprovalContract(row) && canApproveOwnershipContract(accessUser))actions.push({key:'approve',label:'Duyệt hợp đồng',icon:<ShieldCheck size={16}/>,onSelect:()=>onApproveContract(row)});
-    if (isContract && row.status === 'draft' && canEditDraft) {
-      const approve=isOwnershipApprovalContract(row)&&canApproveOwnershipContract(accessUser);
-      actions.push({key:approve?'approve':'edit',label:approve?'Duyệt hợp đồng':'Tiếp tục sửa bản nháp',icon:approve?<ShieldCheck size={16}/>:<Pencil size={16}/>,onSelect:()=>onEdit(row)});
-    } else if (isContract && row.status !== 'draft' && canEditContract) {
-      const editBlock=contractIssuedEditBlockReason(accessUser,row.store_id);
-      actions.push(editBlock
-        ? {key:'edit',label:'Sửa hợp đồng',icon:<Pencil size={16}/>,disabled:true,title:editBlock,onSelect:()=>{}}
-        : {key:'edit',label:'Sửa hợp đồng',icon:<Pencil size={16}/>,onSelect:()=>onEdit(row)});
-    }
-    if (isContract && onRentalTerms && canEditRentalTerms(accessUser, row)) {
-      actions.push({ key: 'rental-terms', label: 'Sửa giá thuê', icon: <Pencil size={16} />, onSelect: () => onRentalTerms(row) });
-    }
-    if (!isContract && canEdit) actions.push({ key: 'edit', label: 'Chỉnh sửa', icon: <Pencil size={16} />, onSelect: () => onEdit(row) });
-    if (isContract && onClone) actions.push({ key: 'clone', label: cloningId === row.id ? 'Đang sao chép…' : 'Sao chép hợp đồng', disabled: cloningId != null,
-      icon: cloningId === row.id ? <LoaderCircle size={16} className="mg-spin" /> : <Copy size={16} />, onSelect: () => onClone(row) });
+    if (canEdit) actions.push({ key: 'edit', label: 'Chỉnh sửa', icon: <Pencil size={16} />, onSelect: () => onEdit(row) });
     if (config.kind === 'customers' && onBlacklist) {
       const blacklisted = row.status === 'blacklist';
       const blockReason = customerBlacklistBlockReason(accessUser, row);
@@ -209,10 +187,7 @@ export function DataTable({ config, columns, rows, offset, sortKey, sortDirectio
         title: blockReason,
         icon: blacklistBusyId === row.id ? <LoaderCircle size={16} className="mg-spin" /> : blacklisted ? <ShieldCheck size={16} /> : <ShieldBan size={16} />, onSelect: () => onBlacklist(row) });
     }
-    if (canDelete && onDelete && (!isContract || row.status==='draft' || canDeleteIssuedContract && ['completed','deposit_contract'].includes(row.status))) {
-      const debtBlocked=isContract&&Boolean(row.bad_debt_closed_at)&&(row.total_amount==null||row.paid_amount==null||Number(row.total_amount)!==Number(row.paid_amount)||Number(row.deposit_paid||0)>Number(row.deposit_refunded||0)+Number(row.deposit_offset||0));
-      actions.push({ key: 'delete', label: isContract ? row.status === 'completed'?'Ẩn hợp đồng':row.status === 'deposit_contract' ? 'Xóa hợp đồng cọc' : 'Ẩn bản nháp' : `Xóa ${config.singular}`, disabled:debtBlocked,title:debtBlocked?'Cần xử lý hết công nợ, cọc và tiền thu dư trước khi ẩn.':undefined, danger: true, icon: <Trash2 size={16} />, onSelect: () => onDelete(row) });
-    }
+    if (canDelete && onDelete) actions.push({ key: 'delete', label: `Xóa ${config.singular}`, danger: true, icon: <Trash2 size={16} />, onSelect: () => onDelete(row) });
     return actions;
   };
   return <>{error&&rows.length>0&&<div className="mg-error-message" role="alert">Chưa làm mới được danh sách. Đang giữ dữ liệu đã tải. {error} <button type="button" className="mg-button" onClick={onRetry}>Thử lại</button></div>}

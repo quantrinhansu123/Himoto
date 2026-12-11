@@ -35,7 +35,7 @@ import { usePaymentWrite } from "@/hooks/use-payment-write";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { formatMoneyDigits } from "@/lib/write-error";
-import { money, useTheme } from "@/theme";
+import { dateTime, money, useTheme } from "@/theme";
 import {
   Button,
   Card,
@@ -94,6 +94,7 @@ export function PaymentEditor({
   initialPurpose,
   fromCashbook = false,
   fromSwap = false,
+  fromContractMenu = false,
   swapId,
 }: {
   id: string;
@@ -101,6 +102,7 @@ export function PaymentEditor({
   initialPurpose?: MobilePaymentPurpose;
   fromCashbook?: boolean;
   fromSwap?: boolean;
+  fromContractMenu?: boolean;
   swapId?:number;
 }) {
   const { session } = useSession();
@@ -117,12 +119,13 @@ export function PaymentEditor({
     );
   return (
     <PaymentForm
-      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}:${fromCashbook}:${swapId??''}`}
+      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}:${fromCashbook}:${fromContractMenu}:${swapId??''}`}
       id={id}
       backfill={backfill}
       initialPurpose={initialPurpose}
       fromCashbook={fromCashbook}
       fromSwap={fromSwap}
+      fromContractMenu={fromContractMenu}
       swapId={swapId}
     />
   );
@@ -134,6 +137,7 @@ function PaymentForm({
   initialPurpose,
   fromCashbook,
   fromSwap,
+  fromContractMenu,
   swapId,
 }: {
   id: string;
@@ -141,6 +145,7 @@ function PaymentForm({
   initialPurpose?: MobilePaymentPurpose;
   fromCashbook: boolean;
   fromSwap: boolean;
+  fromContractMenu: boolean;
   swapId?:number;
 }) {
   const theme = useTheme(),
@@ -603,7 +608,8 @@ function PaymentForm({
               backgroundColor: theme.surface,
             }}
           >
-            <View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
+            <View style={{ maxWidth: 724, width: "100%", alignSelf: "center", gap: 8 }}>
+              {fromContractMenu && <Button size="sm" secondary label="Đóng cửa sổ" disabled={action.busy} onPress={() => router.back()} />}
               {action.key ? (
                 <Button
                   label={
@@ -705,7 +711,7 @@ function PaymentForm({
             value={money(data.depositHeld)}
             strong
           />
-          {data.depositRemaining > 0 && (
+          {!fromContractMenu && data.depositRemaining > 0 && (
             <KeyValueRow
               label="Cọc còn thiếu"
               value={money(data.depositRemaining)}
@@ -720,7 +726,7 @@ function PaymentForm({
             />
           )}
           <View style={{ gap: 8, paddingTop: 6 }}>
-            <View style={{ flexDirection: "row", gap: 8 }}>
+            {!fromContractMenu && <View style={{ flexDirection: "row", gap: 8 }}>
               <Button
                 size="sm"
                 secondary
@@ -741,9 +747,10 @@ function PaymentForm({
                   router.push({ pathname: "/contract-telegram/[id]", params: { id } })
                 }
               />
-            </View>
+            </View>}
             {!backfill &&
               swapId === undefined &&
+              (!fromContractMenu || (initialPurpose === "debt" && session?.user.allStoreOperations)) &&
               session?.user.permissions.includes("contracts.settle") &&
               (session.user.allStores || data.storeId === session.user.storeId) && (
               <Button
@@ -782,7 +789,7 @@ function PaymentForm({
           <Card style={{ gap: 14 }}>
             {(swapId === undefined || availablePurposes.length > 1) && (
               <ChoiceField
-                label="Nghiệp vụ thu/chi"
+                label={fromContractMenu ? "Nghiệp vụ" : "Nghiệp vụ thu/chi"}
                 value={selected}
                 disabled={locked}
                 choices={availablePurposes.map((value) => ({
@@ -996,6 +1003,34 @@ function PaymentForm({
             disabled={locked}
           />
         )}
+        {fromContractMenu && <Card style={{ gap: 10 }}>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "700" }}>
+            Lịch sử phiếu Thu / Chi ({data.history.total})
+          </Text>
+          {data.history.rows.length === 0 && <Text style={{ color: theme.muted }}>Chưa có phiếu Thu / Chi được duyệt.</Text>}
+          {(["in", "out"] as const).map(direction => {
+            const rows = data.history.rows.filter(row => row.direction === direction);
+            const count = direction === "in" ? data.historySummary?.incomeCount : data.historySummary?.expenseCount;
+            const sum = direction === "in" ? data.historySummary?.incomeTotal : data.historySummary?.expenseTotal;
+            return <View key={direction} style={{ gap: 8 }}>
+              <Text style={{ color: theme.text, fontWeight: "700" }}>{direction === "in" ? "Phiếu Thu" : "Phiếu Chi"} ({count ?? rows.length}){sum === undefined ? "" : ` · Đã duyệt: ${money(sum)}`}</Text>
+              {rows.map(row => <View key={row.id} style={{ gap: 3 }}>
+                <Text style={{ color: theme.text, fontWeight: "700" }}>#{row.id} · {direction === "out" ? "−" : ""}{money(row.amount)}</Text>
+                {row.status === "cancelled" && <Text style={{ color: theme.danger }}>Đã hủy · Không tính vào tổng đã duyệt</Text>}
+                <Text style={{ color: theme.muted }}>{dateTime(row.paidAt)} · {row.method}</Text>
+                <Text style={{ color: theme.muted }}>{row.account || "Chưa xác định tài khoản"} · {row.actor || "—"}</Text>
+                {!!row.note && <Text style={{ color: theme.text }}>{row.note}</Text>}
+              </View>)}
+            </View>;
+          })}
+          {data.history.pages > 1 && <Button size="sm" secondary label="Xem toàn bộ lịch sử thu / chi" disabled={locked}
+            onPress={() => router.push({ pathname: "/finance/[id]", params: { id } })} />}
+          {data.history.rows.some(row => row.direction === "in" && row.status === "approved" && !row.renewalVersion) &&
+            <Button size="sm" secondary label="Sửa khoản đã thu" disabled={locked}
+              onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "receipts", id } })} />}
+          <Button size="sm" secondary label="Làm mới" disabled={locked} onPress={() => { void query.refetch(); }} />
+          <Button size="sm" secondary label="Mở Sổ quỹ / Sổ két" disabled={locked} onPress={() => router.push("/cashbook")} />
+        </Card>}
       </KeyboardFormScrollView>
 
       {confirm && !(confirm.purpose === 'debt' && debtWriteBlocked) && (

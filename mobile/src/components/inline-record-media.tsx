@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
@@ -57,7 +57,7 @@ type QueuedMedia = {
   cloud?: MobileVideoCloudReceipt | MobileVideoBrowserReceipt;
 });
 
-async function loadAllRecordMedia(
+export async function loadAllRecordMedia(
   api: NonNullable<ReturnType<typeof useSession>["api"]>,
   target: MobileMediaIdentity,
   signal?: AbortSignal,
@@ -91,6 +91,7 @@ export function InlineRecordMedia({
   disabled = false,
   defaultCollapsed = false,
   rentalTransaction = false,
+  returnDocuments = false,
   onBusyChange,
   onPendingChange,
   onChanged,
@@ -98,6 +99,7 @@ export function InlineRecordMedia({
   swapTransaction = false,
   onRenewalEvidence,
   detailPhotoSlots,
+  rentalDocuments,
 }: {
   target: MobileMediaIdentity;
   title?: string;
@@ -108,6 +110,7 @@ export function InlineRecordMedia({
   disabled?: boolean;
   defaultCollapsed?: boolean;
   rentalTransaction?: boolean;
+  returnDocuments?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
   onChanged?: () => void;
@@ -115,13 +118,14 @@ export function InlineRecordMedia({
   swapTransaction?: boolean;
   onRenewalEvidence?: (photo: MobileMediaPhoto | null) => void;
   detailPhotoSlots?: MobileMediaSlot[];
+  rentalDocuments?: ReactNode;
 }) {
   const { api, session } = useSession();
   const theme = useTheme();
   const cache = useQueryClient();
   const [expanded, setExpanded] = useState(!defaultCollapsed);
   const [uploadTab, setUploadTab] = useState<"quick" | "detail">("quick");
-  const [savedExpanded, setSavedExpanded] = useState(false);
+  const [savedExpanded, setSavedExpanded] = useState(rentalTransaction);
   const [pending, setPending] = useState<QueuedMedia[]>([]);
   const [busySlot, setBusySlot] = useState<string | null>(null);
   const [statusText, setStatusText] = useState("");
@@ -152,9 +156,9 @@ export function InlineRecordMedia({
 
   const isBusy = Boolean(busySlot) || deleting;
   const returnMedia = target.kind === "return" && !slotFilter;
-  const contractTransaction = returnMedia && !defaultCollapsed || renewalTransaction || swapTransaction;
+  const contractTransaction = returnMedia && !defaultCollapsed || renewalTransaction || swapTransaction || rentalTransaction;
   const deferred = target.kind === "return" || rentalTransaction || renewalTransaction || swapTransaction || !!detailPhotoSlots;
-  const phase = `${target.kind === "renewal" ? "renewal" : target.kind === "swap" ? "vehicle-swap" : "return"}-${target.referenceId}` as const;
+  const phase = rentalTransaction ? "rental" : `${target.kind === "renewal" ? "renewal" : target.kind === "swap" ? "vehicle-swap" : "return"}-${target.referenceId}` as const;
   useEffect(() => {
     onBusyChange?.(isBusy || !onPendingChange && pending.length > 0);
     onPendingChange?.(pending.length > 0);
@@ -239,7 +243,7 @@ export function InlineRecordMedia({
       void cache.invalidateQueries({ queryKey: ['composer-media'] });
       void cache.invalidateQueries({ queryKey: ['contract-photos-tab'] });
     }
-    if (target.kind === "return" || renewalTransaction || swapTransaction) void cache.invalidateQueries({ queryKey: ["contract-photos-tab"] });
+    if (contractTransaction || target.kind === "return") void cache.invalidateQueries({ queryKey: ["contract-photos-tab"] });
     onChanged?.();
   }
 
@@ -315,7 +319,7 @@ export function InlineRecordMedia({
             ? nextSignedContractPhotoSlot([...occupied]) : nextPhotoInGroup(base, [...occupied]);
           occupied.add(slot);
           addPending({ slot, group, key: uuid.v4().toLowerCase(), kind: "image", file: photo,
-            ...(target.kind === "return" || renewalTransaction || swapTransaction || detailPhotoSlots ? { bound: photoTarget(slot) } : {}) });
+            ...(deferred ? { bound: photoTarget(slot) } : {}) });
           return;
         }
         try {
@@ -499,7 +503,7 @@ export function InlineRecordMedia({
           return;
         }
         addPending({ slot: available[index++].slot, group, key: uuid.v4().toLowerCase(), kind: "video", file,
-          ...(target.kind === "return" || renewalTransaction || swapTransaction ? { bound: savedTarget } : {}) });
+          ...(deferred ? { bound: savedTarget } : {}) });
       }, percent => { if (alive.current) setStatusText(`Đang xử lý video (${percent}%)…`); });
     } catch (cause) {
       if (alive.current) setError((cause as Error).message || "Chưa chọn được video.");
@@ -590,7 +594,7 @@ export function InlineRecordMedia({
         invalidateAll();
         return;
       }
-      if (detailPhotoSlots && info.photo.revision !== item.revision) throw Error('Ảnh vừa thay đổi. Làm mới rồi chọn lại.');
+      if (info.photo.revision !== item.revision) throw Error('Ảnh vừa thay đổi. Làm mới rồi chọn lại.');
       await api.deleteRecordMedia(info, uuid.v4().toLowerCase());
       if (alive.current) {
         haptics.success();
@@ -636,22 +640,22 @@ export function InlineRecordMedia({
       : "Chưa có tệp. Chạm để chụp hoặc chọn thêm.";
   const transactionTabs = returnMedia || rentalTransaction;
   const quickReturn = transactionTabs && uploadTab === "quick";
-  const renderImage = (photo: MobileMediaPhoto, caption: string) => {
+  const renderImage = (photo: MobileMediaPhoto, caption: string, insideTile = false) => {
     const sourceTarget = photoTarget(photo.slot);
-    return sourceTarget && <PhotoGridCell key={photo.slot}>
-      {photo.readable ? (
+    if (!sourceTarget) return null;
+    const preview = photo.readable ? (
         <BillPhoto compact context="hồ sơ"
           previewSource={api!.recordMediaImageSource(sourceTarget, photo, true)}
           source={api!.recordMediaImageSource(sourceTarget, photo)}
           label={photo.label} caption={caption}
-          onDelete={canWrite && sourceTarget.canWrite !== false ? () => setDeleteTarget(photo) : undefined}
+          onDelete={!insideTile && canWrite && sourceTarget.canWrite !== false ? () => setDeleteTarget(photo) : undefined}
           deleteDisabled={disabled || isBusy} />
       ) : (
         <View style={{ padding: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.background, aspectRatio: 1, justifyContent: "center" }}>
           <Text style={{ color: theme.muted, fontSize: 11, textAlign: "center" }} numberOfLines={3}>{photo.blockedReason || photo.label}</Text>
         </View>
-      )}
-    </PhotoGridCell>;
+      );
+    return insideTile ? preview : <PhotoGridCell key={photo.slot}>{preview}</PhotoGridCell>;
   };
 
   if (detailPhotoSlots) {
@@ -727,11 +731,11 @@ export function InlineRecordMedia({
       slot: key, label, kind: /-video-[1-3]$/.test(key) ? "video" : "image",
     }));
     const documentSlots = slotsFor(contractDocumentSlots(phase));
-    const namedDocuments = documentSlots.slice(0, renewalTransaction ? 1 : 3);
+    const namedDocuments = documentSlots.slice(0, renewalTransaction ? 1 : rentalTransaction ? 2 : 3);
     const vehiclePositions = slotsFor(contractPhotoSlots(phase)).filter(slot => /-(?:[1-6]|video-[1-3])$/.test(slot.slot));
     const isDocument = (slot: string) => slot.startsWith(`${phase}-document-`);
-    const vehicleRows = savedRows.filter(row => !isDocument(row.slot) || !renewalTransaction);
-    const documentRows = savedRows.filter(row => isDocument(row.slot));
+    const vehicleRows = savedRows.filter(row => rentalTransaction ? isRentalTransactionSlot(row.slot) : !isDocument(row.slot) || !renewalTransaction);
+    const documentRows = savedRows.filter(row => isDocument(row.slot) || rentalTransaction && isSignedContractPhoto(photoBaseSlot(row.slot)));
     const fileList = (group: TransactionMediaGroup, rows: MobileMediaPhoto[]) => {
       const selected = pending.filter(item => item.group === group);
       const occupied = new Set([...rows.map(row => row.slot), ...selected.map(item => item.slot)]);
@@ -740,11 +744,30 @@ export function InlineRecordMedia({
       return <View style={{ gap: 8 }}>
         {selected.length > 0 && <View style={{ gap: 6 }}>
           <Button size="sm" label="Lưu ảnh / video" disabled={mediaDisabled} loading={busySlot === "save"} onPress={() => void saveTransaction(group)} />
-          <Button size="sm" secondary label="Bỏ các tệp đang chờ" disabled={isBusy} onPress={() => void discardTransactionFiles(selected)} />
+          {!rentalTransaction && <Button size="sm" secondary label="Bỏ các tệp đang chờ" disabled={isBusy} onPress={() => void discardTransactionFiles(selected)} />}
         </View>}
-        <CollapsibleList collapse count={count} title={`Xem ${count} ảnh / video đã chọn và đã lưu`} summary="">
-          {rows.filter(row => row.kind === "video" || /-video-[1-3]$/.test(row.slot)).map(persisted)}
-          <PhotoGrid>{rows.filter(row => !/-video-[1-3]$/.test(row.slot)).map(persisted)}</PhotoGrid>
+        <CollapsibleList collapse count={count} title={`Xem ${count} ảnh / video đã chọn và đã lưu`} summary=""
+          expanded={rentalTransaction && group === "vehicle" ? savedExpanded : undefined}
+          onExpandedChange={rentalTransaction && group === "vehicle" ? setSavedExpanded : undefined}>
+          {rentalTransaction && group === "vehicle" ? <PhotoGrid>
+            {[...rows].sort((a, b) => a.slot.localeCompare(b.slot, 'en', { numeric: true })).map((row, index) => {
+              const video = /-video-[1-3]$/.test(row.slot);
+              return <PhotoGridCell key={row.slot} columns={2}>
+                <View style={{ gap: 5 }}>
+                  {heading(video ? `Video ${row.slot.split('-').at(-1)}` : `Ảnh ${index + 1}`)}
+                  {video ? (row.readable && savedTarget ? expandedVideo === row.slot
+                    ? <RecordVideoPlayer source={api!.recordVideoSource(savedTarget, row)} label={row.label} />
+                    : <Button size="sm" secondary label="Phát video" onPress={() => setExpandedVideo(row.slot)} />
+                    : hint(row.blockedReason || row.label)) : renderImage(row, '', true)}
+                  {field({ slot: row.slot, kind: video ? "video" : "image", label: "" }, group)}
+                  {canWrite && <Button size="sm" secondary danger label={video ? "Xóa video" : "Xóa ảnh"} disabled={mediaDisabled} onPress={() => setDeleteTarget(row)} />}
+                </View>
+              </PhotoGridCell>;
+            })}
+          </PhotoGrid> : <>
+            {rows.filter(row => row.kind === "video" || /-video-[1-3]$/.test(row.slot)).map(persisted)}
+            <PhotoGrid>{rows.filter(row => !/-video-[1-3]$/.test(row.slot)).map(persisted)}</PhotoGrid>
+          </>}
           {selected.map(item => <View key={item.key} style={{ gap: 6 }}>
             {item.kind === "image" ? <BillPhoto compact context="hồ sơ" source={{ uri: item.file.uri }} label="Ảnh đã chọn" caption="Chưa lưu" />
               : expandedVideo === item.key
@@ -760,8 +783,8 @@ export function InlineRecordMedia({
       const video = slot.kind === "video";
       const pick = (camera: boolean) => video ? pickAndUploadVideo(slot, camera, group) : pickAndUploadPhotos(slot, camera, group);
       return <View key={slot.slot} style={{ gap: 6 }}>
-        {heading(slot.label)}
-        <View style={{ flexDirection: "row", gap: 8 }}>
+        {!!slot.label && heading(slot.label)}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {Platform.OS !== "web" && <Button size="sm" secondary equalWidth label={video ? "Quay video" : "Chụp ảnh"}
             icon={<Camera size={14} color={theme.text} />} disabled={mediaDisabled} onPress={() => void pick(true)} />}
           <Button size="sm" secondary equalWidth label={video ? "Chọn video" : "Chọn ảnh"}
@@ -818,7 +841,7 @@ export function InlineRecordMedia({
           {hint("Chọn nhiều ảnh cùng lúc, không cần phân loại. Có thể lưu thiếu ảnh và bổ sung sau.")}
         </> : <>
           {hint("Chỉ mở mục cần dùng. Các mục ảnh đều tuỳ chọn; ảnh đã chọn được giữ khi đổi tab.")}
-          {returnMedia && <CollapsibleList collapse count={namedDocuments.length} title="Ảnh hợp đồng đã ký & bill chuyển khoản" summary="">
+          {(returnMedia || rentalTransaction) && <CollapsibleList collapse count={namedDocuments.length} title="Ảnh hợp đồng đã ký & bill chuyển khoản" summary="">
             {namedDocuments.map(slot => field(slot, "vehicle"))}
           </CollapsibleList>}
           <CollapsibleList collapse count={vehiclePositions.length} title="Chọn theo vị trí ảnh (tuỳ chọn)" summary="">
@@ -827,17 +850,17 @@ export function InlineRecordMedia({
         </>}
         {fileList("vehicle", vehicleRows)}
       </Card>
-      {!swapTransaction && <CollapsibleList collapse count={documentRows.length} title="Giấy tờ và hướng dẫn bổ sung (tuỳ chọn)" summary="">
+      {!swapTransaction && <CollapsibleList collapse keepMounted={rentalTransaction} count={documentRows.length} title="Giấy tờ và hướng dẫn bổ sung (tuỳ chọn)" summary="">
         <Card style={{ gap: 10, padding: 10 }}>
           {heading("Hồ sơ hợp đồng & giấy tờ khách hàng")}
           {hint("Có thể bỏ qua giấy tờ không áp dụng. CCCD, GPLX và ảnh xe đã có không cần tải lại. Không giới hạn ảnh bổ sung; chỉ gửi cả bộ khi bấm Gửi toàn bộ Telegram ở bước cuối.")}
-          <CollapsibleList collapse count={1} title={renewalTransaction ? "Hồ sơ gia hạn" : "Hồ sơ cần kiểm tra khi trả xe"} summary="">
+          {rentalTransaction ? rentalDocuments : <CollapsibleList collapse count={1} title={renewalTransaction ? "Hồ sơ gia hạn" : "Hồ sơ cần kiểm tra khi trả xe"} summary="">
             {(renewalTransaction ? [
               "Bắt buộc lưu ảnh bill chuyển khoản hoặc tiền mặt trước khi hoàn thành gia hạn đã thu tiền. Chỉ ghi khoản đã nhận; ngày hẹn trả mới và phí gia hạn phải khớp thỏa thuận.",
             ] : contractReturnGuide()).map(item => <Text key={item} style={{ color: theme.text, fontSize: 13, lineHeight: 19 }}>• {item}</Text>)}
-          </CollapsibleList>
+          </CollapsibleList>}
           {heading(docLabel)}
-          {namedDocuments.map(slot => field(slot, "documents"))}
+          {(rentalTransaction ? documentRows.length ? namedDocuments : namedDocuments.slice(0, 1) : namedDocuments).map(slot => field(slot, "documents"))}
           {hint(bulkHint)}
           {bulkImages("Tải thêm loạt ảnh hồ sơ hợp đồng", "documents")}
           {hint(`${countImages("documents", documentRows)} ảnh`)}
@@ -875,6 +898,7 @@ export function InlineRecordMedia({
 
       {expanded && (
         <>
+          {returnDocuments && <Text accessibilityRole="header" style={{ color: theme.text, fontWeight: "700" }}>Ảnh và video của lượt này</Text>}
           {query.isPending && (
             <Text style={{ color: theme.muted, fontSize: 13 }}>
               Đang tải ảnh/video đã lưu…
@@ -1029,7 +1053,7 @@ export function InlineRecordMedia({
               </Text>
               {!quickReturn && canWrite && nextAvailableVideoSlot && (
                 <View style={{ flexDirection: "row", gap: 8 }}>
-                  {!rentalTransaction && Platform.OS !== "web" && (
+                  {!rentalTransaction && !returnDocuments && Platform.OS !== "web" && (
                     <Button
                       size="sm"
                       equalWidth
@@ -1111,6 +1135,19 @@ export function InlineRecordMedia({
                 })}
             </View>
           )}
+          {returnDocuments && <CollapsibleList collapse count={1} title="Giấy tờ và hướng dẫn bổ sung (tuỳ chọn)" summary="">
+            <Text accessibilityRole="header" style={{ color: theme.text, fontWeight: "700" }}>Hồ sơ hợp đồng & giấy tờ khách hàng</Text>
+            <Text style={{ color: theme.muted }}>Có thể bỏ qua giấy tờ không áp dụng. CCCD, GPLX và ảnh xe đã có không cần tải lại.</Text>
+            <CollapsibleList collapse count={1} title="Hồ sơ cần kiểm tra khi trả xe" summary="">
+              {contractReturnGuide().map(item => <Text key={item} style={{ color: theme.muted }}>• {item}</Text>)}
+            </CollapsibleList>
+            <Text style={{ color: theme.text, fontWeight: "700" }}>Ảnh hồ sơ bổ sung · riêng với ảnh xe</Text>
+            {savedTarget && <PhotoGrid>
+              {savedRows.filter(photo => photo.kind === "image" && /-document-/.test(photo.slot)).map(photo => renderImage(photo, photo.label))}
+            </PhotoGrid>}
+            {canWrite && <Button size="sm" secondary label="Tải thêm loạt ảnh hồ sơ hợp đồng" disabled={disabled || isBusy}
+              onPress={() => { void pickAndUploadPhotos(null, false, "documents"); }} />}
+          </CollapsibleList>}
         </>
       )}
 
