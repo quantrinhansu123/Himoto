@@ -1,15 +1,4 @@
-/**
- * Định dạng tiền tệ Việt Nam (VNĐ)
- */
-export function formatMoney(amount: number | string | null | undefined): string {
-  if (amount === null || amount === undefined || isNaN(Number(amount))) {
-    return '0 đ';
-  }
-  const num = Math.round(Number(amount));
-  return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' đ';
-}
-
-export const formatCurrency = formatMoney;
+export { formatMoney, formatMoney as formatCurrency } from '../../shared/vietnam-format-money';
 
 export { formatDate, formatDateTime, formatTime24 } from '../../shared/vietnam-format-date';
 

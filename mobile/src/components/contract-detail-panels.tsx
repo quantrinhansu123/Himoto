@@ -9,7 +9,7 @@ import type { MobilePaymentPurpose } from '../../../shared/mobile-finance';
 import type { MobileLifecycleAction } from '../../../shared/mobile-contract-lifecycle';
 import { CONTRACT_RENTAL_PERIOD_HEADERS, rentalDays } from '../../../shared/contract-rental-periods';
 import { formatDate, formatDateTime } from '../../../shared/vietnam-format-date';
-import { formatMoney as money } from '../../../src/lib/formatters';
+import { formatMoney as money } from '../../../shared/vietnam-format-money';
 import { batteryStatusLabel, type BatteryContract } from '../../../shared/mobile-battery';
 import { paymentMethodLabel, type PaymentMethod } from '../../../shared/payment-methods';
 import { useContractOperation } from '@/hooks/use-contract-operation';
