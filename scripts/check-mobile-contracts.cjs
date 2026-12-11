@@ -32,6 +32,12 @@ const clone = (v) => structuredClone(v),
   assert.deepEqual(vehicles.map(v=>[v.driverName,v.driverLicenseNumber,v.stockStoreName,v.borrowHats]),
     [[registered.name,"","","0"],["NGƯỜI LÁI KHÁC","456","","0"]]);
   assert.equal(contractVehicleDisplay({...row,vehicles_json:JSON.stringify([{...vehicle,id:304,driver_name:null}])},draft)[0].driverName,registered.name);
+  const accentRow = {...row, customer_name:"NGƯỜI MẪU THẮM", linked_customer_name:"NGƯỜI MẪU THẨM",
+    vehicles_json:JSON.stringify([{...vehicle,driver_name:"NGƯỜI MẪU THẨM"}])};
+  const accentDraft={...draft,customer:{name:accentRow.customer_name,driver_license_number:"",driver_license_issued_on:""}};
+  assert.equal(contractVehicleDisplay(accentRow,accentDraft)[0].driverName,accentRow.customer_name);
+  assert.equal(contractVehicleDisplay(accentRow,accentDraft)[0].driverLicenseNumber,"");
+  assert.equal(contractVehicleDisplay(accentRow,{...draft,customer:{...accentDraft.customer,driver_license_number:"901"}})[0].driverName,"NGƯỜI MẪU THẨM");
   assert.equal(contractVehicleDisplay({...row,status:"draft"},{...draft,vehicles:[{id:"303",driver_name:signed.name}]})[0].driverName,signed.name);
   checks.push("Web and app resolve corrected inherited driver fields on exact issued lines without relabeling another driver or altering a signed draft");
 }

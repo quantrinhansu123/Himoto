@@ -36,7 +36,7 @@ import {
 import type { MobileRecord } from "@himoto/mobile-contract";
 import { NOTICE_STATUS_LABELS } from "../../../shared/contract-telegram";
 import { rentalDayCount } from "../../../shared/rental-time";
-import { formatDate, formatDateTime } from "../../../src/lib/formatters";
+import { formatDate, formatDateTime } from "../../../shared/vietnam-format-date";
 import { paymentMethodLabel, type PaymentMethod } from "../../../shared/payment-methods";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { haptics } from "@/lib/haptics";
