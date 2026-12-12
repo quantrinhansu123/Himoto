@@ -5,10 +5,17 @@ export const OWNERSHIP_REPORT_GROUPS=[
   {title:'4. Tài khoản và đối chiếu',fields:[['thu_actual','TK THU thực tế'],['company_actual','TK CTY thực tế'],['cash_actual','TM thực tế CH'],['book_income','Tổng thu trên sổ đối chiếu']]},
 ] as const;
 export const OWNERSHIP_END_SHIFT_FIELDS = [
-  ['running', 'Xe đang thuê', 100000],
-  ['thu_actual', 'TK Cá nhân (đồng)', 1e12],
-  ['company_actual', 'TK Công ty mới (đồng)', 1e12],
+  ['running', 'Xe đang thuê', 100000, null],
+  ['thu_actual', 'TK Cá nhân (đồng)', 1e12, 'personal'],
+  ['company_actual', 'TK Công ty mới (đồng)', 1e12, 'company'],
 ] as const;
+
+export const OWNERSHIP_BALANCE_LABELS = {
+  personal: 'Ảnh số dư TK cá nhân',
+  company: 'Ảnh số dư TK công ty mới',
+} as const;
+export type OwnershipBalanceSlot = keyof typeof OWNERSHIP_BALANCE_LABELS;
+export const OWNERSHIP_PHOTO_NOTICE = 'Ảnh được lưu cùng bản nháp. Khi chốt, báo cáo và ảnh sẽ gửi vào nhóm Telegram thuê sở hữu. Hãy che thông tin riêng tư không cần đối chiếu.';
 
 export function isOwnershipEndShift(input: { report_type?: string; ownership_report?: OwnershipReport }, storeKind: unknown) {
   return input.report_type !== 'mid_shift' && !!input.ownership_report && storeKind === 'lease_to_own';

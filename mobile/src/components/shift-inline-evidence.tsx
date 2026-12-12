@@ -2,15 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import * as ImagePicker from "expo-image-picker";
 import { uuid } from "expo";
 import { Linking, Platform, Text, View } from "react-native";
-import { Camera, Trash2, Video } from "lucide-react-native";
+import { Camera, Images, Trash2, Video } from "lucide-react-native";
+import { OWNERSHIP_BALANCE_LABELS } from "../../../shared/ownership-report";
 import { SHIFT_PHOTOS, type ShiftMedia } from "../../../shared/mobile-shift-reports";
 import { MOBILE_SHIFT_VIDEO_SECONDS, type MobileVideoCloudReceipt } from "../../../shared/mobile-video";
 import type { MobileVideoBrowserReceipt } from "../../../shared/mobile-video-upload";
 import type { AttendanceLocation } from "../../../shared/mobile-support";
+import { useTextLayout } from "@/hooks/use-text-layout";
 import { useSession } from "@/providers/session";
 import { ApiError, type createApi } from "@/lib/api";
 import { locateAttendanceSilent } from "@/lib/attendance-capture";
-import { prepareRecordMediaAsset, type RecordMediaPhoto } from "@/lib/record-media-photo";
+import { prepareRecordMediaAsset, selectRecordMediaPhoto, type RecordMediaPhoto } from "@/lib/record-media-photo";
 import { selectRecordVideo, uploadSignedRecordVideo, type RecordVideo } from "@/lib/record-video";
 import { isDirectVideoCandidate, putDirectRecordVideo } from "@/lib/direct-record-video";
 import { useTheme } from "@/theme";
@@ -26,7 +28,7 @@ export type PendingShiftMediaItem = {
   category: ShiftEvidenceSlot;
   kind: "photo" | "video";
   filename: string;
-  gps: AttendanceLocation | null;
+  gps?: AttendanceLocation | null;
   photo?: RecordMediaPhoto;
   video?: RecordVideo;
   cloud?: MobileVideoCloudReceipt | MobileVideoBrowserReceipt;
@@ -191,6 +193,8 @@ function slotDisplayLabel(slot: ShiftEvidenceSlot): string {
 
 export function ShiftInlineEvidence({
   slots,
+  balancePhoto = false,
+  onPickingChange,
   reportId,
   reportRevision,
   stage = "pgd",
@@ -206,6 +210,8 @@ export function ShiftInlineEvidence({
   onVideoInvalidChange,
 }: {
   slots: readonly ShiftEvidenceSlot[];
+  balancePhoto?: boolean;
+  onPickingChange?: (busy: boolean) => void;
   reportId: number | null;
   reportRevision: number | null;
   stage?: "pgd" | "audit";
@@ -222,6 +228,7 @@ export function ShiftInlineEvidence({
 }) {
   const { api } = useSession();
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
   const [busySlot, setBusySlot] = useState<string | null>(null);
   const [prepProgress, setPrepProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -236,33 +243,42 @@ export function ShiftInlineEvidence({
     stageSaved.filter((m) => m.mime_type.startsWith("video/")).length +
     pendingItems.filter((item) => item.kind === "video").length;
 
-  async function capturePhoto(slot: ShiftEvidenceSlot) {
+  async function capturePhoto(slot: ShiftEvidenceSlot, library = false) {
     if (lock.current || disabled || readonly) return;
     if (totalImages >= 60) {
       setError("Mỗi phần PGD / KTNB tối đa 60 ảnh minh chứng.");
       return;
     }
     lock.current = true;
-    setBusySlot(`photo:${slot}`);
+    setBusySlot(library ? `library:${slot}` : `photo:${slot}`);
+    onPickingChange?.(true);
     setError("");
     const controller = new AbortController();
     try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
-      if (!permission.granted) {
-        throw new Error("Cần cấp quyền Camera để chụp ảnh minh chứng. Mở Cài đặt nếu đã từ chối quyền.");
+      let photo: RecordMediaPhoto | null;
+      let gps: AttendanceLocation | null | undefined;
+      if (library) {
+        // Screenshots have no camera capture location.
+        photo = await selectRecordMediaPhoto(false, controller.signal);
+        if (!photo) return;
+      } else {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          throw new Error("Cần cấp quyền Camera để chụp ảnh minh chứng. Mở Cài đặt nếu đã từ chối quyền.");
+        }
+        const result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ["images"],
+          cameraType: ImagePicker.CameraType.back,
+          allowsEditing: false,
+          quality: 1,
+          exif: false,
+        });
+        if (result.canceled || !result.assets?.[0]) return;
+        [gps, photo] = await Promise.all([
+          locateAttendanceSilent(),
+          prepareRecordMediaAsset(result.assets[0], controller.signal),
+        ]);
       }
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ["images"],
-        cameraType: ImagePicker.CameraType.back,
-        allowsEditing: false,
-        quality: 1,
-        exif: false,
-      });
-      if (result.canceled || !result.assets?.[0]) return;
-      const [gps, photo] = await Promise.all([
-        locateAttendanceSilent(),
-        prepareRecordMediaAsset(result.assets[0], controller.signal),
-      ]);
       const itemId = uuid.v4().toLowerCase();
       onAddItem({
         id: itemId,
@@ -274,10 +290,11 @@ export function ShiftInlineEvidence({
         photo,
       });
     } catch (cause) {
-      setError((cause as Error).message || "Chưa chụp được ảnh minh chứng.");
+      setError((cause as Error).message || "Chưa thêm được ảnh minh chứng.");
     } finally {
       lock.current = false;
       setBusySlot(null);
+      onPickingChange?.(false);
     }
   }
 
@@ -335,14 +352,14 @@ export function ShiftInlineEvidence({
 
   return (
     <View style={{ gap: 12, paddingTop: 4 }}>
-      <View style={{ gap: 4 }}>
+      {!balancePhoto && <View style={{ gap: 4 }}>
         <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800" }}>
           Minh chứng
         </Text>
         <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
           Dùng nút Chụp ảnh để lấy ảnh minh chứng trực tiếp từ camera. Mỗi phần PGD / KTNB tối đa 60 ảnh và 3 video (45 MB, 3 phút/video). Ảnh/video chọn ở đây sẽ tự tải lên khi bấm Lưu nháp hoặc Chốt báo cáo.
         </Text>
-      </View>
+      </View>}
 
       {!!error && (
         <View style={{ gap: 8 }}>
@@ -361,7 +378,9 @@ export function ShiftInlineEvidence({
       )}
 
       {slots.map((slot) => {
-        const label = slotDisplayLabel(slot);
+        const balance = balancePhoto && stage === "pgd" && (slot === "personal" || slot === "company");
+        const stackButtons = balance && textWidth < 365;
+        const label = balance ? OWNERSHIP_BALANCE_LABELS[slot] : slotDisplayLabel(slot);
         const slotLegacy = stage === "pgd" ? legacyPhotos.filter((s) => s === slot) : [];
         const slotSaved = stageSaved.filter((m) => m.category === slot);
         const slotPending = pendingItems.filter((item) => item.category === slot);
@@ -373,16 +392,16 @@ export function ShiftInlineEvidence({
 
         return (
           <Card key={slot} style={{ gap: 10, padding: 12 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-              <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "700", flex: 1 }}>
+            <View style={balance ? { gap: 3 } : { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+              <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "700", flex: balance ? undefined : 1 }}>
                 {label}
               </Text>
               <Text style={{ color: theme.muted, fontSize: 12.5, fontWeight: "600" }}>
-                {savedCount} tệp đã lưu · {pendingCount} tệp chưa lưu
+                {balance && !savedCount && !pendingCount ? "Chưa có ảnh" : `${savedCount} tệp đã lưu · ${pendingCount} tệp chưa lưu`}
               </Text>
             </View>
 
-            {savedCount === 0 && pendingCount === 0 && (
+            {!balance && savedCount === 0 && pendingCount === 0 && (
               <Text style={{ color: theme.muted, fontSize: 13 }}>Chưa có minh chứng</Text>
             )}
 
@@ -530,10 +549,10 @@ export function ShiftInlineEvidence({
             )}
 
             {!readonly && Platform.OS !== "web" && (
-              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+              <View style={stackButtons ? { gap: 8 } : { flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
                 <Button
                   size="sm"
-                  equalWidth
+                  equalWidth={!stackButtons}
                   secondary
                   icon={<Camera size={15} color={theme.text} />}
                   label="Chụp ảnh"
@@ -543,7 +562,18 @@ export function ShiftInlineEvidence({
                     void capturePhoto(slot);
                   }}
                 />
-                <Button
+                {balance ? (
+                  <Button
+                    size="sm"
+                    equalWidth={!stackButtons}
+                    secondary
+                    icon={<Images size={15} color={theme.text} />}
+                    label="Chọn ảnh"
+                    loading={busySlot === `library:${slot}`}
+                    disabled={disabled || anyBusy || totalImages >= 60}
+                    onPress={() => { void capturePhoto(slot, true); }}
+                  />
+                ) : <Button
                   size="sm"
                   equalWidth
                   secondary
@@ -554,7 +584,7 @@ export function ShiftInlineEvidence({
                   onPress={() => {
                     void captureVideo(slot);
                   }}
-                />
+                />}
               </View>
             )}
           </Card>

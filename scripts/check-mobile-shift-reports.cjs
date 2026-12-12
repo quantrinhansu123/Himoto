@@ -24,9 +24,9 @@ async function main(){
   const base={store_id:23,date:'2026-11-03',staff:'QA Ca tối',vehicles:10,daily_vehicles:1,monthly_vehicles:2,other_vehicles:0,batteries:2,charged:1,rented_batteries:3,transfers:0,cash:0,personal:0,company:0,electricity_off:false,notes:'QA ONLY',summary:dto.emptyShiftSummary()};
   const save=(body,key=randomUUID(),user=actor)=>api.saveMobileShift(user,req(key,body));
   async function webSave(body,key=randomUUID()){return withMobileData(actor,'',async()=>{await query('BEGIN');try{const r=await domain.saveShiftReport({query},actor,body,key);await query('COMMIT');return r;}catch(e){await query('ROLLBACK');throw e;}});}
-  async function evidence(id,stage,revision,key=randomUUID(),method='PUT',file=randomUUID()){
-    const r=new NextRequest(`https://qa.invalid/api/mobile/v1/shift-reports/${id}/media/${file}`,{method,headers:{'Content-Type':'image/jpeg','x-shift-request-id':key,'x-report-revision':String(revision),'x-shift-stage':stage,'x-shift-category':'cash','x-file-name':'qa-cash.jpg'},...(method==='PUT'?{body:Buffer.from([255,216,255,224,0,0])}:{})});
-    return{response:await withMobileData(actor,'',()=>media.handleShiftMedia(r,{params:Promise.resolve({id:String(id),mediaId:file})},true)),key,file};
+  async function evidence(id,stage,revision,key=randomUUID(),method='PUT',file=randomUUID(),category='cash',user=actor,mobile=true){
+    const r=new NextRequest(`https://qa.invalid/api/mobile/v1/shift-reports/${id}/media/${file}`,{method,headers:{'Content-Type':'image/jpeg','x-shift-request-id':key,'x-report-revision':String(revision),'x-shift-stage':stage,'x-shift-category':category,'x-file-name':'qa-'+category+'.jpg'},...(method==='PUT'?{body:Buffer.from([255,216,255,224,0,0])}:{})});
+    return{response:await withMobileData(user,'',()=>media.handleShiftMedia(r,{params:Promise.resolve({id:String(id),mediaId:file})},mobile)),key,file};
   }
   try{
     await sql.exec(`CREATE SCHEMA himoto;CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text);CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text);
@@ -279,7 +279,29 @@ Nhân sự kiểm kê: QA Ca tối`;
     await assert.rejects(save({payload:{...compact,store_id:23},status:'draft'}),e=>e.status===422);
     assert.throws(()=>dto.parseShiftInput({...compact,report_type:'mid_shift'}),/Mẫu báo cáo cuối ca/);
     const compactDraft=await save({payload:missingBank,status:'draft'},randomUUID(),adminActor);
-    const compactId=compactDraft.receipt.id,compactRevision=Number(compactDraft.receipt.revision);
+    const compactId=compactDraft.receipt.id;
+    let compactRevision=Number(compactDraft.receipt.revision);
+    const {OWNERSHIP_END_SHIFT_FIELDS}=load(path.resolve('shared/ownership-report'));
+    assert.deepEqual(OWNERSHIP_END_SHIFT_FIELDS.map(([key,,,slot])=>[key,slot]),
+      [['running',null],['thu_actual','personal'],['company_actual','company']]);
+    const attach=async(category,mobile,method='PUT',file=randomUUID())=>{
+      const result=await evidence(compactId,'pgd',compactRevision,randomUUID(),method,file,category,adminActor,mobile);
+      assert.equal(result.response.status,200);
+      const {data}=await result.response.json();
+      assert.equal(Number(data.revision),compactRevision+1);
+      compactRevision=Number(data.revision);
+      return result.file;
+    };
+    const personal=await attach('personal',true);
+    const firstCompany=await attach('company',false);
+    await attach('company',false,'DELETE',firstCompany);
+    const company=await attach('company',false);
+    const savedProof=await api.readMobileShift(adminActor,String(compactId));
+    assert.equal(savedProof.status,'draft');
+    assert.deepEqual(savedProof.media.map(m=>m.category).sort(),['company','personal']);
+    assert.equal(savedProof.media.find(m=>m.category==='personal').id,personal);
+    assert.equal(savedProof.media.find(m=>m.category==='company').id,company);
+    assert.equal((await evidence(compactId,'pgd',compactRevision,randomUUID(),'GET',company,'company',adminActor)).response.status,200);
     async function closeCompact(payload){
       return withMobileData(adminActor,'',async()=>{
         await query('BEGIN');
@@ -299,8 +321,12 @@ Nhân sự kiểm kê: QA Ca tối`;
     assert.equal(compactReport.payload.ownership_report.values.company_actual,0);
     assert.equal(compactReport.payload.ownership_report.app.running,123);
     assert.equal(compactReport.stock_captures,undefined);
-    const compactDelivery=(await query('SELECT route,text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift:${compactId}`])).rows[0];
+    assert.deepEqual(compactReport.media.map(m=>m.id).sort(),[personal,company].sort());
+    assert.equal((await evidence(compactId,'pgd',compactReport.revision,randomUUID(),'DELETE',personal,'personal',adminActor)).response.status,409);
+    const compactDelivery=(await query('SELECT route,text,attachments FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift:${compactId}`])).rows[0];
     assert.equal(compactDelivery.route,'ownership_renewal');
+    assert.deepEqual(compactDelivery.attachments.map(a=>a.slot).sort(),[personal,company].map(id=>'shift-pgd-'+id).sort());
+    checks.push('TSH personal and company balance photos survive draft reload, web replacement and submission, lock on close and enter only the mocked report queue');
     assert.equal(compactDelivery.text,shiftTelegramText(compactReport.payload,[]));
     assert.match(compactDelivery.text,/Xe đang thuê : 137\nĐang cho thuê app : 123/);
     assert.match(compactDelivery.text,/TK Công ty mới :\n0/);

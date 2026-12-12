@@ -330,7 +330,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
           if(!data.electricity_off){setTab('safety');throw new Error('Xác nhận đã tắt thiết bị điện trước khi chốt.');}
         }
       } catch (e) { setError((e as Error).message); return; }
-      if (submit && !window.confirm(input.ownership_report?'Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo và ảnh sẽ được khóa.':`Chốt báo cáo ${shiftReportTypeLabel(input.report_type).toLowerCase()}? Báo cáo và ảnh sẽ được khóa sau khi chốt.`)) return;
+      if (submit && !window.confirm(input.ownership_report?'Chốt và gửi báo cáo thuê sở hữu cùng các ảnh minh chứng vào nhóm Telegram? Báo cáo và ảnh sẽ được khóa.':`Chốt báo cáo ${shiftReportTypeLabel(input.report_type).toLowerCase()}? Báo cáo và ảnh sẽ được khóa sau khi chốt.`)) return;
       const pendingPhotos = Object.entries(files).map(([key,item]) => ({ slot:item.category, file:item.file, key, gps:item.gps, saved: false }));
       pendingSave.current = { input:data, submit, current: record, draftSaved: Boolean(submit && record && pendingPhotos.length === 0), draftKey: crypto.randomUUID(), submitKey: crypto.randomUUID(),
         photos: pendingPhotos };
@@ -392,7 +392,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
   }
   const numeric = (key: 'vehicles'|'batteries'|'charged'|'rented_batteries'|'transfers'|'cash'|'personal'|'company'|'daily_vehicles'|'monthly_vehicles'|'other_vehicles', label: string, currency = false) => <div className="mg-field"><label htmlFor={'shift-'+key}>{label}</label><input id={'shift-'+key} type="number" min="0" max={currency ? 1e12 : 100000} step="1" value={input[key] === undefined || Number.isNaN(input[key]) ? '' : input[key]} onChange={e => update(key,e.target.value === '' ? (midShift&&['daily_vehicles','monthly_vehicles','other_vehicles'].includes(key)?undefined:NaN) : Number(e.target.value))}/>{currency && Number.isFinite(input[key]) && <small>{money(input[key]!)}</small>}</div>;
   const legacyMedia:ShiftMedia[]=(record?.legacy_photos||[]).map(slot=>({id:'legacy:'+slot,category:slot,stage:'pgd',mime_type:'image/jpeg',filename:'Ảnh đã lưu trước đây',url:`/api/auth/shift-reports/${record!.id}/photos/${slot}`}));
-  const renderPhotos = (slots: readonly string[]) => <ShiftEvidence slots={slots} media={[...legacyMedia,...(record?.media||[]).filter(m=>m.stage==='pgd')]} pending={files} readonly={readonly} disabled={busy||unconfirmed} onFiles={value=>{dirty.current=true;setFiles(value);}} onDelete={file=>void removeEvidence(file)}/>;
+  const renderPhotos = (slots: readonly string[], balancePhoto=false) => <ShiftEvidence slots={slots} balancePhoto={balancePhoto} media={[...legacyMedia,...(record?.media||[]).filter(m=>m.stage==='pgd')]} pending={files} readonly={readonly} disabled={busy||unconfirmed} onFiles={value=>{dirty.current=true;setFiles(value);}} onDelete={file=>void removeEvidence(file)}/>;
   const filterHistory=(list:ShiftReport[])=>list.filter(row=>matchesShiftReportProgress(row,historyStatus));
   const visibleRows=filterHistory(rows);
   async function exportHistory() {
@@ -483,7 +483,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
           <div className="mg-field"><label htmlFor="shift-notes">Bất thường / chênh lệch (nếu có)</label><input id="shift-notes" list="shift-note-options" maxLength={5000} placeholder="Chọn nội dung cũ hoặc gõ nội dung mới" value={input.notes} onChange={e => update('notes',e.target.value)}/><datalist id="shift-note-options">{noteOptions.map(value => <option key={value} value={value}/>)}</datalist><small>Gợi ý từ các báo cáo đã tải của PGD đang chọn. Nội dung mới được lưu khi lưu báo cáo.</small></div>
         </div>
         {renderPhotos(['door'])}</div></>}
-        <div id="shift-panel-ownership" role="tabpanel" aria-labelledby="shift-tab-ownership" hidden={tab!=='ownership'} tabIndex={0}><h3>Báo cáo cuối ngày thuê sở hữu</h3>{tab==='ownership'&&(input.ownership_report?<>{renderAutofill('ownership')}<OwnershipReportFields report={input.ownership_report} input={input} transfers={autofilled.transfers} readonly={readonly} compact={compact} onChange={value=>update('ownership_report',value)}/></>:<p>Chọn mẫu Thuê sở hữu trong tab Thông tin để lập báo cáo theo mẫu và gửi Telegram khi chốt.</p>)}</div>
+        <div id="shift-panel-ownership" role="tabpanel" aria-labelledby="shift-tab-ownership" hidden={tab!=='ownership'} tabIndex={0}><h3>Báo cáo cuối ngày thuê sở hữu</h3>{tab==='ownership'&&(input.ownership_report?<>{renderAutofill('ownership')}<OwnershipReportFields renderBalancePhoto={slot=>renderPhotos([slot],true)} report={input.ownership_report} input={input} transfers={autofilled.transfers} readonly={readonly} compact={compact} onChange={value=>update('ownership_report',value)}/></>:<p>Chọn mẫu Thuê sở hữu trong tab Thông tin để lập báo cáo theo mẫu và gửi Telegram khi chốt.</p>)}</div>
       </fieldset>
       {record?.status==='submitted'&&<ShiftTelegramStatus id={record.id} canSend={writable}/>}
       {!midShift&&writable&&record?.status==='submitted'&&!showList&&workflow==='pgd'&&<ShiftReopenPanel key={record.id} id={record.id}

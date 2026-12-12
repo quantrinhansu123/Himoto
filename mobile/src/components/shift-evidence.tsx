@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { uuid } from "expo";
+import { OWNERSHIP_BALANCE_LABELS } from "../../../shared/ownership-report";
 import { SHIFT_PHOTOS, type ShiftMedia, type ShiftReport } from "../../../shared/mobile-shift-reports";
 import { MOBILE_SHIFT_VIDEO_SECONDS } from "../../../shared/mobile-video";
 import { useSession } from "@/providers/session";
@@ -32,8 +33,17 @@ export function ShiftEvidence({
   const { api, session } = useSession();
   const theme = useTheme();
   const [stage, setStage] = useState<"pgd" | "audit">(initialStage);
-  const [category, setCategory] = useState<ShiftEvidenceSlot>(initialCategory ?? "vehicles");
-  const [busy, setBusy] = useState(false);
+  const ownership = report.payload.ownership_compact === true;
+  const [category, setCategory] = useState<ShiftEvidenceSlot>(() => {
+    if (initialCategory) return initialCategory;
+    if (!ownership) return "vehicles";
+    const hasImage = (slot: ShiftEvidenceSlot) => report.legacy_photos?.includes(slot) ||
+      report.media?.some(m => m.stage === "pgd" && m.category === slot);
+    return !hasImage("personal") && hasImage("company") ? "company" : "personal";
+  });
+  const [working, setWorking] = useState(false);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
+  const busy = working || pickingPhoto;
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState<ShiftMedia | null>(null);
@@ -92,7 +102,7 @@ export function ShiftEvidence({
     }
 
     running.current = true;
-    setBusy(true);
+    setWorking(true);
     setError("");
     let uploadedCount = 0;
     try {
@@ -142,7 +152,7 @@ export function ShiftEvidence({
     } finally {
       running.current = false;
       if (alive.current) {
-        setBusy(false);
+        setWorking(false);
         setStatusText("");
       }
     }
@@ -151,7 +161,7 @@ export function ShiftEvidence({
   async function removeSaved(file: ShiftMedia) {
     if (!api || !session || running.current) return;
     running.current = true;
-    setBusy(true);
+    setWorking(true);
     setDeleting(null);
     setError("");
     try {
@@ -178,7 +188,7 @@ export function ShiftEvidence({
       }
     } finally {
       running.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) setWorking(false);
     }
   }
 
@@ -203,7 +213,9 @@ export function ShiftEvidence({
             (report.legacy_photos || []).filter((s) => stage === "pgd" && s === slot).length +
             currentMedia.media.filter((m) => m.stage === stage && m.category === slot).length +
             pendingItems.filter((i) => i.category === slot).length;
-          const short = slot === "door" ? "An toàn cuối ca" : label;
+          const balance = ownership && stage === "pgd" && (slot === "personal" || slot === "company");
+          if (ownership && stage === "pgd" && !balance && !count && slot !== category) return null;
+          const short = balance ? OWNERSHIP_BALANCE_LABELS[slot] : slot === "door" ? "An toàn cuối ca" : label;
           return (
             <Chip
               key={slot}
@@ -231,8 +243,15 @@ export function ShiftEvidence({
       {busy && !!statusText && <InfoBanner tone="info" message={statusText} />}
       {!!error && <InlineError message={error} />}
 
+      {ownership && stage === "pgd" && writable && (
+        <Text style={{ color: theme.muted, fontSize: 13 }}>
+          Ảnh được lưu ngay vào bản nháp. Khi chốt, báo cáo và ảnh sẽ gửi vào nhóm Telegram thuê sở hữu.
+        </Text>
+      )}
       <ShiftInlineEvidence
         slots={[category]}
+        onPickingChange={ownership ? setPickingPhoto : undefined}
+        balancePhoto={ownership && stage === "pgd" && (category === "personal" || category === "company")}
         reportId={report.id}
         reportRevision={currentMedia.revision}
         stage={stage}

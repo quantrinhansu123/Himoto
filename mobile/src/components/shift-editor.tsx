@@ -25,7 +25,7 @@ import {
   type ShiftTransfer,
 } from "../../../shared/mobile-shift-reports";
 import { shiftTelegramText } from "../../../shared/shift-telegram-text";
-import { isOwnershipEndShift, OWNERSHIP_END_SHIFT_FIELDS } from "../../../shared/ownership-report";
+import { isOwnershipEndShift, OWNERSHIP_END_SHIFT_FIELDS, OWNERSHIP_PHOTO_NOTICE } from "../../../shared/ownership-report";
 import { OWNERSHIP_END_SHIFT_TABS, SHIFT_REPORT_TABS } from "../../../shared/shift-report-workflow";
 import { MOBILE_SHIFT_VIDEO_SECONDS } from "../../../shared/mobile-video";
 import { compareShiftStock, unexplainedShiftStock, isShiftStockDay } from "../../../shared/shift-stock-check";
@@ -176,7 +176,9 @@ export function ShiftEditor({
   const [baseline, setBaseline] = useState(() => JSON.stringify(input));
   const [tab, setTab] = useState(compact ? "ownership" : "information");
   const [inventoryTab, setInventoryTab] = useState<InventoryTab>("vehicles");
-  const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
+  const busy = working || pickingPhoto;
   const [busyAction, setBusyAction] = useState<"draft" | "submit" | "delete" | null>(null);
   const [saveStatus, setSaveStatus] = useState("");
   const [notice, setNotice] = useState("");
@@ -305,7 +307,7 @@ export function ShiftEditor({
       return;
     }
     running.current = true;
-    setBusy(true);
+    setWorking(true);
     setError("");
     setNotice("");
     const store = input.store_id;
@@ -349,7 +351,7 @@ export function ShiftEditor({
       if (alive.current && !silent) setError((cause as Error).message);
     } finally {
       running.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) setWorking(false);
     }
   }
 
@@ -432,7 +434,7 @@ export function ShiftEditor({
   async function openExisting() {
     if (!api || running.current) return;
     running.current = true;
-    setBusy(true);
+    setWorking(true);
     setError("");
     try {
       const filters = new URLSearchParams({
@@ -461,14 +463,14 @@ export function ShiftEditor({
       if (alive.current) setError((cause as Error).message);
     } finally {
       running.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) setWorking(false);
     }
   }
 
   async function handleDeleteSavedMedia(file: ShiftMedia) {
     if (!api || !record || running.current) return;
     running.current = true;
-    setBusy(true);
+    setWorking(true);
     setBusyAction("delete");
     setDeletingMedia(null);
     setError("");
@@ -509,14 +511,14 @@ export function ShiftEditor({
     } finally {
       running.current = false;
       if (alive.current) {
-        setBusy(false);
+        setWorking(false);
         setBusyAction(null);
       }
     }
   }
 
   async function prepareAndSave(submit: boolean, skipSubmitConfirm = false) {
-    if (!api || !session || running.current) return;
+    if (!api || !session || running.current || pickingPhoto) return;
     if (stockState.hasPhoto || stockState.blocking) {
       setTab("inventory");
       setInventoryTab("vehicles");
@@ -555,7 +557,7 @@ export function ShiftEditor({
           missing.push(makeStockIssue("Lưu nháp để mở kiểm kê bằng ảnh xe Lưu kho."));
         } else {
           running.current = true;
-          setBusy(true);
+          setWorking(true);
           setBusyAction("submit");
           setSaveStatus("Đang đối chiếu ảnh xe lưu kho…");
           try {
@@ -585,7 +587,7 @@ export function ShiftEditor({
           } finally {
             running.current = false;
             if (alive.current) {
-              setBusy(false);
+              setWorking(false);
               setBusyAction(null);
               setSaveStatus("");
             }
@@ -640,7 +642,7 @@ export function ShiftEditor({
     };
 
     running.current = true;
-    setBusy(true);
+    setWorking(true);
     setBusyAction(plan.submit ? "submit" : "draft");
     setConfirmSubmit(false);
     setError("");
@@ -809,7 +811,7 @@ export function ShiftEditor({
     } finally {
       running.current = false;
       if (alive.current) {
-        setBusy(false);
+        setWorking(false);
         setBusyAction(null);
         setSaveStatus("");
       }
@@ -841,7 +843,7 @@ export function ShiftEditor({
           secondary
           icon={<RefreshCw size={14} color={theme.text} />}
           label={section === "inventory" || compact && section === "ownership" ? "Lấy số liệu xe" : "Tự điền từ DB"}
-          loading={busy && !busyAction}
+          loading={working && !busyAction}
           disabled={busy || unconfirmed || !input.store_id || !input.date}
           onPress={() => {
             void fill(section);
@@ -885,9 +887,11 @@ export function ShiftEditor({
     );
   }
 
-  const renderInlineEvidence = (slots: readonly ("vehicles" | "batteries" | "cash" | "personal" | "company" | "door")[]) => (
+  const renderInlineEvidence = (slots: readonly ("vehicles" | "batteries" | "cash" | "personal" | "company" | "door")[], balancePhoto = false) => (
     <ShiftInlineEvidence
       slots={slots}
+      balancePhoto={balancePhoto}
+      onPickingChange={balancePhoto ? setPickingPhoto : undefined}
       reportId={record?.id ?? null}
       reportRevision={record?.revision ?? null}
       stage="pgd"
@@ -1590,7 +1594,7 @@ export function ShiftEditor({
                 {renderAutofill("ownership")}
                 {compact ? (
                   <Card style={{ gap: 14 }}>
-                    {OWNERSHIP_END_SHIFT_FIELDS.map(([key, label]) => (
+                    {OWNERSHIP_END_SHIFT_FIELDS.map(([key, label, , slot]) => (
                       <View key={key} style={{ gap: 4 }}>
                         <ShiftNumberField
                           label={label}
@@ -1608,8 +1612,10 @@ export function ShiftEditor({
                             Đang cho thuê app: {input.ownership_report!.app.running?.toLocaleString("vi-VN") ?? "Chưa có nguồn"}
                           </Text>
                         )}
+                        {slot && renderInlineEvidence([slot], true)}
                       </View>
                     ))}
+                    <Text style={{ color: theme.muted, fontSize: 13 }}>{OWNERSHIP_PHOTO_NOTICE}</Text>
                     <Text style={{ color: theme.muted, fontSize: 13 }}>
                       Xe điều chuyển được lấy tự động theo PGD và ngày báo cáo.
                     </Text>
@@ -1766,7 +1772,7 @@ export function ShiftEditor({
           <ConfirmEdit
             title={`Chốt báo cáo ${typeLabel.toLowerCase()}?`}
             message={compact
-              ? "Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo sẽ được khóa sau khi chốt."
+              ? "Chốt và gửi báo cáo thuê sở hữu cùng các ảnh minh chứng vào nhóm Telegram? Báo cáo và ảnh sẽ được khóa."
               : `${input.date.split("-").reverse().join("/")} · ${options.stores.find((s) => s.id === input.store_id)?.name || ""}\nLoại báo cáo: ${typeLabel}\nNhân sự: ${input.staff}\nTổng số xe: ${shiftVehicleTotal(inventoryValues) ?? "Chưa đủ"}\nTiền mặt: ${money(input.cash)}${pendingMedia.length ? `\nTệp minh chứng chờ tải: ${pendingMedia.length} tệp` : ""}\n${input.ownership_report ? "Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo và ảnh sẽ được khóa." : "Báo cáo và ảnh sẽ được khóa sau khi chốt để KTNB đối soát."}`}
             confirmLabel="Xác nhận chốt báo cáo ca"
             onCancel={() => setConfirmSubmit(false)}

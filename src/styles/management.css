@@ -4334,6 +4334,15 @@
 .shift-photo-empty { display:grid; place-items:center; color:#64748b; font-size:13px; }
 .shift-photo input { width:100%; font-size:12px; }
 .shift-photo small { color:#64748b; }
+.shift-camera-action { display:contents; }
+.shift-balance-field { display:flex; flex-direction:column; gap:10px; min-width:0; }
+.shift-balance-photo .shift-photo-grid { grid-template-columns:minmax(0,1fr); margin:0; }
+.shift-balance-photo .shift-photo { background:#f8fafc; padding:12px; }
+.shift-balance-photo .shift-photo small { overflow-wrap:anywhere; }
+.shift-balance-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.shift-balance-actions .mg-button { flex:1 1 112px; min-height:44px; justify-content:center; }
+.shift-balance-actions input[hidden] { display:none; }
+
 .shift-actions { display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
 .shift-table-scroll { overflow-x:auto; }
 .shift-history table { border-collapse:collapse; width:100%; font-size:13px; }

@@ -1,12 +1,12 @@
 'use client';
-import {useEffect,useState} from 'react';
-import {OWNERSHIP_END_SHIFT_FIELDS,OWNERSHIP_REPORT_GROUPS,reconciliation,type OwnershipReport,type OwnershipReportKey} from '@/lib/management/ownership-report';
+import {useEffect,useState,type ReactNode} from 'react';
+import {OWNERSHIP_END_SHIFT_FIELDS,OWNERSHIP_PHOTO_NOTICE,type OwnershipBalanceSlot,OWNERSHIP_REPORT_GROUPS,reconciliation,type OwnershipReport,type OwnershipReportKey} from '@/lib/management/ownership-report';
 import {shiftTelegramText} from '@/lib/management/shift-telegram-text';
 import {shiftApi} from '@/lib/management/shift-report-client';
 import type {ShiftAutofillResult} from '@/lib/management/shift-autofill';
 import type {ShiftInput} from '@/lib/management/shift-reports';
 
-export function OwnershipReportFields({report,input,transfers,onChange,readonly,compact}:{report:OwnershipReport;input:ShiftInput;transfers?:ShiftAutofillResult;onChange:(value:OwnershipReport)=>void;readonly:boolean;compact:boolean}){
+export function OwnershipReportFields({report,input,transfers,onChange,readonly,compact,renderBalancePhoto}:{renderBalancePhoto:(slot:OwnershipBalanceSlot)=>ReactNode;report:OwnershipReport;input:ShiftInput;transfers?:ShiftAutofillResult;onChange:(value:OwnershipReport)=>void;readonly:boolean;compact:boolean}){
   const {store_id:store,date,report_type:type}=input;
   const [preview,setPreview]=useState<{key:string;result?:ShiftAutofillResult;error?:boolean}>();
   const [attempt,setAttempt]=useState(0);
@@ -31,11 +31,16 @@ export function OwnershipReportFields({report,input,transfers,onChange,readonly,
   }
   return <div className="mg-ownership-report">
     {compact ? <div className="mg-form-grid">
-      {OWNERSHIP_END_SHIFT_FIELDS.map(([field,label,max])=><label className="mg-field" key={field} htmlFor={`ownership-${field}`}>{label}
-        <input id={`ownership-${field}`} type="number" min="0" max={max} step="1" value={report.values[field]??''} readOnly={readonly} onChange={e=>change(field,e.target.value)}/>
-        {field==='running'&&<small>Đang cho thuê app: {report.app.running?.toLocaleString('vi-VN')??'Chưa có nguồn'}</small>}
-      </label>)}
-      <p className="mg-field-wide">Xe điều chuyển được lấy tự động theo PGD và ngày báo cáo.</p>
+      {OWNERSHIP_END_SHIFT_FIELDS.map(([field,label,max,slot])=>(
+        <div className={slot ? 'shift-balance-field' : 'mg-field-wide'} key={field}>
+          <label className="mg-field" htmlFor={`ownership-${field}`}>{label}
+            <input id={`ownership-${field}`} type="number" min="0" max={max} step="1" value={report.values[field]??''} readOnly={readonly} onChange={e=>change(field,e.target.value)}/>
+            {!slot&&<small>Đang cho thuê app: {report.app.running?.toLocaleString('vi-VN')??'Chưa có nguồn'}</small>}
+          </label>
+          {slot ? renderBalancePhoto(slot) : <small>Xe điều chuyển được lấy tự động theo PGD và ngày báo cáo.</small>}
+        </div>
+      ))}
+      {!readonly&&<p className="mg-field-wide">{OWNERSHIP_PHOTO_NOTICE}</p>}
     </div> : <><p>Số liệu có nguồn được tự thống kê. Ô trống cần nhập số thực tế; nhập 0 nếu đã kiểm tra không phát sinh. Số trong mẫu không được dùng làm dữ liệu.</p>
     {report.read_at&&<small>Đọc số liệu: {new Date(report.read_at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}</small>}
     {OWNERSHIP_REPORT_GROUPS.map((group,index)=><details key={group.title} open><summary>{group.title}</summary><div className="mg-form-grid">{group.fields.map(([key,label])=><label className="mg-field" key={key} htmlFor={`ownership-${key}`}>{label}{index>0?' (đồng)':''}<input id={`ownership-${key}`} type="number" step="1" min={index===0?0:undefined} max={index===0?100000:1e12} value={report.values[key]??''} placeholder="Chưa có nguồn / nhập thực tế" readOnly={readonly} onChange={e=>change(key,e.target.value)}/><small>{report.manual.includes(key)?'Đã nhập / điều chỉnh thực tế':report.app[key]===null?'Cần nhập thực tế':'Tự thống kê từ app'}{report.manual.includes(key)&&report.app[key]!==null?` · App: ${report.app[key]!.toLocaleString('vi-VN')}`:''}</small></label>)}</div></details>)}
