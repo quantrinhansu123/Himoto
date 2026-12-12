@@ -1,12 +1,12 @@
 import { Stack, type ErrorBoundaryProps } from "expo-router";
 import { useEffect } from "react";
-import { Platform } from "react-native";
+import { ActivityIndicator, Platform, Text, View } from "react-native";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { SessionProvider, useSession } from "@/providers/session";
 import { BranchProvider } from "@/providers/branch";
-import { StateView } from "@/components/ui";
+import { Brand, StateView } from "@/components/ui";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useTheme } from "@/theme";
 import { EnvironmentBanner } from "@/components/environment-banner";
@@ -37,21 +37,27 @@ function Navigator() {
   const { session, restoring, restoreError, restore } = useSession();
   const theme = useTheme();
   const reduced = useReducedMotion();
-  if (restoring || restoreError)
+  if (restoring)
+    return (
+      <SafeAreaView style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 18, backgroundColor: theme.background }}>
+        <StatusBar style="auto" />
+        <View><Brand /></View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 24 }}>
+          {!reduced && <ActivityIndicator size="small" color={theme.primary} />}
+          <Text accessibilityRole="progressbar" style={{ flexShrink: 1, color: theme.muted, fontSize: 15, fontWeight: "600", textAlign: "center" }}>
+            Đang mở Himoto
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  if (restoreError)
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
         <StatusBar style="auto" />
         <StateView
-          title={restoring ? "Đang mở Himoto" : "Chưa thể kết nối"}
-          loading={restoring}
-          message={restoreError || undefined}
-          retry={
-            restoreError
-              ? () => {
-                  void restore();
-                }
-              : undefined
-          }
+          title="Chưa thể kết nối"
+          message={restoreError}
+          retry={() => { void restore(); }}
         />
       </SafeAreaView>
     );

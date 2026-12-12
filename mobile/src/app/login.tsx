@@ -157,7 +157,7 @@ export default function Login() {
         >
           <View style={styles.top}>
             <View style={{ alignSelf: "center" }}>
-              <Brand />
+              <Brand highlight />
             </View>
             <Text style={[styles.eyebrow, { color: theme.muted }]}>
               KHÔNG GIAN LÀM VIỆC

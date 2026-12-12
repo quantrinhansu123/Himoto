@@ -248,12 +248,13 @@ export default function Notifications() {
 
   async function togglePush() {
     if (!api || changingPush.current) return;
+    const wasEnabled = pushQuery.data?.enabled === true;
     changingPush.current = true;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      if (pushQuery.data?.enabled) {
+      if (wasEnabled) {
         await api.disablePush();
         if (nativePushConfigured) {
           await (await notificationsModule()).dismissAllNotificationsAsync().catch(() => {});
@@ -262,9 +263,10 @@ export default function Notifications() {
         await enableNativePush(api, true, prefs.hideLockscreenDetail);
       }
       const status = await pushQuery.refetch();
-      if (status.isError || status.data?.enabled === pushQuery.data?.enabled) {
+      if (status.isError || !status.data || status.data.enabled === wasEnabled) {
         throw new Error('Chưa xác nhận được thay đổi trên thiết bị. Vui lòng kiểm tra lại.');
       }
+      haptics.success();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chưa cập nhật được thông báo. Vui lòng thử lại.');
     } finally {
@@ -294,6 +296,7 @@ export default function Notifications() {
         await ensureAndroidNotificationChannels(n, saved.hideLockscreenDetail);
         void access.refetch();
       }
+      haptics.selection();
       setNotice('Đã lưu tùy chọn thông báo cho thiết bị này.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chưa lưu được tùy chọn thông báo.');

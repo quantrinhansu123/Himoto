@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, RefreshControl, ScrollView, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   BookOpen,
@@ -30,7 +30,54 @@ import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useTextLayout } from "@/hooks/use-text-layout";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { readHapticsEnabled, setHapticsEnabled } from "@/lib/haptics";
 import { dateTime, roles, useTheme } from "@/theme";
+
+function HapticSetting() {
+  const theme = useTheme();
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void readHapticsEnabled().then(value => { if (active) setEnabled(value); });
+    return () => { active = false; };
+  }, []);
+
+  async function toggle(value: boolean) {
+    if (saving || enabled === null) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await setHapticsEnabled(value);
+      setEnabled(value);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ color: theme.text, fontSize: 15, fontWeight: "600" }}>Rung khi thao tác</Text>
+          <Text style={{ color: theme.muted, fontSize: 13 }}>Phản hồi khi chạm và khi lưu thành công trên máy này.</Text>
+        </View>
+        <Switch
+          accessibilityLabel="Rung khi thao tác"
+          value={enabled === true}
+          disabled={saving || enabled === null}
+          trackColor={{ true: theme.primary }}
+          thumbColor={Platform.OS === "android" ? "#FFFFFF" : undefined}
+          onValueChange={toggle}
+        />
+      </View>
+      {failed && <InlineError message="Chưa lưu được tùy chọn rung. Vui lòng thử lại." />}
+    </Card>
+  );
+}
 
 export default function Account() {
   const theme = useTheme();
@@ -299,6 +346,7 @@ export default function Account() {
           />
         )}
 
+        {Platform.OS !== "web" && <HapticSetting />}
         <BiometricSettings />
         {api && session && (
           <DraftWorkList

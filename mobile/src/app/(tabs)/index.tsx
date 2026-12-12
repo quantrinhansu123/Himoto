@@ -298,7 +298,7 @@ export default function Overview() {
             <Menu size={22} color={theme.text} accessible={false} />
           </Pressable>
 
-          <Brand small />
+          <Brand small highlight refreshing={pullRefresh.refreshing} />
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Pressable

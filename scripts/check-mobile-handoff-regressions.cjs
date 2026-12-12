@@ -30,16 +30,67 @@ const deps = {
   'expo-file-system': { File: class {}, Paths: { cache: { uri: 'file:///cache/' } } }, expo: { uuid: {} },
   'expo-print': { Orientation: { portrait: 'portrait', landscape: 'landscape' }, async printAsync(options) { printed.push(options); if (printError) throw printError; }, async printToFileAsync() { pdfCalls++; throw Error('Synthetic PDF failure'); } },
 };
-function load(file) {
+function load(file, overrides = {}) {
   const mod = { exports: {} }, code = ts.transpileModule(fs.readFileSync(file,'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   new Function('require','module','exports',code)(name => {
+    if (Object.hasOwn(overrides, name)) return overrides[name];
     if (name.startsWith('../../../shared/')) return domain(path.resolve('shared',name.slice('../../../shared/'.length)));
     assert(Object.hasOwn(deps,name),name); return deps[name];
   },mod,mod.exports);
   return mod.exports;
 }
+async function checkHapticFeedback() {
+  for (const OS of ['ios', 'android', 'web']) {
+    const pulses = [];
+    let saved = null, rejectSave = false;
+    const overrides = {
+      'react-native': { Platform: { OS } },
+      'expo-secure-store': {
+        async getItemAsync() { return saved; },
+        async setItemAsync(_, value) {
+          if (rejectSave) throw new Error('Storage unavailable');
+          saved = value;
+        },
+      },
+      'expo-haptics': {
+        ImpactFeedbackStyle: { Light: 'light' },
+        NotificationFeedbackType: { Success: 'success', Error: 'error' },
+        async impactAsync(kind) { pulses.push(kind); },
+        async notificationAsync(kind) { pulses.push(kind); },
+        async selectionAsync() { pulses.push('selection'); },
+      },
+    };
+    const open = () => load('mobile/src/lib/haptics.ts', overrides);
+    const device = open();
+    assert.equal(await device.readHapticsEnabled(), OS !== 'web');
+    device.haptics.light();
+    device.haptics.light();
+    device.haptics.success();
+    device.haptics.success();
+    device.haptics.error();
+    assert.deepEqual(pulses, OS === 'web' ? [] : ['light', 'success', 'error']);
+    await device.setHapticsEnabled(false);
+    const next = open();
+    assert.equal(await next.readHapticsEnabled(), false);
+    pulses.length = 0;
+    device.haptics.selection();
+    next.haptics.success();
+    next.haptics.error();
+    assert.deepEqual(pulses, []);
+    if (OS === 'web') continue;
+    rejectSave = true;
+    await assert.rejects(next.setHapticsEnabled(true), /Storage unavailable/);
+    assert.equal(await next.readHapticsEnabled(), false);
+    rejectSave = false;
+    await next.setHapticsEnabled(true);
+    assert.deepEqual(pulses, ['selection']);
+    assert.equal(await open().readHapticsEnabled(), true);
+  }
+  checks.push('Haptic feedback deduplicates taps and success, honors device opt-out after restart and leaves failed preferences unchanged');
+}
 function nodes(value) { return !value || typeof value !== 'object' ? [] : Array.isArray(value) ? value.flatMap(nodes) : [value,...nodes(value.props?.children)]; }
 async function main() {
+  await checkHapticFeedback();
   const { ContractDetailView } = load('mobile/src/components/contract-detail-view.tsx');
   const detail = ContractDetailView({ record: { id: 17, code: 'QA-17', name: 'Synthetic QA', phone: '', status: 'renting' }, onRefresh() {} });
   const identity = nodes(detail).find(n => n.type === 'InlineRecordMedia' && n.props.title === 'Ảnh CCCD');

@@ -1,5 +1,7 @@
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Platform,
   Pressable,
   ScrollView,
@@ -11,12 +13,57 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { AlertCircle, Check, ChevronLeft, ChevronRight, Info } from "lucide-react-native";
-import type { PropsWithChildren, ReactNode } from "react";
+import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from "react";
 import { haptics } from "@/lib/haptics";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useTextLayout } from "@/hooks/use-text-layout";
 import { cardShadow, statuses, useTheme } from "@/theme";
 
-export function Brand({ small = false }: { small?: boolean }) {
+// Only the reflection moves. The wordmark stays legible and keeps its layout.
+function BrandHighlight({ small, refreshing }: { small: boolean; refreshing: boolean }) {
+  const reduced = useReducedMotion();
+  const [position] = useState(() => new Animated.Value(-56));
+  const played = useRef(false);
+  const previous = useRef(false);
+
+  useEffect(() => {
+    const start = !played.current || (refreshing && !previous.current);
+    previous.current = refreshing;
+    if (reduced) {
+      position.setValue(-56);
+      return;
+    }
+    if (!start) return;
+    played.current = true;
+    position.setValue(-56);
+    Animated.timing(position, {
+      toValue: small ? 136 : 224,
+      duration: small ? 560 : 720,
+      easing: Easing.inOut(Easing.quad),
+      isInteraction: false,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [small, position, refreshing, reduced]);
+
+  useEffect(() => () => position.stopAnimation(), [position]);
+  if (reduced) return null;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: "absolute", top: -10, bottom: -10, left: 0,
+        width: small ? 16 : 26, backgroundColor: "rgba(255,255,255,0.24)",
+        transform: [{ translateX: position }, { rotate: "14deg" }],
+      }}
+    />
+  );
+}
+
+export function Brand({ small = false, highlight = false, refreshing = false }: {
+  small?: boolean;
+  highlight?: boolean;
+  refreshing?: boolean;
+}) {
   return (
     <View style={[styles.brand, small && { padding: 6, borderRadius: 10 }]}>
       <Image
@@ -25,6 +72,7 @@ export function Brand({ small = false }: { small?: boolean }) {
         accessibilityLabel="Himoto"
         style={{ width: small ? 104 : 184, height: small ? 24 : 40 }}
       />
+      {highlight && <BrandHighlight small={small} refreshing={refreshing} />}
     </View>
   );
 }
@@ -803,6 +851,7 @@ export function StatusBadge({
 const styles = StyleSheet.create({
   brand: {
     alignSelf: "flex-start",
+    overflow: "hidden",
     padding: 10,
     borderRadius: 12,
     backgroundColor: "#FFFFFF",

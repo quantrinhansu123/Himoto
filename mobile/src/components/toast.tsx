@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react-native";
 import { cardShadow, useTheme } from "@/theme";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { haptics } from "@/lib/haptics";
 
 export type ToastTone = "success" | "info" | "warning" | "error";
 type ToastPayload = { id: number; message: string; tone: ToastTone; durationMs: number };
@@ -16,6 +18,7 @@ export const toast = {
     const clean = message.trim();
     if (!clean) return;
     const payload: ToastPayload = { id: nextId++, message: clean, tone, durationMs };
+    if (tone === "success" && listeners.size) haptics.success();
     for (const listener of listeners) listener(payload);
   },
   success(message: string) {
@@ -35,36 +38,34 @@ export const toast = {
 export function ToastHost() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
   const [current, setCurrent] = useState<ToastPayload | null>(null);
-  const [opacity] = useState(() => new Animated.Value(0));
-  const [translateY] = useState(() => new Animated.Value(-16));
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [progress] = useState(() => new Animated.Value(1));
 
   useEffect(() => {
-    const onToast: Listener = (payload) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      setCurrent(payload);
-      opacity.setValue(0);
-      translateY.setValue(-16);
-      Animated.parallel([
-        Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: Platform.OS !== "web" }),
-        Animated.timing(translateY, { toValue: 0, duration: 180, useNativeDriver: Platform.OS !== "web" }),
-      ]).start();
-      timerRef.current = setTimeout(() => {
-        Animated.parallel([
-          Animated.timing(opacity, { toValue: 0, duration: 180, useNativeDriver: Platform.OS !== "web" }),
-          Animated.timing(translateY, { toValue: -12, duration: 180, useNativeDriver: Platform.OS !== "web" }),
-        ]).start(({ finished }) => {
-          if (finished) setCurrent((prev) => (prev?.id === payload.id ? null : prev));
-        });
-      }, payload.durationMs);
-    };
-    listeners.add(onToast);
+    listeners.add(setCurrent);
+    return () => { listeners.delete(setCurrent); };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!current) return;
+    const dismiss = () => setCurrent(prev => prev?.id === current.id ? null : prev);
+    const timing = (toValue: number, duration: number) =>
+      Animated.timing(progress, {
+        toValue, duration, easing: Easing.out(Easing.cubic),
+        isInteraction: false, useNativeDriver: Platform.OS !== "web",
+      });
+    progress.setValue(reduced ? 1 : 0);
+    if (!reduced) timing(1, 280).start();
+    const timer = setTimeout(() => {
+      if (reduced) dismiss();
+      else timing(0, 140).start(({ finished }) => { if (finished) dismiss(); });
+    }, current.durationMs);
     return () => {
-      listeners.delete(onToast);
-      if (timerRef.current) clearTimeout(timerRef.current);
+      clearTimeout(timer);
+      progress.stopAnimation();
     };
-  }, [opacity, translateY]);
+  }, [current, progress, reduced]);
 
   if (!current) return null;
 
@@ -81,7 +82,11 @@ export function ToastHost() {
 
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { top: Math.max(insets.top, 12) + 8 }]}>
-      <Animated.View style={{ opacity, transform: [{ translateY }], width: "100%", maxWidth: 440 }}>
+      <Animated.View style={{
+        opacity: progress,
+        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) }],
+        width: "100%", maxWidth: 440,
+      }}>
         <Pressable
           accessibilityRole="alert"
           onPress={() => setCurrent(null)}
@@ -91,7 +96,14 @@ export function ToastHost() {
             { backgroundColor: palette.bg, borderColor: palette.border },
           ]}
         >
-          <Icon size={18} color={palette.icon} accessible={false} />
+          <Animated.View style={current.tone === "success" && !reduced ? {
+            transform: [
+              { rotate: progress.interpolate({ inputRange: [0, 1], outputRange: ["-18deg", "0deg"] }) },
+              { scale: progress.interpolate({ inputRange: [0, 0.74, 1], outputRange: [0.74, 1.1, 1] }) },
+            ],
+          } : undefined}>
+            <Icon size={21} color={palette.icon} accessible={false} />
+          </Animated.View>
           <Text style={[styles.text, { color: theme.text }]}>{current.message}</Text>
         </Pressable>
       </Animated.View>
