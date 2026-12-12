@@ -91,7 +91,7 @@ function CollectionReport() {
               autoCorrect={false}
               style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
             />
-            {!!search && <Pressable onPress={() => setSearch('')} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+            {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => setSearch('')} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Chọn PGD và xuất Excel" onPress={() => setFiltersOpen(v => !v)} style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || store !== defaultStore ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || store !== defaultStore ? theme.tint : theme.surface, alignItems: "center", justifyContent: "center" }}>
             <SlidersHorizontal size={18} color={filtersOpen || store !== defaultStore ? theme.primary : theme.text} />

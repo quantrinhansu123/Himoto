@@ -42,6 +42,9 @@ export function parseVehicleValues(body: unknown): VehicleValues {
 
 // Inventory status is independent of contract settlement. Branch changes still
 // follow the existing rental/transfer rules; pending transfers cannot be bypassed.
+export const OPEN_VEHICLE_CONTRACT_SQL = `(o.order_status IN ('renting','overdue','wait_payment','pending','deposit_contract')
+  OR (o.order_status='completed' AND o.draft_payload #> '{management_composer,lifecycle,payment_closure}' IS NOT NULL))`;
+
 async function checkVehicle(client: Client, values: VehicleValues, id: number | null, currentStoreId?: unknown, currentStatus?: string) {
   if (id !== null) {
     if(currentStatus==='in_transit'&&(values.status!=='in_transit'||String(values.store_id)!==String(currentStoreId)))throw new VehicleSaveError('Xe đang Chờ luân chuyển. Dùng Xác nhận nhận xe tại cơ sở đích trước khi đổi trạng thái hoặc cơ sở.',409);
@@ -49,7 +52,7 @@ async function checkVehicle(client: Client, values: VehicleValues, id: number | 
     if (String(values.store_id) !== String(currentStoreId)) {
       const open = await client.query(`SELECT 1 FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id
         WHERE d.vehicle_id=$1 AND d.deleted_at IS NULL AND d.completed_at IS NULL AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}
-          AND (o.order_status IN ('renting','overdue','wait_payment','pending','deposit_contract') OR (o.order_status='completed' AND o.draft_payload #> '{management_composer,lifecycle,payment_closure}' IS NOT NULL)) LIMIT 1`, [id]);
+          AND ${OPEN_VEHICLE_CONTRACT_SQL} LIMIT 1`, [id]);
       if (open.rowCount) throw new VehicleSaveError('Xe đang thuộc hợp đồng mở, không được đổi cơ sở quản lý xe.');
     }
   }

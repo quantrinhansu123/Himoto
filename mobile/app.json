@@ -118,7 +118,7 @@
       "typedRoutes": true
     },
     "extra": {
-      "androidPushConfigured": false,
+      "androidPushConfigured": true,
       "router": {
         "asyncRoutes": {
           "web": true

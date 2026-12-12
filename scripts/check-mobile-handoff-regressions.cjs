@@ -10,7 +10,7 @@ let dimensions = { width: 428, height: 926, fontScale: 1 };
 const document = { id: 17, code: 'QA-17', revision: '123', version: '', versionLabel: 'Hợp đồng hiện tại', html: '<!doctype html><html><body>QA contract</body></html>', portrait: false, preview: false, qrIncluded: false, notices: [], versions: [], generatedAt: '2026-11-17T00:00:00Z' };
 const contractDetail = { id: 17, code: 'QA-17', status: 'renting', customer: { id: 21 }, vehicles: [], platePhotos: [{ vehicleId: '42', label: 'Biển số QA-42' }] };
 const react = { useEffect() {}, useRef: value => ({ current: value }), useState(value) {
-  const at = cursor++; return [at === 0 && tab ? tab : value, next => { states[at] = next; }];
+  const at = cursor++; return [at === 0 && tab ? tab : (states[at] ?? value), next => { states[at] = next; }];
 } };
 const primitive = new Proxy({}, { get: (_, key) => key });
 const deps = {
@@ -58,20 +58,21 @@ async function main() {
     .map(row => nodes(row).filter(node => node.type === 'Button'));
   deps['@/providers/session'].useSession = () => ({ api: {}, session: { user: { role: 'branch_manager',
     permissions: ['contracts.read', 'contracts.draft', 'contracts.return', 'contracts.renew', 'finance.write'] } } });
-  const actionLabels = [
-    ['Đóng', 'Sửa hợp đồng', 'Gửi Telegram'],
-    ['Trả xe', 'Đổi xe', 'Gia hạn'],
-    ['Trạng thái & xử lý', 'Thuê pin / sạc'],
-    ['Điền sổ quỹ', 'QR thu tiền', 'In hợp đồng'],
-  ];
-  assert.deepEqual(footerRows().map(row => row.map(button => button.props.label)), actionLabels);
-  assert(footerRows().flat().every(button => button.props.equalWidth));
-  dimensions = { width: 320, height: 568, fontScale: 1 };
-  assert(footerRows().every(row => row.length <= 2));
-  assert.deepEqual(footerRows().flat().map(button => button.props.label), actionLabels.flat());
-  dimensions = { width: 390, height: 844, fontScale: 2 };
-  assert(footerRows().every(row => row.length === 1));
-  checks.push('Contract footer keeps all actions in order with equal-width rows, a grouped payment row, and fewer columns on narrow screens and larger text');
+  const expected = ['Đóng', 'Sửa hợp đồng', 'Gửi Telegram', 'Trả xe', 'Đổi xe', 'Gia hạn',
+    'Trạng thái & xử lý', 'Thuê pin / sạc', 'Điền sổ quỹ', 'QR thu tiền', 'In hợp đồng'];
+  for (const [width, fontScale, maxColumns] of [[428, 1, 3], [320, 1, 2], [390, 2, 1]]) {
+    dimensions = { width, height: 844, fontScale };
+    const quick = footerRows().flat();
+    assert.equal(quick[0].props.label, 'Trả xe');
+    assert(quick.length < expected.length && quick.every(button => button.props.equalWidth));
+    quick.find(b => b.props.label === 'Thêm').props.onPress();
+    const rows = footerRows();
+    assert(rows.every(row => row.length <= maxColumns));
+    assert.deepEqual(rows.flat().map(b => b.props.label).filter(x => x !== 'Thu gọn').sort(), [...expected].sort());
+    rows.flat().find(b => b.props.label === 'Thu gọn').props.onPress();
+    assert.equal(footerRows().flat().length, quick.length);
+  }
+  checks.push('Contract actions prioritize returns, preserve every permitted action behind More and adapt to larger type');
   assert(config.catalogueStatuses('customers','',true).includes('draft'));
   assert(!config.catalogueStatuses('contracts','overdue',true).includes('renting'));
   assert.equal(config.catalogueAllLabel('vehicles'),'Đang quản lý');

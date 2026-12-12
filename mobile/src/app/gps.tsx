@@ -145,7 +145,7 @@ export default function GpsScreen() {
                 autoCorrect={false}
                 style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
               />
-              {!!search && <Pressable onPress={() => { setSearch(''); filter({ search: '' }); }} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+              {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => { setSearch(''); filter({ search: '' }); }} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Bộ lọc GPS" onPress={() => setFiltersOpen(old => !old)} style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || activeFilterCount ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || activeFilterCount ? theme.tint : theme.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
               <SlidersHorizontal size={18} color={filtersOpen || activeFilterCount ? theme.primary : theme.text} />

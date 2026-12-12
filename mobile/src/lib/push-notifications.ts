@@ -11,7 +11,20 @@ export const nativePushConfigured =
 // owner-configured native release has been built and installed.
 export const notificationsModule = () => import('expo-notifications');
 
-const EXPO_PUSH_TOKEN_RE = /^ExponentPushToken\[[A-Za-z0-9_:-]{10,512}\]$/;
+const EXPO_PUSH_TOKEN_RE = /^Expo(?:nent)?PushToken\[[A-Za-z0-9_:-]{10,512}\]$/;
+
+export async function readNotificationAccess() {
+  const n = await notificationsModule();
+  const permission = await n.getPermissionsAsync();
+  const blocked: string[] = [];
+  if (Platform.OS === 'android' && Number(Platform.Version) >= 26) {
+    const channels = await n.getNotificationChannelsAsync();
+    for (const channel of channels) {
+      if (channel.importance === n.AndroidImportance.NONE) blocked.push(channel.id);
+    }
+  }
+  return { granted: permission.granted, canAskAgain: permission.canAskAgain, blocked };
+}
 
 export async function ensureAndroidNotificationChannels(
   n: Awaited<ReturnType<typeof notificationsModule>>,
@@ -52,12 +65,12 @@ export async function ensureAndroidNotificationChannels(
   ]);
 }
 
-export async function enableNativePush(api: MobileApi, requestPermission: boolean) {
+export async function enableNativePush(api: MobileApi, requestPermission: boolean, hideLockscreenDetail = false) {
   if (!nativePushConfigured) throw new Error('Bản cài này chưa hỗ trợ thông báo đẩy. Vui lòng cập nhật Himoto.');
   const n = await notificationsModule();
 
   if (Platform.OS === 'android') {
-    await ensureAndroidNotificationChannels(n, false);
+    await ensureAndroidNotificationChannels(n, hideLockscreenDetail);
   } else if (Platform.OS === 'ios' && !Device.isDevice) {
     throw new Error('Thông báo đẩy iOS chỉ hoạt động trên iPhone / iPad thật.');
   }

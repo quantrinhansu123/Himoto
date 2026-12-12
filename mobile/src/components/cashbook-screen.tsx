@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Alert, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { CheckSquare, ChevronDown, SlidersHorizontal, Square } from "lucide-react-native";
 import { CASHBOOK_SORTS, cashbookRentalTotals, type MobileCashbookVoucher, type CashbookBreakdown } from "../../../shared/mobile-cashbook";
 import { useSession } from "@/providers/session";
@@ -9,6 +9,7 @@ import { useGlobalBranch } from "@/providers/branch";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useTextLayout } from "@/hooks/use-text-layout";
 import { money, useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, KeyValueRow, PaginationBar, SegmentedBar, SkeletonList, StateView, StatusBadge } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
@@ -21,13 +22,13 @@ const details: [keyof CashbookBreakdown, string][] = [["rental_income", "Phí th
 export function CashbookVoucherCard({ row }: { row: MobileCashbookVoucher }) {
   const { session } = useSession(), theme = useTheme();
   return <Card style={{ gap: 8, padding: 13 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", maxWidth: "100%", gap: 7 }}>
         <StatusBadge status={row.type} label={row.type === "income" ? "Thu" : "Chi"} />
         <Text style={{ color: theme.text, fontSize: 15, fontWeight: "800" }}>#{row.id}</Text>
         {!!row.contractCode && <Text style={{ color: theme.primary, fontSize: 13, fontWeight: "700", flexShrink: 1 }}>{row.contractCode}</Text>}
       </View>
-      <Text style={{ color: row.type === "income" ? theme.success : theme.danger, fontSize: 17, fontWeight: "800" }}>
+      <Text numberOfLines={1} adjustsFontSizeToFit style={{ maxWidth: "100%", color: row.type === "income" ? theme.success : theme.danger, fontSize: 17, fontWeight: "800" }}>
         {row.type === "income" ? "+" : "−"}{money(row.amount)}
       </Text>
     </View>
@@ -43,8 +44,9 @@ export function CashbookVoucherCard({ row }: { row: MobileCashbookVoucher }) {
 }
 export function CashbookScreen({ initialStore }: { initialStore?: string }) {
   const { api, session } = useSession(), workspace = useWorkspace(), theme = useTheme();
-  const { width, fontScale } = useWindowDimensions();
-  const summaryColumns = Math.min(width, 760) >= 680 * Math.max(fontScale, 1);
+  const { textWidth, insets } = useTextLayout();
+  const summaryColumns = textWidth >= 680;
+  const stackHeaders = textWidth < 360;
   const canReadAll = Boolean(session!.user.allStores || session!.user.allStoresRead);
   const defaultStore = canReadAll ? "all" : String(session!.user.storeId || "all");
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
@@ -55,7 +57,7 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
     if (initialStore) setStoreOverride(next);
     else { setStoreOverride(null); setGlobalStore(next); }
   };
-  const [selected, setSelected] = useState<Map<string, MobileCashbookVoucher>>(new Map());
+  const [toolsOpen, setToolsOpen] = useState(false), [summaryOpen, setSummaryOpen] = useState(true);
   const [input, setInput] = useState(""), search = useDebouncedValue(input), [actorState, setActorState] = useState({ store, value: "" }), [from, setFrom] = useState(""), [to, setTo] = useState("");
   const actor = actorState.store === store ? actorState.value : "";
   const setActor = (value: string) => setActorState({ store, value });
@@ -63,6 +65,25 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
   const [allAccounts, setAllAccounts] = useState(false);
   const [incomeState, setIncome] = useState({ page: 1, limit: "10", sort: "date", direction: "desc", filter: "" }), [expenseState, setExpense] = useState(incomeState);
   const filter = JSON.stringify([store, search, actor, from, to]);
+  // Keep selections across pages only while the visible ledger scope is unchanged.
+  const selectionScope = JSON.stringify([filter, kind]);
+  const [selection, setSelection] = useState({ scope: selectionScope, rows: new Map<string, MobileCashbookVoucher>() });
+  const selected = selection.scope === selectionScope ? selection.rows : new Map<string, MobileCashbookVoucher>();
+  if (selection.scope !== selectionScope) setSelection({ scope: selectionScope, rows: selected });
+  const setSelected = (change: typeof selected | ((rows: typeof selected) => typeof selected)) => {
+    setSelection(previous => {
+      const rows = previous.scope === selectionScope ? previous.rows : new Map<string, MobileCashbookVoucher>();
+      return { scope: selectionScope, rows: typeof change === "function" ? change(rows) : change };
+    });
+  };
+  const switchLedger = (next: "income" | "expense") => {
+    if (next === kind) return;
+    if (!selected.size) { setKind(next); return; }
+    Alert.alert("Đổi loại phiếu?", "Các phiếu đang chọn sẽ được bỏ chọn. Sổ quỹ vẫn giữ nguyên.", [
+      { text: "Ở lại", style: "cancel" },
+      { text: "Bỏ chọn và chuyển", onPress: () => { setSelected(new Map()); setKind(next); } },
+    ]);
+  };
   const income = incomeState.filter === filter ? incomeState : { ...incomeState, page: 1 }, expense = expenseState.filter === filter ? expenseState : { ...expenseState, page: 1 };
   const list = useRef<FlatList<MobileCashbookVoucher>>(null), valid = !from || !to || from <= to, allowed = session!.user.permissions.includes("finance.read");
   useEffect(() => { list.current?.scrollToOffset({ offset: 0, animated: false }); }, [kind, income.page, expense.page]);
@@ -87,42 +108,54 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
   if (!allowed) return <StateView title="Không có quyền xem sổ quỹ" />;
   const data = valid ? query.data : undefined, current = data?.[kind], totals = data ? cashbookRentalTotals(data.breakdown) : null;
   const stores = (workspace.data?.stores || []).filter(row => canReadAll || row.id === session!.user.storeId), paging = kind === "income" ? income : expense;
+  const storeLabel = store === "all" ? "Tất cả cơ sở" : stores.find(row => String(row.id) === store)?.name
+    ?? (workspace.isPending ? "Đang tải cơ sở…" : "Cơ sở #" + store);
+  const displayDate = (date: string) => date.split("-").reverse().join("/");
+  const period = from && from === to ? displayDate(from)
+    : from || to ? (displayDate(from) || "Đầu kỳ") + " → " + (displayDate(to) || "Hôm nay") : "Tất cả ngày";
   const updatePaging = (values: Partial<typeof income>) => (kind === "income" ? setIncome : setExpense)(current => ({ ...current, page: 1, ...values, filter }));
   const pages = current ? Math.max(1, Math.ceil(current.total / current.pageSize)) : 1;
   const balances = accounts.data?.rows ?? [];
   const totalOpening = balances.reduce((sum, row) => sum + row.opening, 0);
   const totalAccountIncome = balances.reduce((sum, row) => sum + row.income, 0);
   const totalAccountExpense = balances.reduce((sum, row) => sum + row.expense, 0);
-  const activeFilterCount = Number(Boolean(input.trim())) + Number(Boolean(actor)) + Number(Boolean(from)) + Number(Boolean(to)) + Number(store !== defaultStore);
-  return <FlatList ref={list} data={current?.rows || []} keyExtractor={row => row.id} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, width: "100%", maxWidth: 760, alignSelf: "center" }}
+  const activeFilterCount = Number(Boolean(input.trim())) + Number(Boolean(actor)) + Number(Boolean(from || to)) + Number(store !== defaultStore);
+  return <FlatList ref={list} data={current?.rows || []} keyExtractor={row => row.id} keyboardShouldPersistTaps="handled"
+    style={{ marginLeft: insets.left, marginRight: insets.right, marginBottom: insets.bottom }}
+    contentContainerStyle={{ padding: 16, gap: 12, width: "100%", maxWidth: 760, alignSelf: "center" }}
     refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
     ListHeaderComponent={<View style={{ gap: 12 }}>
-      <Text style={{ color: theme.muted, fontSize: 13 }}>{stores.find(row => String(row.id) === store)?.name || "Tất cả cơ sở"} · Theo ngày thực thu / thực chi</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+      <Text style={{ color: theme.muted, fontSize: 13 }}>{storeLabel} · {period} · Ngày thực thu / thực chi</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <Chip label={open ? "Ẩn bộ lọc" : activeFilterCount ? `Bộ lọc (${activeFilterCount})` : "Bộ lọc"} selected={open || activeFilterCount > 0} icon={<SlidersHorizontal size={14} color={open || activeFilterCount > 0 ? theme.primary : theme.text} />} onPress={() => setOpen(value => !value)} />
         <Chip label="Hôm nay" selected={Boolean(from && from === to && from === dutyToday())} onPress={() => { const today = dutyToday(); setFrom(today); setTo(today); }} />
-        <Chip label="Báo cáo doanh thu thuê xe" onPress={() => router.push("/staff-sales")} />
-        <Chip label="Danh sách TK" onPress={() => router.push({ pathname: '/cashbook-accounts', params: { store, status: accountStatus } })} />
-        {session!.user.permissions.includes('finance.write') && <Chip label="Thêm tài khoản" onPress={() => router.push({ pathname: '/cashbook-account-editor/[kind]/[id]', params: { kind: 'cash', id: 'new', store } })} />}
+        <Chip label={toolsOpen ? "Thu gọn" : "Tác vụ"} selected={toolsOpen} onPress={() => setToolsOpen(value => !value)} />
+      </View>
+      {toolsOpen && <Card style={{ gap: 8, padding: 12 }}>
+        <Button secondary size="sm" label="Báo cáo doanh thu thuê xe" onPress={() => router.push("/staff-sales")} />
+        <Button secondary size="sm" label="Danh sách tài khoản" onPress={() => router.push({ pathname: '/cashbook-accounts', params: { store, status: accountStatus } })} />
+        {session!.user.permissions.includes('finance.write') && <Button secondary size="sm" label="Thêm tài khoản" onPress={() => router.push({ pathname: '/cashbook-account-editor/[kind]/[id]', params: { kind: 'cash', id: 'new', store } })} />}
+        <FileExportButton key={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} label="Tải Excel theo bộ lọc" disabled={!valid || query.isFetching || query.isError || !data || (data.income.total + data.expense.total) === 0 || input.trim() !== search.trim()} load={signal => api!.cashbookExcel(new URLSearchParams({ store_id: store, search, actor, from, to }).toString(), signal)} />
         {session!.user.permissions.includes("settings.write") && (
           <Chip
             label={selectMode ? `Xong chọn (${selected.size})` : "Chọn xóa phiếu"}
             selected={selectMode}
             onPress={() => {
+              setToolsOpen(false);
               if (selectMode) setSelected(new Map());
               setSelectMode(v => !v);
             }}
           />
         )}
-      </ScrollView>
-      <FileExportButton key={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} label="Tải Excel theo bộ lọc" disabled={!valid || query.isFetching || query.isError || !data || (data.income.total + data.expense.total) === 0 || input.trim() !== search.trim()} load={signal => api!.cashbookExcel(new URLSearchParams({ store_id: store, search, actor, from, to }).toString(), signal)} />
+      </Card>}
+      {selectMode && <Button secondary size="sm" label={"Kết thúc chọn phiếu (" + selected.size + ")"} onPress={() => { setSelected(new Map()); setSelectMode(false); }} />}
       {open && <Card style={{ gap: 10 }}>
         <FormField label="Tìm phiếu thu chi" value={input} onChangeText={setInput} maxLength={300} />
         <ChoiceField label="Cơ sở sổ quỹ" value={store} choices={[...(canReadAll ? [{ value: "all", label: "Tất cả cơ sở" }] : []), ...stores.map(row => ({ value: String(row.id), label: row.name }))]} searchable onChange={value => { setStore(value); setActor(""); }} />
         <ChoiceField label="Người thực hiện" value={actor} choices={[{ value: "", label: "Tất cả người thực hiện" }, ...(data?.actors || []).map(([value, label]) => ({ value, label }))]} searchable onChange={setActor} />
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={setFrom} /></View>
-          <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={setTo} /></View>
+        <View style={{ flexDirection: stackHeaders ? "column" : "row", gap: 8 }}>
+          <View style={{ flex: stackHeaders ? undefined : 1 }}><DateField label="Từ ngày" value={from} onChange={setFrom} /></View>
+          <View style={{ flex: stackHeaders ? undefined : 1 }}><DateField label="Đến ngày" value={to} onChange={setTo} /></View>
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Button size="sm" equalWidth secondary label="Hôm nay" onPress={() => { const today = dutyToday(); setFrom(today); setTo(today); }} />
@@ -134,20 +167,25 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
         {!valid && <InlineError message="Đến ngày phải bằng hoặc sau Từ ngày." />}
       </Card>}
       <Card style={{ gap: 10 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>Tổng hợp thu chi</Text>
-          <Pressable accessibilityRole="button" onPress={() => setExpanded(value => !value)}>
-            <Text style={{ color: theme.primary, fontSize: 13, fontWeight: "700" }}>{expanded ? "Thu gọn" : "Đối chiếu chi tiết"}</Text>
+        <View style={{ flexDirection: stackHeaders ? "column" : "row", justifyContent: "space-between", alignItems: stackHeaders ? "flex-start" : "center", gap: 6 }}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: summaryOpen }} onPress={() => setSummaryOpen(v => !v)}
+            style={{ flexDirection: "row", gap: 8, alignItems: "center", minHeight: 44 }}>
+            <Text accessibilityRole="header" style={{ flexShrink: 1, color: theme.text, fontSize: 16, fontWeight: '800' }}>Tổng hợp thu chi</Text>
+            <ChevronDown size={16} color={theme.muted} style={{ transform: [{ rotate: summaryOpen ? "180deg" : "0deg" }] }} />
           </Pressable>
+          {summaryOpen && <Pressable accessibilityRole="button" hitSlop={6} accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}>
+            <Text style={{ color: theme.primary, fontSize: 13, fontWeight: "700" }}>{expanded ? "Ẩn chi tiết" : "Đối chiếu chi tiết"}</Text>
+          </Pressable>}
         </View>
-        <View style={{ flexDirection: summaryColumns ? "row" : "column", gap: 8 }}>
+        {query.isError && data && <InlineError message="Chưa cập nhật được sổ quỹ. Kéo xuống để thử lại trước khi đối chiếu." />}
+        {summaryOpen && <View style={{ flexDirection: summaryColumns ? "row" : "column", gap: 8 }}>
           {[
             { label: "Doanh thu thuê xe", amount: totals?.revenue, color: theme.text },
             { label: "Tổng thu thực tế", amount: totals?.income, color: theme.success },
             { label: "Tổng chi thực tế", amount: totals?.expense, color: theme.danger },
           ].map(metric => (
             <View key={metric.label} style={{
-              ...(summaryColumns ? { flex: 1, minWidth: 0 } : { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }),
+              ...(summaryColumns ? { flex: 1, minWidth: 0 } : !stackHeaders && { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }),
               paddingHorizontal: 10, paddingVertical: 10, borderRadius: 10, backgroundColor: theme.background,
               borderWidth: 1, borderColor: theme.border, rowGap: 4, columnGap: 8,
             }}>
@@ -157,21 +195,21 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
               </Text>
             </View>
           ))}
-        </View>
-        {expanded && <View style={{ gap: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: theme.border }}><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18, marginBottom: 4 }}>Ba số tổng tính theo khoản thuê xe đã thu / hoàn thực tế. Tiền cọc chưa trả và khoản chưa thu chưa tính vào chi.</Text>
+        </View>}
+        {summaryOpen && expanded && <View style={{ gap: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: theme.border }}><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18, marginBottom: 4 }}>Ba số tổng tính theo khoản thuê xe đã thu / hoàn thực tế. Tiền cọc chưa trả và khoản chưa thu chưa tính vào chi.</Text>
           {details.map(([key, label]) => <KeyValueRow key={key} label={label} value={data ? money(data.breakdown[key]) : "—"} />)}
           <KeyValueRow label="Tổng tất cả phiếu thu" strong valueColor={theme.success} value={data ? money(data.income.amount) : "—"} />
           <KeyValueRow label="Tổng tất cả phiếu chi" strong valueColor={theme.danger} value={data ? money(data.expense.amount) : "—"} />
         </View>}
       </Card>
       <Card style={{ gap: 10 }}>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: accountsOpen }} onPress={() => setAccountsOpen(v => !v)} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <View style={{ flex: 1, gap: 2 }}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: accountsOpen }} onPress={() => setAccountsOpen(v => !v)} style={{ flexDirection: stackHeaders ? "column" : "row", justifyContent: "space-between", alignItems: stackHeaders ? "stretch" : "center", gap: 8 }}>
+          <View style={{ flex: stackHeaders ? 0 : 1, gap: 2 }}>
             <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 15.5, fontWeight: '800' }}>Số dư két & tài khoản{accounts.data ? ` (${balances.length})` : ''}</Text>
             <Text style={{ color: theme.muted, fontSize: 12 }}>Chạm để {accountsOpen ? 'thu gọn' : 'xem chi tiết từng tài khoản & xuất Excel'}</Text>
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            {accounts.data && <Text style={{ color: theme.text, fontWeight: '800', fontSize: 15 }}>{money(balances.reduce((sum, row) => sum + row.balance, 0))}</Text>}
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+            {accounts.data && <Text numberOfLines={1} adjustsFontSizeToFit style={{ flexShrink: 1, color: theme.text, fontWeight: '800', fontSize: 15 }}>{money(balances.reduce((sum, row) => sum + row.balance, 0))}</Text>}
             <ChevronDown size={18} color={theme.muted} style={{ transform: [{ rotate: accountsOpen ? '180deg' : '0deg' }] }} accessible={false} />
           </View>
         </Pressable>
@@ -198,18 +236,19 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
       </Card>
       <SegmentedBar
         value={kind}
-        onChange={setKind}
+        onChange={switchLedger}
         options={[
           { value: "income", label: "Phiếu thu", count: data?.income.total },
           { value: "expense", label: "Phiếu chi", count: data?.expense.total },
         ]}
       />
       {selectMode && session!.user.permissions.includes("settings.write") && <Card style={{ gap: 8, padding: 12 }}>
+        <Text style={{ color: theme.muted, fontSize: 13 }}>Đổi bộ lọc sẽ bỏ chọn các phiếu. Có thể chọn nhiều trang cùng bộ lọc.</Text>
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <Button size="sm" equalWidth secondary label="Chọn cả trang" disabled={!current?.rows.length} onPress={() => setSelected(previous => { const next = new Map(previous); for (const row of current?.rows || []) next.set(row.id, row); return next; })} />
+          <Button size="sm" equalWidth secondary label="Chọn cả trang" disabled={!current?.rows.length || query.isError || query.isFetching || input.trim() !== search.trim()} onPress={() => setSelected(previous => { const next = new Map(previous); for (const row of current?.rows || []) next.set(row.id, row); return next; })} />
           {!!selected.size && <Button size="sm" equalWidth secondary label={`Bỏ chọn (${selected.size})`} onPress={() => setSelected(new Map())} />}
         </View>
-        <CashbookDeleteActions key="voucher-delete-actions" selected={[...selected.values()].map(row => ({ id: row.id, amount: row.amount ?? 0 }))} filters={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} type={kind} disabled={!valid || query.isPending || query.isFetching || query.isError || input.trim() !== search.trim()} onDeleted={() => { setSelected(new Map()); setSelectMode(false); }} />
+        <CashbookDeleteActions storeLabel={storeLabel} period={period} selected={[...selected.values()].map(row => ({ id: row.id, store: row.storeName || storeLabel, amount: row.amount ?? 0 }))} filters={new URLSearchParams({ store_id: store, search, actor, from, to }).toString()} type={kind} disabled={!valid || query.isPending || query.isFetching || query.isError || input.trim() !== search.trim()} onDeleted={() => { setSelected(new Map()); setSelectMode(false); }} />
       </Card>}
       {query.isError && <InlineError message={query.error.message} />}
     </View>}

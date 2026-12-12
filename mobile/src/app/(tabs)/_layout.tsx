@@ -12,16 +12,24 @@ import {
 import { useSession } from "@/providers/session";
 import { isRestrictedCallRole } from "../../../../shared/access-permissions";
 import { useTheme } from "@/theme";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Text, useWindowDimensions } from "react-native";
+import { Text } from "react-native";
+import { useTextLayout } from "@/hooks/use-text-layout";
+
+const maxLabelScale = 1.4;
+
 export default function TabLayout() {
   const cache = useQueryClient();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
+  const { safeWidth, scale, insets } = useTextLayout();
   const { session } = useSession();
   const permissions = session?.user.permissions || [];
   const restrictedCall = isRestrictedCallRole(session?.user);
+  const tabCount = (restrictedCall ? 1 : 2) + ["vehicles.read", "contracts.read", "customers.read"]
+    .filter((permission) => permissions.includes(permission)).length;
+  const labelScale = Math.min(maxLabelScale, scale);
+  const twoLines = safeWidth / tabCount < 70 * labelScale;
+  const labelHeight = Math.ceil(16 * labelScale * (twoLines ? 2 : 1));
+  const bottomPadding = Math.max(insets.bottom, 8);
   return (
     <Tabs
       screenListeners={({ route }) => ({
@@ -40,17 +48,19 @@ export default function TabLayout() {
         tabBarStyle: {
           backgroundColor: theme.surface,
           borderTopColor: theme.border,
-          height: 84 + Math.max(0, fontScale - 1) * 32 + insets.bottom,
-          paddingTop: 8,
-          paddingBottom: Math.max(insets.bottom, 8),
+          height: 42 + labelHeight + bottomPadding,
+          paddingTop: 5,
+          paddingBottom: bottomPadding,
         },
-        tabBarLabelStyle: { fontSize: 11.5, lineHeight: 15, fontWeight: "600" },
+        tabBarLabelPosition: "below-icon",
         tabBarLabel: ({ color, children }) => (
           <Text
-            maxFontSizeMultiplier={1.15}
-            style={{ color, fontSize: 11, lineHeight: 14, fontWeight: '600', textAlign: 'center', maxWidth: '100%' }}
+            maxFontSizeMultiplier={maxLabelScale}
+            numberOfLines={twoLines ? 2 : 1}
+            adjustsFontSizeToFit
+            style={{ color, fontSize: 11, fontWeight: "600", textAlign: "center", maxWidth: "100%" }}
           >
-            {children}
+            {twoLines ? children.replace(" ", "\n") : children}
           </Text>
         ),
         tabBarHideOnKeyboard: true,
@@ -61,6 +71,7 @@ export default function TabLayout() {
         name="index"
         options={{
           title: "Thao tác",
+          tabBarAccessibilityLabel: "Thao tác",
           href: restrictedCall ? null : undefined,
           tabBarIcon: ({ color, size }) => (
             <House color={color} size={size} />
@@ -71,6 +82,7 @@ export default function TabLayout() {
         name="vehicles"
         options={{
           title: "Danh sách xe",
+          tabBarAccessibilityLabel: "Danh sách xe",
           href: permissions.includes("vehicles.read") ? undefined : null,
           tabBarIcon: ({ color, size }) => (
             <CarFront color={color} size={size} />
@@ -81,6 +93,7 @@ export default function TabLayout() {
         name="contracts"
         options={{
           title: "Hợp đồng",
+          tabBarAccessibilityLabel: "Hợp đồng",
           href: permissions.includes("contracts.read") ? undefined : null,
           tabBarIcon: ({ color, size }) => <Files color={color} size={size} />,
         }}
@@ -89,6 +102,7 @@ export default function TabLayout() {
         name="customers"
         options={{
           title: "Khách hàng",
+          tabBarAccessibilityLabel: "Khách hàng",
           href: permissions.includes("customers.read") ? undefined : null,
           tabBarIcon: ({ color, size }) => (
             <UsersRound color={color} size={size} />
@@ -99,6 +113,7 @@ export default function TabLayout() {
         name="account"
         options={{
           title: "Tài khoản",
+          tabBarAccessibilityLabel: "Tài khoản",
           tabBarIcon: ({ color, size }) => (
             <CircleUserRound color={color} size={size} />
           ),

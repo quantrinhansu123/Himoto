@@ -1,5 +1,6 @@
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,7 @@ import { Image } from "expo-image";
 import { AlertCircle, Check, ChevronLeft, ChevronRight, Info } from "lucide-react-native";
 import type { PropsWithChildren, ReactNode } from "react";
 import { haptics } from "@/lib/haptics";
+import { useTextLayout } from "@/hooks/use-text-layout";
 import { cardShadow, statuses, useTheme } from "@/theme";
 
 export function Brand({ small = false }: { small?: boolean }) {
@@ -140,15 +142,18 @@ export function KeyValueRow({
   selectable?: boolean;
 }) {
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const stacked = textWidth < 320;
   const display =
     value === null || value === undefined || value === "" ? "—" : String(value);
   return (
-    <View style={styles.kvRow}>
-      <Text style={[styles.kvLabel, { color: theme.muted }]}>{label}</Text>
+    <View style={[styles.kvRow, stacked && { flexDirection: "column", gap: 2 }]}>
+      <Text style={[styles.kvLabel, stacked && { maxWidth: "100%" }, { color: theme.muted }]}>{label}</Text>
       <Text
         selectable={selectable}
         style={[
           styles.kvValue,
+          stacked && { flex: 0, textAlign: "left", maxWidth: "100%" },
           {
             color: valueColor || theme.text,
             fontWeight: strong || emphasize ? "700" : "600",
@@ -233,6 +238,8 @@ export function SegmentedBar<T extends string>({
 }) {
   const theme = useTheme();
   const list = options ?? items ?? [];
+  const { textWidth } = useTextLayout();
+  const stacked = !scrollable && list.length * 95 > textWidth;
   const content = list.map((opt) => {
     const active = opt.value === value;
     return (
@@ -244,7 +251,7 @@ export function SegmentedBar<T extends string>({
         onPress={() => onChange(opt.value)}
         style={({ pressed }) => [
           styles.segmentItem,
-          !scrollable && { flex: 1, paddingHorizontal: 6 },
+          !scrollable && !stacked && { flex: 1, paddingHorizontal: 6 },
           {
             backgroundColor: active ? theme.surface : "transparent",
             borderColor: active ? theme.border : "transparent",
@@ -294,7 +301,7 @@ export function SegmentedBar<T extends string>({
         {
           backgroundColor: theme.background,
           borderColor: theme.border,
-          flexDirection: "row",
+          flexDirection: stacked ? "column" : "row",
           padding: 3,
           gap: 4,
         },
@@ -375,9 +382,11 @@ export function SectionHeader({
   right?: ReactNode;
 }) {
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const stacked = Boolean(right) && textWidth < 340;
   return (
-    <View style={styles.sectionHeader}>
-      <View style={{ flex: 1, gap: 2 }}>
+    <View style={[styles.sectionHeader, stacked && { flexDirection: "column", alignItems: "stretch", gap: 8 }]}>
+      <View style={{ flex: stacked ? 0 : 1, gap: 2 }}>
         <Text
           accessibilityRole="header"
           style={{ color: theme.text, fontSize: 18, fontWeight: "800" }}
@@ -466,6 +475,8 @@ export function PaginationBar({
   onNext?: () => void;
 }) {
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const iconOnly = textWidth < 340;
   const isDisabled = disabled || loading;
   const canPrev = page > 1 && !isDisabled;
   const canNext =
@@ -504,6 +515,7 @@ export function PaginationBar({
         onPress={() => (onPrev ? onPrev() : onChange?.(page - 1))}
         style={({ pressed }) => [
           styles.pageBtn,
+          iconOnly && styles.pageIcon,
           {
             borderColor: theme.border,
             backgroundColor: theme.background,
@@ -512,9 +524,9 @@ export function PaginationBar({
         ]}
       >
         <ChevronLeft size={16} color={theme.text} accessible={false} />
-        <Text style={{ color: theme.text, fontSize: 13, fontWeight: "700" }}>
+        {!iconOnly && <Text style={{ color: theme.text, fontSize: 13, fontWeight: "700" }}>
           Trước
-        </Text>
+        </Text>}
       </Pressable>
       <Text
         style={{
@@ -534,6 +546,7 @@ export function PaginationBar({
         onPress={() => (onNext ? onNext() : onChange?.(page + 1))}
         style={({ pressed }) => [
           styles.pageBtn,
+          iconOnly && styles.pageIcon,
           {
             borderColor: theme.border,
             backgroundColor: theme.background,
@@ -541,9 +554,9 @@ export function PaginationBar({
           },
         ]}
       >
-        <Text style={{ color: theme.text, fontSize: 13, fontWeight: "700" }}>
+        {!iconOnly && <Text style={{ color: theme.text, fontSize: 13, fontWeight: "700" }}>
           Sau
-        </Text>
+        </Text>}
         <ChevronRight size={16} color={theme.text} accessible={false} />
       </Pressable>
     </View>
@@ -780,7 +793,7 @@ export function StatusBadge({
       ]}
     >
       <View style={[styles.badgeDot, { backgroundColor: color }]} />
-      <Text style={{ color, fontSize: 12, fontWeight: "700", lineHeight: 16 }}>
+      <Text style={{ color, fontSize: 12, fontWeight: "700", lineHeight: 16, flexShrink: 1 }}>
         {label || statuses[status] || status || "Chưa xác định"}
       </Text>
     </View>
@@ -806,7 +819,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   buttonSmall: {
-    minHeight: 38,
+    minHeight: Platform.OS === "android" ? 48 : 44,
     borderRadius: 9,
     paddingVertical: 8,
     paddingHorizontal: 12,
@@ -838,7 +851,7 @@ const styles = StyleSheet.create({
   kvLabel: { fontSize: 13, lineHeight: 19, flexShrink: 0, maxWidth: "46%" },
   kvValue: { fontSize: 13.5, lineHeight: 19, textAlign: "right", flex: 1, flexShrink: 1 },
   chip: {
-    minHeight: 36,
+    minHeight: Platform.OS === "android" ? 48 : 44,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
@@ -852,7 +865,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
   },
   segmentItem: {
-    minHeight: 36,
+    minHeight: Platform.OS === "android" ? 48 : 44,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
@@ -892,6 +905,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     borderRadius: 999,
     flexShrink: 0,
+    maxWidth: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -910,7 +924,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   pageBtn: {
-    minHeight: 38,
+    minHeight: 48,
     paddingHorizontal: 11,
     borderRadius: 9,
     borderWidth: 1,
@@ -918,6 +932,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
   },
+  pageIcon: { width: 48, justifyContent: "center" },
   actionRow: {
     flexDirection: "row",
     alignItems: "center",

@@ -28,11 +28,14 @@ import { PendingWriteRecovery } from "@/components/pending-write-recovery";
 import { ManagementDrawer } from "@/components/management-drawer";
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { useTextLayout } from "@/hooks/use-text-layout";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, roles, useTheme } from "@/theme";
 
 export default function Account() {
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const stacked = textWidth < 320;
   const { api, session, logout, restore } = useSession();
   const workspace = useWorkspace();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -138,13 +141,13 @@ export default function Account() {
       >
         <View
           style={{
-            flexDirection: "row",
+            flexDirection: stacked ? "column" : "row",
             justifyContent: "space-between",
-            alignItems: "center",
+            alignItems: stacked ? "flex-start" : "center",
             gap: 10,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: stacked ? 0 : 1 }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Mở danh mục quản lý"
@@ -165,7 +168,8 @@ export default function Account() {
             </Pressable>
             <Text
               accessibilityRole="header"
-              style={{ color: theme.text, fontSize: 22, fontWeight: "800" }}
+              maxFontSizeMultiplier={1.8}
+              style={{ color: theme.text, fontSize: 22, fontWeight: "800", flexShrink: 1 }}
             >
               Tài khoản
             </Text>
@@ -177,7 +181,7 @@ export default function Account() {
 
         {/* Enterprise Profile Hero Card */}
         <Card style={{ gap: 12, padding: 16 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 13 }}>
+          <View style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: 13 }}>
             <View
               style={{
                 width: 52,
@@ -189,6 +193,9 @@ export default function Account() {
               }}
             >
               <Text
+                maxFontSizeMultiplier={1.25}
+                numberOfLines={1}
+                adjustsFontSizeToFit
                 style={{
                   color: theme.primaryText,
                   fontSize: 18,
@@ -198,7 +205,7 @@ export default function Account() {
                 {initials || "HM"}
               </Text>
             </View>
-            <View style={{ flex: 1, gap: 3 }}>
+            <View style={{ flex: stacked ? 0 : 1, gap: 3, maxWidth: "100%" }}>
               <Text
                 style={{ color: theme.text, fontSize: 18, fontWeight: "800" }}
               >

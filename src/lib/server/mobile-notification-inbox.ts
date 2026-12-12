@@ -185,7 +185,7 @@ export async function updateMobilePushPreferences(
     const updated = await db.query(
       `UPDATE himoto.management_mobile_push_devices
        SET preferences = $2::jsonb, updated_at = now()
-       WHERE session_id = $1
+       WHERE session_id = $1 AND enabled
        RETURNING enabled, preferences`,
       [sessionId, JSON.stringify(prefs)],
     );

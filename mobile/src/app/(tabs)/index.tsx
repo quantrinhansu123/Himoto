@@ -41,6 +41,7 @@ import { Brand, Button, Card, InlineError } from "@/components/ui";
 import { useSession } from "@/providers/session";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { useTextLayout } from "@/hooks/use-text-layout";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { haptics } from "@/lib/haptics";
 import { cardShadow, money, useTheme, roles } from "@/theme";
@@ -51,6 +52,10 @@ import { hasMobileRevenueAccess, isRestrictedCallRole } from "../../../../shared
 
 export default function Overview() {
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const singleColumn = textWidth < 360;
+  const stackRevenue = textWidth < 400;
+  const largeText = textWidth < 300;
   const { session, switchStore, api, restore } = useSession();
   const workspace = useWorkspace();
   const [plate, setPlate] = useState("");
@@ -202,6 +207,62 @@ export default function Overview() {
       ...(canViewRevenue ? [monthKpiQuery.refetch(), todayKpiQuery.refetch()] : []),
     ]);
   });
+  const revenueScope = revenueStoreParam === "all" ? "Toàn bộ cơ sở"
+    : branchStores?.find(item => String(item.id) === revenueStoreParam)?.name
+      ?? workspace.data?.stores?.find(item => String(item.id) === revenueStoreParam)?.name
+      ?? "Cơ sở được phân công";
+  const revenueError = monthKpiQuery.isError || todayKpiQuery.isError;
+  const lastRevenueUpdate = Math.min(monthKpiQuery.dataUpdatedAt, todayKpiQuery.dataUpdatedAt);
+  const showRevenueFirst = !largeText && ["admin", "branch_manager", "ownership_manager"].includes(session?.user.role || "");
+  const revenueCard = canViewRevenue && (
+    <Card style={{ padding: 14, gap: 10 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={"Mở tổng quan doanh thu, " + revenueScope}
+        onPress={() => router.push("/dashboard")}
+        style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={[styles.revenueIcon, { backgroundColor: theme.tint }]}>
+            <TrendingUp size={16} color={theme.primary} />
+          </View>
+          <Text maxFontSizeMultiplier={2} style={{ flex: 1, color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
+            Tổng quan doanh thu
+          </Text>
+          {!singleColumn && (
+            <Text style={{ color: theme.primary, fontSize: 12.5, fontWeight: "700" }}>
+              Chi tiết
+            </Text>
+          )}
+          <ChevronRight size={largeText ? 21 : 15} color={theme.primary} accessible={false} />
+        </View>
+        <Text style={{ color: theme.muted, fontSize: 13, marginTop: 4 }}>{revenueScope}</Text>
+      </Pressable>
+      {revenueError && <>
+        <InlineError message={lastRevenueUpdate
+          ? "Chưa cập nhật được doanh thu. Dữ liệu lúc " + new Date(lastRevenueUpdate).toLocaleString("vi-VN")
+          : "Chưa tải đủ số liệu doanh thu."} />
+        <Button size="sm" secondary label="Thử lại" loading={monthKpiQuery.isFetching || todayKpiQuery.isFetching}
+          onPress={() => { void monthKpiQuery.refetch(); void todayKpiQuery.refetch(); }} />
+      </>}
+      {(monthKpiQuery.data || todayKpiQuery.data) ? (
+        <View style={{ flexDirection: stackRevenue ? "column" : "row", gap: 10 }}>
+          {[
+            { label: "Doanh thu tháng này", value: monthKpiQuery.data?.total?.revenue, color: theme.text, flex: 1.35, currency: true },
+            { label: "Doanh thu hôm nay", value: todayKpiQuery.data?.total?.revenue, color: theme.success, flex: 1.05, currency: true },
+            { label: "HĐ mới tháng", value: monthKpiQuery.data?.total?.contracts, color: theme.text, flex: 0.72, currency: false },
+          ].map(({ label, value, color, flex, currency }) => (
+            <View key={label} style={stackRevenue ? [styles.revenueRow, largeText && styles.revenueColumn, { borderTopColor: theme.border }] : { flex, gap: 2 }}>
+              <Text style={{ color: theme.muted, fontSize: stackRevenue ? 12.5 : 11.5 }}>{label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={{ maxWidth: "100%", color, fontSize: 16.5, fontWeight: "800", fontVariant: ["tabular-nums"] }}>
+                {typeof value === "number" ? (currency ? money(value) : value.toLocaleString("vi-VN")) : "—"}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : !revenueError && <Text style={{ color: theme.muted }}>Đang tải doanh thu…</Text>}
+    </Card>
+  );
 
   return (
     <SafeAreaView
@@ -265,9 +326,10 @@ export default function Overview() {
                     top: -5,
                     right: -5,
                     minWidth: 19,
-                    height: 19,
-                    borderRadius: 10,
+                    minHeight: 19,
+                    borderRadius: 999,
                     paddingHorizontal: 4,
+                    paddingVertical: 1,
                     backgroundColor: theme.primary,
                     alignItems: "center",
                     justifyContent: "center",
@@ -276,10 +338,12 @@ export default function Overview() {
                   }}
                 >
                   <Text
+                    maxFontSizeMultiplier={1.25}
                     style={{
                       color: theme.primaryText,
                       fontSize: 10.5,
                       fontWeight: "800",
+                      includeFontPadding: false,
                     }}
                   >
                     {unreadNotifications > 99 ? "99+" : unreadNotifications}
@@ -295,30 +359,29 @@ export default function Overview() {
           <View style={{ gap: 2 }}>
             <Text
               accessibilityRole="header"
+              maxFontSizeMultiplier={2}
+              numberOfLines={1}
+              adjustsFontSizeToFit
               style={[styles.pageTitle, { color: theme.text }]}
             >
               Thao tác nhanh
             </Text>
-            <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 18 }}>
-              Chấm công, làm hợp đồng và xử lý xe tại quầy.
-            </Text>
+
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text style={{ color: theme.text, fontSize: 15, fontWeight: "700" }}>
-              {session?.user.name}
-            </Text>
-            <Text style={{ color: theme.muted, fontSize: 13 }}>·</Text>
-            <Text style={{ color: theme.muted, fontSize: 13 }}>
-              {roles[session?.user.role || ""] || "Nhân viên"}
-            </Text>
-          </View>
+          <Text style={{ color: theme.muted, fontSize: 13 }}>
+            {!!session?.user.name && <>
+              <Text style={{ color: theme.text, fontSize: 15, fontWeight: "700" }}>{session.user.name}</Text>
+              {" · "}
+            </>}
+            {roles[session?.user.role || ""] || "Nhân viên"}
+          </Text>
         </View>
 
         {/* Branch Pin & Quick Switcher Card */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Chọn cơ sở làm việc"
+          accessibilityLabel={"Cơ sở vận hành, " + currentStoreLabel}
           disabled={!canSwitchStore}
           onPress={() => setStoreModalOpen(true)}
           style={({ pressed }) => [
@@ -350,81 +413,7 @@ export default function Overview() {
           )}
         </Pressable>
 
-        {/* Thẻ Tổng quan doanh thu dành cho Quản lý / Admin (khớp 100% Dashboard Tháng này) */}
-        {canViewRevenue &&
-          (typeof monthKpiQuery.data?.total?.revenue === "number" ||
-            typeof todayKpiQuery.data?.total?.revenue === "number") && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Mở Tổng quan giao dịch tháng này"
-            onPress={() => router.push("/dashboard")}
-            style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
-          >
-            <Card style={{ padding: 14, gap: 10 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <View
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 8,
-                      backgroundColor: theme.tint,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <TrendingUp size={16} color={theme.primary} />
-                  </View>
-                  <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "800" }}>
-                    Tổng quan doanh thu
-                  </Text>
-                </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                  <Text style={{ color: theme.primary, fontSize: 12.5, fontWeight: "700" }}>
-                    Chi tiết
-                  </Text>
-                  <ChevronRight size={15} color={theme.primary} />
-                </View>
-              </View>
-              <View style={{ flexDirection: "row", gap: 10 }}>
-                <View style={{ flex: 1.35, gap: 2 }}>
-                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Doanh thu tháng này</Text>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.72}
-                    style={{ color: theme.text, fontSize: 16.5, fontWeight: "800" }}
-                  >
-                    {typeof monthKpiQuery.data?.total?.revenue === "number"
-                      ? money(monthKpiQuery.data.total.revenue)
-                      : "—"}
-                  </Text>
-                </View>
-                <View style={{ flex: 1.05, gap: 2 }}>
-                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>Doanh thu hôm nay</Text>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.72}
-                    style={{ color: theme.success, fontSize: 16.5, fontWeight: "800" }}
-                  >
-                    {typeof todayKpiQuery.data?.total?.revenue === "number"
-                      ? money(todayKpiQuery.data.total.revenue)
-                      : "—"}
-                  </Text>
-                </View>
-                <View style={{ flex: 0.72, gap: 2 }}>
-                  <Text style={{ color: theme.muted, fontSize: 11.5 }}>HĐ mới tháng</Text>
-                  <Text style={{ color: theme.text, fontSize: 16.5, fontWeight: "800" }}>
-                    {typeof monthKpiQuery.data?.total?.contracts === "number"
-                      ? monthKpiQuery.data.total.contracts.toLocaleString("vi-VN")
-                      : "—"}
-                  </Text>
-                </View>
-              </View>
-            </Card>
-          </Pressable>
-        )}
+        {showRevenueFirst && revenueCard}
 
         {/* Quick Action Cards chuẩn Web OperationsPage — tự cân hàng khi số ô lẻ */}
         <View style={{ gap: 12 }}>
@@ -557,11 +546,13 @@ export default function Overview() {
                   ]
                 : []),
             ];
+            const order = ["draft-new", "return", "renew", "attendance", "call-queue", "battery", "vehicles", "backfill"];
+            quickActions.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
             const hasOddTail = quickActions.length % 2 === 1;
             return (
               <View style={styles.grid}>
                 {quickActions.map((item, idx) => {
-                  const fullRow = hasOddTail && idx === quickActions.length - 1;
+                  const fullRow = singleColumn || (hasOddTail && idx === quickActions.length - 1);
                   return (
                     <Pressable
                       key={item.key}
@@ -617,6 +608,7 @@ export default function Overview() {
             );
           })()}
         </View>
+        {!showRevenueFirst && revenueCard}
 
         {/* Khung Nhận trả / xử lý xe nhanh theo biển số / SĐT */}
         {grants.includes("contracts.read") && (
@@ -631,10 +623,11 @@ export default function Overview() {
                 Gõ biển số hoặc SĐT để mở thẳng Trả xe, Gia hạn hoặc Xem hợp đồng
               </Text>
             </View>
-            <View style={{ flexDirection: "row", gap: 8 }}>
+            <View style={{ flexDirection: singleColumn ? "column" : "row", gap: 8 }}>
               <View
                 style={[
                   styles.searchBox,
+                  !singleColumn && { flex: 1 },
                   {
                     backgroundColor: theme.surface,
                     borderColor: theme.controlBorder,
@@ -645,7 +638,8 @@ export default function Overview() {
                 <TextInput
                   value={plate}
                   onChangeText={setPlate}
-                  placeholder="VD: 34C1-358.49 hoặc 09..."
+                  accessibilityLabel="Tìm theo biển số hoặc số điện thoại"
+                  placeholder={largeText ? "Biển số / SĐT" : "VD: 34C1-358.49 hoặc 09..."}
                   placeholderTextColor={theme.muted}
                   returnKeyType="search"
                   onSubmitEditing={handleQuickReturn}
@@ -657,7 +651,7 @@ export default function Overview() {
                   }}
                 />
                 {!!plate && (
-                  <Pressable onPress={() => setPlate("")} hitSlop={8}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => setPlate("")} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}>
                     <X size={18} color={theme.muted} />
                   </Pressable>
                 )}
@@ -669,9 +663,9 @@ export default function Overview() {
               />
             </View>
             {plate.trim().length > 0 && (
-              <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ flexDirection: singleColumn ? "column" : "row", gap: 8 }}>
                 {grants.includes("contracts.renew") && (
-                  <View style={{ flex: 1 }}>
+                  <View style={!singleColumn && { flex: 1 }}>
                     <Button
                       size="sm"
                       secondary
@@ -681,7 +675,7 @@ export default function Overview() {
                     />
                   </View>
                 )}
-                <View style={{ flex: 1 }}>
+                <View style={!singleColumn && { flex: 1 }}>
                   <Button
                     size="sm"
                     secondary
@@ -704,75 +698,43 @@ export default function Overview() {
               Theo dõi vận hành
             </Text>
             <View style={{ gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Xem hợp đồng đang thuê"
-                onPress={() =>
-                  router.push({
+              {([
+                { action: "active", label: "Hợp đồng đang thuê", description: "Đang lưu thông và cần theo dõi", color: theme.primary },
+                { action: "overdue", label: "Hợp đồng quá hạn", description: "Chưa trả xe hoặc trễ thanh toán", color: theme.danger },
+              ] as const).map(({ action, label, description, color }) => (
+                <Pressable
+                  key={action}
+                  accessibilityRole="button"
+                  accessibilityLabel={action === "active" ? "Xem hợp đồng đang thuê" : "Xem hợp đồng quá hạn"}
+                  onPress={() => router.push({
                     pathname: "/operation-contracts/[action]",
-                    params: { action: "active", store: selectedStore },
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.statCard,
-                  {
-                    borderColor: theme.border,
-                    backgroundColor: theme.surface,
-                    opacity: pressed ? 0.75 : 1,
-                  },
-                ]}
-              >
-                <Text style={[styles.statNumber, { color: theme.primary }]}>
-                  {operationsQuery.data
-                    ? operationsQuery.data.active.toLocaleString("vi-VN")
-                    : "—"}
-                </Text>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[styles.statLabel, { color: theme.text }]}>
-                    Hợp đồng đang thuê
-                  </Text>
-                  <Text style={{ color: theme.muted, fontSize: 13 }}>
-                    Đang lưu thông và cần theo dõi
-                  </Text>
-                </View>
-                <ChevronRight size={18} color={theme.muted} />
-              </Pressable>
+                    params: { action, store: selectedStore },
+                  })}
+                  style={({ pressed }) => [
+                    styles.statCard,
+                    largeText && styles.stackedStat,
+                    {
+                      borderColor: theme.border,
+                      backgroundColor: theme.surface,
+                      opacity: pressed ? 0.75 : 1,
+                    },
+                  ]}
+                >
+                  <View style={largeText && styles.statHeading}>
+                    <Text style={[styles.statNumber, { color }]}>
+                      {operationsQuery.data?.[action].toLocaleString("vi-VN") ?? "—"}
+                    </Text>
+                    {largeText && <ChevronRight size={18} color={theme.muted} />}
+                  </View>
+                  <View style={{ flex: largeText ? 0 : 1, gap: 2 }}>
+                    <Text style={[styles.statLabel, { color: theme.text }]}>{label}</Text>
+                    <Text style={{ color: theme.muted, fontSize: 13 }}>{description}</Text>
+                  </View>
+                  {!largeText && <ChevronRight size={18} color={theme.muted} />}
+                </Pressable>
+              ))}
 
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Xem hợp đồng quá hạn"
-                onPress={() =>
-                  router.push({
-                    pathname: "/operation-contracts/[action]",
-                    params: { action: "overdue", store: selectedStore },
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.statCard,
-                  {
-                    borderColor: theme.border,
-                    backgroundColor: theme.surface,
-                    opacity: pressed ? 0.75 : 1,
-                  },
-                ]}
-              >
-                <Text style={[styles.statNumber, { color: theme.danger }]}>
-                  {operationsQuery.data
-                    ? operationsQuery.data.overdue.toLocaleString("vi-VN")
-                    : "—"}
-                </Text>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[styles.statLabel, { color: theme.text }]}>
-                    Hợp đồng quá hạn
-                  </Text>
-                  <Text style={{ color: theme.muted, fontSize: 13 }}>
-                    Chưa trả xe hoặc trễ thanh toán
-                  </Text>
-                </View>
-                <ChevronRight size={18} color={theme.muted} />
-              </Pressable>
-
-              <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ flexDirection: singleColumn ? "column" : "row", gap: 8 }}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Tiếp tục hợp đồng nháp"
@@ -784,6 +746,7 @@ export default function Overview() {
                   }
                   style={({ pressed }) => [
                     styles.miniCard,
+                    !singleColumn && { flex: 1 },
                     {
                       borderColor: theme.border,
                       backgroundColor: theme.surface,
@@ -815,6 +778,7 @@ export default function Overview() {
                   }
                   style={({ pressed }) => [
                     styles.miniCard,
+                    !singleColumn && { flex: 1 },
                     {
                       borderColor: theme.border,
                       backgroundColor: theme.surface,
@@ -859,6 +823,7 @@ export default function Overview() {
                     onPress={() => router.push("/mid-shift-reports")}
                     style={({ pressed }) => [
                       styles.gridItem,
+                      singleColumn && styles.gridItemWide,
                       {
                         borderColor: theme.border,
                         backgroundColor: theme.surface,
@@ -888,6 +853,7 @@ export default function Overview() {
                     onPress={() => router.push("/shift-reports")}
                     style={({ pressed }) => [
                       styles.gridItem,
+                      singleColumn && styles.gridItemWide,
                       {
                         borderColor: theme.border,
                         backgroundColor: theme.surface,
@@ -917,6 +883,7 @@ export default function Overview() {
                     onPress={() => router.push("/cashbook")}
                     style={({ pressed }) => [
                       styles.gridItem,
+                      singleColumn && styles.gridItemWide,
                       {
                         borderColor: theme.border,
                         backgroundColor: theme.surface,
@@ -946,6 +913,7 @@ export default function Overview() {
                     onPress={() => router.push("/gps")}
                     style={({ pressed }) => [
                       styles.gridItem,
+                      singleColumn && styles.gridItemWide,
                       {
                         borderColor: theme.border,
                         backgroundColor: theme.surface,
@@ -1015,13 +983,13 @@ export default function Overview() {
           >
             <View style={styles.modalHeader}>
               <Text
-                style={{ color: theme.text, fontSize: 17, fontWeight: "700" }}
+                style={{ flexShrink: 1, color: theme.text, fontSize: 17, fontWeight: "700" }}
               >
                 Chọn cơ sở làm việc
               </Text>
-              <Pressable
+              <Pressable accessibilityRole="button" accessibilityLabel="Đóng chọn cơ sở"
                 onPress={() => setStoreModalOpen(false)}
-                hitSlop={8}
+                hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}
               >
                 <X size={20} color={theme.muted} />
               </Pressable>
@@ -1123,8 +1091,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   iconButton: {
-    width: 42,
-    height: 42,
+    width: 48,
+    height: 48,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 12,
@@ -1135,10 +1103,27 @@ const styles = StyleSheet.create({
   },
   pageTitle: {
     fontSize: 26,
-    lineHeight: 32,
     fontWeight: "800",
     letterSpacing: -0.5,
   },
+  revenueIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  revenueRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "center",
+    columnGap: 10,
+    rowGap: 3,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+  },
+  revenueColumn: { flexDirection: "column", alignItems: "stretch", flexWrap: "nowrap" },
   storePill: {
     borderWidth: 1,
     paddingVertical: 10,
@@ -1150,7 +1135,6 @@ const styles = StyleSheet.create({
     ...cardShadow,
   },
   searchBox: {
-    flex: 1,
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
@@ -1165,13 +1149,15 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   gridItem: {
-    width: "48.5%",
+    width: "48%",
+    flexGrow: 1,
     borderWidth: 1,
     borderRadius: 13,
     padding: 13,
     gap: 5,
     ...cardShadow,
   },
+  gridItemWide: { width: "100%" },
   gridItemFull: {
     width: "100%",
     flexDirection: "row",
@@ -1203,7 +1189,10 @@ const styles = StyleSheet.create({
     gap: 14,
     ...cardShadow,
   },
+  stackedStat: { flexDirection: "column", alignItems: "stretch", gap: 4 },
+  statHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   statNumber: {
+    flexShrink: 1,
     fontSize: 24,
     fontWeight: "800",
     minWidth: 44,
@@ -1214,7 +1203,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   miniCard: {
-    flex: 1,
     borderWidth: 1,
     borderRadius: 10,
     padding: 12,
@@ -1229,6 +1217,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   modalSheet: {
+    maxHeight: "90%",
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderTopWidth: 1,
@@ -1239,6 +1228,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 12,
     marginBottom: 14,
   },
   storeOption: {

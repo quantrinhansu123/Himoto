@@ -5,7 +5,7 @@ import { ownerDatabase } from './himoto-database';
 import { sessionUserById, isAdminAccount } from './management-session';
 import { MobileError } from './mobile-session';
 import { mobileBody } from './mobile-writes';
-import { mobilePushConfigured, sendMobilePush, type RichPushPayload } from './mobile-push-fcm';
+import { isExpoPushToken, mobilePushConfigured, sendMobilePush, type RichPushPayload } from './mobile-push-fcm';
 import { readNotificationState, withNotificationSnapshot, type NotificationState } from './mobile-notifications';
 import { readUserUnreadCount } from './mobile-notification-inbox';
 import { notificationPushPolicy } from '../../../shared/notification-push-policy';
@@ -77,7 +77,7 @@ export async function testMobilePush(request: NextRequest, userId: number, sessi
   const badge = await readUserUnreadCount(userId);
   const outcome = await sendMobilePush(device.token, 'test', {
     title: 'Himoto · Thông báo thử',
-    body: 'Kết nối thông báo đẩy hoạt động tốt! Khi có ca làm, điều chuyển xe hoặc hồ sơ mới, máy sẽ báo ngay.',
+    body: 'Điện thoại đã nhận được thông báo thử từ Himoto. Mở ứng dụng để kiểm tra từng nhóm thông báo.',
     targetScreen: 'notifications',
     targetParams: {},
     priority: 'high',
@@ -100,7 +100,7 @@ export async function readMobilePushStatus(sessionId: string): Promise<MobilePus
   }
   try {
     const result = await ownerDatabase.query(
-      'SELECT enabled, preferences FROM himoto.management_mobile_push_devices WHERE session_id=$1 ORDER BY updated_at DESC LIMIT 1',
+      'SELECT enabled, preferences FROM himoto.management_mobile_push_devices WHERE session_id=$1 ORDER BY enabled DESC, updated_at DESC LIMIT 1',
       [sessionId],
     );
     const row = result.rows[0];
@@ -117,7 +117,7 @@ export async function readMobilePushStatus(sessionId: string): Promise<MobilePus
 
 const isValidPushToken = (token: string) =>
   /^[A-Za-z0-9_:-]{20,4096}$/.test(token)
-  || /^ExponentPushToken\[[A-Za-z0-9_:-]{10,512}\]$/.test(token);
+  || isExpoPushToken(token);
 
 export async function registerMobilePush(request: NextRequest, userId: number, sessionId: string) {
   if (!mobilePushConfigured()) throw new MobileError('Thông báo chưa được cấu hình. Vui lòng thử lại sau.', 503, 'PUSH_UNAVAILABLE');
@@ -131,9 +131,22 @@ export async function registerMobilePush(request: NextRequest, userId: number, s
     throw new MobileError('Đăng ký thông báo không hợp lệ.', 400, 'INVALID_PUSH_TOKEN');
   }
   const hash = createHash('sha256').update(body.token).digest('hex');
-  await ownerDatabase.query(`INSERT INTO himoto.management_mobile_push_devices AS d(token_hash,token,user_id,session_id,activity_enabled_at)
-    VALUES($1,$2,$3,$4,CASE WHEN $5::boolean THEN clock_timestamp() ELSE NULL END) ON CONFLICT(token_hash) DO UPDATE SET token=EXCLUDED.token,user_id=EXCLUDED.user_id,
+  // A token can rotate while the session is still active. Keep one destination
+  // per session and never inherit a different user's notification settings.
+  await ownerDatabase.query(`WITH prior AS (
+      SELECT preferences FROM himoto.management_mobile_push_devices
+      WHERE session_id=$4 AND user_id=$3 ORDER BY enabled DESC, updated_at DESC LIMIT 1
+    ), retired AS (
+      UPDATE himoto.management_mobile_push_devices SET enabled=false, activity_enabled_at=NULL, lease_id=NULL, lease_until=NULL
+      WHERE session_id=$4 AND token_hash<>$1 AND enabled
+    )
+    INSERT INTO himoto.management_mobile_push_devices AS d(token_hash,token,user_id,session_id,activity_enabled_at,preferences)
+    VALUES($1,$2,$3,$4,CASE WHEN $5::boolean THEN clock_timestamp() ELSE NULL END,
+      COALESCE((SELECT preferences FROM prior),'{}'::jsonb))
+    ON CONFLICT(token_hash) DO UPDATE SET token=EXCLUDED.token,user_id=EXCLUDED.user_id,
     session_id=EXCLUDED.session_id,enabled=true,updated_at=now(),
+    preferences=CASE WHEN d.user_id=EXCLUDED.user_id AND (d.session_id=EXCLUDED.session_id OR NOT EXISTS (SELECT 1 FROM prior))
+      THEN d.preferences ELSE EXCLUDED.preferences END,
     activity_enabled_at=CASE WHEN $5::boolean THEN CASE WHEN d.session_id=EXCLUDED.session_id AND d.enabled THEN COALESCE(d.activity_enabled_at,clock_timestamp()) ELSE clock_timestamp() END ELSE NULL END,
     state=CASE WHEN d.session_id=EXCLUDED.session_id THEN d.state ELSE '{}'::jsonb END,
     checked_at=CASE WHEN d.session_id=EXCLUDED.session_id THEN d.checked_at ELSE NULL END,

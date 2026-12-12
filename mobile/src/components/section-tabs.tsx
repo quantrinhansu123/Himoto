@@ -1,14 +1,16 @@
-import React, { type ComponentRef, useEffect, useRef } from "react";
+import React, { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import {
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { useTheme } from "@/theme";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 
 export interface TabSection<T extends string = string> {
   id: T;
@@ -22,6 +24,7 @@ interface SectionTabsProps<T extends string = string> {
   onChange: (id: T) => void;
   style?: StyleProp<ViewStyle>;
   compact?: boolean;
+  equalWidth?: boolean;
 }
 
 export function SectionTabs<T extends string = string>({
@@ -30,31 +33,33 @@ export function SectionTabs<T extends string = string>({
   onChange,
   style,
   compact = false,
+  equalWidth = false,
 }: SectionTabsProps<T>) {
   const theme = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const containerWidth = useRef(0);
+  const [containerWidth, setContainerWidth] = useState(0);
   const layouts = useRef<Record<string, { x: number; width: number }>>({});
 
-  useEffect(() => {
+  const centerActive = useCallback((animated: boolean) => {
     const item = layouts.current[active];
-    if (!item || !containerWidth.current) return;
-    const targetX = Math.max(0, item.x + item.width / 2 - containerWidth.current / 2);
-    scrollRef.current?.scrollTo({ x: targetX, animated: true });
-  }, [active]);
+    if (equalWidth || !item || !containerWidth) return;
+    const targetX = Math.max(0, item.x + item.width / 2 - containerWidth / 2);
+    scrollRef.current?.scrollTo({ x: targetX, animated });
+  }, [active, containerWidth, equalWidth]);
+  useEffect(() => centerActive(!reducedMotion), [centerActive, reducedMotion]);
 
   return (
-    <View
-      onLayout={(event) => {
-        containerWidth.current = event.nativeEvent.layout.width;
-      }}
-      style={[styles.wrapper, { borderColor: theme.border, backgroundColor: theme.surface }, style]}
-    >
+    <View style={[styles.wrapper, { borderColor: theme.border, backgroundColor: theme.surface }, style]}>
       <ScrollView
         ref={scrollRef}
         horizontal
+        onLayout={(event) => setContainerWidth(event.nativeEvent.layout.width)}
+        scrollEnabled={!equalWidth}
+        onContentSizeChange={() => centerActive(false)}
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={[styles.container, compact && styles.compactContainer]}
+        contentContainerStyle={[styles.container, compact && styles.compactContainer, equalWidth && { flex: 1 }]}
       >
         {sections.map((section, index) => {
           const isSelected = active === section.id;
@@ -74,6 +79,7 @@ export function SectionTabs<T extends string = string>({
               style={({ pressed }) => [
                 styles.tab,
                 compact && styles.compactTab,
+                equalWidth ? styles.equalTab : containerWidth > 0 && { maxWidth: containerWidth },
                 isSelected && {
                   borderBottomColor: theme.primary,
                   backgroundColor: theme.tint,
@@ -81,15 +87,15 @@ export function SectionTabs<T extends string = string>({
                 pressed && { opacity: 0.75 },
               ]}
             >
+              {(!equalWidth || containerWidth / sections.length >= 138 * fontScale) && (
+                <Text
+                  style={[styles.tabIndex, { color: isSelected ? theme.primary : theme.muted }]}
+                >
+                  {String(index + 1).padStart(2, "0")}
+                </Text>
+              )}
               <Text
-                style={[
-                  styles.tabIndex,
-                  { color: isSelected ? theme.primary : theme.muted },
-                ]}
-              >
-                {String(index + 1).padStart(2, "0")}
-              </Text>
-              <Text
+                maxFontSizeMultiplier={equalWidth ? 1.75 : undefined}
                 style={[
                   styles.tabLabel,
                   {
@@ -155,13 +161,20 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     minHeight: 38,
   },
+  equalTab: {
+    flex: 1,
+    justifyContent: "center",
+    paddingHorizontal: 6,
+    minHeight: 48,
+  },
   tabIndex: {
     fontSize: 11,
     fontWeight: "700",
   },
   tabLabel: {
     fontSize: 14,
-    lineHeight: 20,
+    textAlign: "center",
+    flexShrink: 1,
   },
   badge: {
     paddingHorizontal: 6,

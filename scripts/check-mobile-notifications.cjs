@@ -298,12 +298,12 @@ async function run(){
   assert(shiftInbox.items.some(i=>i.title.includes('Sắp vào ca 08:00')));
   assert(shiftInbox.items.some(i=>i.title.includes('Nhắc chấm công ra ca')));
   assert(shiftInbox.items.some(i=>i.title.includes('Nhắc đăng ký ca tuần')));
-  await pg.exec(`CREATE TABLE himoto.management_shift_reports(store_id bigint,report_date date,status text,payload jsonb);
+  await pg.exec(`CREATE TABLE himoto.management_shift_reports(store_id bigint,report_date date,status text,payload jsonb,id bigserial,updated_at timestamptz DEFAULT now());
     INSERT INTO himoto.staff_shift_registrations VALUES(701,23,'2026-12-14','S'),(701,23,'2026-12-15','S');
     INSERT INTO himoto.management_staff_attendance(id,actor_id,staff_id,staff_name,store_id,clock_in_at,clock_out_at)
     VALUES(510,7,701,'NV QA',23,'2026-12-14T08:01:00+07:00','2026-12-14T17:01:00+07:00'),
           (511,7,701,'NV QA',23,'2026-12-15T08:01:00+07:00','2026-12-15T17:01:00+07:00');
-    INSERT INTO himoto.management_shift_reports VALUES
+    INSERT INTO himoto.management_shift_reports(store_id,report_date,status,payload) VALUES
       (23,'2026-12-14','submitted','{"report_type":"mid_shift"}'),
       (23,'2026-12-14','draft','{"report_type":"end_shift"}'),
       (23,'2026-12-15','submitted','{}');`);
@@ -365,6 +365,78 @@ async function run(){
   assert(!adminErrors.rows[0].message.includes('001234567890'));
   assert(adminErrors.rows[0].message.includes('[REDACTED]')&&adminErrors.rows[0].message.includes('[PHONE]')&&adminErrors.rows[0].message.includes('[ID_NUMBER]'));
   checks.push('Client error telemetry records sanitized errors with PII redaction and restricts viewer to Admin only');
+
+  // Exercise real settings persistence, deduplication and transport selection on both platforms.
+  const channels = [
+    ['shift', 'shift_schedule', 'shift_registration', 'himoto-shift'],
+    ['shift', 'shift_reminder', 'attendance', 'himoto-shift'],
+    ['contract', 'approval', 'contract', 'himoto-urgent'],
+    ['transfer', 'transfer', 'transfer', 'himoto-urgent'],
+    ['deposit_refund', 'deposit_refund', 'deposit_refund', 'himoto-urgent'],
+  ];
+  const transport = global.fetch;
+  const apple = [];
+  global.fetch = async (url, init) => {
+    if (url !== 'https://exp.host/--/api/v2/push/send') return transport(url, init);
+    apple.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ data: { status: 'ok', id: 'TEST' } }) };
+  };
+  sessions.sessionUserById=async id=>id===7?admin:other;
+  await pg.query('UPDATE himoto.management_mobile_push_devices SET enabled=false');
+  await push.registerMobilePush(req('synthetic-pref-device-12345'),7,prefSid);
+  await inboxApi.updateMobilePushPreferences(prefSid,{hideLockscreenDetail:true, mutedCategories:['shift','contract']});
+  const activeDevices=async()=> (await pg.query('SELECT count(*)::int n FROM himoto.management_mobile_push_devices WHERE session_id=$1 AND enabled',[prefSid])).rows[0].n;
+  assert(fcm.isExpoPushToken('ExponentPushToken[synthetic-device]'));
+  assert(fcm.isExpoPushToken('ExpoPushToken[synthetic-device]'));
+  for (const platform of ['android','ios']) {
+    const device = platform==='ios' ? 'ExpoPushToken[fixture-rotation-123]' : 'synthetic-new-token-rotation-123';
+    const rotated=await push.registerMobilePush(req(device),7,prefSid);
+    assert.equal(await activeDevices(),1);
+    assert.deepEqual(rotated.preferences,{hideLockscreenDetail:true,mutedCategories:['shift','contract']});
+    const count=()=>sends+apple.length;
+    const latest=()=>platform==='ios' ? apple.at(-1) : { ...lastSentMsg.notification, data:lastSentMsg.data, channelId:lastSentMsg.android.notification.channel_id };
+    for (const [category,kind,targetScreen,channel] of channels) {
+      for (const [step,muted,privateMode] of [[1,false,false],[2,true,false],[3,false,true]]) {
+        const preferences={hideLockscreenDetail:privateMode,mutedCategories:muted?[category]:[]};
+        await inboxApi.updateMobilePushPreferences(prefSid,preferences);
+        assert.deepEqual((await push.readMobilePushStatus(prefSid)).preferences,preferences);
+        const event={userId:7,kind,title:'Private QA title',body:'Private QA body',targetScreen,targetParams:{id:'101'},dedupeKey:['matrix',platform,kind,step].join('-')};
+        const prior=count();
+        const delivered=await inboxApi.createAndDispatchNotifications([event]);
+        assert.deepEqual(delivered,{created:1,pushed:muted?0:1},platform+' '+kind+' step '+step);
+        assert.deepEqual(await inboxApi.createAndDispatchNotifications([event]),{created:0,pushed:0});
+        assert.equal(count()-prior,muted?0:1);
+        if(!muted){
+          const received=latest();
+          assert.equal(received.channelId,channel);
+          assert.equal(received.data.targetScreen,targetScreen);
+          assert.equal(received.data.kind,kind);
+          assert.equal(received.title.includes('Private QA'),!privateMode);
+          assert.equal(received.body.includes('Private QA'),!privateMode);
+        }
+      }
+    }
+    for (const muted of [false,true,false]) {
+      await inboxApi.updateMobilePushPreferences(prefSid,{hideLockscreenDetail:true,mutedCategories:muted?['gps']:[]});
+      // Fresh snapshot per run to model a newly seen admin alert.
+      await pg.query("UPDATE himoto.management_mobile_push_devices SET state='{}'::jsonb WHERE session_id=$1 AND enabled",[prefSid]);
+      const prior=count();
+      await push.dispatchAdminGpsPush();
+      await push.dispatchAdminGpsPush();
+      assert.equal(count()-prior,muted?0:1,platform+' GPS enabled/disabled');
+      if(!muted) {
+        assert.equal(latest().channelId,'himoto-urgent');
+        assert.equal(latest().data.kind,'gps_alert');
+      }
+    }
+    await inboxApi.updateMobilePushPreferences(prefSid,{hideLockscreenDetail:true,mutedCategories:['shift','contract']});
+    await push.disableMobilePush(prefSid);
+    const off = await inboxApi.createAndDispatchNotifications([{userId:7,kind:'transfer',title:'QA',body:'QA',dedupeKey:'disabled-'+platform}]);
+    assert.deepEqual(off,{created:1,pushed:0});
+    assert.equal(await activeDevices(),0);
+    checks.push(platform + ': five groups independently on/off/on, private content, route, channel, no duplicates, session token rotation and master off');
+  }
+  global.fetch=transport;
 
   // QR SVG generation verified with real jsQR decoder
   const testApkUrl='https://github.com/quantrinhansu123/Himoto/releases/download/android-v1.0.13/Himoto-1.0.13-android-release.apk';

@@ -11,13 +11,14 @@ let user, pathname, params, hookIndex, hookValues, infiniteOptions, statisticsOp
 const theme = new Proxy({}, { get: (_o, key) => key });
 const components = Object.fromEntries(['Button','Card','Chip','InlineError','KeyValueRow','ListActionRow','PaginationBar','SegmentedBar','SkeletonCard','SkeletonList','StateView','StatusBadge','Brand'].map(name => [name, name]));
 const native = Object.fromEntries(['Modal','Pressable','ScrollView','Text','View','FlatList','ActivityIndicator','RefreshControl','TextInput'].map(name => [name, name]));
+let dimensions = { width: 375, height: 812, fontScale: 1 };
 class AnimatedValue { constructor(v) { this.v = v; } setValue(v) { this.v = v; } stopAnimation() {} interpolate() { return this.v; } }
 const animOp = () => ({ start(cb) { if (cb) cb({ finished: true }); } });
 Object.assign(native, {
   StyleSheet: { create: value => value, absoluteFill: {} },
   Platform: { OS: 'android' },
   Keyboard: { dismiss() {} },
-  useWindowDimensions: () => ({ width: 375, height: 812 }),
+  useWindowDimensions: () => dimensions,
   Animated: { Value: AnimatedValue, View: 'AnimatedView', timing: animOp, spring: animOp, parallel: animOp },
   Easing: { out: fn => fn, in: fn => fn, cubic: x => x, quad: x => x },
   PanResponder: { create: () => ({ panHandlers: {} }) },
@@ -27,7 +28,7 @@ const hooks = { ...React, useMemo: fn => fn(), useCallback: fn => fn, useEffect(
 const queryClient = { invalidateQueries: async () => {}, prefetchQuery: async () => {} };
 const api = { origin: 'https://fixture.invalid', catalogue: async (kind, query) => { requests.push({ kind, query: new URLSearchParams(query) }); return listPage; } };
 const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, 'lucide-react-native': new Proxy({}, { get: () => () => null }),
-  'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+  'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 34, top: 0 }) },
   'expo-router': { Stack: { Screen: 'StackScreen' }, router: { push: value => pushed.push(value) }, useRouter: () => ({ push: value => pushed.push(value) }), usePathname: () => pathname, useLocalSearchParams: () => params },
   '@/theme': { useTheme: () => theme, cardShadow: {}, statuses: { renting: 'Đang thuê', draft: 'Nháp' }, roles: {}, money: String, dateTime: String },
   '@/components/ui': components, './ui': components,
@@ -71,6 +72,7 @@ function reset() {
   infiniteState = {}; nextCalls = 0;
   statisticsPage = { ...listPage, active: 0, overdue: 0, tabCount: 10, statusCounts: [['renting', 4], ['overdue', 2], ['bad_debt', 1], ['completed', 3]] };
 }
+base['@/hooks/use-text-layout'] = load('mobile/src/hooks/use-text-layout.ts');
 const { RecordActionsModal } = load('mobile/src/components/record-actions-modal.tsx');
 const { mobileRecord } = loadDomain(path.join(root,'src/lib/server/mobile-catalogue'));
 const record = { id: 101, code: 'QA-101', name: 'Same Name', status: 'renting', license: 'QA-TEST', reminderEligible: true };
@@ -237,6 +239,39 @@ async function main() {
     assert.deepEqual(pushed.pop(), { pathname: '/draft/new', params: { store_id: allStores ? '24' : '23' } });
   }
   checks.push('New contract inherits the selected branch for managers while branch staff cannot replace their assigned store through local selection');
+
+  const { VehicleProfileCard } = load('mobile/src/components/vehicle-profile-card.tsx', {
+    '../../../shared/mobile-gps': loadDomain(path.join(root, 'shared/mobile-gps')),
+  });
+  const { default: TabLayout } = load('mobile/src/app/(tabs)/_layout.tsx', {
+    'expo-router': { Tabs: Object.assign(() => null, { Screen: 'Tabs.Screen' }) },
+    '@/lib/query-persistence': {},
+  });
+  const profile = { values: { license: '29AN-040.07', status: 'ready', name: 'VISION', odometer: null, cost_price: 33000000 } };
+  const normal = dimensions;
+  for (const [width, fontScale, singleColumn] of [[320,1,true],[375,1,false],[393,1.15,true],[428,1,false],[428,2,true],[375,3.1,true],[844,1.5,false],[1024,2,false]]) {
+    dimensions = { ...normal, width, fontScale };
+    reset();
+    user.permissions.push('revenue.read');
+    user.name = 'Quản lý vận hành';
+    statisticsPage = { ...statisticsPage, total: { revenue: 377372618, contracts: 292 }, unreadCount: 6 };
+    const home = nodes(Overview());
+    const action = home.find(n => n.props?.accessibilityLabel === 'Chấm công vào ra ca');
+    assert.equal(action.props.style({pressed: false}).some(style => style?.width === '100%'), singleColumn);
+    const metrics = home.find(n => n.type === 'View' && n.props.children?.[0]?.key === 'Doanh thu tháng này');
+    assert.equal(metrics.props.style.flexDirection, Math.min(width,760) / fontScale < 400 ? 'column' : 'row');
+    const amount = home.find(n => n.type === 'Text' && text(n) === '377372618');
+    assert(amount.props.adjustsFontSizeToFit && amount.props.numberOfLines === 1);
+    const plate = nodes(VehicleProfileCard({ profile })).find(n => n.type === 'Text' && text(n) === profile.values.license);
+    assert(plate.props.adjustsFontSizeToFit && plate.props.numberOfLines === 1);
+    const options = TabLayout().props.screenOptions;
+    const label = options.tabBarLabel({ children: 'Danh sách xe' });
+    assert.equal(text(label).replace(/\s+/g,' '), 'Danh sách xe');
+    assert(text(label).split('\n').length <= label.props.numberOfLines);
+    assert(options.tabBarStyle.height >= 34 + 32 + label.props.numberOfLines * 11 * Math.min(fontScale, label.props.maxFontSizeMultiplier));
+  }
+  dimensions = normal;
+  checks.push('Home actions and metrics reflow with system text size, tab labels retain all words and vehicle plates and amounts fit on one line across eight layouts');
 
   reset(); const { CatalogueScreen } = load('mobile/src/components/catalogue-screen.tsx', {
     './vehicle-thumbnail': { VehicleThumbnail: 'Thumbnail' }, '@/lib/record-preview': { rememberRecordPreview() {} },

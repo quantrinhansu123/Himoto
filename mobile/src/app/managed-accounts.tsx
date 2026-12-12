@@ -54,7 +54,7 @@ function List() {
               autoCorrect={false}
               style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
             />
-            {!!search && <Pressable onPress={() => { setSearch(''); setPage(1); }} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+            {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => { setSearch(''); setPage(1); }} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
           </View>
           <Pressable
             accessibilityRole="button"

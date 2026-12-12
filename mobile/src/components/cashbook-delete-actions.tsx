@@ -12,14 +12,23 @@ import { money, useTheme } from "@/theme";
 import { Button, Card, InlineError } from "./ui";
 import { FormField } from "./form-fields";
 import { EditorSheet } from "./editor-sheet";
-type Plan = { nonce: number; type: "income" | "expense"; filters: string; rows: VoucherDeleteRow[] | null };
+type ReviewRow = VoucherDeleteRow & { store?: string };
+type Plan = { nonce: number; type: "income" | "expense"; filters: string; rows: ReviewRow[] | null; storeLabel: string; period: string };
 function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () => void; onDeleted: () => void }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient();
   const [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState(""), [done, setDone] = useState(0), [complete, setComplete] = useState(false), [confirm, setConfirm] = useState("");
   const running = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const [page, setPage] = useState(0);
   const selection = useQuery({ queryKey: ["cashbook-delete-selection", session!.user.id, plan.filters, plan.type, plan.nonce], queryFn: ({ signal }) => api!.cashbookDeleteSelection(new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(plan.filters)), type: plan.type }).toString(), signal), enabled: plan.rows === null, gcTime: 0, retry: false });
-  const rows = plan.rows || selection.data?.rows || [], loading = plan.rows === null && selection.isPending, failed = plan.rows === null && selection.isError;
+  const rows: ReviewRow[] = plan.rows ?? selection.data?.rows ?? [];
+  const loading = plan.rows === null && selection.isPending, failed = plan.rows === null && selection.isError;
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    const name = row.store || plan.storeLabel;
+    totals.set(name, (totals.get(name) || 0) + row.amount);
+  }
+  const offset = page * 10;
   const amount = rows.reduce((sum, row) => sum + row.amount, 0), ready = rows.length > 0 && Number.isFinite(amount) && !loading && !failed;
   async function remove() {
     if (!api || !session || running.current || pending || !ready || complete || plan.rows === null && confirm.trim().toUpperCase() !== "XOA") return;
@@ -48,7 +57,7 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
         setPending(false); setDone(index + ids.length);
         for (const queryKey of [["cashbook"], ["cashbook-accounts"], ["cashbook-account"], ["cashbook-account-transactions"], ["finance"], ["catalogue"], ["record"]]) void cache.invalidateQueries({ queryKey });
       }
-      if (alive.current) { setComplete(true); onDeleted(); }
+      if (alive.current) { setComplete(true); }
     } catch (cause) {
       if (activeKey && await releasePendingOnRejection(scope, CASHBOOK_DELETE_OPERATION, activeKey, cause)) {
         if (alive.current) setPending(false);
@@ -57,15 +66,24 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
     }
     finally { running.current = false; if (alive.current) setBusy(false); }
   }
-  return <EditorSheet title={complete ? "Kết quả xóa phiếu" : "Rà soát xóa phiếu sổ quỹ"} onClose={() => { if (!busy) onClose(); }}>
+  return <EditorSheet title={complete ? "Kết quả xóa phiếu" : "Rà soát xóa phiếu sổ quỹ"} onClose={() => { if (!busy) { if (complete) onDeleted(); onClose(); } }}>
     <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
       <Card style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={{ color: complete ? theme.success : theme.text, fontSize: 22, fontWeight: "800" }}>{complete ? `Đã xác nhận xóa ${done} phiếu` : loading ? "Đang lấy toàn bộ phiếu theo bộ lọc" : `${rows.length} phiếu trong danh sách xóa`}</Text>
+        <Text style={{ color: theme.text, lineHeight: 23 }}>{plan.type === "income" ? "Phiếu thu" : "Phiếu chi"} · {plan.storeLabel} · {plan.period}</Text>
         <Text style={{ color: theme.text, lineHeight: 23 }}>Tổng số tiền trên phiếu: {ready ? money(amount) : "—"}</Text>
-        <Text style={{ color: theme.muted, lineHeight: 23 }}>{plan.rows === null ? `Toàn bộ ${plan.type === "income" ? "phiếu thu" : "phiếu chi"} theo bộ lọc lúc mở xác nhận, kể cả các trang chưa xem.` : "Các phiếu đã chọn, có thể thuộc nhiều trang hoặc loại phiếu."}</Text>
+        {totals.size > 1 && [...totals].map(([name, total]) => <Text key={name} style={{ color: theme.text }}>{name} · {money(total)}</Text>)}
+        <Text style={{ color: theme.muted, lineHeight: 23 }}>{plan.rows === null ? "Toàn bộ phiếu theo bộ lọc lúc mở xác nhận, kể cả các trang chưa xem." : "Các phiếu đã chọn trong cùng bộ lọc."}</Text>
         {!complete && <Text style={{ color: theme.danger, lineHeight: 23 }}>Xóa vĩnh viễn phiếu. Khoản đã thu, tổng tiền hợp đồng hoặc tiền pin liên quan sẽ được điều chỉnh tương ứng.</Text>}
         {!complete && <Text style={{ color: theme.muted, lineHeight: 23 }}>Mỗi đợt tối đa 500 phiếu. Chỉ chuyển sang đợt tiếp theo sau khi đọc được xác nhận của đợt trước.</Text>}
-        {!!rows.length && <Text selectable style={{ color: theme.muted }}>{rows.slice(0, 6).map(row => `#${row.id}`).join(", ")}{rows.length > 6 ? "…" : ""}</Text>}
+        {rows.slice(offset, offset + 10).map(row => (
+          <Text key={row.id} selectable style={{ color: theme.text }}>#{row.id} · {row.store || plan.storeLabel} · {money(row.amount)}</Text>
+        ))}
+        {rows.length > 10 && <View style={{ gap: 8 }}>
+          <Text style={{ color: theme.muted }}>Trang {page + 1}/{Math.ceil(rows.length / 10)}</Text>
+          <Button size="sm" secondary label="Trang trước" disabled={!page} onPress={() => setPage(page - 1)} />
+          <Button size="sm" secondary label="Trang tiếp" disabled={offset + 10 >= rows.length} onPress={() => setPage(page + 1)} />
+        </View>}
       </Card>
       {(busy || done > 0) && <Text accessibilityLiveRegion="polite" style={{ color: theme.text, fontWeight: "700" }}>Đã đối chiếu {done}/{rows.length} phiếu{busy ? " · Đang xử lý…" : ""}</Text>}
       {failed && <InlineError message={selection.error.message} />}
@@ -77,17 +95,17 @@ function DeleteReview({ plan, onClose, onDeleted }: { plan: Plan; onClose: () =>
       </>}
       {!complete && !pending && plan.rows === null && <FormField label="Gõ XOA để xác nhận xóa toàn bộ danh sách" value={confirm} onChangeText={setConfirm} editable={!busy} autoCapitalize="characters" autoCorrect={false} maxLength={8} />}
       {!complete && <Button label={`Xóa ${rows.length} phiếu đã rà soát`} loading={busy} disabled={!ready || pending || plan.rows === null && confirm.trim().toUpperCase() !== "XOA"} onPress={() => { void remove(); }} />}
-      <Button secondary label={complete ? "Đóng kết quả xóa phiếu" : "Đóng rà soát xóa phiếu"} disabled={busy} onPress={onClose} />
+      <Button secondary label={complete ? "Đóng kết quả xóa phiếu" : "Đóng rà soát xóa phiếu"} disabled={busy} onPress={() => { if (complete) onDeleted(); onClose(); }} />
     </KeyboardFormScrollView>
   </EditorSheet>;
 }
-export function CashbookDeleteActions({ selected, filters, type, disabled, onDeleted }: { selected: VoucherDeleteRow[]; filters: string; type: "income" | "expense"; disabled: boolean; onDeleted: () => void }) {
+export function CashbookDeleteActions({ selected, filters, type, storeLabel, period, disabled, onDeleted }: { selected: ReviewRow[]; storeLabel: string; period: string; filters: string; type: "income" | "expense"; disabled: boolean; onDeleted: () => void }) {
   const { session } = useSession();
   const [plan, setPlan] = useState<Plan | null>(null), sequence = useRef(0);
   if (!session!.user.permissions.includes("settings.write")) return null;
   return <View style={{ gap: 12 }}>
-    <Button secondary label={`Xóa phiếu đã chọn (${selected.length})`} disabled={disabled || !selected.length} onPress={() => setPlan({ nonce: ++sequence.current, rows: [...selected], filters, type })} />
-    <Button secondary label={`Xóa hết ${type === "income" ? "phiếu thu" : "phiếu chi"} theo bộ lọc`} disabled={disabled} onPress={() => setPlan({ nonce: ++sequence.current, rows: null, filters, type })} />
+    <Button secondary label={`Xóa phiếu đã chọn (${selected.length})`} disabled={disabled || !selected.length} onPress={() => setPlan({ nonce: ++sequence.current, rows: [...selected], filters, type, storeLabel, period })} />
+    <Button secondary label={`Xóa hết ${type === "income" ? "phiếu thu" : "phiếu chi"} theo bộ lọc`} disabled={disabled} onPress={() => setPlan({ nonce: ++sequence.current, rows: null, filters, type, storeLabel, period })} />
     {plan && <DeleteReview key={plan.nonce} plan={plan} onClose={() => setPlan(null)} onDeleted={onDeleted} />}
   </View>;
 }

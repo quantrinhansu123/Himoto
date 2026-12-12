@@ -23,7 +23,8 @@ async function main() {
   const request = token => new NextRequest('https://qa.invalid/api/mobile/v1/session', { headers: { Authorization: `Bearer ${token}` } });
   try {
     await pg.exec(`CREATE SCHEMA himoto; CREATE ROLE himoto_scoped; CREATE ROLE anon; CREATE ROLE authenticated;
-      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,kind text); INSERT INTO himoto.stores VALUES(23,'physical');
+      CREATE TABLE himoto.stores(id bigint PRIMARY KEY,kind text,store_name text,status text); INSERT INTO himoto.stores VALUES(23,'physical','QA Branch','opening');
+      CREATE TABLE himoto.staff_profiles(user_id bigint,position text,status text);
       CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text,email text,role text,role_id bigint,store_id bigint,status text,management_password_version integer,deleted_at timestamptz);
       CREATE TABLE himoto.roles(id bigint PRIMARY KEY,slug text); INSERT INTO himoto.roles VALUES(2,'staff');
       CREATE TABLE himoto.management_account_access(user_id bigint PRIMARY KEY,access_role text,permissions text[],store_id bigint,scope_all boolean,enabled boolean);

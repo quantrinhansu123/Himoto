@@ -370,6 +370,7 @@ export function ContractDetailView({
       && record.contractMenu?.some(item => item.key === "delete" && !item.blockedReason) === true,
   );
   const [hideBusy, setHideBusy] = useState(false);
+  const [moreActions, setMoreActions] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const id = String(record.id);
@@ -706,9 +707,19 @@ export function ContractDetailView({
     if (router.canGoBack()) router.back();
     else router.replace("/(tabs)/contracts");
   } };
-  const actions = [close, ...allActions].sort((a,b) => actionOrder.indexOf(a.key) - actionOrder.indexOf(b.key));
+  const ordered = [close, ...allActions].sort((a,b) => actionOrder.indexOf(a.key) - actionOrder.indexOf(b.key));
   const footerWidth = Math.min(760, width - 28) / Math.max(1, fontScale);
   const columns = footerWidth >= 320 ? 3 : footerWidth >= 205 ? 2 : 1;
+  const priority = ["handover", "finalize", "return", "renew", "recover", "return-history", "close-bad-debt", "finance", "qr", "edit-draft"];
+  const pinned = priority.flatMap(key => allActions.filter(action => action.key === key))
+    .slice(0, columns === 1 ? 1 : columns === 2 ? 3 : 5);
+  const remaining = ordered.filter(action => !pinned.includes(action));
+  const toggle: FooterAction = {
+    key: "more", label: moreActions ? "Thu gọn" : "Thêm",
+    onPress: () => setMoreActions(!moreActions),
+  };
+  const actions = remaining.length <= 1 || !pinned.length ? ordered
+    : [...pinned, toggle, ...(moreActions ? remaining : [])];
   const hasPaymentRow = columns === 3 && actions.slice(-3).map(action => action.key).join("/") === "finance/qr/print";
   const mainActions = hasPaymentRow ? actions.slice(0, -3) : actions;
   const rowCount = Math.ceil(mainActions.length / columns);
@@ -905,10 +916,10 @@ export function ContractDetailView({
           {actionRows.map(row => (
             <View key={row[0].key} style={styles.stickyBarGroup}>
               <View style={styles.stickyBarRow}>
-                {row.map(act => <Button key={act.key} size="sm" equalWidth secondary={!act.primary && act.key !== "print"}
+                {row.map(act => <Button key={act.key} size="sm" equalWidth secondary={!act.primary && act.key !== "print" && act.key !== "return"}
                   danger={act.danger} disabled={Boolean(act.blockedReason)} label={act.label}
-                  icon={act.key === "print" ? <Printer size={15} color={theme.primaryText} /> : act.icon}
-                  onPress={act.onPress} />)}
+                  icon={act.key === "print" ? <Printer size={15} color={theme.primaryText} /> : act.key === "return" ? <RotateCcw size={15} color={theme.primaryText} /> : act.icon}
+                  onPress={() => { if (act.key !== "more") setMoreActions(false); act.onPress(); }} />)}
               </View>
               {row.filter(act => act.blockedReason).map(act =>
                 <Text key={act.key} style={{ color: theme.muted, fontSize: 12 }}>{act.blockedReason}</Text>)}

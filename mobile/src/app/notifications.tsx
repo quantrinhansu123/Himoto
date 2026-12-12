@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Linking,
   Platform,
@@ -51,6 +51,7 @@ import {
   ensureAndroidNotificationChannels,
   nativePushConfigured,
   notificationsModule,
+  readNotificationAccess,
 } from '@/lib/push-notifications';
 import { openNotificationTarget } from '@/lib/notification-routing';
 
@@ -122,6 +123,7 @@ export default function Notifications() {
   const [markingAll, setMarkingAll] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const changingPush = useRef(false);
 
   const summaryQuery = useQuery({
     queryKey: ['notifications', session?.user.id],
@@ -147,7 +149,24 @@ export default function Notifications() {
     queryKey: ['push-status', session?.user.id],
     queryFn: () => api!.pushStatus(),
     enabled: !!api && active,
+    staleTime: 0,
+    retry: false,
   });
+  const access = useQuery({
+    queryKey: ['push-permission', session?.user.id],
+    queryFn: readNotificationAccess,
+    enabled: nativePushConfigured && active && settingsOpen,
+    staleTime: 0,
+    retry: false,
+  });
+  const permissionBlocked = access.data?.granted === false;
+  const urgentBlocked = access.data?.blocked.includes('himoto-urgent') === true;
+  const shiftBlocked = access.data?.blocked.includes('himoto-shift') === true;
+  const systemBlocked = permissionBlocked || urgentBlocked || shiftBlocked;
+  const openSettings = () => {
+    void Linking.openSettings().catch(() => setError('Không mở được Cài đặt điện thoại.'));
+  };
+
 
   const items = useMemo(() => {
     const pages = inboxQuery.data?.pages ?? [];
@@ -193,6 +212,7 @@ export default function Notifications() {
       summaryQuery.refetch(),
       inboxQuery.refetch(),
       pushQuery.refetch(),
+      ...(settingsOpen && nativePushConfigured ? [access.refetch()] : []),
     ]);
   }
 
@@ -227,7 +247,8 @@ export default function Notifications() {
   }
 
   async function togglePush() {
-    if (!api || busy) return;
+    if (!api || changingPush.current) return;
+    changingPush.current = true;
     setBusy(true);
     setError('');
     setNotice('');
@@ -235,33 +256,49 @@ export default function Notifications() {
       if (pushQuery.data?.enabled) {
         await api.disablePush();
         if (nativePushConfigured) {
-          await (await notificationsModule()).dismissAllNotificationsAsync();
+          await (await notificationsModule()).dismissAllNotificationsAsync().catch(() => {});
         }
       } else {
-        await enableNativePush(api, true);
+        await enableNativePush(api, true, prefs.hideLockscreenDetail);
       }
-      await pushQuery.refetch();
+      const status = await pushQuery.refetch();
+      if (status.isError || status.data?.enabled === pushQuery.data?.enabled) {
+        throw new Error('Chưa xác nhận được thay đổi trên thiết bị. Vui lòng kiểm tra lại.');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chưa cập nhật được thông báo. Vui lòng thử lại.');
     } finally {
+      void access.refetch();
+      changingPush.current = false;
       setBusy(false);
     }
   }
 
   async function savePreferences(next: MobilePushPreferences) {
-    if (!api || prefBusy) return;
+    if (!api || changingPush.current) return;
+    changingPush.current = true;
     setPrefBusy(true);
     setError('');
+    setNotice('');
     try {
       await api.updatePushPreferences(next);
+      const status = await pushQuery.refetch();
+      const saved = status.data?.preferences;
+      if (status.isError || !status.data?.enabled || !saved ||
+        saved.hideLockscreenDetail !== next.hideLockscreenDetail ||
+        NOTIFICATION_CATEGORIES.some(key => saved.mutedCategories.includes(key) !== next.mutedCategories.includes(key))) {
+        throw new Error('Chưa xác nhận được tùy chọn đã lưu. Kiểm tra lại kết nối và trạng thái thiết bị.');
+      }
       if (nativePushConfigured && Platform.OS === 'android') {
         const n = await notificationsModule();
-        await ensureAndroidNotificationChannels(n, next.hideLockscreenDetail).catch(() => {});
+        await ensureAndroidNotificationChannels(n, saved.hideLockscreenDetail);
+        void access.refetch();
       }
-      await pushQuery.refetch();
+      setNotice('Đã lưu tùy chọn thông báo cho thiết bị này.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chưa lưu được tùy chọn thông báo.');
     } finally {
+      changingPush.current = false;
       setPrefBusy(false);
     }
   }
@@ -284,20 +321,24 @@ export default function Notifications() {
   }
 
   async function testPush() {
-    if (!api || busy) return;
+    if (!api || changingPush.current) return;
+    changingPush.current = true;
     setBusy(true);
     setError('');
     setNotice('');
     try {
+      await enableNativePush(api, false, prefs.hideLockscreenDetail);
       const result = await api.testPush();
       setNotice(
         result.outcome === 'sent'
-          ? 'Đã gửi thông báo thử. Kiểm tra thông báo Himoto trên điện thoại.'
+          ? 'Dịch vụ đã tiếp nhận. Chỉ xác nhận thành công khi thấy thông báo thử trên điện thoại.'
           : 'Chưa xác nhận được kết quả gửi. Kiểm tra thông báo trên máy trước khi thử lại.',
       );
     } catch (cause) {
       setError((cause as Error).message);
+      void pushQuery.refetch();
     } finally {
+      changingPush.current = false;
       setBusy(false);
     }
   }
@@ -348,7 +389,7 @@ export default function Notifications() {
                 )}
               </View>
               <Text style={{ color: theme.muted, fontSize: 12.5, marginTop: 2 }}>
-                Lịch ca làm, điều chuyển xe, hợp đồng và hoàn cọc theo thời gian thực
+                Theo dõi việc cần xử lý và tùy chọn nhận thông báo.
               </Text>
             </View>
           </View>
@@ -400,9 +441,12 @@ export default function Notifications() {
                   Thông báo đẩy trên điện thoại
                 </Text>
                 <Text style={{ color: theme.muted, fontSize: 12.5 }}>
-                  {pushQuery.data?.enabled
-                    ? 'Đã bật trên thiết bị này.'
-                    : 'Bật để nhận nhắc việc khi đã đóng app.'}
+                  {pushQuery.isPending || access.isFetching ? 'Đang kiểm tra…'
+                    : !nativePushConfigured || pushQuery.isError || !pushQuery.data?.configured || access.isError ? 'Chưa xác nhận được trạng thái nhận tin.'
+                    : permissionBlocked ? 'Điện thoại chưa cho phép nhận thông báo.'
+                    : pushQuery.data.enabled
+                      ? systemBlocked ? 'Có kênh bị tắt trong cài đặt điện thoại.' : 'Đã đăng ký thiết bị. Dùng Gửi thử để kiểm tra.'
+                      : 'Bật để nhận nhắc việc khi đã đóng app.'}
                 </Text>
               </View>
               {settingsOpen ? <ChevronUp size={18} color={theme.muted} /> : <ChevronDown size={18} color={theme.muted} />}
@@ -422,12 +466,19 @@ export default function Notifications() {
               </Text>
             ) : (
               <>
+                {(systemBlocked || access.isError) && <>
+                  <InlineError message={access.isError ? 'Chưa đọc được cài đặt điện thoại.' :
+                    permissionBlocked ? 'Cho phép thông báo của Himoto trong cài đặt điện thoại.' :
+                    'Điện thoại đã tắt kênh ' + [shiftBlocked && 'Lịch làm việc & Chấm công', urgentBlocked && 'Khẩn cấp & Nghiệp vụ ngay'].filter(Boolean).join(', ') + '.'} />
+                  <Button secondary size="sm" label="Mở cài đặt điện thoại" onPress={openSettings} />
+                </>}
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <View style={{ flex: 1 }}>
                     <Button
                       size="sm"
                       label={pushQuery.data.enabled ? 'Tắt thông báo' : 'Bật thông báo ngay'}
                       secondary={pushQuery.data.enabled}
+                      disabled={prefBusy || busy}
                       loading={busy}
                       onPress={() => { void togglePush(); }}
                     />
@@ -438,6 +489,7 @@ export default function Notifications() {
                         size="sm"
                         secondary
                         label="Gửi thử"
+                        disabled={prefBusy || permissionBlocked || urgentBlocked || access.isFetching || access.isError}
                         loading={busy}
                         onPress={() => { void testPush(); }}
                       />
@@ -455,24 +507,30 @@ export default function Notifications() {
                           Ẩn chi tiết trên màn hình khóa
                         </Text>
                         <Text style={{ color: theme.muted, fontSize: 12, lineHeight: 17 }}>
-                          Chỉ hiện thông báo chung khi khóa màn hình.
+                          Dùng tiêu đề và nội dung chung. Mở app để xem chi tiết.
                         </Text>
                       </View>
                       <Switch
                         accessibilityLabel="Ẩn chi tiết trên màn hình khóa"
                         value={prefs.hideLockscreenDetail}
-                        disabled={prefBusy}
+                        disabled={prefBusy || busy}
                         onValueChange={toggleLockscreenPrivacy}
-                        trackColor={{ false: theme.border, true: theme.primary }}
+                        thumbColor={Platform.OS === 'ios' ? undefined : '#fff'}
+                        trackColor={{ false: theme.controlBorder, true: theme.primary }}
                       />
                     </View>
 
                     {/* Per-category mute switches */}
+                    {summaryQuery.isError && <Button size="sm" secondary label="Tải lại nhóm thông báo" onPress={() => { void summaryQuery.refetch(); }} />}
+                    {!summaryQuery.isError && !summaryQuery.isPending && !pushCategories.length && (
+                      <Text style={{ color: theme.muted }}>Chưa có nhóm thông báo đẩy phù hợp với quyền của tài khoản.</Text>
+                    )}
                     {!!pushCategories.length && <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
                       NHẬN THÔNG BÁO THEO NHÓM
                     </Text>}
                     {pushCategories.map(cat => {
                       const isOn = !prefs.mutedCategories.includes(cat);
+                      const blocked = permissionBlocked || (cat === 'shift' ? shiftBlocked : urgentBlocked);
                       return (
                         <View
                           key={cat}
@@ -489,14 +547,16 @@ export default function Notifications() {
                             </Text>
                             <Text style={{ color: theme.muted, fontSize: 12, lineHeight: 16 }}>
                               {NOTIFICATION_CATEGORY_DESCRIPTIONS[cat]}
+                            {blocked && isOn && <Text style={{ color: theme.warning, fontSize: 12 }}>Bị chặn trên điện thoại</Text>}
                             </Text>
                           </View>
                           <Switch
                             accessibilityLabel={`Nhận thông báo ${NOTIFICATION_CATEGORY_LABELS[cat]}`}
                             value={isOn}
-                            disabled={prefBusy}
+                            disabled={prefBusy || busy}
                             onValueChange={v => toggleCategoryEnabled(cat, v)}
-                            trackColor={{ false: theme.border, true: theme.primary }}
+                            thumbColor={Platform.OS === 'ios' ? undefined : '#fff'}
+                            trackColor={{ false: theme.controlBorder, true: theme.primary }}
                           />
                         </View>
                       );
@@ -511,17 +571,13 @@ export default function Notifications() {
                       }}
                     >
                       <Text style={{ color: theme.info, fontSize: 12, lineHeight: 17 }}>
-                        Mẹo Samsung / Xiaomi / Oppo: Đặt Pin của Himoto sang &ldquo;Không hạn chế&rdquo; để nhận nhắc ca làm và điều chuyển tức thì khi tắt màn hình.
+                        Tắt một nhóm chỉ dừng thông báo đẩy trên thiết bị này. Các việc cần xử lý vẫn có trong app.
                       </Text>
                       <Button
                         size="sm"
                         secondary
                         label="Mở Cài đặt điện thoại"
-                        onPress={() => {
-                          void Linking.openSettings().catch(() =>
-                            setError('Không mở được Cài đặt điện thoại.'),
-                          );
-                        }}
+                        onPress={openSettings}
                       />
                     </View>
                   </View>

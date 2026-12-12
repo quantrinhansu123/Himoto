@@ -9,7 +9,7 @@ import { withMobileData } from "./mobile-context";
 import { himotoPool } from "./himoto-database";
 import { MobileError } from "./mobile-session";
 import { mobileBody, mobileRequestKey, idempotentMobileWrite } from "./mobile-writes";
-import { createDatabaseVehicle, parseVehicleValues, updateDatabaseVehicle, VehicleSaveError } from "./vehicle-management";
+import { createDatabaseVehicle, OPEN_VEHICLE_CONTRACT_SQL, parseVehicleValues, updateDatabaseVehicle, VehicleSaveError } from "./vehicle-management";
 import { VEHICLE_ORDER_SQL } from "./contract-classification";
 import { CONTRACT_CUSTOMER_NAME_SQL } from './contract-customer-read';
 import { readDraftVehicleRentals } from './draft-vehicle-rentals';
@@ -49,7 +49,7 @@ async function profile(client: PoolClient, user: SessionUser, id: number): Promi
     beneficiary.store_name AS beneficiary_store_name,
     EXISTS(SELECT 1 FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id
       WHERE d.vehicle_id=v.id AND d.deleted_at IS NULL AND d.completed_at IS NULL AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}
-        AND o.order_status IN ('renting','overdue','wait_payment','pending','deposit_contract')) AS has_open_contract
+        AND ${OPEN_VEHICLE_CONTRACT_SQL}) AS has_open_contract
     FROM himoto.vehicles v LEFT JOIN himoto.stores s ON s.id=COALESCE(v.current_store_id,v.store_id)
     LEFT JOIN himoto.stores os ON os.id=v.store_id
     LEFT JOIN himoto.vehicle_rental_sources(ARRAY[$1::bigint]) rental_source ON rental_source.vehicle_id=v.id
@@ -67,7 +67,7 @@ async function profile(client: PoolClient, user: SessionUser, id: number): Promi
     JOIN himoto.orders o ON o.id = d.order_id
     LEFT JOIN himoto.customers c ON c.id = o.customer_id
     WHERE d.vehicle_id = $1 AND d.deleted_at IS NULL AND d.completed_at IS NULL AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}
-      AND o.order_status IN ('renting','overdue','wait_payment','pending','deposit_contract')
+      AND ${OPEN_VEHICLE_CONTRACT_SQL}
     ORDER BY d.rent_at DESC, o.id DESC LIMIT 1`, [id]).then(r => r.rows[0] || null);
   const draftRentals = await readDraftVehicleRentals(client, [id]);
   const pendingTransferRow = status === "in_transit"

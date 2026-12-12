@@ -33,6 +33,7 @@ import { ConfirmEdit } from "@/components/editor-sheet";
 import { VehicleChanges } from "@/components/vehicle-changes";
 import { InlineRecordMedia } from "@/components/inline-record-media";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useTextLayout } from "@/hooks/use-text-layout";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, useTheme } from "@/theme";
 
@@ -47,6 +48,8 @@ function VehicleProfile({ id }: { id: string }) {
   const { api, session } = useSession();
   const cache = useQueryClient();
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const singleColumn = textWidth < 360;
   const [activeTab, setActiveTab] = useState<VehicleTab>("details");
 
   // History Tab states
@@ -137,11 +140,25 @@ function VehicleProfile({ id }: { id: string }) {
 
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
-      <Stack.Screen options={{ title }} />
+      <Stack.Screen options={{
+        title,
+        headerTitle: ({ tintColor }) => (
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            maxFontSizeMultiplier={1.6}
+            style={{ color: tintColor ?? theme.text, fontSize: 17, fontWeight: "700" }}
+          >
+            {title}
+          </Text>
+        ),
+      }} />
 
       <View style={styles.tabBarWrapper}>
         <SectionTabs
           sections={TABS}
+          equalWidth
           active={activeTab}
           onChange={(tab) => setActiveTab(tab)}
         />
@@ -226,8 +243,8 @@ function VehicleProfile({ id }: { id: string }) {
           {/* Active Contract Prominent Cards (Hiển thị toàn bộ hợp đồng đang mở chuẩn Web) */}
           {session!.user.permissions.includes("contracts.read") && openRentals.map((rental, index) => (
             <Card key={rental.id} style={[styles.activeContractCard, { borderColor: theme.primary, backgroundColor: theme.surface }]}>
-              <View style={styles.activeContractHeader}>
-                <View style={{ gap: 2, flex: 1 }}>
+              <View style={[styles.activeContractHeader, singleColumn && { flexDirection: "column" }]}>
+                <View style={{ gap: 2, flex: singleColumn ? 0 : 1, maxWidth: "100%" }}>
                   <Text style={{ color: theme.primary, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }}>
                     {openRentals.length > 1 ? `Hợp đồng đang mở (${index + 1}/${openRentals.length})` : "Hợp đồng đang thực hiện"}
                   </Text>
@@ -288,6 +305,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-editor/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.primary },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -306,6 +324,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-status-editor/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.border },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -324,6 +343,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.border },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -346,6 +366,7 @@ function VehicleProfile({ id }: { id: string }) {
                 }
                 style={({ pressed }) => [
                   styles.gridBtn,
+                  singleColumn && styles.fullWidth,
                   { backgroundColor: theme.surface, borderColor: theme.border },
                   pressed && { opacity: 0.75 },
                 ]}
@@ -363,6 +384,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-contracts/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.border },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -439,8 +461,12 @@ function VehicleProfile({ id }: { id: string }) {
           }
           renderItem={({ item }) => (
             <Card style={{ gap: 8, padding: 14 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>
+              <View style={{
+                flexDirection: singleColumn ? "column" : "row",
+                alignItems: singleColumn ? "stretch" : "center",
+                gap: singleColumn ? 4 : 8,
+              }}>
+                <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: singleColumn ? 0 : 1 }}>
                   {item.label}
                 </Text>
                 <Text style={{ color: theme.muted, fontSize: 12 }}>
@@ -467,11 +493,11 @@ function VehicleProfile({ id }: { id: string }) {
               <VehicleChanges changes={item.changes} />
 
               {(!!item.telegram_event_id || (!!item.order_id && session!.user.permissions.includes("contracts.read"))) && (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
+                <View style={{ flexDirection: singleColumn ? "column" : "row", gap: 8, paddingTop: 2 }}>
                   {!!item.telegram_event_id && (
                     <Button
                       size="sm"
-                      equalWidth
+                      equalWidth={!singleColumn}
                       secondary
                       label={`Telegram #${item.telegram_event_id}`}
                       onPress={() =>
@@ -485,7 +511,7 @@ function VehicleProfile({ id }: { id: string }) {
                   {!!item.order_id && session!.user.permissions.includes("contracts.read") && (
                     <Button
                       size="sm"
-                      equalWidth
+                      equalWidth={!singleColumn}
                       secondary
                       label={`Mở HĐ #${item.order_id}`}
                       onPress={() =>
@@ -617,6 +643,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: 8,
   },
   actionGrid: {
     flexDirection: "row",
@@ -635,8 +662,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   gridBtnText: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: "600",
     textAlign: "center",
   },
+  fullWidth: { width: "100%", flexDirection: "row", minHeight: 56 },
 });

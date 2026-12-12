@@ -602,7 +602,7 @@ async function run() {
     checks.push('Later bill replacement and cashbook cancellation are reported independently while retaining the immutable original amount/version/transaction; replay never overwrites a correction and scoped clients cannot update acknowledgements');
     // The return preparation reuses the web return projection and financial
     // domain, but never records a vehicle return or settlement.
-    await pg.exec(`ALTER TABLE himoto.orders ADD COLUMN order_type text,ADD COLUMN customer_id bigint,ADD COLUMN customer_name text,ADD COLUMN customer_idnumber text,ADD COLUMN customer_phone text,ADD COLUMN contract_responsible_user_id bigint,ADD COLUMN customer_source text;
+    await pg.exec(`ALTER TABLE himoto.orders ADD COLUMN customer_id bigint,ADD COLUMN customer_name text,ADD COLUMN customer_idnumber text,ADD COLUMN customer_phone text,ADD COLUMN contract_responsible_user_id bigint,ADD COLUMN customer_source text;
       CREATE TABLE himoto.customers(id bigint PRIMARY KEY,name text,id_card text,phone text);
       CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text DEFAULT 'branch');
       CREATE TABLE himoto.staff_account_attribution(id bigint PRIMARY KEY,user_id bigint,store_id bigint,full_name text);
