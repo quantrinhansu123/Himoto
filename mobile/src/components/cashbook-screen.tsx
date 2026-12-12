@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { CheckSquare, ChevronDown, SlidersHorizontal, Square } from "lucide-react-native";
 import { CASHBOOK_SORTS, cashbookRentalTotals, type MobileCashbookVoucher, type CashbookBreakdown } from "../../../shared/mobile-cashbook";
 import { useSession } from "@/providers/session";
@@ -43,6 +43,8 @@ export function CashbookVoucherCard({ row }: { row: MobileCashbookVoucher }) {
 }
 export function CashbookScreen({ initialStore }: { initialStore?: string }) {
   const { api, session } = useSession(), workspace = useWorkspace(), theme = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const summaryColumns = Math.min(width, 760) >= 680 * Math.max(fontScale, 1);
   const canReadAll = Boolean(session!.user.allStores || session!.user.allStoresRead);
   const defaultStore = canReadAll ? "all" : String(session!.user.storeId || "all");
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
@@ -138,15 +140,21 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
             <Text style={{ color: theme.primary, fontSize: 13, fontWeight: "700" }}>{expanded ? "Thu gọn" : "Đối chiếu chi tiết"}</Text>
           </Pressable>
         </View>
-        <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flexDirection: summaryColumns ? "row" : "column", gap: 8 }}>
           {[
             { label: "Doanh thu thuê xe", amount: totals?.revenue, color: theme.text },
             { label: "Tổng thu thực tế", amount: totals?.income, color: theme.success },
             { label: "Tổng chi thực tế", amount: totals?.expense, color: theme.danger },
           ].map(metric => (
-            <View key={metric.label} style={{ flex: 1, minWidth: 0, paddingHorizontal: 8, paddingVertical: 10, borderRadius: 10, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, gap: 4 }}>
-              <Text style={{ color: theme.muted, fontSize: 11 }}>{metric.label}</Text>
-              <Text adjustsFontSizeToFit minimumFontScale={0.68} style={{ color: metric.color, fontWeight: "800", fontSize: 13.5 }}>{typeof metric.amount === "number" ? money(metric.amount) : "—"}</Text>
+            <View key={metric.label} style={{
+              ...(summaryColumns ? { flex: 1, minWidth: 0 } : { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }),
+              paddingHorizontal: 10, paddingVertical: 10, borderRadius: 10, backgroundColor: theme.background,
+              borderWidth: 1, borderColor: theme.border, rowGap: 4, columnGap: 8,
+            }}>
+              <Text style={{ color: theme.muted, fontSize: 12 }}>{metric.label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={{ maxWidth: "100%", color: metric.color, fontWeight: "800", fontSize: 14, fontVariant: ["tabular-nums"] }}>
+                {typeof metric.amount === "number" ? money(metric.amount) : "—"}
+              </Text>
             </View>
           ))}
         </View>

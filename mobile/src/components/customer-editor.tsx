@@ -598,6 +598,20 @@ function CustomerForm({
     : (form.store_id || 0);
   const foreign = form.customer_type === "foreign";
   const incomplete = form.status === "draft";
+  const identityLabel = foreign ? "Hộ chiếu / Giấy tờ quốc tế" : id === null ? "CCCD / CMND" : "Giấy tờ định danh";
+  const identityField = (
+    <FormField
+      label={`${identityLabel}${id === null && !incomplete ? " *" : ""}`}
+      hint={id === null ? undefined : "Có thể bổ sung sau đối với hồ sơ chưa hoàn tất."}
+      value={form.id_card}
+      onChangeText={(value) => update("id_card", value)}
+      error={errors.id_card}
+      editable={!disabled}
+      maxLength={foreign ? 100 : 32}
+      autoCapitalize="characters"
+      keyboardType={foreign ? "default" : "number-pad"}
+    />
+  );
   const relativeSlots = [0, 1].map(
     (index) => form.relatives[index] ?? { name: "", relationship: "", phone: "" },
   );
@@ -856,27 +870,11 @@ function CustomerForm({
             </View>
           )}
 
-          <FormField
-            label={`${foreign ? "Hộ chiếu / Giấy tờ quốc tế" : "CCCD / CMND"}${!incomplete && id === null ? " *" : ""}`}
-            value={form.id_card}
-            onChangeText={(value) => update("id_card", value)}
-            error={errors.id_card}
-            editable={!disabled}
-            maxLength={foreign ? 100 : 32}
-            autoCapitalize="characters"
-            keyboardType={foreign ? "default" : "number-pad"}
-          />
+          {id === null && identityField}
         </Card>
 
-        {id === null ? (
+        {id === null && (
           <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} />
-        ) : (
-          <InlineRecordMedia
-            target={{ entity: "customers", id: Number(id), kind: "customer", referenceId: Number(id) }}
-            title={foreign ? "Ảnh hộ chiếu / giấy tờ & GPLX đã lưu" : "Ảnh CCCD & GPLX đã lưu"}
-            description="Chụp bổ sung hoặc thay từng mặt giấy tờ ngay tại đây. Ảnh cũ trên máy chủ được giữ nguyên."
-            disabled={disabled}
-          />
         )}
 
         <Card style={{ gap: 14 }}>
@@ -900,6 +898,7 @@ function CustomerForm({
             keyboardType="phone-pad"
             autoComplete="tel"
           />
+          {id !== null && identityField}
           <DateField
             label={foreign ? "Ngày cấp giấy tờ" : "Ngày cấp CCCD / CMND"}
             value={form.id_card_issued_on}
@@ -916,7 +915,7 @@ function CustomerForm({
           />
           <FormField
             label={`Nơi ở hiện tại${!foreign && !incomplete && id === null ? " *" : ""}`}
-            hint="Nhập nơi khách đang ở: số nhà, phường/xã, quận/huyện."
+            hint={id === null ? "Nhập nơi khách đang ở: số nhà, phường/xã, quận/huyện." : "Ghi số nhà, phường/xã, quận/huyện."}
             value={form.address}
             onChangeText={(value) => update("address", value)}
             error={errors.address}
@@ -933,13 +932,6 @@ function CustomerForm({
             maxLength={100}
             autoCapitalize="characters"
           />
-        </Card>
-
-        {id === null && (
-          <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} license />
-        )}
-
-        <Card style={{ gap: 14 }}>
           <DateField
             label="Ngày cấp GPLX"
             value={form.driver_license_issued_on}
@@ -947,14 +939,13 @@ function CustomerForm({
             error={errors.driver_license_issued_on}
             disabled={disabled}
           />
-          <FormField
-            label="Ghi chú / cảnh báo"
-            value={form.warning_note}
-            onChangeText={(value) => update("warning_note", value)}
-            editable={!disabled}
-            maxLength={2000}
-            multiline
-          />
+        </Card>
+
+        {id === null && (
+          <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} license />
+        )}
+
+        <Card style={{ gap: 14 }}>
           <ChoiceField
             label="Cơ sở nguồn khách *"
             value={String(effectiveStoreId)}
@@ -985,6 +976,14 @@ function CustomerForm({
             onChange={(value) =>
               update("status", value as MobileCustomerInput["status"])
             }
+          />
+          <FormField
+            label="Ghi chú / cảnh báo"
+            value={form.warning_note}
+            onChangeText={(value) => update("warning_note", value)}
+            editable={!disabled}
+            maxLength={2000}
+            multiline
           />
         </Card>
 
@@ -1026,6 +1025,14 @@ function CustomerForm({
             </View>
           ))}
         </Card>
+        {id !== null && (
+          <InlineRecordMedia
+            target={{ entity: "customers", id: Number(id), kind: "customer", referenceId: Number(id) }}
+            title={foreign ? "Ảnh hộ chiếu / giấy tờ & GPLX đã lưu" : "Ảnh CCCD & GPLX đã lưu"}
+            description="Chụp bổ sung hoặc thay từng mặt giấy tờ ngay tại đây. Ảnh cũ trên máy chủ được giữ nguyên."
+            disabled={disabled}
+          />
+        )}
       </KeyboardFormScrollView>
       {(exitAction || reloadConfirm) && (() => {
         const dialogBox = (
