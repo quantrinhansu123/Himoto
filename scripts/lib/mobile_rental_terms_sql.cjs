@@ -45,6 +45,27 @@ module.exports=async function({pg,load,root,user,admin,setFailReceipt}){
  assert.equal(costs.costCashflow.find(row=>row.id===12).status,'Đã hủy');
  assert.equal(costs.rentalFee,310000);
  assert.deepEqual(costs.rentalPeriods,[['EDIT19301','01/10/2026 09:00','04/10/2026 09:00','3 ngày','Đang thuê']]);
+ const {readContractHistory}=load(path.join(root,'lib/server/contract-history'));
+ await pg.exec(`
+   INSERT INTO himoto.transactions(id,order_id,value,name,type,status)
+     VALUES(200,9301,45000,'order:renewal','in','cancelled'),(201,9301,40000,'order:deposit','in','cancelled');
+   INSERT INTO himoto.management_contract_payments(order_id,transaction_id,renewal_payload)
+     VALUES(9301,200,'{"hidden_from_contract_history":true}'::jsonb),(9301,201,'{"hidden_from_contract_history":true}'::jsonb);
+   UPDATE himoto.management_contract_payments
+     SET renewal_payload=renewal_payload || '{"hidden_from_contract_history":true}'::jsonb WHERE transaction_id=10;
+ `);
+ const webHistory=await readContractHistory(pg,9301);
+ const appHistory=await history.readMobileContractHistory(user,'9301',new URLSearchParams('tab=cashflow&search=%23200'));
+ const appCosts=await readMobileContractDetail(user,'9301',true);
+ assert(!webHistory.cashflow.some(row=>row.id===200));
+ assert.equal(appHistory.total,0);
+ assert(!appCosts.costCashflow.some(row=>row.id===200));
+ assert(webHistory.cashflow.some(row=>row.id===10&&row.status_code==='approved'));
+ assert(webHistory.cashflow.some(row=>row.id===12&&row.status_code==='cancelled'));
+ assert(webHistory.cashflow.some(row=>row.id===201&&row.status_code==='cancelled'));
+ assert.deepEqual(webHistory.receipts,h.receipts);
+ assert.equal((await pg.query('SELECT status FROM himoto.transactions WHERE id=200')).rows[0].status,'cancelled');
+ checks.push('Web history and app history/costs omit only explicitly hidden cancelled renewal receipts; approved and other cancelled vouchers, receipt totals and ledger data remain intact');
  assert.deepEqual(costs.platePhotos,[{vehicleId:'19301',label:'Biển số EDIT19301'}]);
  assert(costs.canEditRentalTerms);
  assert.equal((await readMobileContractDetail({...user,permissions:['contracts.read']},'9301',true)).canEditRentalTerms,false);

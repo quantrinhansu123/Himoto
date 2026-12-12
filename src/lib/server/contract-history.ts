@@ -117,7 +117,10 @@ export async function readContractHistory(client: Database, id: number): Promise
 
   const transactions = await client.query(`${CASHFLOW_SELECT} WHERE t.order_id=$1 AND t.type IN ('in','addon','out')
     ORDER BY t.created_at DESC,t.id DESC`, [id]);
-  const cashflow = transactions.rows.map(mapCashflow);
+  // Contract detail can omit an explicitly archived voucher while the ledger keeps its record.
+  const cashflow = transactions.rows.filter(row =>
+    row.status !== 'cancelled' || row.type === 'out' || row.category !== 'renewal' ||
+    row.renewal_payload?.hidden_from_contract_history !== true).map(mapCashflow);
 
   const created: ContractChange = { id: `created-${id}`, kind: 'created', at: iso(order.rows[0].created_at), actor: String(order.rows[0].actor || '—'),
     title: 'Tạo hợp đồng', detail: '', amount: null };
