@@ -149,7 +149,7 @@ async function run() {
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { user: expectedUser });
       const cookie = response.headers.get('set-cookie');
-      assert.match(cookie, /HttpOnly/i); assert.match(cookie, /SameSite=strict/i); assert.match(cookie, /Max-Age=28800/i);
+      assert.match(cookie, /HttpOnly/i); assert.match(cookie, /SameSite=strict/i); assert.match(cookie, /Max-Age=2592000/i);
       const authenticated = new NextRequest('http://127.0.0.1:3000/api/session', { headers: { Cookie: cookie.split(';')[0] } });
       assert.equal((await handler.GET(authenticated)).status, 200);
       const logout = await handler.DELETE(new NextRequest('http://127.0.0.1:3000/api/session', { method: 'DELETE', headers: { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000' } }));

@@ -13,7 +13,7 @@ import { parseBranchGrants } from '../../../shared/account-management';
 import { failureResponse } from './public-failure';
 
 export const SESSION_COOKIE = 'himoto_management_session';
-export const SESSION_SECONDS = 8 * 60 * 60;
+export const SESSION_SECONDS = 30 * 24 * 60 * 60;
 export type SessionUser = { id: number; name: string; email: string; role: string; role_slug: string; access_role?:string; permissions?:string[]; store_id?:number|null; store_kind?:string|null; scope_all?:boolean;scope_all_revenue?:boolean;scope_all_read?:boolean;scope_all_contracts_read?:boolean;scope_all_operations?:boolean;password_version?:number;has_hr_position?:boolean;branch_scoped?:boolean;allowed_stores?:{id:number;name:string}[] };
 type Account = { staff_positions?: string[]; id: string | number; name: string; email: string; password?: string; status: string; role: string; role_id: string | number; role_slug: string | null; access_role?:string; permissions?:string[]; access_store_id?:string|number|null; store_kind?:string|null; ownership_store_id?:string|number|null; scope_all?:boolean; scope_all_revenue?:boolean; scope_all_read?:boolean; scope_all_operations?:boolean; access_enabled?:boolean;management_password_version?:number;store_grants?:unknown;branch_options?:{id:number;name:string;kind:string}[] };
 type Database = Pick<typeof himotoPool, 'query'>;
