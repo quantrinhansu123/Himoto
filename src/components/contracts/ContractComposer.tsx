@@ -91,7 +91,7 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
   const [typeManagerOpen, setTypeManagerOpen] = useState(false);
   const [editingTerms, setEditingTerms] = useState(false);
   const [editingReceipts, setEditingReceipts] = useState(false);
-  const [draft, setDraft] = useState<ContractDraft>(() => {
+  const [draftInput, setDraft] = useState<ContractDraft>(() => {
     const initial = createContractDraft(dataset!, selectedStore, row);
     if(backfill&&!row)initial.backfill={note:''};
     if (initial.tls_staff_id) initial.customer_source='TLS';
@@ -100,6 +100,11 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
     }
     return initial;
   });
+  const quote = rentalQuote(draftInput);
+  const quotedTotal = quote ? String(quote.total_amount) : null;
+  const draft = canSaveDraft && !draftInput.reservation && quotedTotal !== null && draftInput.total_amount !== quotedTotal
+    ? { ...draftInput, total_amount: quotedTotal }
+    : draftInput;
   const selectedGps=useSelectedVehicleGps(draft.vehicles.map(vehicle=>vehicle.id));
   // Commission picker mirrors "Nguồn khách" until the user picks someone directly.
   const salesFollowsSource = useRef(!draft.sales_staff_id && !draft.sales_staff_name?.trim() && !draft.tls_staff_id);
@@ -757,8 +762,6 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
   if (!typeOptions.some(type => type.id === selectedTypeId) && row) typeOptions.push({id:selectedTypeId,label:draft.contract_type_name || CONTRACT_TYPES.find(type=>type.value===rentalType)?.label || rentalType,rental_type:rentalType,term_months:null,active:false,revision:''});
   const requirements = documentRequirements(draft.document_requirements);
   const otherFees = chargeTotal(draft.extra_charges) ?? 0;
-  const quote = rentalQuote(draft);
-  const quotedTotal = quote ? String(quote.total_amount) : null;
   const selectedVehicleCount = selectedRentalVehicleCount(draft.vehicles);
   useEffect(() => {
     if (editingIssued || draft.package_name === 'Tùy chọn') return;
