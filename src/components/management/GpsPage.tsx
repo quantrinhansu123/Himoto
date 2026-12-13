@@ -6,7 +6,7 @@ import { FilteredExcelButton } from './FilteredExcelButton';
 import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
 import { Dialog } from './Dialog';
-import { GPS_POLL_INTERVAL_MS,GPS_STATE_LABELS,displayedGpsState,gpsMapLink,gpsStopEvidence,gpsStoppedDurationMs,longStoppedVehicleIds,type GpsVehicle } from '@/lib/management/gps';
+import { GPS_STATE_LABELS,displayedGpsState,gpsMapLink,gpsStopEvidence,gpsStoppedDurationMs,longStoppedVehicleIds,type GpsVehicle } from '@/lib/management/gps';
 import { statusTone, VEHICLE_STATUSES } from '@/lib/management/config';
 import { isAdminAccount } from '@/lib/management/permissions';
 import { integrationRequest } from '@/lib/management/integrations';
@@ -25,9 +25,15 @@ export function GpsPage() {
   const [vehicleState,setVehicleState]=useState('');
   const [page,setPage]=useState(1);const pageSize=50;
   const [mapping,setMapping]=useState<GpsVehicle|null>(null),[vehicle,setVehicle]=useState(''),[saving,setSaving]=useState(false),[formError,setFormError]=useState('');
+  useEffect(()=>{
+    const controller=new AbortController();
+    void integrationRequest('/api/auth/gps/refresh',{method:'POST',signal:controller.signal})
+      .then(()=>{if(!controller.signal.aborted)setVersion(value=>value+1);}).catch(()=>{});
+    return()=>controller.abort();
+  },[]);
   useEffect(()=>{const controller=new AbortController();let reading=false;setLoading(true);
     const read=()=>{if(document.visibilityState!=='visible')return;setNow(Date.now());if(reading)return;reading=true;void integrationRequest<typeof data>(`/api/auth/gps?store=${encodeURIComponent(selectedStore)}&view=devices`,{signal:controller.signal}).then(value=>{if(!controller.signal.aborted){setData(current=>({...value,events:current.events}));setError('');}}).catch(cause=>{if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được GPS.');}).finally(()=>{reading=false;if(!controller.signal.aborted)setLoading(false);});};
-    read();const timer=setInterval(read,GPS_POLL_INTERVAL_MS);document.addEventListener('visibilitychange',read);return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',read);};
+    read();return()=>controller.abort();
   },[selectedStore,version]);
   useEffect(()=>{
     if(!historyOpen)return;
@@ -38,8 +44,8 @@ export function GpsPage() {
         .then(value=>{if(!controller.signal.aborted)setData(current=>({...current,events:value.events}));})
         .catch(()=>{if(!controller.signal.aborted)setHistoryError('Chưa tải được lịch sử GPS; danh sách thiết bị vẫn được giữ.');})
         .finally(()=>{reading=false;if(!controller.signal.aborted)setHistoryLoading(false);});
-    };read();const timer=setInterval(read,GPS_POLL_INTERVAL_MS);document.addEventListener('visibilitychange',read);
-    return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',read);};
+    };read();
+    return()=>controller.abort();
   },[historyOpen,selectedStore,eventSource,eventDevice,version]);
   const longStopped=useMemo(()=>longStoppedVehicleIds(data.devices,now),[data,now]);
   const displayState=(row:GpsVehicle)=>{const current=displayedGpsState(row.management_status,row.sync_received_at,now);return current==='stopped'&&row.vehicle_id!==null&&longStopped.has(row.vehicle_id)?'long_stopped':current;};
@@ -58,11 +64,11 @@ export function GpsPage() {
   const vehicleStatus=(row:GpsVehicle)=><span className={`mg-status mg-status-${statusTone(row.vehicle_status||'')}`}><span/>{VEHICLE_STATUSES.find(option=>option.value===row.vehicle_status)?.label||row.vehicle_status||'Chưa xác định'}</span>;
   const stopDuration=(row:GpsVehicle)=>{const elapsed=gpsStoppedDurationMs(row,now),evidence=gpsStopEvidence(row,now);return elapsed===null||!evidence?<span>{displayedGpsState(row.management_status,row.sync_received_at,now)==='stopped'?'Chưa đủ dữ liệu':'—'}</span>:<div><strong>{Math.floor(elapsed/86_400_000)} ngày {Math.floor(elapsed/3_600_000)%24} giờ</strong><p>Từ {formatDateTime(evidence.since)}</p><small>{evidence.source==='protrack'?'Theo Protrack':'Himoto ghi nhận'}</small></div>;};
   const speed=(row:GpsVehicle)=>{const state=displayedGpsState(row.management_status,row.sync_received_at,now);return state==='stopped'?'Đang dừng':state==='online'&&row.last_speed!==null?`${row.last_speed} km/h`:'Chưa có tốc độ hiện tại';};
-  return <section className="mg-page"><div className="mg-page-content"><div className="mg-page-heading"><div><h1>Định vị GPS</h1><p>Tự cập nhật ON, OFF và Dừng; ghi lịch sử khi trạng thái thay đổi.</p></div><FilteredExcelButton disabled={loading || Boolean(error) || !filtered.length} filename="himoto-gps" headers={GPS_EXPORT_HEADERS} getRows={() => gpsExportRows(filtered,displayState)}/><button className="mg-button mg-button-primary" disabled={syncing} onClick={()=>void sync()}><RefreshCw size={16} className={syncing?'mg-spin':''}/>{syncing?'Đang đồng bộ…':'Đồng bộ ngay'}</button></div>
+  return <section className="mg-page"><div className="mg-page-content"><div className="mg-page-heading"><div><h1>Định vị GPS</h1><p>Lấy vị trí và trạng thái khi mở trang.</p></div><FilteredExcelButton disabled={loading || Boolean(error) || !filtered.length} filename="himoto-gps" headers={GPS_EXPORT_HEADERS} getRows={() => gpsExportRows(filtered,displayState)}/><button className="mg-button mg-button-primary" disabled={syncing} onClick={()=>void sync()}><RefreshCw size={16} className={syncing?'mg-spin':''}/>{syncing?'Đang đồng bộ…':'Đồng bộ ngay'}</button></div>
     <div className="mg-gps-summary"><button className={`mg-button ${!state?'mg-button-primary':''}`} onClick={()=>{setState('');setVehicleState('');setProvider('');setSearch('');}}>Toàn bộ xe <strong>{loading?'…':fleetCount}</strong></button>{['online','stopped','long_stopped','offline','warning','stale','unavailable','none'].map(key=><button className={`mg-button ${state===key?'mg-button-primary':''}`} key={key} onClick={()=>setState(state===key?'':key)} aria-pressed={state===key}>{GPS_STATE_LABELS[key]} <strong>{loading?'…':counts[key]||0}</strong></button>)}</div>
     <p className="mg-reminder-help">{data.devices.filter(row=>row.vehicle_id===null).length} thiết bị chưa ghép xe. Một xe có thể có nhiều thiết bị; số trạng thái tính theo thiết bị, tổng xe và nhóm dừng trên 3 ngày không đếm trùng.</p>
     <div className="mg-toolbar"><label className="mg-search"><Search size={16}/><span className="mg-sr-only">Tìm GPS</span><input type="search" placeholder="Biển số, tên GPS hoặc IMEI" value={search} onChange={event=>setSearch(event.target.value)}/></label><label className="mg-field">Trạng thái xe<select value={vehicleState} onChange={event=>setVehicleState(event.target.value)}><option value="">Tất cả</option>{VEHICLE_STATUSES.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label className="mg-field">Nền tảng<select value={provider} onChange={event=>setProvider(event.target.value)}><option value="">Tất cả</option><option value="protrack">Protrack</option><option value="iopgps">IOPGPS</option></select></label></div>
-    <p className="mg-reminder-help">GPS tự cập nhật mỗi phút. ON/OFF là kết nối thiết bị, độc lập với khóa điện bật/tắt. Protrack báo OFF sau 25 phút không có tín hiệu; tốc độ bản tin cũ không được coi là đang chạy. Vị trí có thể giữ từ lần định vị trước dù thiết bị vẫn ON. Đồng bộ gián đoạn hiện “Chưa cập nhật”.</p>
+    <p className="mg-reminder-help">Bấm “Đồng bộ ngay” để lấy vị trí mới trong lúc đang xem. ON/OFF là kết nối thiết bị, độc lập với khóa điện bật/tắt. Protrack báo OFF sau 25 phút không có tín hiệu; tốc độ bản tin cũ không được coi là đang chạy. Vị trí có thể giữ từ lần định vị trước dù thiết bị vẫn ON. Đồng bộ gián đoạn hiện “Chưa cập nhật”.</p>
     <p className="mg-reminder-help">Xe dừng trên 3 ngày: xe đang dừng, đã ghép GPS và thời gian dừng hơn 72 giờ. Ưu tiên thời gian dừng từ Protrack; khi nhà cung cấp không có mốc, dùng thời gian Himoto ghi nhận liên tục. Xe đang chạy, OFF hoặc dữ liệu quá 10 phút không vào nhóm. Thời gian tắt khóa điện không phải thời gian dừng. Xe có nhiều GPS phải được các thiết bị còn trong tài khoản cùng xác nhận.</p>
     {error&&<p role="alert" className="mg-field-error">{error}</p>}{loading?<p role="status">Đang tải định vị…</p>:<>
     <div className="mg-data-panel mg-desktop-records"><div className="mg-table-scroll" tabIndex={0} role="region" aria-label="Danh sách GPS"><table className="mg-table"><thead><tr>{['Xe / Thiết bị','Cơ sở','Trạng thái xe','Trạng thái GPS','Dừng liên tiếp','Tốc độ','Đồng bộ gần nhất','Vị trí',...(admin?['Ghép xe']:[])].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><strong>{row.license||'Chưa ghép xe'}</strong><p>{row.provider_device_name}</p><small>{deviceInfo(row)}</small></td><td>{row.store_name||'—'}</td><td>{vehicleStatus(row)}</td><td>{status(row)}</td><td>{stopDuration(row)}</td><td>{speed(row)}</td><td><GpsEvidence syncedAt={row.sync_received_at} heartbeatAt={row.heartbeat_at} positionAt={row.position_recorded_at}/></td><td>{position(row)}</td>{admin&&<td>{row.id>0&&<button className="mg-button" onClick={()=>void openMapping(row)}>Ghép với xe</button>}</td>}</tr>)}</tbody></table></div></div>

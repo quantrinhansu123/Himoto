@@ -1,6 +1,6 @@
 'use client';
 import { useEffect,useState } from 'react';
-import { GPS_POLL_INTERVAL_MS,GPS_STATE_LABELS } from '@/lib/management/gps';
+import { GPS_STATE_LABELS } from '@/lib/management/gps';
 import { statusTone } from '@/lib/management/config';
 import { GpsEvidence } from './GpsEvidence';
 interface VehicleGps {vehicle_id:number;status:string;synced_at:string|null;heartbeat_at?:string|null;position_at?:string|null}
@@ -16,8 +16,8 @@ export function useSelectedVehicleGps(values:(string|number)[]){
         for(const chunk of chunks){const response=await fetch(`/api/auth/gps?vehicle_ids=${chunk}`,{cache:'no-store',signal:controller.signal});const result=await response.json();if(!response.ok||!Array.isArray(result.data?.selected_vehicles))throw Error();batches.push(result.data.selected_vehicles);}
         if(!controller.signal.aborted)setState({ids,rows:batches.flat(),error:false});}
       catch{if(!controller.signal.aborted)setState({ids,rows:[],error:true});}finally{running=false;}};
-    void read();const timer=setInterval(()=>void read(),GPS_POLL_INTERVAL_MS);document.addEventListener('visibilitychange',read);
-    return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',read);};
+    void read();
+    return()=>controller.abort();
   },[ids]);
   return {rows:state.ids===ids?state.rows:[],error:state.ids===ids&&state.error,loading:Boolean(ids)&&state.ids!==ids};
 }
