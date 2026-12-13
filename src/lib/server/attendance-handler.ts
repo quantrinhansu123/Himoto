@@ -8,6 +8,8 @@ import { isAdminAccount } from '@/lib/management/permissions';
 import { GPS_ALERT_RADIUS_METERS } from '../../../shared/shift-stock-check';
 import { readBranchCoords, scheduleAdminGpsPush } from '@/lib/server/gps-audit';
 
+type PunchLocation = {latitude:number;longitude:number};
+
 export async function handleAttendance(request: NextRequest, user: SessionUser) {
   let client;
   try {
@@ -35,6 +37,8 @@ export async function handleAttendance(request: NextRequest, user: SessionUser) 
       const valid = (value:string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
       const store = params.get('store') || 'all', page = Number(params.get('page') || 1);
       const exporting=params.get('export')==='1';
+      const staffName = (params.get('staff_name') || '').trim();
+      if (staffName.length > 200) throw new AttendanceError('Tên nhân viên tối đa 200 ký tự.');
       if(exporting&&!scope.reviewer)throw new AttendanceError('Tài khoản chưa có quyền xuất lịch sử chấm công.',403);
       if (!valid(from)||!valid(to)||from>to||Date.parse(to)-Date.parse(from)>93*86400000||store!=='all'&&!/^[1-9]\d{0,14}$/.test(store)||!Number.isSafeInteger(page)||page<1||page>100000) throw new AttendanceError('Chọn khoảng ngày tối đa 93 ngày và cơ sở hợp lệ.');
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -73,9 +77,49 @@ export async function handleAttendance(request: NextRequest, user: SessionUser) 
         LEFT JOIN himoto.staff_profiles profile ON profile.id=a.staff_id AND a.store_id IS NULL`;
       const displayStore = 'COALESCE(a.store_id,profile.store_id)';
       const rangeScope = `${where} AND a.clock_in_at>=($5::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AND a.clock_in_at<(($6::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')`;
-      const args = [...values,from,to,store==='all'?null:store];
+      const args = [...values,from,to,store==='all'?null:store,staffName];
+      const nameFilter = 'strpos(lower(staff_name),lower($8::text)) > 0';
+      if (params.get('view') === 'offsite') {
+        // HCNS: lượt chấm công ở cơ sở khác hoặc cách xa cơ sở làm việc, gom theo nhân sự để không phải mở từng ngày.
+        if (!scope.reviewer) throw new AttendanceError('Tài khoản chưa có quyền rà soát chấm công.',403);
+        const found = (await client.query<{id:string;staff_id:string;staff_name:string;store_name:string|null;store_latitude:number|null;store_longitude:number|null;clock_in_at:Date;clock_out_at:Date|null;in_location:PunchLocation|null;out_location:PunchLocation|null}>(`
+          SELECT a.id,a.staff_id,a.staff_name,s.store_name,location.latitude::float8 AS store_latitude,location.longitude::float8 AS store_longitude,
+            a.clock_in_at,a.clock_out_at,a.in_location,a.out_location
+          ${attendanceSource}
+          LEFT JOIN himoto.stores s ON s.id=${displayStore}
+          LEFT JOIN himoto.management_attendance_locations location ON location.store_id=s.id
+          WHERE ${rangeScope} AND ($7::bigint IS NULL OR ${displayStore}=$7) AND strpos(lower(a.staff_name),lower($8::text)) > 0
+          ORDER BY a.clock_in_at DESC,a.id DESC LIMIT 5000`,args)).rows;
+        const stores = (await client.query<{store_name:string;latitude:number;longitude:number}>(`
+          SELECT s.store_name,l.latitude::float8,l.longitude::float8 FROM himoto.management_attendance_locations l JOIN himoto.stores s ON s.id=l.store_id
+          WHERE l.latitude IS NOT NULL AND l.longitude IS NOT NULL AND s.status IN ('active','opening') ORDER BY s.id`)).rows;
+        await client.query('COMMIT');
+        const staffMap = new Map<string,{staff_id:number;staff_name:string;store_name:string|null;days:Map<string,{date:string;id:number;reasons:string[]}>}>();
+        for (const row of found) {
+          const home = row.store_latitude != null && row.store_longitude != null ? {latitude:Number(row.store_latitude),longitude:Number(row.store_longitude)} : null;
+          const reasons:string[] = [];
+          for (const [label,loc] of [['vào ca',row.in_location],['ra ca',row.out_location]] as const) {
+            if (!loc) continue;
+            const nearest = nearestAttendanceStore(loc,stores);
+            const distance = attendanceDistanceMeters(loc,home);
+            if (distance === null || distance <= GPS_ALERT_RADIUS_METERS) continue;
+            reasons.push(nearest && nearest.store_name !== row.store_name && nearest.distance_m <= GPS_ALERT_RADIUS_METERS
+              ? `Chấm ${label} tại ${nearest.store_name} (cách ${Math.round(nearest.distance_m)} m)`
+              : `Chấm ${label} cách ${row.store_name||'cơ sở'} ${distance.toLocaleString('vi-VN')} m`);
+          }
+          if (!reasons.length) continue;
+          const key = String(row.staff_id);
+          const entry = staffMap.get(key) ?? {staff_id:Number(row.staff_id),staff_name:row.staff_name,store_name:row.store_name,days:new Map()};
+          const date = vietnamDate(new Date(row.clock_in_at));
+          const day = entry.days.get(date) ?? {date,id:Number(row.id),reasons:[]};
+          day.reasons.push(...reasons); entry.days.set(date,day); staffMap.set(key,entry);
+        }
+        const staffRows = [...staffMap.values()].map(entry => ({staff_id:entry.staff_id,staff_name:entry.staff_name,store_name:entry.store_name,
+          days:[...entry.days.values()].sort((a,b)=>b.date.localeCompare(a.date))})).sort((a,b)=>b.days.length-a.days.length||a.staff_name.localeCompare(b.staff_name,'vi'));
+        return NextResponse.json({status:'success',data:{staff:staffRows,truncated:found.length>=5000}},{headers:{'Cache-Control':'no-store'}});
+      }
       const total = Number((await client.query(`SELECT count(*) AS total ${attendanceSource}
-        WHERE ${rangeScope} AND ($7::bigint IS NULL OR ${displayStore}=$7)`,args)).rows[0].total);
+        WHERE ${rangeScope} AND ($7::bigint IS NULL OR ${displayStore}=$7) AND ${nameFilter}`,args)).rows[0].total);
       if(exporting&&total>50000)throw new AttendanceError('Khoảng ngày có quá nhiều chấm công. Chọn khoảng ngắn hơn để xuất đầy đủ.');
       const currentPage = exporting?1:Math.min(page,Math.max(1,Math.ceil(total/50)));
       const rows = (await client.query(`WITH punches AS (
@@ -95,10 +139,10 @@ export async function handleAttendance(request: NextRequest, user: SessionUser) 
         ${ATTENDANCE_SHIFT_JOIN} WHERE ${rangeScope}
         WINDOW shift_punches AS (PARTITION BY a.staff_id,(a.clock_in_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
           CASE WHEN registration.shift_code='G1+G3'
-            THEN (a.clock_in_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::time < $9::time END)
+            THEN (a.clock_in_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::time < $10::time END)
       )
-      SELECT * FROM punches WHERE ($7::bigint IS NULL OR display_store_id=$7)
-      ORDER BY clock_in_at DESC,id DESC LIMIT $10 OFFSET $8`,[...args,(currentPage-1)*50,SPLIT_SHIFT_MORNING_END,exporting?50000:50])).rows;
+      SELECT * FROM punches WHERE ($7::bigint IS NULL OR display_store_id=$7) AND ${nameFilter}
+      ORDER BY clock_in_at DESC,id DESC LIMIT $11 OFFSET $9`,[...args,(currentPage-1)*50,SPLIT_SHIFT_MORNING_END,exporting?50000:50])).rows;
       const locations = !exporting && rows.length ? (await client.query<{store_name:string;latitude:number;longitude:number}>(`
         SELECT s.store_name,l.latitude::float8,l.longitude::float8
         FROM himoto.management_attendance_locations l JOIN himoto.stores s ON s.id=l.store_id
