@@ -5,7 +5,6 @@ import { ownerDatabase } from "./himoto-database";
 import {
   isManagementConfigured,
   sessionUserById,
-  SESSION_SECONDS,
   type SessionUser,
 } from "./management-session";
 import {
@@ -119,7 +118,7 @@ export async function createMobileSession(
   database: Database = ownerDatabase,
 ): Promise<MobileSession> {
   const token = `hm1_${randomBytes(32).toString("base64url")}`;
-  const expiresAt = new Date(Date.now() + SESSION_SECONDS * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
   await database.query(
     `INSERT INTO himoto.management_mobile_sessions
     (id,user_id,token_hash,password_version,device_name,platform,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
