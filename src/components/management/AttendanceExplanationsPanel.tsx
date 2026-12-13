@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog } from './Dialog';
 import { dutyRequest } from '@/lib/management/duty-roster';
-import styles from './ShiftChangeRequestsPanel.module.css';
+import styles from './AttendanceExplanationsPanel.module.css';
 
 type Kind = 'missing_log' | 'forgot_clock' | 'other_store';
 type Status = 'pending' | 'approved' | 'rejected' | 'cancelled';
