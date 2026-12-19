@@ -69,7 +69,7 @@ export function WeeklyShiftRegistrationDialog({ onClose, onSaved, onRequested }:
         <button type="button" className="mg-button" aria-label="Tuần sau" disabled={saving || loading || changed.length > 0 || addDays(week, 7) > '2100-12-25'} onClick={() => setWeek(addDays(week, 7))}><ChevronRight size={16} /></button>
       </div>
       {loading && <p role="status">Đang tải đăng ký ca của bạn…</p>}
-      <p>Tuần kế tiếp tự mở thứ Sáu 00:00 và khóa thứ Hai 00:00, giờ Việt Nam. HCNS có thể mở/khóa thủ công. Sau khi khóa, đổi ca qua yêu cầu phê duyệt.</p>
+      <p className={styles.registrationNotice}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến hết ngày CN. Ngoài thời gian này, lịch tuần kế tiếp tự động khóa, nhân viên gửi yêu cầu xin nghỉ/ đổi ca để Trưởng phòng giao dịch check và phê duyệt.</p>
       {data?.locked && <p role="status">Tuần này đã khóa đăng ký trực tiếp. Chọn ca mới và gửi yêu cầu đổi ca kèm lý do; trưởng phòng giao dịch hoặc HCNS sẽ phê duyệt trước khi ca thay đổi.</p>}
       {data && <><div className={styles.days}>{data.dates.map(date => {
         const past = date < data.today;
