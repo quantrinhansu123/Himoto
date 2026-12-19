@@ -16,8 +16,38 @@ import { ShiftRegistrationBoard } from './ShiftRegistrationBoard';
 const dateLabel=(date:string)=>new Date(`${date}T00:00:00+07:00`).toLocaleDateString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',weekday:'long',day:'2-digit',month:'2-digit'});
 const timeLabel=(date:string)=>formatTime24(date);
 
+function groupDutyRosterByDate(rows: DutySchedule[], week: string) {
+  const dates = Array.from({ length: 7 }, (_, index) => addDays(week, index));
+  const days = new Map<string, Map<string, DutySchedule[]>>(dates.map(date => [date, new Map()]));
+  for (const row of rows) {
+    let assigned: string[];
+    if (row.starts_at && row.ends_at) {
+      const startsAt = Date.parse(row.starts_at), endsAt = Date.parse(row.ends_at);
+      assigned = dates.filter(date => startsAt < Date.parse(`${addDays(date, 1)}T00:00:00+07:00`) && endsAt > Date.parse(`${date}T00:00:00+07:00`));
+    } else {
+      assigned = days.has(row.duty_date) ? [row.duty_date] : [];
+    }
+    for (const date of assigned) {
+      const shifts = days.get(date)!;
+      const key = JSON.stringify([row.store_id, row.shift_name, row.starts_at, row.ends_at]);
+      const shift = shifts.get(key);
+      if (shift) shift.push(row);
+      else shifts.set(key, [row]);
+    }
+  }
+  return dates.map(date => {
+    const shifts = [...days.get(date)!].sort(([, a], [, b]) => {
+      const first = a[0], second = b[0];
+      return ((first.starts_at ? Date.parse(first.starts_at) : 0) - (second.starts_at ? Date.parse(second.starts_at) : 0))
+        || first.store_name.localeCompare(second.store_name, 'vi')
+        || first.shift_name.localeCompare(second.shift_name, 'vi');
+    });
+    return [date, shifts] as const;
+  });
+}
+
 export function DutyRosterPage() {
-  const [view, setView] = useState<'month' | 'week'>('month');
+  const [view, setView] = useState<'month' | 'week'>('week');
   return <><div className="mg-heading-actions" style={{ padding: '16px 24px 0' }} role="group" aria-label="Chế độ lịch làm việc">
     <button type="button" className={`mg-button ${view === 'month' ? 'mg-button-primary' : ''}`} aria-pressed={view === 'month'} onClick={() => setView('month')}>Bảng đăng ký ca tháng</button>
     <button type="button" className={`mg-button ${view === 'week' ? 'mg-button-primary' : ''}`} aria-pressed={view === 'week'} onClick={() => setView('week')}>Lịch trực theo tuần</button>
@@ -25,7 +55,8 @@ export function DutyRosterPage() {
 }
 
 function WeeklyDutyRosterPage() {
-  const {dataset,selectedStore,selectStore,loading:datasetLoading,error:datasetError,notify}=useManagement();
+  const {dataset,selectedStore,selectStore,loading:datasetLoading,error:datasetError,notify,can}=useManagement();
+  const writable=can('hr.write');
   const [week,setWeek]=useState(()=>weekStart(vietnamDate()));
   const [staffFilter,setStaffFilter]=useState('');
   const [rows,setRows]=useState<DutySchedule[]>([]);
@@ -60,7 +91,7 @@ function WeeklyDutyRosterPage() {
     finally{deleteLock.current=false;setDeleteBusy(false);}
   }
   return <section className="mg-page mg-duty-page" aria-label="Lịch trực cơ sở"><div className="mg-page-content">
-    <div className="mg-page-heading"><div><div className="mg-eyebrow">QUẢN LÝ NHÂN SỰ</div><h1>Lịch trực cơ sở <span className="mg-title-count">{unavailable?'—':visible.length}</span></h1><p>Phân ca theo tuần, kiểm tra nhân viên và giờ trực tại từng cơ sở.</p></div><div className="mg-heading-actions"><FilteredExcelButton disabled={unavailable || !visible.length} filename="himoto-lich-truc" headers={DUTY_EXPORT_HEADERS} getRows={() => dutyExportRows(visible)}/><button type="button" className="mg-button" onClick={refresh} disabled={loading}><RotateCcw size={16}/>Làm mới</button><button type="button" className="mg-button mg-button-primary" disabled={unavailable} onClick={()=>setEditing(null)}><Plus size={16}/>Thêm ca trực</button></div></div>
+    <div className="mg-page-heading"><div><div className="mg-eyebrow">QUẢN LÝ NHÂN SỰ</div><h1>Lịch trực cơ sở <span className="mg-title-count">{unavailable?'—':visible.length}</span></h1><p>Phân ca theo tuần, kiểm tra nhân viên và giờ trực tại từng cơ sở. Ca gắn nhãn “Đăng ký ca” lấy từ Bảng đăng ký ca tháng; sửa ca đó ở bảng đăng ký.</p></div><div className="mg-heading-actions"><FilteredExcelButton disabled={unavailable || !visible.length} filename="himoto-lich-truc" headers={DUTY_EXPORT_HEADERS} getRows={() => dutyExportRows(visible)}/><button type="button" className="mg-button" onClick={refresh} disabled={loading}><RotateCcw size={16}/>Làm mới</button>{writable&&<button type="button" className="mg-button mg-button-primary" disabled={unavailable} onClick={()=>setEditing(null)}><Plus size={16}/>Thêm ca trực</button>}</div></div>
     <div className="mg-data-panel mg-duty-toolbar"><div className="mg-duty-week"><button type="button" className="mg-button" aria-label="Tuần trước" onClick={()=>setWeek(addDays(week,-7))}><ChevronLeft size={18}/></button><label>Ngày trong tuần<input aria-label="Ngày trong tuần" type="date" required value={week} onChange={event=>{if(event.target.value)setWeek(weekStart(event.target.value));}}/></label><button type="button" className="mg-button" aria-label="Tuần sau" onClick={()=>setWeek(addDays(week,7))}><ChevronRight size={18}/></button><button type="button" className="mg-button" onClick={()=>setWeek(weekStart(vietnamDate()))}>Tuần này</button></div>
       <label>Cơ sở<select aria-label="Cơ sở lịch trực" value={selectedStore} onChange={event=>selectStore(event.target.value)}><option value="all">Tất cả cơ sở</option>{dataset?.stores.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
       <label>Nhân viên<select aria-label="Lọc nhân viên trực" value={staffFilter} onChange={event=>setStaffFilter(event.target.value)}><option value="">Tất cả nhân viên</option>{staff.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
@@ -69,13 +100,29 @@ function WeeklyDutyRosterPage() {
     <p className="mg-duty-range">Tuần {dateLabel(week)} – {dateLabel(addDays(week,6))}</p>
     {(error||datasetError)&&<p className="mg-field-error" role="alert">{error||datasetError} <button type="button" className="mg-button" onClick={refresh}>Thử lại</button></p>}
     {loading&&<p role="status">Đang tải lịch trực…</p>}
-    {!unavailable&&<div className="mg-duty-calendar">{Array.from({length:7},(_,index)=>addDays(week,index)).map(date=>{
-      const dayRows=visible.filter(row=>row.starts_at&&row.ends_at?Date.parse(row.starts_at)<Date.parse(`${addDays(date,1)}T00:00:00+07:00`)&&Date.parse(row.ends_at)>Date.parse(`${date}T00:00:00+07:00`):row.duty_date===date);
-      return <section className={`mg-duty-day ${date===vietnamDate()?'is-today':''}`} key={date} aria-label={dateLabel(date)}><h2>{dateLabel(date)}</h2>{dayRows.length===0?<p className="mg-duty-empty">Chưa có ca trực</p>:dayRows.map(row=><article className="mg-duty-card" key={row.id}>
-        <strong>{row.staff_name}</strong><span>{row.store_name||`Cơ sở #${row.store_id}`}</span><b>{row.starts_at&&row.ends_at?`${timeLabel(row.starts_at)} – ${timeLabel(row.ends_at)}${localDutyTime(row.starts_at).slice(0,10)!==localDutyTime(row.ends_at).slice(0,10)?' (qua đêm)':''}`:'Chưa có giờ cụ thể'}</b><span>{row.shift_name} · {row.role_in_shift}</span>{row.notes&&<p>{row.notes}</p>}
-        <div><button type="button" className="mg-button" aria-label={`Sửa ca trực #${row.id}`} onClick={()=>setEditing(row)}><Pencil size={14}/>Sửa</button><button type="button" className="mg-button" aria-label={`Xóa ca trực #${row.id}`} onClick={()=>{setRemoving(row);setDeleteError('');}}><Trash2 size={14}/>Xóa</button></div>
-      </article>)}</section>;
-    })}</div>}
+    {!unavailable && (visible.length ? <div className="mg-duty-days">
+      {groupDutyRosterByDate(visible, week).map(([date, shifts]) => <section className="mg-duty-day-group" key={date} data-today={date === vietnamDate()} aria-label={dateLabel(date)}>
+        <header><h2>{dateLabel(date)}</h2><span>{shifts.reduce((total, [, members]) => total + members.length, 0)} ca</span></header>
+        {shifts.length ? <div className="mg-duty-shifts">
+          {shifts.map(([key, members]) => {
+            const { store_id: storeId, store_name: storeName, starts_at: startsAt, ends_at: endsAt, shift_name: shiftName } = members[0];
+            const overnight = startsAt && endsAt && localDutyTime(startsAt).slice(0, 10) !== localDutyTime(endsAt).slice(0, 10);
+            return <section className="mg-duty-shift" key={key}>
+              <header><h3>{shiftName}</h3><span>{storeName || `Cơ sở #${storeId}`}</span><span>{startsAt && endsAt ? `${timeLabel(startsAt)} – ${timeLabel(endsAt)}${overnight ? ' (qua đêm)' : ''}` : 'Chưa có giờ cụ thể'}</span></header>
+              <ul>{members.map(row => <li className="mg-duty-card" key={`${date}:${row.source ?? 'manual'}:${row.id}`}>
+                <strong>{row.staff_name}</strong>
+                <span>{row.role_in_shift}{row.source === 'registration' ? ' · Đăng ký ca' : ''}</span>
+                {row.source !== 'registration' && row.notes && <p>{row.notes}</p>}
+                {writable && row.source !== 'registration' && <div>
+                  <button type="button" className="mg-button" aria-label={`Sửa ca trực #${row.id}`} onClick={() => setEditing(row)}><Pencil size={14}/>Sửa</button>
+                  <button type="button" className="mg-button" aria-label={`Xóa ca trực #${row.id}`} onClick={() => { setRemoving(row); setDeleteError(''); }}><Trash2 size={14}/>Xóa</button>
+                </div>}
+              </li>)}</ul>
+            </section>;
+          })}
+        </div> : <p className="mg-duty-empty">Chưa có ca trực</p>}
+      </section>)}
+    </div> : <p className="mg-duty-empty">Chưa có ca trực phù hợp trong tuần này.</p>)}
     {editing!==undefined&&dataset&&<DutyForm key={editing?.id||'new'} row={editing} week={week} storeId={selectedStore} onClose={()=>setEditing(undefined)} onRefresh={()=>{setEditing(undefined);refresh();}} onSaved={()=>{setEditing(undefined);refresh();notify('Đã lưu ca trực.');}}/>}
     {removing&&<Dialog title="Xóa ca trực" onClose={()=>{if(!deleteLock.current)setRemoving(null);}}><div className="mg-dialog-body"><p>Xóa ca <strong>{removing.shift_name}</strong> của <strong>{removing.staff_name}</strong> tại {removing.store_name}, ngày {dateLabel(removing.duty_date)}?</p>{deleteError&&<p role="alert" className="mg-field-error">{deleteError}</p>}</div><div className="mg-dialog-footer"><button type="button" className="mg-button" disabled={deleteBusy} onClick={()=>setRemoving(null)}>Đóng</button><button type="button" className="mg-button mg-button-primary" disabled={deleteBusy||Boolean(deleteError)} onClick={()=>void remove()}>{deleteBusy?'Đang xóa…':'Xác nhận xóa'}</button></div></Dialog>}
   </div></section>;

@@ -12,6 +12,15 @@ async function main(){
  const {request_id,...editBase}=base;assert.throws(()=>server.parseDutyInput(editBase,true));assert(server.parseDutyInput({...editBase,revision:'1'},true));
  assert(!server.validDutyDate('2026-02-30'));
  checks.push('strict positive IDs, fields, dates, versions and duration; Vietnam week/year boundaries and overnight shifts');
+ const regRow=(staff_id,shift_code,extra={})=>({staff_id,store_id:23,store_name:'QA A',staff_name:'QA',staff_phone:'',work_date:'2026-10-05',shift_code,revision:'3',...extra});
+ const regExisting=[{id:11,store_id:23,store_name:'QA A',staff_id:1,staff_name:'QA One',staff_phone:'',duty_date:'2026-10-05',shift_name:'Sáng',role_in_shift:'Nhân viên trực',notes:'',starts_at:'2026-10-05T01:00:00.000Z',ends_at:'2026-10-05T10:00:00.000Z',revision:'7'}];
+ const projected=server.registrationDutyRows([regRow(2,'S'),regRow(3,'O'),regRow(1,'S'),regRow(4,'G1+G3')],regExisting);
+ assert.equal(projected.length,2);
+ const morning=projected.find(row=>row.staff_id===2);assert.equal(morning.shift_name,'S');assert.equal(morning.source,'registration');assert.equal(morning.starts_at,'2026-10-05T01:00:00.000Z');assert.equal(morning.ends_at,'2026-10-05T10:00:00.000Z');assert(Number.isSafeInteger(morning.id)&&morning.id<0);assert.equal(morning.revision,'registration-3');
+ const split=projected.find(row=>row.staff_id===4);assert.equal(split.shift_name,'G1+G3');assert.equal(split.ends_at,'2026-10-05T14:00:00.000Z');
+ const adjacent=server.registrationDutyRows([regRow(1,'G3')],regExisting);assert.equal(adjacent.length,1);assert.equal(adjacent[0].starts_at,'2026-10-05T10:00:00.000Z');
+ assert.equal(server.registrationDutyRows([regRow(1,'S')],regExisting).length,0);
+ checks.push('registration projection maps catalogue hours to +07:00, skips off/overlapping rows, keeps adjacent shifts, and uses a synthetic read-only identity');
  const original=global.fetch;
  try{global.fetch=async()=>({ok:false,status:409,json:async()=>({message:'conflict'})});await assert.rejects(shared.dutyRequest('/api/auth/duty-roster','POST',base),e=>e.status===409);global.fetch=async()=>({ok:true,json:async()=>({status:'success'})});await assert.rejects(shared.dutyRequest('/api/auth/duty-roster'));}finally{global.fetch=original;}
  checks.push('API conflicts, malformed responses and failures never become successful saves');

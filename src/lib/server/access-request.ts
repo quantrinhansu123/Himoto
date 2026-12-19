@@ -50,7 +50,7 @@ export function requestPermission(path:string,method:string,action='',summary?:s
   if(path.includes('/bulk-delete/')||path.includes('/import')||path.includes('/match-stores')||path.includes('/backups')||path.includes('/reset')||path.includes('/contract-types'))return read?'contracts.read':'settings.write';
   if(path.includes('/stores/managers'))return 'contracts.read';
   if(path.includes('/stores'))return read?'contracts.read':'settings.write';
-  if(path==='/api/auth/duty-roster/registrations')return null;
+  if(path==='/api/auth/duty-roster/registrations'||(path==='/api/auth/duty-roster'&&method==='GET'))return null;
   if(path.includes('/hr/staff')||path.includes('/duty-roster'))return read?'hr.read':'hr.write';
   if(path.includes('/cashbook')||path.includes('/banks')||path.includes('/cash'))return read?'finance.read':'finance.write';
   if(path.includes('/customers/'))return read?'customers.read':'customers.write';
@@ -97,7 +97,8 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
     if(!user)return NextResponse.json({status:'error',message:'Phiên đăng nhập đã hết hạn.'},{status:401});
     if (isRestrictedCallRole(user) && !/^\/api\/auth\/call-queue(?:\/|$)/.test(request.nextUrl.pathname) &&
         request.nextUrl.pathname !== '/api/auth/password' &&
-        !(request.method === 'GET' && ['/api/auth/stores', '/api/auth/store-directory'].includes(request.nextUrl.pathname))) {
+        !['/api/auth/attendance/shift-registration', '/api/auth/attendance/shift-change-requests'].includes(request.nextUrl.pathname) &&
+        !(request.method === 'GET' && ['/api/auth/stores', '/api/auth/store-directory', '/api/auth/duty-roster/registrations'].includes(request.nextUrl.pathname))) {
       return NextResponse.json({status:'error',message:'Tài khoản chỉ có quyền làm việc trong hàng đợi gọi khách.'},{status:403,headers:{'Cache-Control':'private, no-store'}});
     }
     let operation='';
@@ -129,9 +130,9 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
       // HR permissions govern access to the duty roster. Within that endpoint
       // only, allow assigned HR users to work across branches instead of
       // silently filtering stores and staff to their account's home branch.
-      const dutyRoster=!user.branch_scoped&&request.nextUrl.pathname.startsWith('/api/auth/duty-roster');
+      const dutyRoster=hasPermission(user,'hr.read')&&!user.branch_scoped&&request.nextUrl.pathname.startsWith('/api/auth/duty-roster');
       const registrations=request.nextUrl.pathname==='/api/auth/duty-roster/registrations';
-      const allDutyStores=registrations ? canLockShiftRegistration(user) || !canManageShiftRegistration(user) : dutyRoster;
+      const allDutyStores=registrations ? request.method === 'GET' || canLockShiftRegistration(user) || !canManageShiftRegistration(user) : dutyRoster;
       const leaderContractRead = user.scope_all_contracts_read === true && permission === 'contracts.read' &&
         /^\/api\/auth\/order\/car-rental(?:\/|$)/.test(request.nextUrl.pathname);
       const crossStoreRead = request.method === 'GET' && !user.scope_all && (revenueRead

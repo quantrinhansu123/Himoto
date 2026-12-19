@@ -23,6 +23,8 @@ const navigation: (NavLink | NavGroup)[] = [
   { id: 'attendance', label: 'Chấm công', icon: AlarmClock, links: [
     { href: '/attendance', label: 'Chấm công', kind: 'attendance', icon: AlarmClock },
     { href: '/attendance/history', label: 'Lịch sử chấm công', kind: 'attendance', icon: History },
+    { href: '/shift-registration', label: 'Đăng ký ca', kind: 'shift-registration', icon: CalendarDays },
+    { href: '/duty-roster', label: 'Lịch trực cơ sở', kind: 'duty-roster', icon: CalendarDays },
   ] },
   { href: '/dashboard', label: 'Dashboard', kind: 'dashboard', icon: LayoutDashboard },
   { id: 'contracts', label: 'Hợp đồng', icon: Files, links: [
@@ -37,8 +39,6 @@ const navigation: (NavLink | NavGroup)[] = [
   ] },
   { id: 'hr', label: 'HCNS', icon: UsersRound, links: [
     { href: '/staff', label: 'Nhân sự', kind: 'staff', icon: UsersRound },
-    { href: '/shift-registration', label: 'Đăng ký ca', kind: 'shift-registration', icon: CalendarDays },
-    { href: '/duty-roster', label: 'Lịch trực cơ sở', kind: 'duty-roster', icon: CalendarDays },
   ] },
   { id: 'finance', label: 'Kế toán', icon: Wallet, links: [
     { href: '/cashbook', label: 'Sổ quỹ / Sổ két', kind: 'cashbook', icon: Wallet },
@@ -64,7 +64,7 @@ const navigation: (NavLink | NavGroup)[] = [
 ];
 const navLinks = navigation.flatMap(item => 'links' in item ? item.links : [item]);
 // Store reads follow contract access; store mutations still require settings.write.
-const navigationPermission=(kind:string):AccessPermission|null=>(kind==='attendance'||kind==='help')?null:kind==='call-queue'?'calls.work':kind==='accounts'?'accounts.manage':kind==='staff'||kind==='duty-roster'||kind==='shift-registration'?'hr.read':kind==='cashbook'?'finance.read':kind==='dashboard'||kind==='staff-sales'?'revenue.read':kind==='customers'?'customers.read':kind==='contract-types'||kind==='integrations'?'settings.write':kind==='vehicles'||kind==='vehicle-transfers'||kind==='gps'?'vehicles.read':'contracts.read';
+const navigationPermission=(kind:string):AccessPermission|null=>(kind==='attendance'||kind==='shift-registration'||kind==='duty-roster'||kind==='help')?null:kind==='call-queue'?'calls.work':kind==='accounts'?'accounts.manage':kind==='staff'?'hr.read':kind==='cashbook'?'finance.read':kind==='dashboard'||kind==='staff-sales'?'revenue.read':kind==='customers'?'customers.read':kind==='contract-types'||kind==='integrations'?'settings.write':kind==='vehicles'||kind==='vehicle-transfers'||kind==='gps'?'vehicles.read':'contracts.read';
 
 function Shell({ children, user }: { children: ReactNode; user: SessionUser | null }) {
   const { dataset, selectedStore, selectStore, source, canSaveContractDrafts, reload, refreshing,notify } = useManagement();
@@ -77,7 +77,7 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
     'links' in item && item.links.includes(active));
   const canNavigate=(kind:string)=>{
     if(kind==='call-queue')return canWorkCallQueue(user);
-    if(isRestrictedCallRole(user))return kind==='attendance'||kind==='help';
+    if(isRestrictedCallRole(user))return kind==='attendance'||kind==='shift-registration'||kind==='help';
     if(kind==='dashboard'||kind==='staff-sales')return hasWebRevenueAccess(user);
     return kind==='integrations'?isAdminAccount(user):navigationPermission(kind)===null||hasPermission(user,navigationPermission(kind)!);
   };
@@ -86,7 +86,7 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
   const pageAllowed=canNavigate(active.kind);
   const writableCustomers = source === 'api' && active.kind === 'customers';
   const writableStores = source === 'api' && active.kind === 'stores' && hasPermission(user,'settings.write');
-  const writableDuties = source === 'api' && active.kind === 'duty-roster';
+  const writableDuties = source === 'api' && active.kind === 'duty-roster' && hasPermission(user, 'hr.write');
   const writableRegistrations = source === 'api' && active.kind === 'shift-registration' && hasPermission(user, 'hr.write');
   const writableBattery = source === 'api' && active.kind === 'battery-contracts';
   const writableVehicles = source === 'api' && active.kind === 'vehicles';

@@ -183,12 +183,15 @@ async function main() {
 
       await c.query('SAVEPOINT ready_with_open_contract');
       await c.query("UPDATE qa_fin_vehicles SET status='ready' WHERE id=103");
-      const readyWithOpenContract = await finalize(3, { deposit: null, rental: null });
-      assert.equal(readyWithOpenContract.status, 'renting');
-      assert.equal((await c.query("SELECT order_status FROM qa_fin_orders WHERE contract_number='QA-OPEN'")).rows[0].order_status, 'renting');
+      for (const status of ['renting', 'bad_debt']) {
+        await c.query('UPDATE qa_fin_orders SET order_status=$1 WHERE id=2',[status]);
+        await assert.rejects(finalize(3, { deposit: null, rental: null, acknowledge_reservation_overlap: true }),
+          error => error.status === 409 && /QA-D.*QA-OPEN/.test(error.message));
+        assert.equal((await c.query('SELECT order_status FROM qa_fin_orders WHERE id=3')).rows[0].order_status, 'draft');
+      }
       await c.query('ROLLBACK TO SAVEPOINT ready_with_open_contract');
       await c.query('RELEASE SAVEPOINT ready_with_open_contract');
-      checks.push('Ready stock can be issued on a new contract while an older contract remains open');
+      checks.push('Ready stock cannot be issued while an older rental or bad-debt contract still holds the vehicle');
 
       await c.query("UPDATE qa_fin_vehicles SET status='ready' WHERE id=101");
       await c.query("UPDATE qa_fin_order_vehicle_details SET completed_at=now() WHERE order_id=1 AND vehicle_id=101");

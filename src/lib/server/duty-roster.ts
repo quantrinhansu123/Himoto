@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { DutyInput, DutySchedule } from '@/lib/management/duty-roster';
 import { addDays, weekStart } from '@/lib/management/duty-roster';
+import { REGISTRATION_SHIFTS } from '@/lib/management/shift-registration';
 type Database = Pick<PoolClient, 'query'>;
 export class DutyError extends Error { constructor(message: string, public status = 400) { super(message); } }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -27,12 +28,61 @@ function map(row: Record<string, unknown>): DutySchedule {
   const time=(value:unknown)=>value instanceof Date ? value.toISOString() : value == null ? null : String(value);
   return {id:Number(row.id),store_id:Number(row.store_id),store_name:String(row.store_name||''),staff_id:row.staff_id==null?null:Number(row.staff_id),staff_name:String(row.staff_name||''),staff_phone:String(row.staff_phone||''),duty_date:String(row.duty_date),shift_name:String(row.shift_name||''),role_in_shift:String(row.role_in_shift||''),notes:String(row.notes||''),starts_at:time(row.starts_at),ends_at:time(row.ends_at),revision:String(row.revision)};
 }
-export async function listDuties(client: Database, date: string, storeId?: number) {
+export interface RegistrationDutySource {
+  staff_id: number; store_id: number; store_name: string | null; staff_name: string | null; staff_phone: string | null;
+  work_date: string; shift_code: string; revision: string;
+}
+/** Project registration rows onto the week roster. Pure: duties already covering the employee win; adjacent shifts do not suppress a registration. */
+export function registrationDutyRows(rows: RegistrationDutySource[], existing: DutySchedule[]): DutySchedule[] {
+  const projected: DutySchedule[] = [];
+  for (const row of rows) {
+    const shift = REGISTRATION_SHIFTS.find(entry => entry.code === row.shift_code);
+    if (!shift?.start || !shift.end || !validDutyDate(row.work_date)) continue;
+    const startsAt = new Date(`${row.work_date}T${shift.start}:00+07:00`), endsAt = new Date(`${row.work_date}T${shift.end}:00+07:00`);
+    if (!Number.isFinite(startsAt.getTime()) || endsAt.getTime() <= startsAt.getTime()) continue;
+    const id = -(row.staff_id * 100000000 + Number(row.work_date.replaceAll('-', '')));
+    if (!Number.isSafeInteger(row.staff_id) || row.staff_id <= 0 || !Number.isSafeInteger(row.store_id) || row.store_id <= 0 || !Number.isSafeInteger(id)) continue;
+    const covered = existing.some(duty => duty.staff_id === row.staff_id && (duty.starts_at && duty.ends_at
+      ? Date.parse(duty.starts_at) < endsAt.getTime() && Date.parse(duty.ends_at) > startsAt.getTime()
+      : duty.duty_date === row.work_date));
+    if (covered) continue;
+    projected.push({
+      id, store_id: row.store_id, store_name: row.store_name || '', staff_id: row.staff_id,
+      staff_name: row.staff_name || `Nhân viên #${row.staff_id}`, staff_phone: row.staff_phone || '',
+      duty_date: row.work_date, shift_name: row.shift_code, role_in_shift: shift.name, notes: 'Đăng ký ca',
+      starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), revision: `registration-${row.revision}`, source: 'registration',
+    });
+  }
+  return projected;
+}
+export async function listDuties(client: Database, date: string, storeId?: number, includeRegistrations = false) {
   if (!validDutyDate(date) || (storeId!==undefined && (!Number.isSafeInteger(storeId)||storeId<=0))) throw new DutyError('Tuần hoặc cơ sở không hợp lệ.');
   const start=weekStart(date),end=addDays(start,7);
+  const params=[`${start}T00:00:00+07:00`,`${end}T00:00:00+07:00`,storeId??null,start,end];
   const result=await client.query(`${SELECT} WHERE d.deleted_at IS NULL AND ($3::bigint IS NULL OR d.store_id=$3)
-    AND ((d.starts_at<$2::timestamptz AND d.ends_at>$1::timestamptz) OR (d.starts_at IS NULL AND d.duty_date>=$4::date AND d.duty_date<$5::date)) ORDER BY d.duty_date,d.starts_at,d.id`,[`${start}T00:00:00+07:00`,`${end}T00:00:00+07:00`,storeId??null,start,end]);
-  return {week:start,schedules:result.rows.map(map)};
+    AND ((d.starts_at<$2::timestamptz AND d.ends_at>$1::timestamptz) OR (d.starts_at IS NULL AND d.duty_date>=$4::date AND d.duty_date<$5::date)) ORDER BY d.duty_date,d.starts_at,d.id`,params);
+  const schedules: DutySchedule[] = result.rows.map(map);
+  if (!includeRegistrations) return {week:start,schedules};
+  let registrations: DutySchedule[] = [];
+  try {
+    const regResult = await client.query(`SELECT r.staff_id,r.store_id,s.store_name,p.full_name AS staff_name,p.phone AS staff_phone,r.work_date::text AS work_date,r.shift_code,r.revision::text AS revision
+      FROM himoto.staff_shift_registrations r LEFT JOIN himoto.staff_profiles p ON p.id=r.staff_id LEFT JOIN himoto.stores s ON s.id=r.store_id
+      WHERE r.work_date>=$2::date AND r.work_date<$3::date AND r.shift_code IS NOT NULL AND r.shift_code<>'O' AND ($1::bigint IS NULL OR r.store_id=$1)`, [storeId??null,start,end]);
+    registrations = registrationDutyRows(regResult.rows.map(row => ({
+      staff_id: Number(row.staff_id), store_id: Number(row.store_id), store_name: row.store_name == null ? null : String(row.store_name),
+      staff_name: row.staff_name == null ? null : String(row.staff_name), staff_phone: row.staff_phone == null ? null : String(row.staff_phone),
+      work_date: String(row.work_date), shift_code: String(row.shift_code), revision: String(row.revision),
+    })), schedules);
+  } catch (error) {
+    // Older deployments without the registration tables keep showing manual duties.
+    if ((error as {code?: unknown}).code !== '42P01') throw error;
+  }
+  const merged = [...schedules, ...registrations].sort((a, b) =>
+    a.duty_date.localeCompare(b.duty_date)
+    || ((a.starts_at ? Date.parse(a.starts_at) : 0) - (b.starts_at ? Date.parse(b.starts_at) : 0))
+    || a.staff_name.localeCompare(b.staff_name, 'vi')
+    || a.id - b.id);
+  return {week:start,schedules:merged};
 }
 async function lock(client: Database) { await client.query("SET LOCAL lock_timeout='5s'"); await client.query("SET LOCAL statement_timeout='15s'"); await client.query('LOCK TABLE himoto.store_duty_schedules IN SHARE ROW EXCLUSIVE MODE'); }
 async function readOne(client: Database,id:number) { const r=await client.query(`${SELECT} WHERE d.id=$1 AND d.deleted_at IS NULL`,[id]);if(!r.rowCount)throw new DutyError('Ca trực không còn tồn tại.',404);return map(r.rows[0]); }

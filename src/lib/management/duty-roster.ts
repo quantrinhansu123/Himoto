@@ -1,6 +1,8 @@
 export interface DutySchedule {
   id: number; store_id: number; store_name: string; staff_id: number | null; staff_name: string; staff_phone: string;
   duty_date: string; shift_name: string; role_in_shift: string; notes: string; starts_at: string | null; ends_at: string | null; revision: string;
+  /** 'registration' rows are read-only projections of staff_shift_registrations merged into the web week view. */
+  source?: 'duty' | 'registration';
 }
 export interface DutyInput {
   store_id: number; staff_id: number; starts_at: string; ends_at: string; shift_name: string; role_in_shift: string; notes: string;

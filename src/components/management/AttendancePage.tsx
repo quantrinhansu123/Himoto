@@ -116,8 +116,7 @@ function LiveVietnamClock({serverNow,onDayChanged}:{serverNow:string|null|undefi
 }
 
 export function AttendancePage() {
-  const {notify,can} = useManagement();
-  const canViewRegistration = can('hr.read');
+  const {notify} = useManagement();
   const [retry,setRetry] = useState(0);
   const refresh = useCallback(()=>setRetry(value=>value+1),[]);
   const [data,setData] = useState<Summary|null>(null),[loading,setLoading] = useState(true),[error,setError] = useState('');
@@ -146,7 +145,7 @@ export function AttendancePage() {
     : undefined;
   return <section className="mg-page mg-attendance-page"><div className="mg-page-content">
     {settingsOpen && <AttendanceLocationsDialog canEdit onClose={() => setSettingsOpen(false)} />}
-    {registrationOpen && <WeeklyShiftRegistrationDialog onClose={() => setRegistrationOpen(false)} onSaved={() => { setRegistrationOpen(false); refresh(); notify('Đã lưu đăng ký ca làm trong tuần.'); }} />}
+    {registrationOpen && <WeeklyShiftRegistrationDialog onClose={() => setRegistrationOpen(false)} onSaved={() => { setRegistrationOpen(false); refresh(); notify('Đã lưu đăng ký ca làm trong tuần.'); }} onRequested={() => { setRegistrationOpen(false); refresh(); notify('Đã gửi yêu cầu đổi ca, chờ phê duyệt.'); }} />}
     <div className="mg-page-heading">
       <div>
         <div className="mg-eyebrow">NHÂN SỰ</div>
@@ -156,12 +155,12 @@ export function AttendancePage() {
       <div className="mg-heading-actions mg-attendance-header-actions">
         <button type="button" className="mg-button" onClick={() => setSettingsOpen(true)}><Settings size={16}/>Cài đặt</button>
         <Link className="mg-button" href="/attendance/history"><History size={16}/>Lịch sử chấm công</Link>
-        <button type="button" className="mg-button mg-attendance-register-action" onClick={() => setRegistrationOpen(true)}><CalendarDays size={16}/>Đăng ký ca trong tuần</button>
+        <button type="button" className="mg-button mg-attendance-register-action" onClick={() => setRegistrationOpen(true)}><CalendarDays size={16}/>Đăng ký / đổi ca</button>
       </div>
     </div>
     <div className="mg-data-panel mg-attendance-dashboard">
       <div className="mg-attendance-filters"><p><MapPin size={16}/> Cơ sở chấm công: <strong>{loading?'Đang tải…':data?.staff?.store_name||'Chưa gắn cơ sở'}</strong></p>
-        {canViewRegistration&&<Link className="mg-button" href="/shift-registration">Bảng đăng ký ca</Link>}
+        <Link className="mg-button" href="/shift-registration">Xem đăng ký ca</Link>
       </div>
       <p className="mg-attendance-hint">Vào ca được ghi nhận tại cơ sở của hồ sơ nhân viên.</p>
       <div className="mg-attendance-clock-heading"><div><strong>{data?.staff?.name || 'Tài khoản chấm công'}</strong><p>{loading?'Đang kiểm tra ca…':data?.open?'Đang trong ca':data?.staff?'Chưa vào ca':error?'Không tải được trạng thái ca.':'Tài khoản chưa liên kết nhân viên đang hoạt động.'}</p></div><LiveVietnamClock serverNow={data?.server_now} onDayChanged={handleDayChanged}/></div>

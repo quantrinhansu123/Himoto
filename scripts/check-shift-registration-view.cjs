@@ -13,7 +13,7 @@ assert.match(shell, /href:\s*'\/shift-registration',\s*label:\s*'Đăng ký ca',
 assert.match(shell, /kind==='shift-registration'\?'hr\.read'/);
 assert.match(shell, /active\.kind === 'shift-registration' && hasPermission\(user, 'hr\.write'\)/);
 assert.deepEqual(loader.managementKindsForPath('/shift-registration'), ['stores']);
-assert.match(board, /<h1>Đăng ký ca<\/h1>/);
+assert.match(board, /<h1>\{writable \? "Quản lý đăng ký ca" : "Đăng ký ca"\}<\/h1>/);
 assert.match(board, /\/api\/auth\/duty-roster\/registrations\?\$\{new URLSearchParams\(range\)\}/);
 assert.match(board, /Từ ngày/);assert.match(board, /Đến ngày/);assert.match(board, /Thêm ngày theo bộ lọc/);
 assert.match(board, /full-time/);assert.match(board, /part-time/);assert.match(board, /7h30/);

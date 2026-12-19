@@ -76,14 +76,14 @@ const columns = 'staff_id,store_id,work_date::text,shift_code,revision::text';
 function map(row: Record<string, unknown>): ShiftRegistration {
   return { staff_id: Number(row.staff_id), store_id: Number(row.store_id), work_date: String(row.work_date), shift_code: row.shift_code == null ? null : String(row.shift_code), revision: String(row.revision) };
 }
-export async function readRegistrationMonth(db: Database, month: string, ownUserId?: number, storeId?: number): Promise<RegistrationMonth> {
+export async function readRegistrationMonth(db: Database, month: string, ownUserId?: number, storeId?: number, includeGrants = true): Promise<RegistrationMonth> {
   let dates: string[];
   try { dates = monthDates(month); } catch { throw new DutyError('Tháng không hợp lệ (2000–2100).'); }
-  const { from: _from, to: _to, ...data } = await readRegistrationRange(db, dates[0], dates[dates.length - 1], ownUserId, storeId);
+  const { from: _from, to: _to, ...data } = await readRegistrationRange(db, dates[0], dates[dates.length - 1], ownUserId, storeId, includeGrants);
   void _from; void _to;
   return { month, ...data };
 }
-export async function readRegistrationRange(db: Database, from: string, to: string, ownUserId?: number, storeId?: number): Promise<RegistrationRange> {
+export async function readRegistrationRange(db: Database, from: string, to: string, ownUserId?: number, storeId?: number, includeGrants = true): Promise<RegistrationRange> {
   try { registrationDates(from, to); } catch (cause) { throw new DutyError(cause instanceof Error ? cause.message : 'Khoảng ngày không hợp lệ.'); }
   const ownOnly = ownUserId !== undefined;
   const own = ownOnly ? (await db.query(
@@ -99,7 +99,7 @@ export async function readRegistrationRange(db: Database, from: string, to: stri
   const stores = await db.query(`SELECT id,store_name FROM himoto.stores WHERE ($1::bigint IS NULL OR id=$1) ${ownOnly && !own?.store_id ? 'AND false' : ''} ORDER BY store_name,id`, [ownOnly ? own?.store_id ?? null : storeId ?? null]);
   const week_states = await registrationWeekStates(db, from, to);
   const locked_weeks = week_states.filter(s => s.locked).map(s => s.week);
-  const grants = ownOnly ? [] : (await db.query(`SELECT id::text,staff_id,store_id,week_start::text AS week,work_date::text,confirmed_by,channel,note,expires_at,used_at,revoked_at
+  const grants = ownOnly || !includeGrants ? [] : (await db.query(`SELECT id::text,staff_id,store_id,week_start::text AS week,work_date::text,confirmed_by,channel,note,expires_at,used_at,revoked_at
     FROM himoto.staff_shift_registration_grants WHERE week_start BETWEEN $1::date AND $2::date AND ($3::bigint IS NULL OR store_id=$3) ORDER BY id DESC`, [weekStart(from),weekStart(to),storeId ?? null])).rows.map(g => ({
       ...g,staff_id:Number(g.staff_id),store_id:Number(g.store_id),expires_at:new Date(g.expires_at).toISOString(),used_at:g.used_at ? new Date(g.used_at).toISOString() : null,revoked_at:g.revoked_at ? new Date(g.revoked_at).toISOString() : null
     }));
@@ -132,6 +132,7 @@ export async function saveRegistration(db: Database, actorId: number, raw: unkno
   if (!store.rowCount) throw new DutyError('Cơ sở không còn hoạt động.', 409);
   const previous = await db.query('SELECT shift_code,revision::text FROM himoto.staff_shift_registrations WHERE staff_id=$1 AND work_date=$2::date FOR UPDATE', [input.staff_id, input.work_date]);
   if ((previous.rows[0]?.revision ?? null) !== input.revision) throw new DutyError('Ô đăng ký đã được người khác thay đổi. Làm mới để xem ca mới nhất.', 409);
+  if (self && previous.rows[0]?.shift_code != null) throw new DutyError('Ca đã đăng ký cần lý do và phải được duyệt trước khi đổi.', 409);
   const args = [input.staff_id, input.work_date, input.store_id, input.shift_code, actorId];
   const saved = input.revision === null
     ? await db.query(`INSERT INTO himoto.staff_shift_registrations(staff_id,work_date,store_id,shift_code,created_by,updated_by) VALUES($1,$2::date,$3,$4,$5,$5) ON CONFLICT DO NOTHING RETURNING ${columns}`, args)

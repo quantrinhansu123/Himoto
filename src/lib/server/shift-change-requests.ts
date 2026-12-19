@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import type { SessionUser } from './management-session';
 import { attendanceStaff } from './attendance';
 import { DutyError, validDutyDate } from './duty-roster';
-import { lockedRegistrationWeeks, lockRegistrationWeekTransaction, saveRegistration } from './shift-registration';
+import { lockRegistrationWeekTransaction, saveRegistration } from './shift-registration';
 import { vietnamDate, weekStart } from '@/lib/management/duty-roster';
 import { REGISTRATION_SHIFTS, type ShiftChangeRequest, type ShiftChangeRequestList } from '@/lib/management/shift-registration';
 import { canApproveShiftChange, shiftChangeApprovalScope } from '@/lib/management/permissions';
@@ -44,7 +44,6 @@ export async function createShiftChangeRequest(db: Database, user: SessionUser, 
     if (!target?.store_id || !inScope(scope, Number(target.store_id))) throw new DutyError('Nhân viên không hoạt động hoặc ngoài phạm vi quản lý.', 403);
     staffId = Number(target.id); storeId = Number(target.store_id);
   }
-  if (!(await lockedRegistrationWeeks(db, v.work_date, v.work_date)).length) throw new DutyError('Tuần này đang mở. Đăng ký ca trực tiếp, không cần gửi yêu cầu.', 409);
 
   const current = (await db.query('SELECT shift_code FROM himoto.staff_shift_registrations WHERE staff_id=$1 AND work_date=$2::date', [staffId, v.work_date])).rows[0];
   const fromCode: string | null = current?.shift_code ?? null;
@@ -94,7 +93,7 @@ export async function decideShiftChangeRequest(db: Database, user: SessionUser, 
   const v = (raw ?? {}) as Record<string, unknown>;
   if (typeof v.id !== 'string' || !ID.test(v.id) || !['approve','reject','cancel'].includes(String(v.decision))) throw new DutyError('Yêu cầu đổi ca không hợp lệ.');
   const note = text(v.note, 'Ghi chú', 1000, v.decision === 'reject');
-  const request = (await db.query(`SELECT r.*,p.user_id AS staff_user_id FROM himoto.staff_shift_change_requests r JOIN himoto.staff_profiles p ON p.id=r.staff_id WHERE r.id=$1::bigint FOR UPDATE OF r`, [v.id])).rows[0];
+  const request = (await db.query(`SELECT r.*,r.work_date::text AS work_date_iso,p.user_id AS staff_user_id FROM himoto.staff_shift_change_requests r JOIN himoto.staff_profiles p ON p.id=r.staff_id WHERE r.id=$1::bigint FOR UPDATE OF r`, [v.id])).rows[0];
   if (!request) throw new DutyError('Không tìm thấy yêu cầu đổi ca.', 404);
   if (request.status !== 'pending') throw new DutyError('Yêu cầu đã được xử lý.', 409);
   if (v.decision === 'cancel') {
@@ -108,7 +107,7 @@ export async function decideShiftChangeRequest(db: Database, user: SessionUser, 
     await db.query("UPDATE himoto.staff_shift_change_requests SET status='rejected',decided_by=$2,decided_at=clock_timestamp(),decision_note=$3 WHERE id=$1::bigint", [v.id, user.id, note]);
     return { id: v.id, status: 'rejected' };
   }
-  const workDate = String(request.work_date).slice(0, 10);
+  const workDate = String(request.work_date_iso);
   if (workDate < vietnamDate()) throw new DutyError('Ngày đổi ca đã qua. Từ chối yêu cầu này.', 409);
   await lockRegistrationWeekTransaction(db, weekStart(workDate), true);
   const current = (await db.query('SELECT shift_code,revision::text FROM himoto.staff_shift_registrations WHERE staff_id=$1 AND work_date=$2::date', [request.staff_id, workDate])).rows[0];

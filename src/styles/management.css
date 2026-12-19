@@ -3002,13 +3002,17 @@
    Duty Roster
    ========================================================================== */
 .mg-duty-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
   gap: 14px;
   padding: 14px 18px;
 }
 .mg-duty-toolbar label { display: grid; gap: 5px; font-weight: 600; font-size: 12.5px; color: var(--mg-slate-700); }
+.mg-duty-toolbar > label { min-width: 0; }
+.mg-duty-toolbar > label select { width: 100%; }
+.mg-duty-week label { flex: 1 1 160px; min-width: 0; }
+.mg-duty-week input { width: 100%; }
 .mg-duty-toolbar :is(input, select) {
   max-width: 100%;
   min-height: 36px;
@@ -3019,6 +3023,9 @@
   font-size: 13px;
 }
 .mg-duty-week { display: flex; align-items: flex-end; gap: 6px; flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .mg-duty-toolbar { grid-template-columns: minmax(0, 1fr); }
+}
 .mg-duty-range {
   font-weight: 700;
   font-size: 14.5px;
@@ -3382,6 +3389,8 @@
   .mg-app-footer { padding-left: 20px; padding-right: 20px; }
   .mg-duty-calendar { grid-template-columns: 1fr; }
   .mg-duty-day { min-height: auto; }
+  .mg-duty-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mg-duty-toolbar .mg-duty-week { grid-column: 1 / -1; }
   .mg-duty-toolbar > label { width: 100%; }
   .mg-duty-card .mg-button { min-height: 40px; }
 }
@@ -4919,3 +4928,194 @@
 
 .mg-attendance-location-fields { display:grid; gap:12px; }
 .mg-attendance-location-fields > .mg-attendance-locate { justify-content:center; width:100%; }
+
+/* Main contract directory */
+.mg-contract-directory {
+  --contract-line: #dfe5ec;
+  --contract-muted: #526176;
+  --contract-surface: #f7f9fc;
+}
+
+.mg-contract-directory .mg-page-content > .mg-page-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.mg-contract-directory .mg-page-heading > div:first-child { flex: 1 1 320px; }
+.mg-contract-directory .mg-page-heading h1 {
+  font-size: clamp(24px, 2.3vw, 34px);
+  line-height: 1.16;
+  letter-spacing: -.025em;
+}
+.mg-contract-directory .mg-page-heading p { max-width: 58ch; color: var(--contract-muted); }
+.mg-contract-directory .mg-contract-flow { flex-wrap: wrap; margin-left: 0; }
+.mg-contract-directory .mg-contract-flow .mg-button-primary { order: -1; }
+.mg-contract-directory .mg-page-heading .mg-monitor-tools > summary,
+.mg-contract-directory .mg-toolbar .mg-monitor-tools > summary {
+  border: 1px solid var(--contract-line);
+  border-radius: 8px;
+  background: white;
+}
+.mg-contract-directory .mg-page-heading .mg-monitor-tools[open] > .mg-heading-actions {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.mg-contract-directory .mg-page-content > .mg-billing-reminder {
+  background: var(--contract-surface);
+  border-color: var(--contract-line);
+  color: var(--contract-muted);
+  border-radius: 10px;
+}
+.mg-contract-directory .mg-contract-status-totals {
+  padding: 0;
+  margin: 0 0 14px;
+  border: 0;
+  background: transparent;
+}
+.mg-contract-directory .mg-contract-status-metrics > div {
+  border: 1px solid var(--contract-line);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.mg-contract-directory .mg-contract-status-metrics dd {
+  font-size: clamp(23px, 2.1vw, 32px);
+  line-height: 1.15;
+  letter-spacing: -.025em;
+}
+.mg-contract-directory .mg-contract-status-metrics > div:nth-child(2) dd { color: #087553; }
+.mg-contract-directory .mg-contract-status-metrics > div:nth-child(3) dd { color: #946015; }
+.mg-contract-directory .mg-contract-status-metrics > div:nth-child(4) dd { color: #a62323; }
+.mg-contract-directory .mg-contract-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.mg-contract-directory .mg-contract-alerts:empty { display: none; }
+.mg-contract-directory .mg-contract-alerts > details { max-width: 100%; border: 0; box-shadow: none; }
+.mg-contract-directory .mg-contract-alerts > details[open] { flex-basis: 100%; }
+.mg-contract-directory .mg-contract-alerts > details[open] > summary { margin-bottom: 8px; }
+
+.mg-contract-directory .mg-page-content > .mg-data-panel { border-radius: 12px; box-shadow: none; }
+.mg-contract-directory .mg-status-tabs { padding: 10px 14px; gap: 6px; }
+.mg-contract-directory .mg-status-tabs > button {
+  min-height: 42px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.mg-contract-directory .mg-status-tabs > button span { font-size: 13px; font-weight: 700; }
+.mg-contract-directory .mg-status-tabs > button.is-active { border-color: var(--mg-brand-200); }
+.mg-contract-directory .mg-toolbar { padding: 12px 14px; background: var(--contract-surface); }
+.mg-contract-directory .mg-contract-toolbar-alert { display: contents; }
+.mg-contract-directory .mg-contract-toolbar-alert > details { border: 0; box-shadow: none; background: transparent; }
+.mg-contract-directory .mg-contract-toolbar-alert > details[open] { flex-basis: 100%; }
+.mg-contract-directory .mg-contract-toolbar-alert summary { min-height: 40px; font-size: 15px; font-weight: 700; }
+.mg-contract-directory .mg-search { flex: 1 1 300px; min-height: 40px; }
+.mg-contract-directory .mg-search input,
+.mg-contract-directory .mg-toolbar .mg-monitor-tools > summary {
+  font-size: 15px;
+  font-weight: 700;
+}
+.mg-contract-directory .mg-search input::placeholder { color: var(--contract-muted); opacity: 1; }
+.mg-contract-directory .mg-table-contracts :is(th, td) { padding: 6px 8px; font-size: 14px; }
+.mg-contract-directory .mg-table-contracts thead th { background: var(--contract-surface); color: #3f4d61; }
+.mg-contract-directory .mg-table-contracts .mg-sort { font-size: 13px !important; }
+.mg-contract-directory .mg-table-contracts td { font-variant-numeric: tabular-nums; vertical-align: middle; }
+.mg-contract-directory .mg-table-contracts .mg-identity strong { font-size: 14px; }
+.mg-contract-directory .mg-table-contracts :is(.mg-rental-period, .mg-status) { font-size: 13px; }
+.mg-contract-directory .mg-table-contracts .mg-rental-period { gap: 2px; line-height: 1.35; }
+.mg-contract-directory .mg-table-contracts [data-column="collection_notes"] {
+  width: clamp(220px, 17vw, 300px);
+  min-width: 220px;
+  vertical-align: middle;
+}
+.mg-contract-directory .mg-table-contracts .mg-collection-note textarea {
+  display: block;
+  height: 46px;
+  min-height: 46px;
+  padding: 5px 8px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.mg-contract-directory .mg-pagination { background: var(--contract-surface); }
+
+@media (max-width: 767px) {
+  .mg-contract-directory .mg-page-content > .mg-page-heading { align-items: flex-start; }
+  .mg-contract-directory .mg-page-heading > div:first-child { flex-basis: 100%; }
+  .mg-contract-directory .mg-contract-flow { width: 100%; }
+  .mg-contract-directory .mg-contract-flow .mg-button { min-height: 44px; }
+  .mg-contract-directory .mg-contract-status-metrics { gap: 8px; }
+  .mg-contract-directory .mg-contract-status-metrics > div { padding: 10px; }
+  .mg-contract-directory .mg-status-tabs, .mg-contract-directory .mg-toolbar { padding: 8px 10px; }
+  .mg-contract-directory .mg-search { flex-basis: 100%; }
+}
+
+.mg-duty-stores { display: grid; gap: 16px; }
+.mg-duty-store { min-width: 0; border: 1px solid var(--mg-line); border-radius: 12px; background: var(--mg-card); }
+.mg-duty-store > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--mg-line); }
+.mg-duty-store > header h2 { margin: 0; font-size: 17px; }
+.mg-duty-store > header span { color: var(--mg-slate-600); font-size: 13px; }
+.mg-duty-shifts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr)); align-items: start; gap: 12px; padding: 12px; }
+.mg-duty-shift { min-width: 0; border: 1px solid var(--mg-line); border-radius: 9px; background: var(--mg-slate-50); }
+.mg-duty-shift[data-today="true"] { border-color: var(--mg-brand-300); }
+.mg-duty-shift > header { display: grid; gap: 4px; padding: 10px 12px; color: var(--mg-slate-600); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mg-duty-shift h3 { margin: 0; color: var(--mg-slate-900); font-size: 14px; }
+.mg-duty-shift ul { display: grid; gap: 6px; margin: 0; padding: 0 8px 8px; list-style: none; }
+.mg-duty-shift .mg-duty-card { margin: 0; }
+.mg-duty-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.mg-duty-day-group { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--mg-line); border-radius: 12px; background: var(--mg-card); }
+.mg-duty-day-group[data-today="true"] { border-color: var(--mg-brand-300); }
+.mg-duty-day-group > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 12px 12px 4px; }
+.mg-duty-day-group > header h2 { margin: 0; font-size: 16px; font-weight: 800; text-transform: capitalize; }
+.mg-duty-day-group > header span { color: var(--mg-slate-600); font-size: 12px; white-space: nowrap; }
+.mg-duty-day-group .mg-duty-empty { padding: 2px 12px 12px; }
+.mg-duty-day-group .mg-duty-shifts { grid-template-columns: 1fr; gap: 8px; padding: 4px 8px 8px; }
+@media (max-width: 900px) {
+  .mg-duty-days { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .mg-duty-days { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Shift report workspace */
+.shift-reports > .mg-page-heading { align-items: center; gap: 14px; }
+.shift-reports > .mg-page-heading h1 { font-size: clamp(25px, 2.5vw, 34px); font-weight: 750; letter-spacing: -.025em; }
+.shift-reports > .mg-page-heading p { font-size: 14px; }
+.shift-reports > .mg-page-heading .mg-button,
+.shift-reports .shift-view-navigation .mg-button,
+.shift-reports .shift-workflow .mg-button { min-height: 42px; font-size: 14px; font-weight: 700; }
+.shift-reports .shift-history { padding: clamp(12px, 2vw, 22px); border-radius: 12px; box-shadow: none; }
+.shift-reports .shift-history h2,
+.shift-reports .shift-form h2 { font-size: 21px; font-weight: 750; }
+.shift-reports .shift-history > p { font-size: 14px; line-height: 1.5; }
+.shift-reports .shift-history-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr)); gap: 10px; margin: 0 0 14px; }
+.shift-reports .shift-history-filters .mg-field label,
+.shift-reports .shift-form .mg-field > label,
+.shift-reports .shift-form label.mg-field { font-size: 14px; font-weight: 700; }
+.shift-reports .shift-history-filters :is(input, select, button) { min-height: 44px; font-size: 14px; font-weight: 650; }
+.shift-reports .shift-history-filters > button { justify-self: start; }
+.shift-reports .shift-history .shift-table-scroll { border: 1px solid var(--mg-line); border-radius: 9px; }
+.shift-reports .shift-history table { font-size: 15px; }
+.shift-reports .shift-history th,
+.shift-reports .shift-history td { padding: 10px 12px; vertical-align: middle; }
+.shift-reports .shift-history th { color: #334155; font-size: 14px; font-weight: 750; }
+.shift-reports .shift-history tbody tr:last-child td { border-bottom: 0; }
+.shift-reports .shift-history tbody tr:hover { background: #f7f9fc; }
+.shift-reports .shift-report-cash { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+.shift-reports .shift-history .shift-badge { font-size: 13px; font-weight: 700; }
+.shift-reports .shift-history .shift-actions { flex-wrap: wrap; }
+.shift-reports .shift-history .shift-actions .mg-button { min-height: 40px; font-size: 14px; font-weight: 700; }
+.shift-reports .shift-form .shift-tabs button { min-height: 42px; font-size: 14px; font-weight: 700; }
+
+@media (max-width: 767px) {
+  .shift-reports > .mg-page-heading .mg-heading-actions .mg-button { min-height: 44px; font-size: 14px; }
+  .shift-reports .shift-history-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shift-reports .shift-history-filters input, .shift-reports .shift-history-filters select { font-size: 16px; }
+  .shift-reports .shift-history th, .shift-reports .shift-history td { padding: 8px 10px; }
+}

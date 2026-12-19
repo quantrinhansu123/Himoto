@@ -19,13 +19,14 @@ function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWe
   const [data, setData] = useState(initial), [draft, setDraft] = useState(() => Object.fromEntries(initial.dates.map(date => [date, initial.registrations.find(row => row.work_date === date)?.shift_code || ''])));
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState(''), [confirm, setConfirm] = useState(false), [exit, setExit] = useState<(() => void) | null>(null), [leaving, setLeaving] = useState(false), [reason, setReason] = useState('');
   const changed = data.dates.filter(date => date >= data.today && (draft[date] || '') !== (data.registrations.find(row => row.work_date === date)?.shift_code || ''));
+  const requesting = data.locked || changed.some(date => data.registrations.some(row => row.work_date === date && row.shift_code != null));
   const prevent = usePreventRemove(!leaving && (busy || changed.length > 0), ({ repeat }) => { if (!running.current) setExit(() => repeat); });
   function apply(value: SelfRegistrationWeek) { setData(value); setDraft(Object.fromEntries(value.dates.map(date => [date, value.registrations.find(row => row.work_date === date)?.shift_code || '']))); }
   async function save() {
-    if (running.current || !changed.length || (data.locked && !reason.trim())) return;
+    if (running.current || !changed.length || (requesting && !reason.trim())) return;
     running.current = true; setBusy(true); setConfirm(false); setError(''); setMessage('');
     try {
-      if (data.locked) {
+      if (requesting) {
         for (const date of changed) await api!.createShiftChangeRequest({ work_date: date, shift_code: draft[date] || null, reason: reason.trim() });
         setReason(''); apply(data); void cache.invalidateQueries({ queryKey: ['shift-change-requests'] }); setMessage('Đã gửi yêu cầu đổi ca, chờ trưởng phòng giao dịch hoặc HCNS duyệt.');
         return;
@@ -45,17 +46,17 @@ function WeekForm({ initial, moveWeek }: { initial: SelfRegistrationWeek; moveWe
     <Text style={{ color: theme.muted }}>Tuần {labelDate(data.week)} – {labelDate(data.dates[6])}</Text>
     <View style={{ gap: 8 }}><Button secondary label="Tuần trước" disabled={busy || changed.length > 0 || data.week <= dutyWeekStart(data.today)} onPress={() => moveWeek(dutyAddDays(data.week, -7))} /><Button secondary label="Tuần sau" disabled={busy || changed.length > 0 || dutyAddDays(data.week, 7) > '2100-12-25'} onPress={() => moveWeek(dutyAddDays(data.week, 7))} /></View>
     <Text style={{ color: theme.muted, lineHeight: 22 }}>Tuần kế tiếp tự mở thứ Sáu 00:00 và khóa thứ Hai 00:00, giờ Việt Nam. HCNS có thể mở/khóa thủ công.</Text>
-    {data.locked && <Text style={{ color: theme.warning, lineHeight: 22, fontWeight: '600' }}>Tuần này đã khóa đăng ký trực tiếp. Chọn ca mới và gửi yêu cầu đổi ca kèm lý do; trưởng phòng giao dịch hoặc HCNS sẽ phê duyệt trước khi ca thay đổi.</Text>}
+    {requesting && <Text style={{ color: theme.warning, lineHeight: 22 }}>Nhập lý do giải trình. Ca chỉ thay đổi sau khi trưởng phòng giao dịch hoặc HCNS duyệt yêu cầu.</Text>}
     {data.dates.map(date => <Card key={date} style={{ gap: 8 }}><ChoiceField label={`Ca làm ngày ${labelDate(date)}${date < data.today ? ' · Đã qua' : date === data.today ? ' · Hôm nay' : ''}`} value={draft[date] || ''} searchable disabled={busy || uncertain || date < data.today} choices={[{ value: '', label: 'Chưa đăng ký' }, ...REGISTRATION_SHIFTS.map(shift => ({ value: shift.code, label: `${shift.code} · ${shift.name}${shift.start ? ` (${shift.start}–${shift.end}${shift.code === 'G1+G3' ? ', nghỉ 12:00–17:00' : ''})` : ''} · ${shiftCreditLabel(shift.credit)} công` }))]} onChange={value => { setDraft(current => ({ ...current, [date]: value })); setMessage(''); }} /></Card>)}
     <Text style={{ color: theme.text, fontWeight: '700' }}>Tổng công đăng ký dự kiến: {shiftCreditLabel(data.dates.reduce((sum, date) => sum + registrationCredit(draft[date]), 0))} công</Text>
     <Text style={{ color: theme.muted, lineHeight: 22 }}>Chỉ đăng ký ca của chính bạn tại cơ sở trong hồ sơ. Ngày đã qua không thể sửa. Ca đăng ký được hiển thị trên bảng tháng của quản lý, chưa thay thế lịch trực và công chấm thực tế.</Text>
-    {data.locked && <FormField label="Lý do đổi ca" value={reason} onChangeText={setReason} maxLength={1000} editable={!busy} multiline />}
+    {requesting && <FormField label="Lý do đổi ca" value={reason} onChangeText={setReason} maxLength={1000} editable={!busy} multiline />}
     {!!error && <InlineError message={error} />}{!!message && <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{message}</Text>}
-    <Button label={data.locked ? 'Gửi yêu cầu đổi ca' : 'Lưu đăng ký ca'} loading={busy} disabled={uncertain || !changed.length || (data.locked && !reason.trim())} onPress={() => setConfirm(true)} />
+    <Button label={requesting ? 'Gửi yêu cầu đổi ca' : 'Lưu đăng ký ca'} loading={busy} disabled={uncertain || !changed.length || (requesting && !reason.trim())} onPress={() => setConfirm(true)} />
     <Button secondary label="Yêu cầu đổi ca của tôi" disabled={busy} onPress={() => router.push('/shift-change-requests')} />
     {!!changed.length && <Button secondary label="Bỏ thay đổi" disabled={busy} onPress={() => apply(data)} />}
     <Button secondary label="Tải lại để đối chiếu" loading={busy} disabled={!uncertain && changed.length > 0} onPress={() => void reload()} />
-    {confirm && <ConfirmEdit title={data.locked ? 'Gửi yêu cầu đổi ca?' : 'Lưu đăng ký ca?'} message={`${data.staff.name} · ${changed.length} ngày thay đổi. Kiểm tra ca đã chọn trước khi xác nhận.`} confirmLabel={data.locked ? 'Gửi yêu cầu' : 'Lưu đăng ký ca'} onCancel={() => setConfirm(false)} onConfirm={() => void save()} />}
+    {confirm && <ConfirmEdit title={requesting ? 'Gửi yêu cầu đổi ca?' : 'Lưu đăng ký ca?'} message={`${data.staff.name} · ${changed.length} ngày thay đổi. Kiểm tra ca đã chọn trước khi xác nhận.`} confirmLabel={requesting ? 'Gửi yêu cầu' : 'Lưu đăng ký ca'} onCancel={() => setConfirm(false)} onConfirm={() => void save()} />}
     {exit && <ConfirmEdit title="Bỏ thay đổi đăng ký ca?" message="Các ngày thay đổi chưa được lưu." confirmLabel="Bỏ thay đổi" onCancel={() => setExit(null)} onConfirm={() => { const repeat = exit; setExit(null); setLeaving(true); prevent(); repeat(); }} />}
   </KeyboardFormScrollView>;
 }

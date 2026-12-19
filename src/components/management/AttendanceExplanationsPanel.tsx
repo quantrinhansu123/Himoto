@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog } from './Dialog';
 import { dutyRequest } from '@/lib/management/duty-roster';
-import styles from './ShiftChangeRequestsPanel.module.css';
+import styles from './AttendanceExplanationsPanel.module.css';
 
 type Kind = 'missing_log' | 'forgot_clock' | 'other_store';
 type Status = 'pending' | 'approved' | 'rejected' | 'cancelled';
@@ -28,7 +28,10 @@ export function AttendanceExplanationsPanel({ notify, staffName }: { notify: (me
   useEffect(() => {
     const controller = new AbortController();
     dutyRequest<ExplanationList>(API, 'GET', undefined, controller.signal)
-      .then(result => { if (!controller.signal.aborted && Array.isArray(result.explanations)) { setData(result); setError(''); } })
+      .then(result => {
+        if (!Array.isArray(result.explanations) || !Array.isArray(result.stores)) throw new Error('Dữ liệu giải trình chưa hợp lệ. Tải lại để kiểm tra.');
+        if (!controller.signal.aborted) { setData(result); setError(''); }
+      })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không tải được giải trình chấm công.'); });
     return () => controller.abort();
   }, [reload]);
@@ -46,10 +49,10 @@ export function AttendanceExplanationsPanel({ notify, staffName }: { notify: (me
   const done = data?.explanations.filter(item => item.status !== 'pending').slice(0, 20) ?? [];
   return <>
     {open && data && <ExplanationDialog stores={data.stores} homeStoreId={data.home_store_id} staffName={staffName} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); notify('Đã gửi giải trình chấm công.'); setReload(value => value + 1); }} />}
-    <details className={styles.panel} open={pending.length > 0}>
+    <details className={styles.panel} open={pending.length > 0 || Boolean(error)}>
       <summary>Giải trình chấm công {pending.length ? `· ${pending.length} chờ duyệt` : ''}</summary>
       <p className={styles.empty}><button type="button" className="mg-button" disabled={!data} onClick={() => setOpen(true)}>Gửi giải trình mới</button></p>
-      {error && <p className="mg-field-error" role="alert">{error}</p>}
+      {error && <p className="mg-field-error" role="alert">{error} <button type="button" className="mg-button" disabled={Boolean(busy)} onClick={() => setReload(value => value + 1)}>Tải lại</button></p>}
       {data && !data.explanations.length && <p className={styles.empty}>Chưa có giải trình nào.</p>}
       {[...pending, ...done].map(item => <div key={item.id} className={styles.row}>
         <span><strong>{item.staff_name}</strong> ({item.home_store_name}) · {dateLabel(item.work_date)} · {KIND_LABELS[item.kind]}{item.kind === 'other_store' && <> tại <strong>{item.store_name}</strong></>}<br />

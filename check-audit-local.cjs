@@ -1,0 +1,2 @@
+const {Client}=require('pg');
+(async()=>{const c=new Client({connectionString:process.env.DATABASE_URL||process.env.SUPABASE_DATABASE_URL,ssl:{rejectUnauthorized:false}});await c.connect();const r=await c.query("SELECT u.id,u.name,a.login_name,a.access_role,a.enabled FROM himoto.users u LEFT JOIN himoto.management_account_access a ON a.user_id=u.id WHERE lower(u.name) LIKE '%công%' OR a.login_name LIKE 'system.%'");console.log(JSON.stringify(r.rows));await c.end()})().catch(e=>{console.error(e.message);process.exitCode=1});

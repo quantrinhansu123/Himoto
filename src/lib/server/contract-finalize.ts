@@ -181,17 +181,26 @@ export async function finalizeContractDraft(client: Database, id: number, actorI
           AND COALESCE(d.completed_at,CASE WHEN o.order_status='completed' AND o.draft_payload #> '{management_composer,lifecycle,payment_closure}' IS NULL THEN COALESCE(d.return_at,o.return_at) END,'infinity'::timestamptz)>$3::timestamptz`,[vehicleIds,id,proposedStart,actualEnd]);
     if(overlaps.rowCount)throw new ContractFinalizeError('Khoảng thuê thực tế chồng với lịch sử thuê đã có của xe. Đối chiếu trước khi nhập bổ sung để tránh trùng hợp đồng.',409);
   }
-  const notStored = historical?[]:vehicles.rows.filter(row => row.status!=='ready');
-  if (notStored.length) throw new ContractFinalizeError(`Xe ${notStored.map(row => row.license).join(', ')} phải ở trạng thái Lưu kho. Kiểm tra lại trạng thái kho trước khi phát hành hợp đồng mới.`, 409);
-  const soft = historical ? [] : (usesScopedDatabase()
-    ? await client.query("SELECT * FROM himoto.vehicle_window_conflicts($1::bigint[],$2,$3::timestamptz,$4::timestamptz) WHERE severity='reservation_overlap'", [vehicleIds, id, proposedStart, proposedEnd])
-    : await client.query(`SELECT v.license, COALESCE(NULLIF(o.contract_number,''), NULLIF(o.draft_reference,''), '#' || o.id::text) AS code, s.store_name, d.rent_at
+  const conflicts = historical ? [] : (usesScopedDatabase()
+    ? await client.query("SELECT * FROM himoto.vehicle_window_conflicts($1::bigint[],$2,$3::timestamptz,$4::timestamptz)", [vehicleIds, id, proposedStart, proposedEnd])
+    : await client.query(`SELECT v.license, COALESCE(NULLIF(o.contract_number,''), NULLIF(o.draft_reference,''), '#' || o.id::text) AS code, s.store_name, d.rent_at,
+        CASE WHEN o.order_status='deposit_contract' THEN 'reservation_overlap' ELSE 'hard' END AS severity
       FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id JOIN himoto.vehicles v ON v.id=d.vehicle_id
       LEFT JOIN himoto.stores s ON s.id=o.store_id
       WHERE d.vehicle_id=ANY($1::bigint[]) AND d.order_id<>$2 AND d.deleted_at IS NULL AND d.completed_at IS NULL
         AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}
-        AND o.order_status='deposit_contract' AND $3::timestamptz > d.rent_at
+        AND (o.order_status IN ('renting','overdue','wait_payment','pending','bad_debt')
+          OR (o.order_status='completed' AND o.draft_payload #> '{management_composer,lifecycle,payment_closure}' IS NOT NULL)
+          OR (o.order_status='deposit_contract' AND $3::timestamptz > d.rent_at))
       ORDER BY v.license`, [vehicleIds, id, proposedEnd])).rows;
+  const hard = conflicts.filter(row => row.severity === 'hard');
+  if (hard.length) {
+    const held = [...new Set(hard.map(row => `${row.license} (HĐ ${row.code})`))].join(', ');
+    throw new ContractFinalizeError(`Xe còn được giữ bởi hợp đồng chưa ghi nhận trả hoặc thu hồi: ${held}. Kiểm tra hợp đồng cũ trước khi phát hành.`, 409);
+  }
+  const notStored = historical?[]:vehicles.rows.filter(row => row.status!=='ready');
+  if (notStored.length) throw new ContractFinalizeError(`Xe ${notStored.map(row => row.license).join(', ')} phải ở trạng thái Lưu kho. Kiểm tra lại trạng thái kho trước khi phát hành hợp đồng mới.`, 409);
+  const soft = conflicts.filter(row => row.severity === 'reservation_overlap');
   const conflictLabel = (row: { license: string; code: string; store_name?: string | null; rent_at?: Date | string | null }) => {
     const store = String(row.store_name || '').trim();
     const pickup = row.rent_at ? String(row.rent_at).replace('T', ' ').slice(0, 16) : '';

@@ -1,0 +1,4 @@
+const {Client}=require('pg');
+(async()=>{const c=new Client({connectionString:process.env.DATABASE_URL||process.env.SUPABASE_DATABASE_URL,ssl:{rejectUnauthorized:false}});await c.connect();
+const r=await c.query("SELECT p.id,p.staff_code,p.full_name,p.status,p.user_id,u.name,a.login_name,a.access_role,a.store_id,a.scope_all,a.permissions,a.enabled FROM himoto.staff_profiles p LEFT JOIN himoto.users u ON u.id=p.user_id LEFT JOIN himoto.management_account_access a ON a.user_id=u.id WHERE lower(p.staff_code)=$1 OR lower(a.login_name)=$1",['nv0017']); console.log(JSON.stringify(r.rows));
+const admins=await c.query("SELECT u.id,u.name,a.login_name,a.access_role,a.scope_all,a.permissions,a.enabled FROM himoto.users u JOIN himoto.management_account_access a ON a.user_id=u.id WHERE a.enabled AND a.access_role='admin' ORDER BY u.id");console.log(JSON.stringify(admins.rows));await c.end();})().catch(e=>{console.error(e.message);process.exitCode=1});

@@ -1,0 +1,13 @@
+const {Client}=require('pg');
+(async()=>{const c=new Client({connectionString:process.env.DATABASE_URL||process.env.SUPABASE_DATABASE_URL,ssl:{rejectUnauthorized:false}});await c.connect();
+try { await c.query('BEGIN');
+const r=await c.query("SELECT p.full_name,p.status,u.id,u.name,u.status AS user_status,u.deleted_at,a.login_name,a.enabled,a.access_role FROM himoto.staff_profiles p JOIN himoto.users u ON u.id=p.user_id JOIN himoto.management_account_access a ON a.user_id=u.id WHERE a.login_name=$1 FOR UPDATE OF u,a,p",['nv0017']);
+if(r.rowCount!==1||r.rows[0].id!=171||r.rows[0].full_name!=='Nguyễn Hải Đăng'||r.rows[0].status!=='active'||r.rows[0].user_status!=='active'||r.rows[0].deleted_at||!r.rows[0].enabled)throw Error('Tài khoản không khớp hoặc không hoạt động.');
+const role=await c.query("SELECT id FROM himoto.roles WHERE slug='quan-tri-vien'");if(role.rowCount!==1)throw Error('Vai trò admin không hợp lệ.');
+const template=await c.query("SELECT permissions FROM himoto.management_account_access WHERE user_id=160 AND access_role='admin' AND enabled AND scope_all");if(template.rowCount!==1)throw Error('Không tìm thấy cấu hình quản trị mẫu.');
+await c.query("UPDATE himoto.users SET role='admin',role_id=$2,store_id=NULL,updated_at=now() WHERE id=$1",[171,role.rows[0].id]);
+await c.query("UPDATE himoto.management_account_access SET access_role='admin',store_id=NULL,scope_all=true,permissions=$2::jsonb,updated_by=NULL,updated_at=now() WHERE user_id=$1",[171,JSON.stringify(template.rows[0].permissions)]);
+const verified=await c.query("SELECT u.id,u.name,u.role,a.login_name,a.access_role,a.scope_all,a.enabled,a.permissions=(SELECT permissions FROM himoto.management_account_access WHERE user_id=160) AS matches_template FROM himoto.users u JOIN himoto.management_account_access a ON a.user_id=u.id WHERE u.id=$1",[171]);
+if(!verified.rows[0].matches_template||verified.rows[0].access_role!=='admin'||!verified.rows[0].scope_all)throw Error('Kiểm tra quyền sau cập nhật thất bại.');
+await c.query('COMMIT');console.log(JSON.stringify(verified.rows[0]));
+}catch(e){await c.query('ROLLBACK');throw e}finally{await c.end()}})().catch(e=>{console.error(e.message);process.exitCode=1});
