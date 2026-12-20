@@ -13,28 +13,29 @@ import {ConfirmEdit} from './editor-sheet';
 
 const labels={transfer:'Chuyển kho',receive:'Nhận xe',reject:'Từ chối điều chuyển',cancel:'Hủy điều chuyển'};
 const effects={awaiting_receipt:'Chờ người nhận xác nhận',immediate_transfer:'Đã chuyển kho, giữ nguyên trạng thái xe',received:'Đã nhận xe vào kho',rejected:'Đã từ chối và trả xe về kho đi',cancelled:'Đã hủy và trả xe về kho đi'};
-export function VehicleTransferRecovery({id,action}:{id:string;action?:string}) {
+export function VehicleTransferRecovery({id,action,receiptKey}:{id:string;action?:string;receiptKey?:string}) {
   const {api,session}=useSession();
   if(!/^[1-9]\d{0,14}$/.test(id)||!vehicleTransferActions.some(v=>v===action)||!api||!session||!session.user.permissions.includes('vehicles.read'))
     return <StateView title="Không thể mở phiếu kho" message="Kiểm tra xe và loại thao tác cần đối chiếu."/>;
-  return <Recovery key={[api.origin,session.token,session.user.storeId,session.user.allStores,id,action].join('|')} id={id} action={action as MobileVehicleTransferAction}/>;
+  return <Recovery key={[api.origin,session.token,session.user.storeId,session.user.allStores,id,action].join('|')} id={id} action={action as MobileVehicleTransferAction} receiptKey={receiptKey}/>;
 }
-function Recovery({id,action}:{id:string;action:MobileVehicleTransferAction}) {
+function Recovery({id,action,receiptKey}:{id:string;action:MobileVehicleTransferAction;receiptKey?:string}) {
   const {api,session}=useSession(),theme=useTheme(),cache=useQueryClient();
   const scope=useMemo(()=>({origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores}),[api,session]);
   const operation='vehicle.'+action+':'+id;
   const [key,setKey]=useState<string|null>(null),[receipt,setReceipt]=useState<MobileVehicleTransferReceipt|null>(null);
   const [busy,setBusy]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[confirm,setConfirm]=useState(false);
-  const alive=useRef(false),running=useRef(false),epoch=useRef(0);
+  const alive=useRef(false),running=useRef(false),epoch=useRef(0),loadedKey=useRef<string|null>(receiptKey && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receiptKey) ? receiptKey : null);
   const load=useCallback(async()=>{
     if(!api||running.current)return;
     running.current=true;const current=++epoch.current;setBusy(true);setError('');
     try{
-      const pending=await pendingWrites.lookup(scope,operation);if(!alive.current||epoch.current!==current)return;
+      const pending=loadedKey.current || await pendingWrites.lookup(scope,operation);if(!alive.current||epoch.current!==current)return;
       setKey(pending);setReceipt(null);
       if(pending){
         const saved=await api.vehicleTransferReceipt(pending);if(!alive.current||epoch.current!==current)return;
         if(saved.receipt&&(String(saved.receipt.id)!==id||saved.receipt.action!==action))throw Error('Phiếu kho không khớp xe hoặc thao tác. Giữ mã để đối chiếu.');
+        if(saved.receipt){loadedKey.current=pending;await pendingWrites.complete(scope,operation,pending).catch(()=>{});}
         setReceipt(saved.receipt);
       }
     }catch(cause){if(alive.current&&epoch.current===current)setError((cause as Error).message);}

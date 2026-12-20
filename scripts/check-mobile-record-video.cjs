@@ -43,7 +43,7 @@ async function run(){
     await pg.exec(`CREATE SCHEMA himoto;CREATE ROLE himoto_scoped;CREATE ROLE anon;CREATE ROLE authenticated;
       CREATE TABLE himoto.orders(id bigint PRIMARY KEY,store_id bigint,deleted_at timestamptz);
       CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,deleted_at timestamptz);
-      CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,updated_by bigint,updated_at timestamptz DEFAULT now(),cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version bigint,object_bucket text,object_key text,object_etag text,PRIMARY KEY(entity_type,entity_id,slot));
+      CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,updated_by bigint,updated_at timestamptz DEFAULT now(),cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version bigint,object_bucket text,object_key text,object_etag text,storage_sha256 text,storage_bytes bigint,PRIMARY KEY(entity_type,entity_id,slot));
       CREATE TABLE himoto.management_mobile_requests(user_id bigint,request_id uuid,operation varchar(64),fingerprint char(64),resource_id bigint,resource_revision varchar(32),PRIMARY KEY(user_id,request_id));
       CREATE FUNCTION himoto.access_store(v bigint) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT current_setting('himoto.scope_all',true)='true' OR v=NULLIF(current_setting('himoto.store_id',true),'')::bigint$$;
       GRANT USAGE ON SCHEMA himoto TO himoto_scoped;GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA himoto TO himoto_scoped;

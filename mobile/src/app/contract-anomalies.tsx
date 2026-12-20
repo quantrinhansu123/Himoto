@@ -5,6 +5,7 @@ import { Stack } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "@/providers/session";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, money, useTheme } from "@/theme";
 import { Button, Card, KeyValueRow, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { DateField } from "@/components/date-field";
@@ -49,6 +50,8 @@ export default function ContractAnomaliesScreen() {
     retry: false,
   });
 
+  const pullRefresh = usePullToRefresh(() => query.refetch());
+
   if (!allowed) {
     return (
       <StateView
@@ -77,8 +80,7 @@ export default function ContractAnomaliesScreen() {
         }}
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching}
-            onRefresh={() => void query.refetch()}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }

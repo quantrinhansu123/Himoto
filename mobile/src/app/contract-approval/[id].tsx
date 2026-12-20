@@ -5,11 +5,13 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { uuid } from 'expo';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { dateTime, money, useTheme } from '@/theme';
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from '@/components/ui';
-import { ConfirmEdit } from '@/components/editor-sheet';
+import { toast } from '@/components/toast';
 import { contextualStatusLabel } from '@/lib/catalogue-config';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
 import type { MobileContractApprovalResult } from '../../../../shared/mobile-contract-approval';
 
 export default function ContractApprovalScreen() {
@@ -24,29 +26,48 @@ function ApprovalForm({ id }: { id: string }) {
   useEffect(() => { const guard = epoch.current; guard.generation++; return () => { guard.generation++; }; }, [api, session]);
   const active = (version: number) => epoch.current.generation === version;
   const [pending, setPending] = useState<string | null>(null), [receipt, setReceipt] = useState<MobileContractApprovalResult | null>(null);
-  const [busy, setBusy] = useState(false), [confirm, setConfirm] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const query = useQuery({ queryKey: ['contract-approval', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0,
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const query = useQuery({
+    queryKey: ['contract-approval', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id], retry: false, staleTime: 0,
     enabled: !!api && !!scope, queryFn: async ({ signal }) => {
       const key = await pendingWrites.lookup(scope!, operation);
       if (signal.aborted) throw Error('Đã dừng tải.');
-      if (key) { const found = await api!.contractApprovalResult(key, signal);
+      if (key) {
+        const found = await api!.contractApprovalResult(key, signal);
         if (found.result && found.result.operation !== operation) throw Error('Kết quả duyệt không khớp hồ sơ. Giữ mã để đối chiếu.');
-        return { key, result: found.result, context: null }; }
+        return { key, result: found.result, context: null };
+      }
       return { key: null, result: null, context: await api!.contractApproval(id, signal) };
-    } });
+    }
+  });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
   const state = proof?.approval || query.data?.context?.approval || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context']]) void cache.invalidateQueries({ queryKey }); }
+  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval']]) void cache.invalidateQueries({ queryKey }); }
   async function save() {
     if (!api || !scope || !state?.can_approve || query.isError || key || running.current) return;
-    const version = epoch.current.generation; running.current = true; setBusy(true); setConfirm(false); setError('');
+    const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase());
-      if (!active(version)) return; setPending(reserved.key);
+      if (!active(version)) return; reservedKey = reserved.key; setPending(reserved.key);
       if (!reserved.created) { const found = await api.contractApprovalResult(reserved.key); if (active(version)) setReceipt(found.result); return; }
       const found = await api.approveContract(id, state.revision, reserved.key);
-      if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+      await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
+      if (active(version)) {
+        setPending(null);
+        setReceipt(found);
+        invalidate();
+        haptics.success();
+        toast.success('Đã duyệt hợp đồng thuê sở hữu.');
+        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+      }
+    } catch (cause) {
+      const released = await releasePendingOnRejection(scope, operation, reservedKey, cause);
+      if (active(version)) {
+        if (released) setPending(null);
+        setError((cause as Error).message);
+      }
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {
@@ -66,10 +87,10 @@ function ApprovalForm({ id }: { id: string }) {
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function acknowledge(telegram = false) {
-    if (!scope || !key || !proof || running.current) return;
+    if (!scope || !proof || running.current) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     try {
-      await pendingWrites.complete(scope, operation, key);
+      if (key) await pendingWrites.complete(scope, operation, key);
       if (active(version)) {
         invalidate();
         if (telegram) router.replace({ pathname: '/contract-telegram/[id]', params: { id } });
@@ -88,9 +109,9 @@ function ApprovalForm({ id }: { id: string }) {
       {!!notice && <Text accessibilityLiveRegion="polite" style={text}>{notice}</Text>}
       {query.isPending && <StateView title="Đang kiểm tra hợp đồng và lần duyệt trước" loading />}
       {query.isError && <Button secondary label="Tải lại thông tin duyệt" disabled={busy} onPress={() => void query.refetch()} />}
-      {key && <Card style={{ gap: 12 }}>
+      {(key || proof) && <Card style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={{ ...text, fontSize: 18, fontWeight: '700' }}>{proof ? 'Yêu cầu duyệt đã được ghi nhận' : 'Cần đối chiếu lần duyệt trước'}</Text>
-        <Text selectable style={muted}>Mã lần duyệt: {key}</Text>
+        {!!key && <Text selectable style={muted}>Mã lần duyệt: {key}</Text>}
         {proof ? <>
           <Text style={muted}>Trạng thái bên dưới là thông tin hợp đồng hiện tại. Nếu hợp đồng được sửa sau lần duyệt, cần kiểm tra lại trước khi tiếp tục.</Text>
           <Button label="Đã kiểm tra kết quả duyệt" loading={busy} onPress={() => void acknowledge()} />
@@ -99,7 +120,7 @@ function ApprovalForm({ id }: { id: string }) {
       </Card>}
       {state && <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800' }}>{state.code}</Text>
+          <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800', flex: 1 }}>{state.code}</Text>
           <StatusBadge status={state.status} label={contextualStatusLabel('contracts', state.status)} />
         </View>
         <View style={{ gap: 2 }}>
@@ -110,7 +131,7 @@ function ApprovalForm({ id }: { id: string }) {
           <KeyValueRow label="Trạng thái duyệt" value={state.approved_at ? `Đã duyệt bởi ${state.approved_by || 'Chưa rõ người duyệt'} · ${dateTime(state.approved_at)}` : 'Chưa được duyệt'} emphasize />
         </View>
         {!key && <Text style={muted}>{state.can_approve ? 'Kiểm tra đầy đủ hồ sơ, xe, số tiền và điều kiện trước khi xác nhận duyệt.' : state.approved_at ? 'Hợp đồng đã được duyệt.' : state.status === 'draft' ? 'Cần kiểm tra và phát hành bản nháp trước khi duyệt hợp đồng.' : state.status === 'cancelled' ? 'Hợp đồng đã hủy không thể duyệt.' : 'Chỉ quản lý hoặc quản trị viên có quyền duyệt mới được xác nhận.'}</Text>}
-        {!key && state.can_approve && <Button label="Duyệt hợp đồng sở hữu" disabled={busy || query.isFetching || query.isError} onPress={() => setConfirm(true)} />}
+        {!key && state.can_approve && <Button label="Xác nhận duyệt hợp đồng" loading={busy} disabled={busy || query.isFetching || query.isError} onPress={() => { void save(); }} />}
       </Card>}
       {query.isSuccess && (!key || proof) && !state && <Card><Text style={text}>Hợp đồng này hiện không thuộc nhóm thuê sở hữu hoặc cơ sở áp dụng duyệt thuê sở hữu.</Text></Card>}
       <Button secondary label="Gửi Telegram hợp đồng" disabled={busy} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
@@ -119,6 +140,5 @@ function ApprovalForm({ id }: { id: string }) {
         <Button size="sm" equalWidth secondary label="Mở hồ sơ hợp đồng" disabled={busy} onPress={() => router.push({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } })} />
       </View>
     </ScrollView>
-    {confirm && state && <ConfirmEdit title="Xác nhận duyệt hợp đồng" message={`${state.code}\n${state.customer_name}\n${state.store_name}\nGiá trị: ${money(state.total_amount)}\nTiền cọc: ${money(state.deposit_amount)}\n\nXác nhận đã kiểm tra hồ sơ và đủ điều kiện duyệt.`} confirmLabel="Xác nhận duyệt sở hữu" busy={busy} onCancel={() => setConfirm(false)} onConfirm={() => void save()} />}
   </SafeAreaView>;
 }

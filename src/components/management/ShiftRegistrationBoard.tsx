@@ -162,7 +162,7 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
         </div>
       </div>}
     </div>
-    <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến thứ Hai 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa: nhân viên gửi yêu cầu đổi ca để trưởng phòng giao dịch hoặc HCNS phê duyệt.</p>
+    <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến thứ Hai 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa: nhân viên gửi yêu cầu đổi ca để trưởng phòng giao dịch hoặc HCNS phê duyệt; HCNS vẫn sửa trực tiếp được.</p>
     <ShiftChangeRequestsPanel reloadKey={reload} notify={notify} onApplied={softRefresh} />
     <div className={styles.summary}><span><strong>{people.length}</strong> nhân viên</span><span><strong>{dates.length}</strong> ngày · {range.from.split('-').reverse().join('/')} – {range.to.split('-').reverse().join('/')}</span><label><input type="checkbox" checked={fitMonth} disabled={dates.length > 31} onChange={event => setFitMonth(event.target.checked)} /> Thu gọn xem trọn tháng (máy tính)</label></div>
     <p className={styles.status} role="status" aria-live="polite">{loading ? 'Đang tải bảng đăng ký ca…' : pending ? 'Đang lưu đăng ký…' : saved || 'Công đăng ký là dự kiến, không thay thế công chấm và công được duyệt.'}</p>

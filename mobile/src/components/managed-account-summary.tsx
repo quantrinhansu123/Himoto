@@ -11,7 +11,7 @@ export function ManagedAccountSummary({ account: r, permissions = false }: { acc
       {!permissions && (
         <Card style={{ gap: 8, padding: 13 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <Text accessibilityRole="header" numberOfLines={1} style={{ color: theme.text, fontSize: 16, fontWeight: '800', flex: 1 }}>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: '800', flex: 1 }}>
               {r.name}
             </Text>
             <StatusBadge status={active ? 'active' : 'cancelled'} label={active ? 'Hoạt động' : 'Đã khóa'} />
@@ -22,6 +22,9 @@ export function ManagedAccountSummary({ account: r, permissions = false }: { acc
           <View style={{ gap: 2 }}>
             <KeyValueRow label="Vai trò" value={r.access_role ? ACCESS_ROLES[r.access_role].label : 'Tài khoản hiện có'} />
             <KeyValueRow label="Phạm vi" value={r.scope_all ? 'Toàn hệ thống' : r.store_name || 'Chờ phân cơ sở'} />
+            {r.scope_all_revenue === true && !r.scope_all && (
+              <KeyValueRow label="Xem doanh thu" value="Tất cả cơ sở" />
+            )}
             {!!r.staff_code && (
               <KeyValueRow label="Nhân sự" value={`${r.staff_code}${r.staff_status === 'leave' ? ' · Đã nghỉ việc' : ''}`} />
             )}

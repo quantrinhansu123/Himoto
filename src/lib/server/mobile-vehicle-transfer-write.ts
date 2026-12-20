@@ -80,7 +80,7 @@ export async function recordMobileVehicleTransfer(user:SessionUser,value:string,
     const result=await receipt(db,user,key);if(!result||result.id!==saved.id||result.revision!==saved.revision)throw invalidReceipt();
     return {...result,replayed:saved.replayed};
   });
-  if (!out.replayed && out.action === 'transfer' && out.events[0]?.toStoreId) {
+  if (!out.replayed && out.action === 'transfer' && out.review.effect === 'awaiting_receipt' && out.events[0]?.toStoreId) {
     notifyVehicleTransferCreated({
       vehicleId: out.id,
       eventId: out.events[0].id,

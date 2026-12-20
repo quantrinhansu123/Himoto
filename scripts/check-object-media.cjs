@@ -15,6 +15,16 @@ async function main(){
   };
   try{
     const objects=load(path.join(root,'lib/server/object-media')),cloud=load(path.join(root,'lib/server/cloudinary-photos'));
+    assert.equal(objects.cloudflyPhotosEnabled(),true);
+    process.env.VIDEO_STORAGE_PROVIDER='cloudinary';
+    delete process.env.PHOTO_STORAGE_PROVIDER;
+    assert.equal(objects.cloudflyPhotosEnabled(),true,'Configured CloudFly storage should be used for photos even when videos use Cloudinary');
+    process.env.PHOTO_STORAGE_PROVIDER='cloudinary';
+    assert.equal(objects.cloudflyPhotosEnabled(),false,'An explicit photo provider still takes precedence');
+    delete process.env.PHOTO_STORAGE_PROVIDER;
+    delete process.env.CLOUDFLY_S3_SECRET_ACCESS_KEY;
+    assert.equal(objects.cloudflyPhotosEnabled(),false,'Incomplete CloudFly settings should not enable it implicitly');
+    process.env.CLOUDFLY_S3_SECRET_ACCESS_KEY='synthetic-secret';
     const image=await sharp({create:{width:12,height:8,channels:3,background:{r:30,g:80,b:120}}}).jpeg().toBuffer(),id=randomUUID();
     const receipt=await objects.uploadObjectPhoto(image,'image/jpeg',7,id);
     assert.equal(receipt.signature.length,64);assert.deepEqual(cloud.verifyPhotoReceipt(receipt,7),receipt);

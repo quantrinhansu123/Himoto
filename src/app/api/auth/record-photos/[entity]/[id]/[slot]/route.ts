@@ -46,6 +46,7 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
     const direct = writing && !data && user && isBrowserVideoReceipt(receiptBody) ? verifyBrowserVideoReceipt(receiptBody, user.id) : undefined;
     const receipt: CloudPhotoReceipt | undefined = writing && !data && user && !direct ? verifyPhotoReceipt(receiptBody, user.id) : undefined;
     const prepared = user&&cloudflyPhotosEnabled()?(data?await storeObjectPhoto(data,request.headers.get('content-type')||'',user.id):receipt&&receipt.resource_type!=='video'?await prepareCloudPhoto(receipt,user.id):undefined):undefined;
+    const attachStarted = direct ? performance.now() : 0;
     client = await himotoPool.connect();
     await client.query('BEGIN');
     if(writing)await requireContractPhotoSlot(client,target.entity,target.id,raw.slot);
@@ -82,6 +83,11 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
       } else response = new NextResponse(new Uint8Array(photo.data), { headers: { 'Content-Type': photo.mime_type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline; filename="anh-ho-so"' } });
     }
     if (client) { await client.query('COMMIT'); client.release(); client = undefined; }
+    if (direct) {
+      const attachMs = Math.round(performance.now() - attachStarted);
+      console.info(JSON.stringify({ event: 'web_video_attached', upload_id: direct.upload_id, attach_ms: attachMs }));
+      response.headers.set('Server-Timing', `video_attach;dur=${attachMs}`);
+    }
     if (receipt) await cleanupConvertedVideo(receipt);
     response.headers.set('Cache-Control', 'private, no-store');
     return response;

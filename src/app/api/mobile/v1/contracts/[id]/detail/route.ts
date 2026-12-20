@@ -11,7 +11,7 @@ type Context = { params: Promise<{ id: string }> };
 export async function GET(request: NextRequest, context: Context) {
   try {
     const { user } = await requireMobileSession(request);
-    return mobileJson(await readMobileContractDetail(user, (await context.params).id));
+    return mobileJson(await readMobileContractDetail(user, (await context.params).id, request.nextUrl.searchParams.get('view') === 'costs'));
   } catch (error) {
     return mobileFailure(error);
   }

@@ -88,12 +88,14 @@ async function main(){
    if(sql.includes('INSERT')){locationWrites++;return{rows:[],rowCount:args[2]==='23'?1:0};}
    return{rows:[{id:23,store_name:'QA A',latitude:0,longitude:0}],rowCount:1};
  }});
- const stored=await(await locations.handleAttendanceLocations(req(),actor)).json();
+ assert.equal((await locations.handleAttendanceLocations(req(),actor)).status,403);
+ const locationActor={...actor,permissions:[...actor.permissions,'attendance.settings']};
+ const stored=await(await locations.handleAttendanceLocations(req(),locationActor)).json();
  assert.equal(stored.data[0].latitude,0);
- assert.equal((await locations.handleAttendanceLocations(req('','PUT',{storeId:'23',latitude:91,longitude:0}),actor)).status,400);
+ assert.equal((await locations.handleAttendanceLocations(req('','PUT',{storeId:'23',latitude:91,longitude:0}),locationActor)).status,400);
  assert.equal(locationWrites,0);
- assert.equal((await locations.handleAttendanceLocations(req('','PUT',{storeId:'24',latitude:1,longitude:1}),actor)).status,404);
- assert.equal((await locations.handleAttendanceLocations(req('','PUT',{storeId:'23',latitude:0,longitude:0}),actor)).status,200);
+ assert.equal((await locations.handleAttendanceLocations(req('','PUT',{storeId:'24',latitude:1,longitude:1}),locationActor)).status,404);
+ assert.equal((await locations.handleAttendanceLocations(req('','PUT',{storeId:'23',latitude:0,longitude:0}),locationActor)).status,200);
  checks.push('Shared attendance GPS handler retains assigned-store scope, accepts zero coordinates and rejects out-of-range/foreign stores; seven work-shift rows export through the real web XLSX builder');
  const out=process.argv.indexOf('--output');
  if(out>=0){const directory=path.resolve(process.argv[out+1]);assert(directory.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(directory));fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(path.join(directory,'fixture.json'),JSON.stringify({fixtureOnly:true,shifts,month,self,shiftFile:file,payload},null,2));}

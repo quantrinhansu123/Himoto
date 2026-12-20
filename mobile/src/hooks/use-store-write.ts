@@ -4,6 +4,7 @@ import { uuid } from "expo";
 import { useQueryClient } from "@tanstack/react-query";
 import { storeWriteOperations, type StoreCreation, type StoreEdits } from "../../../shared/mobile-stores";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { useSession } from "@/providers/session";
 
 export function useStoreWrite(id: string | null, dirty: boolean) {
@@ -26,17 +27,31 @@ export function useStoreWrite(id: string | null, dirty: boolean) {
   async function save(input: StoreCreation | StoreEdits | { revision: string }, deleting = false) {
     if (!api || !scope || running.current || checking || pending) return;
     running.current = true; setBusy(true); setError("");
+    const operation = id === null ? "store.create" : `store.${deleting ? "delete" : "update"}:${id}`;
+    let reservedKey: string | null = null;
     try {
-      const operation = id === null ? "store.create" : `store.${deleting ? "delete" : "update"}:${id}`;
       const intent = await pendingWrites.reserveExclusive(scope, operation, id === null ? [operation] : storeWriteOperations(id), () => uuid.v4().toLowerCase());
       if (!alive.current) return;
+      if (!intent.created) {
+        setPending(true);
+        throw Error("Cơ sở còn yêu cầu chưa rõ kết quả. Mở Tài khoản để đối chiếu trước khi lưu tiếp.");
+      }
+      reservedKey = intent.key;
       setPending(true);
-      if (!intent.created) throw Error("Cơ sở còn yêu cầu chưa rõ kết quả. Mở Tài khoản để đối chiếu trước khi lưu tiếp.");
-      await api.saveStore(id, input, intent.key, deleting);
+      const saved = await api.saveStore(id, input, intent.key, deleting);
+      await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
       if (!alive.current) return;
-      for (const queryKey of [["directory", "stores"], ["store-profile"], ["store-result"], ["workspace"], ["overview"],['staff-organization'],['store-contracts']]) void cache.invalidateQueries({ queryKey });
-      disable(); router.replace({ pathname: "/store-result/[key]", params: { key: intent.key } });
-    } catch (cause) { if (alive.current) setError((cause as Error).message); }
+      setPending(false);
+      for (const queryKey of [["directory", "stores"], ["store-profile"], ["store-result"], ["workspace"], ["overview"], ["staff-organization"], ["store-contracts"]]) void cache.invalidateQueries({ queryKey });
+      disable();
+      if (deleting) router.dismissTo({ pathname: "/directory/[kind]", params: { kind: "stores" } });
+      else router.replace({ pathname: "/store/[id]", params: { id: String(saved.id) } });
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (alive.current) setPending(false);
+      }
+      if (alive.current) setError((cause as Error).message);
+    }
     finally { running.current = false; if (alive.current) setBusy(false); }
   }
   return { save, busy, checking, pending, error, exit, cancelExit: () => setExit(null), leave: () => { if (busy) return; const repeat = exit; disable(); setExit(null); repeat?.(); } };

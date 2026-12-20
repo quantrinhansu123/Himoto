@@ -168,10 +168,11 @@ export function ChoiceField({
                   <Check size={15} color={theme.primary} accessible={false} />
                 )}
                 <Text
-                  numberOfLines={1}
                   style={{
                     color: active ? theme.primary : theme.text,
                     fontSize: 13.5,
+                    lineHeight: 18,
+                    flexShrink: 1,
                     fontWeight: active ? "700" : "600",
                     textAlign: "center",
                   }}
@@ -224,7 +225,7 @@ export function ChoiceField({
           opacity: disabled ? 0.6 : 1,
         }}
       >
-        <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15, flex: 1 }}>
+        <Text style={{ color: theme.text, fontSize: 15, lineHeight: 21, flex: 1 }}>
           {selected}
         </Text>
         <ChevronDown size={18} color={theme.muted} accessible={false} />
@@ -381,5 +382,64 @@ export function ChoiceField({
       </Modal>
       )}
     </View>
+  );
+}
+
+export function CheckboxField({
+  label,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked, disabled: !!disabled }}
+      disabled={disabled}
+      onPress={() => onChange(!checked)}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        minHeight: 42,
+        paddingVertical: 6,
+        opacity: disabled ? 0.5 : pressed ? 0.72 : 1,
+      })}
+    >
+      <View
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: 6,
+          borderWidth: 1.5,
+          borderColor: checked ? theme.primary : theme.controlBorder,
+          backgroundColor: checked ? theme.primary : theme.surface,
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        }}
+      >
+        {checked && <Check size={14} color={theme.primaryText} strokeWidth={3} accessible={false} />}
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "600", lineHeight: 20 }}>
+          {label}
+        </Text>
+        {!!hint && (
+          <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+            {hint}
+          </Text>
+        )}
+      </View>
+    </Pressable>
   );
 }

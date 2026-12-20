@@ -1,4 +1,4 @@
-import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL } from './contract-customer-read';
+import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL, CONTRACT_DRIVER_CUSTOMER_SQL } from './contract-customer-read';
 import 'server-only';
 import {CONTRACT_WAREHOUSE_JOIN_SQL} from './contract-warehouses';
 import { validDocumentRequirements } from '@/lib/management/contract-requirements';
@@ -46,7 +46,7 @@ function contractListSql(compact = false) { return `SELECT o.id, o.contract_numb
   COALESCE(o.draft_payload #>> '{management_composer,profile,customer,nationality}',c.nationality) AS nationality,
   COALESCE(o.draft_payload #>> '{management_composer,profile,customer,contact_channel}',c.contact_channel) AS contact_channel,
   COALESCE(o.draft_payload #>> '{management_composer,profile,customer,contact_detail}',c.contact_detail) AS contact_detail,
-  ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name, ${CONTRACT_CUSTOMER_PHONE_SQL} AS customer_phone,
+  ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name, ${CONTRACT_CUSTOMER_PHONE_SQL} AS customer_phone, ${CONTRACT_DRIVER_CUSTOMER_SQL},
   COALESCE(o.draft_payload #>> '{management_composer,profile,customer,id_card}',c.id_card, o.customer_idnumber) AS customer_id_card,
   COALESCE(o.draft_payload #>> '{management_composer,profile,customer,address}',c.address, o.customer_address) AS customer_address,
   COALESCE(o.draft_payload #>> '{management_composer,profile,customer,email}',c.email) AS customer_email,
@@ -56,9 +56,11 @@ function contractListSql(compact = false) { return `SELECT o.id, o.contract_numb
   COALESCE(o.draft_payload #>> '{management_composer,profile,customer,driver_license_issued_on}',c.driver_license_issued_on::text) AS customer_driver_license_issued_on,
   c.relatives, COALESCE(o.draft_payload #>> '{management_composer,profile,customer,warning_note}',c.warning) AS warning_note,
   o.store_id, s.store_name, s.kind AS store_kind, COALESCE(o.rent_at, ov.start_date) AS start_date, COALESCE(o.return_at, ov.end_date) AS end_date,
-  o.total AS total_amount, ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded,
+  o.total AS total_amount, ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset,
   '[]'::json AS collections,
-  CASE WHEN NULLIF(o.draft_payload->'management_composer'->'draft'->>'unit_price','') ~ '^-?\\d+(\\.\\d+)?$'
+  CASE WHEN NULLIF(o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount','') ~ '^[1-9]\\d{0,12}$'
+    THEN (o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount')::numeric
+    WHEN NULLIF(o.draft_payload->'management_composer'->'draft'->>'unit_price','') ~ '^-?\\d+(\\.\\d+)?$'
     THEN (o.draft_payload->'management_composer'->'draft'->>'unit_price')::numeric ELSE NULL END AS unit_price,
   o.draft_payload->'management_composer'->'draft'->>'package_name' AS package_name,
   o.draft_payload->'management_composer'->'draft'->>'payment_method' AS payment_method,
@@ -111,7 +113,7 @@ function contractListSql(compact = false) { return `SELECT o.id, o.contract_numb
   LEFT JOIN himoto.staff_profiles saved_staff ON saved_staff.id::text=o.draft_payload->'management_composer'->'draft'->>'staff_id'
   LEFT JOIN (SELECT DISTINCT ON (user_id) user_id,full_name FROM himoto.staff_account_attribution ORDER BY user_id,id) fallback_staff ON fallback_staff.user_id=o.contract_responsible_user_id
   LEFT JOIN LATERAL (
-    SELECT json_agg(json_build_object('id', v.id, 'name', v.name, 'license', v.license,
+    SELECT json_agg(json_build_object('id', d.vehicle_id, 'line_id', d.id, 'name', v.name, 'license', v.license,
       'owner_store_id',v.store_id,'owner_store_name',owner_store.store_name,
       'warehouse_store_id',warehouse.store_id,'warehouse_store_name',warehouse.store_name,'completed_at',d.completed_at${compact ? '' : `,
       'brand', v.brand, 'type', v.type, 'year', v.year, 'color', v.color,

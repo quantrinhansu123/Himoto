@@ -80,6 +80,16 @@ export function hasWebRevenueAccess(account:PermissionAccount|null|undefined) {
   return !isRestrictedCallRole(account)&&(account?.scope_all_revenue===true||hasPermission(account,'revenue.read'));
 }
 
+export function hasMobileRevenueAccess(user:{role?:string|null;permissions?:readonly string[];scopeAllRevenue?:boolean}|null|undefined) {
+  if(!user||isRestrictedCallRole({role:user.role}))return false;
+  return user.scopeAllRevenue===true||Boolean(user.permissions?.includes('revenue.read'));
+}
+
+export function canConfigureMobileAttendance(user:{role?:string|null;permissions?:readonly string[]}|null|undefined) {
+  if(!user||isRestrictedCallRole({role:user.role}))return false;
+  return Boolean(user.permissions?.includes('attendance.settings')||(user.role==='hr'&&user.permissions?.includes('hr.write')));
+}
+
 export function canViewAllRevenueOnWeb(account:PermissionAccount|null|undefined) {
   return hasWebRevenueAccess(account)&&(account?.scope_all===true||account?.scope_all_revenue===true);
 }
@@ -126,6 +136,11 @@ export function canManageCallQueue(account:PermissionAccount|null|undefined) {
 export function isAdminAccount(account: PermissionAccount | null | undefined) {
   if (!account) return false;
   return account.access_role === 'admin' || (!account.access_role && (Number(account.role_id) === 1 || account.role === 'admin' || account.role_slug === 'quan-tri-vien'));
+}
+
+export function contractIssuedEditBlockReason(account: PermissionAccount | null | undefined) {
+  if (isAdminAccount(account) || hasPermission(account, 'contracts.draft')) return null;
+  return account ? 'Tài khoản chưa được cấp quyền Lập / sửa hợp đồng.' : 'Đăng nhập để sửa hợp đồng.';
 }
 
 export function canReviewAttendance(account: PermissionAccount | null | undefined) {

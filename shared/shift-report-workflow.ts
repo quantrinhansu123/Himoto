@@ -9,6 +9,7 @@ export const SHIFT_REPORT_TABS = [
   ['safety', 'An toàn cuối ca'],
   ['ownership', 'Thuê sở hữu & Telegram'],
 ] as const;
+export const OWNERSHIP_END_SHIFT_TABS = [['ownership', 'Báo cáo TSH'], ['information', 'Thông tin']] as const;
 export const SHIFT_REPORT_PROGRESS = [
   { value: 'all', label: 'Tất cả' },
   { value: 'draft', label: 'PGD đang lập' },

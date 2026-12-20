@@ -8,11 +8,11 @@ export interface MobileCustomerOcr {
 export const isOcrRequestId=(value:unknown):value is string=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 // Same merge rule as web mergeOcrCustomer: edits made during the request win;
 // current address and contact fields never come from identity OCR.
-export function mergeCustomerOcr(current:MobileCustomerInput,result:CustomerOcrFields,before:MobileCustomerInput,previousAi:CustomerOcrFields){
+export function mergeCustomerOcr<T extends Pick<MobileCustomerInput, typeof CUSTOMER_OCR_FIELDS[number]>>(current:T,result:CustomerOcrFields,before:T,previousAi:CustomerOcrFields){
   const customer={...current},applied:CustomerOcrFields={};
   if(current.id_card!==before.id_card&&current.id_card!==result.id_card)return {customer,applied};
   for(const key of CUSTOMER_OCR_FIELDS)if(result[key]&&(current[key]===before[key]||current[key]===previousAi[key])){
-    customer[key]=result[key];applied[key]=result[key];
+    (customer as Pick<MobileCustomerInput, typeof CUSTOMER_OCR_FIELDS[number]>)[key]=result[key];applied[key]=result[key];
   }
   return {customer,applied};
 }

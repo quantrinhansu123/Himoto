@@ -61,6 +61,7 @@ function project(context: ContractLifecycleContext, user: SessionUser): MobileLi
   if (context.status === 'reserved') { try { suggestedResumeEnd = resumedHoldEnd(context, localLifecycleTime()); } catch { suggestedResumeEnd = addRentalMonths(localLifecycleTime(), 1); } }
   const result = {
     id: context.id, code: context.code, status: context.status, revision: context.revision, ownership: context.ownership, overdue: context.overdue,
+    rentalType: context.rental_type, contractTypeName: context.contract_type_name,
     items: context.items.map(i => ({ id: i.id, vehicleId: i.vehicle_id, name: i.name, license: i.license, startsAt: i.rent_at, endsAt: i.return_at, completedAt: i.completed_at, reconciled: i.return_reconciled === true })),
     allReturned: context.all_returned, returnedCount: context.returned_count, totalAmount: context.total_amount, rentalPaid: context.paid_amount, remaining: context.remaining,
     depositHeld: context.deposit_held, overpayment: context.overpayment, settled: context.settled, settlementNote: context.settlement_note,
@@ -82,15 +83,15 @@ export async function readMobileLifecycleInventory(user: SessionUser, value: str
   if (search.length > 120 || store && !/^[1-9]\d{0,14}$/.test(store) || !/^[1-9]\d{0,3}$/.test(page)) throw new MobileError('Bộ lọc kho xe chưa hợp lệ.');
   return transaction(user, undefined, async client => {
     await visible(client, id);
-    const rows = (await client.query(`SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year
+    const rows = (await client.query(`SELECT stock.id,stock.name,stock.license,stock.type,stock.status,stock.store_id,stock.store_name,v.brand,v.color,v.year,v.daily_price,NULL::numeric AS monthly_price
       FROM himoto.vehicle_inventory() stock JOIN himoto.vehicles v ON v.id=stock.id
       WHERE stock.store_id>0 AND v.deleted_at IS NULL AND ($1::bigint IS NULL OR stock.store_id=$1)
         AND ($2='' OR stock.name ILIKE $3 OR stock.license ILIKE $3)
-      ORDER BY stock.store_name,stock.license,stock.id LIMIT 21 OFFSET $4`, [store || null, search, `%${search.replace(/[\\%_]/g, '\\$&')}%`, (Number(page) - 1) * 20])).rows;
+      ORDER BY (stock.status = 'ready') DESC,stock.store_name,stock.license,stock.id LIMIT 21 OFFSET $4`, [store || null, search, `%${search.replace(/[\\%_]/g, '\\$&')}%`, (Number(page) - 1) * 20])).rows;
     const stores = (await client.query('SELECT id,store_name FROM himoto.store_directory() ORDER BY store_name,id')).rows;
     const result = { page: Number(page), hasMore: rows.length > 20, rows: rows.slice(0, 20).map(mapDraftInventoryRow), stores: stores.map(s => ({ id: Number(s.id), name: String(s.store_name) })) };
     if (!isMobileLifecycleInventory(result)) throw new MobileError('Kho xe cần kiểm tra dữ liệu.', 409, 'DATA_REVIEW_REQUIRED'); return result;
-  }, 'fleet_read');
+  }, user.branch_scoped ? '' : 'fleet_read');
 }
 export async function readMobileLifecyclePreview(user: SessionUser, value: string, request: NextRequest) {
   const id = mobileContractId(value), body = await mobileBody(request, 1024); requireMobileLifecycle(user, 'resume');

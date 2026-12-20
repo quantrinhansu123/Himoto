@@ -20,7 +20,7 @@ export interface NotificationPaymentAmounts {
 export interface NotificationPayload {
   code:string;customer:string;phone:string;store:string;actor:string;vehicles:string;total:string;at:string;photos:Attachment[];contract_staff?:string;customer_source?:string;source_staff?:string;
   vehicle_names?:string;days?:number|null;deposit?:number|null;rental_fee?:number|null;grand_total?:number|null;
-  refunded?:number;rental_refunded?:number;method?:string;deposit_method?:string;renewal?:RenewalNotice;
+  refunded?:number;deposit_offset?:number;rental_refunded?:number;method?:string;deposit_method?:string;renewal?:RenewalNotice;
   payment_amounts?:NotificationPaymentAmounts;
   renewal_vat?:number;
   ownership_renewal_note?:string;
@@ -74,17 +74,18 @@ export function notificationPaymentAmounts(rows:{method:string;value:unknown;pay
     const amount=row.value==null||String(row.value).trim()===''?NaN:Number(row.value);
     if(!Number.isSafeInteger(amount)||amount<0)throw new TelegramPreparationError('Số tiền phiếu không hợp lệ để tách hình thức thanh toán.');
     if(!amount)continue;
-    const method=Number(row.payment_method)===3?'Tiền mặt + CK (chưa tách số tiền)':row.method||'Chưa xác định';
+    const method=Number(row.payment_method)===4?'Trừ vào cọc':Number(row.payment_method)===3?'Tiền mặt + CK (chưa tách số tiền)':row.method||'Chưa xác định';
     const total=(totals.get(method)||0)+amount;
     if(!Number.isSafeInteger(total))throw new TelegramPreparationError('Tổng tiền theo hình thức thanh toán vượt giới hạn.');
     totals.set(method,total);
   }
-  const priority=['Tiền mặt','CK TK cá nhân','CK TK công ty'];
+  const priority=['Tiền mặt','CK TK cá nhân','CK TK công ty','Trừ vào cọc'];
   const rank=(method:string)=>{const index=priority.indexOf(method);return index<0?priority.length:index;};
   return [...totals].sort(([a],[b])=>rank(a)-rank(b)||a.localeCompare(b,'vi')).map(([method,amount])=>({method,amount}));
 }
 const amountLine=(label:string,amounts?:PaymentAmount[])=>amounts?.length?[`${label}: ${amounts.map(row=>`${row.method}: ${money(row.amount)} đ`).join(' · ')}`]:[];
-const notificationPaymentMethodSql=`CASE WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK TK công ty'
+const notificationPaymentMethodSql=`CASE WHEN t.payment_method=4 THEN 'Trừ vào cọc'
+  WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK TK công ty'
   WHEN t.bank_id IS NOT NULL THEN 'CK TK cá nhân'
   WHEN t.cash_id IS NOT NULL OR t.payment_method=1 THEN 'Tiền mặt'
   WHEN t.payment_method=2 THEN 'Chuyển khoản (chưa phân loại TK)' ELSE 'Chưa xác định' END`;
@@ -124,6 +125,7 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
   const recordedVat=p.renewal_vat??0;
   const vat=p.renewal&&Number.isSafeInteger(recordedVat)&&recordedVat>0&&recordedVat<=p.renewal.amount?recordedVat:0;
   const refundedAmount=Number(p.refunded||0);
+  const depositOffsetAmount=Number(p.deposit_offset||0);
   const depositAmount=Number(p.deposit||0);
   const pendingRecipient=[p.refund_pending?.bank,p.refund_pending?.account,p.refund_pending?.name].filter(Boolean).join(' · ')
     ||((p.photos||[]).some(photo=>/^return-[1-9]\d*-document-[1-9]\d*$/.test(photo.slot))?'Theo ảnh QR / hồ sơ đính kèm':'Chưa có QR/STK — cần bổ sung trước khi hoàn');
@@ -132,11 +134,12 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
     ...(p.return_fees?.repair?[`Sửa chữa: ${money(p.return_fees.repair)}`]:[]),
     ...(p.return_fees?.early_discount?[`Trả sớm: −${money(p.return_fees.early_discount)}`]:[]),
     ...(p.return_fees?.collected?[`Đã thu phí / công nợ: ${money(p.return_fees.collected)}${p.return_fees.method?' · '+p.return_fees.method:''}`]:[]),
+    ...(depositOffsetAmount>0?[`Khấu trừ vào cọc: ${money(depositOffsetAmount)}`]:[]),
     `Hoàn cọc: ${money(p.refunded)}`,
     ...(p.rental_refunded?[`Hoàn tiền thuê trả sớm: ${money(p.rental_refunded)}`,`Tổng tiền hoàn: ${money(refundedAmount+p.rental_refunded)}`]:[]),
     ...(refundedAmount>0||Number(p.rental_refunded)>0
       ?[`Hình thức thanh toán: ${p.method||'Chưa xác định'}`]
-      :!p.refund_pending&&depositAmount>0
+      :!p.refund_pending&&depositAmount>depositOffsetAmount
         ?['Hoàn cọc: chưa ghi nhận phiếu hoàn — tick «Đã hoàn cọc» khi trả xe hoặc ghi phiếu chi sổ quỹ']
         :[]),
     ...(p.refund_pending?[`Chờ kế toán hoàn cọc: ${money(p.refund_pending.amount)}`,`Thông tin nhận hoàn: ${pendingRecipient}`]:[])]
@@ -349,7 +352,10 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   const isDeposit=(name:string)=>/^order:deposit(?::|$)/.test(name)||name==='order:additional_deposit';
   const depositTx=tx.filter(t=>['in','addon'].includes(t.type)&&isDeposit(t.name));
   const refunds=tx.filter(t=>t.type==='out'&&/^(order:deposit_refund$|order:complete:)/.test(t.name));
+  const depositOffsets=tx.filter(t=>t.type==='out'&&t.name==='order:deposit_offset');
   const settlement=kind==='return'&&Array.isArray(composer?.return_settlements)?composer.return_settlements.findLast((entry:{item_ids:number[]})=>Array.isArray(entry.item_ids)&&entry.item_ids.length===returnIds.length&&entry.item_ids.every(id=>returnIds.includes(String(id)))):undefined;
+  const linkedOffsets=new Set((settlement?.offset_transaction_ids||[]).map(Number));
+  const eventDepositOffset=depositOffsets.filter(t=>linkedOffsets.has(Number(t.id))).reduce((sum,t)=>sum+Number(t.value),0);
   const linkedRefunds = new Set([settlement?.refund_transaction_id,...(settlement?.refund_transaction_ids || [])].map(Number));
   const linkedRefund = refunds.some(t=>linkedRefunds.has(Number(t.id)));
   // New correction vouchers keep the return item even when the original voucher is cancelled.
@@ -393,7 +399,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   }
   const duration=start&&end?Math.ceil((new Date(end).getTime()-new Date(start).getTime())/86400000):NaN;
   const effectiveDeposit=kind==='return'?depositTx.reduce((sum,t)=>sum+Number(t.value),0):deposit;
-  const heldDeposit=Math.max(Number(effectiveDeposit||0)-refunds.reduce((sum,t)=>sum+Number(t.value),0),0);
+  const heldDeposit=Math.max(Number(effectiveDeposit||0)-refunds.reduce((sum,t)=>sum+Number(t.value),0)-depositOffsets.reduce((sum,t)=>sum+Number(t.value),0),0);
   const earlyDiscount=(Array.isArray(composer?.return_adjustments)?composer.return_adjustments:[]).reduce((sum:number,a:{early_discount?:number})=>sum+Number(a.early_discount||0),0);
   const rentalRefunded=rentalRefunds.reduce((sum,t)=>sum+Number(t.value),0);
   const rentalPaid=o.rental_paid==null?null:Number(o.rental_paid);
@@ -413,7 +419,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
     ...(renewalNote?{ownership_renewal_note:renewalNote}:{}),
     ...(corrected?{return_details:{note:String(settlement?.note||''),returned_at:[...new Set<string>(adjustments.map((a:{actual_return_at:string})=>a.actual_return_at))].sort(),...(eventRentalRefunds.length&&settlement?.rental_refund_recipient?.account?{rental_refund_recipient:settlement.rental_refund_recipient}:{})}}:{}),
     deposit:effectiveDeposit,rental_fee:rentalFee,grand_total:o.total==null||deposit===null?null:Number(o.total)+deposit,
-    refunded:eventRefunds.reduce((sum,t)=>sum+Number(t.value),0),method:methods(selected),deposit_method:methods(depositTx),...(renewal?{renewal}:{}),...(pendingRefund?{refund_pending:pendingRefund}:{}),
+    refunded:eventRefunds.reduce((sum,t)=>sum+Number(t.value),0),...(eventDepositOffset>0?{deposit_offset:eventDepositOffset}:{}),method:methods(selected),deposit_method:methods(depositTx),...(renewal?{renewal}:{}),...(pendingRefund?{refund_pending:pendingRefund}:{}),
     ...(eventRentalRefunds.length?{rental_refunded:eventRentalRefunds.reduce((sum,t)=>sum+Number(t.value),0)}:{}),
     ...(adjustments.length?{return_fees:{returned_at:adjustments.map((entry:{actual_return_at:string})=>entry.actual_return_at).sort().at(-1),late:adjustments.reduce((sum:number,entry:{late_fee?:number;fee:number;repair_fee?:number;early_discount?:number})=>sum+Number(entry.late_fee??Math.max(entry.fee+(entry.early_discount||0)-(entry.repair_fee||0),0)),0),repair:adjustments.reduce((sum:number,entry:{repair_fee?:number})=>sum+Number(entry.repair_fee||0),0),early_discount:adjustments.reduce((sum:number,entry:{early_discount?:number})=>sum+Number(entry.early_discount||0),0),collected:feeReceipts.reduce((sum,t)=>sum+Number(t.value),0),method:methods(feeReceipts)}}:{}),...(linkedRefund&&settlement?.recipient?.account?{refund_recipient:settlement.recipient}:{}),
     ...(swap?{battery_swap:{percentage:Number(swap.battery_percent),fee:Number(swap.fee),collected:selected.reduce((sum,t)=>sum+Number(t.value),0),license:swap.license,vehicle_name:swap.vehicle_name}}:{})};

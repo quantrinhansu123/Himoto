@@ -4,7 +4,10 @@ import { uuid } from 'expo';
 import { router } from 'expo-router';
 import type { MobileOwnershipTermsInput, MobileOwnershipTermsResult } from '../../../shared/mobile-ownership-terms';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
+import { toast } from '@/components/toast';
 
 export function useOwnershipTermsWrite(id: string) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `contract.ownership_terms:${id}`;
@@ -31,13 +34,28 @@ export function useOwnershipTermsWrite(id: string) {
   async function save(input: MobileOwnershipTermsInput) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.profile) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase());
       if (!active(version)) return; setPending(reserved.key);
       if (!reserved.created) { const found = await api.ownershipTermsResult(reserved.key); if (found.result && found.result.operation !== operation) throw Error('Kết quả sửa không khớp hợp đồng gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
+      reservedKey = reserved.key;
       const found = await api.saveOwnershipTerms(id, input, reserved.key);
-      if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+      await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
+      if (active(version)) {
+        setPending(null);
+        setReceipt(found);
+        invalidate();
+        haptics.success();
+        toast.success('Đã lưu thời hạn & mức đóng sở hữu.');
+        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+      }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (active(version)) setPending(null);
+      }
+      if (active(version)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {

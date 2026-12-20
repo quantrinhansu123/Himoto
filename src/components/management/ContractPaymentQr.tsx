@@ -55,5 +55,5 @@ export function ContractPaymentQr({id,compact=false,statusOnly=false,accountNumb
   </section>;
 }
 export function ContractQrDialog({id,onClose}:{id:number;onClose:()=>void}){
-  return <Dialog title="Nhập phiếu chi · Thanh toán hợp đồng" subtitle="Tạo QR thu tiền theo hợp đồng" onClose={onClose}><div className="mg-dialog-body"><ContractPaymentQr id={id}/></div><div className="mg-dialog-footer"><button type="button" className="mg-button" onClick={onClose}>Đóng</button></div></Dialog>;
+  return <Dialog title="QR thu tiền · Thanh toán hợp đồng" subtitle="Quét mã hoặc sao chép thông tin chuyển khoản" onClose={onClose}><div className="mg-dialog-body"><ContractPaymentQr id={id}/></div><div className="mg-dialog-footer"><button type="button" className="mg-button" onClick={onClose}>Đóng</button></div></Dialog>;
 }

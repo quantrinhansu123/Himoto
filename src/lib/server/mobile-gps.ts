@@ -21,7 +21,7 @@ const label=(v:unknown)=>v==null?'':String(v).slice(0,4000);
 async function readGpsSnapshot(user:SessionUser,request:NextRequest) {
   requireMobileGps(user);
   let query;try{query=parseGpsQuery(request.nextUrl.searchParams);}catch{throw new MobileError('Bộ lọc GPS không hợp lệ.',400,'INVALID_GPS_QUERY');}
-  return withMobileData(user,'fleet_read',async()=>{
+  return withMobileData(user,user.branch_scoped?'':'fleet_read',async()=>{
     const db=await himotoPool.connect();
     try{
       await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -49,7 +49,7 @@ async function readGpsSnapshot(user:SessionUser,request:NextRequest) {
 export async function readMobileGps(user:SessionUser,request:NextRequest,devicesOnly=false):Promise<MobileGpsWorkspace>{
   requireMobileGps(user);
   let query;try{query=parseGpsQuery(request.nextUrl.searchParams);}catch{throw new MobileError('Bộ lọc GPS không hợp lệ.',400,'INVALID_GPS_QUERY');}
-  return withMobileData(user,'fleet_read',async()=>{
+  return withMobileData(user,user.branch_scoped?'':'fleet_read',async()=>{
     const db=await himotoPool.connect();
     try{
       await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -66,7 +66,7 @@ export async function readMobileGpsExportRows(user:SessionUser,request:NextReque
 
 async function gpsRead<T>(user:SessionUser,read:(db:PoolClient)=>Promise<T>) {
   requireMobileGps(user);
-  return withMobileData(user,'fleet_read',async()=>{
+  return withMobileData(user,user.branch_scoped?'':'fleet_read',async()=>{
     const db=await himotoPool.connect();
     try {
       await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');

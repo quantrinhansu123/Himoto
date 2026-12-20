@@ -8,6 +8,7 @@ export function DateField({
   onChange,
   disabled,
   error,
+  hideLabel,
 }: DateFieldProps) {
   const theme = useTheme(),
     id = useId();
@@ -15,7 +16,7 @@ export function DateField({
     "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif";
   return (
     <View style={{ gap: 8 }}>
-      <label
+      {!hideLabel && <label
         htmlFor={id}
         style={{
           color: theme.text,
@@ -25,9 +26,10 @@ export function DateField({
         }}
       >
         {label}
-      </label>
+      </label>}
       <input
         id={id}
+        aria-label={hideLabel ? label : undefined}
         type="date"
         value={value}
         disabled={disabled}

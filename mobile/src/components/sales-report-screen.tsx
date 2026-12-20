@@ -4,9 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { ScrollView, RefreshControl, Text, View, type ScrollViewInstance } from "react-native";
 import { SlidersHorizontal } from "lucide-react-native";
 import { SALES_REPORTS, REPORT_PRESETS, salesReportPeriod, type ReportSection, type ReportValue, type SalesReportKind } from "../../../shared/mobile-reports";
+import { hasMobileRevenueAccess } from "../../../shared/access-permissions";
 import { useGlobalBranch } from "@/providers/branch";
 import { useSession } from "@/providers/session";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, SkeletonList, StateView } from "./ui";
 import { DateField } from "./date-field";
@@ -16,7 +18,7 @@ import { SalesReportView } from "./sales-report-view";
 const contractKinds: SalesReportKind[] = ["contracts", "by-staff", "by-store", "new-customers", "assigned"];
 export function SalesReportScreen() {
   const { api, session } = useSession(), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
-  const canReadAll = Boolean(session!.user.allStores);
+  const canReadAll = Boolean(session!.user.allStores || session!.user.scopeAllRevenue);
   const defaultStore = canReadAll ? "all" : String(session!.user.storeId || "all");
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
   const store = canReadAll ? (globalStore || "all") : defaultStore;
@@ -29,7 +31,7 @@ export function SalesReportScreen() {
   const [category, setCategory] = useState(""), [method, setMethod] = useState(""), [side, setSide] = useState("in"), [view, setView] = useState("stores"), [department, setDepartment] = useState(""), [source, setSource] = useState(""), [presence, setPresence] = useState("");
   const [sort, setSort] = useState("revenue"), [direction, setDirection] = useState("desc"), [paging, setPaging] = useState<Record<string, { filter: string; page: number; size: string }>>({});
   const [sectionPaging, setSectionPaging] = useState<Record<string, { filter: string; pages: Record<string, number> }>>({});
-  const allowed = session!.user.permissions.includes("contracts.read"), options = useQuery({ queryKey: ["report-options", session!.user.id], queryFn: ({ signal }) => api!.reportOptions(signal), enabled: allowed });
+  const allowed = hasMobileRevenueAccess(session?.user), options = useQuery({ queryKey: ["report-options", session!.user.id, session!.user.scopeAllRevenue], queryFn: ({ signal }) => api!.reportOptions(signal), enabled: allowed });
   const query = new URLSearchParams({ from, to, store_id: store });
   if (["ledger", "vehicles", "new-customers"].includes(kind)) query.set("search", search);
   if (kind === "ledger") { query.set("category", category); query.set("method", method); query.set("side", side); }
@@ -42,7 +44,8 @@ export function SalesReportScreen() {
   if (kind === "ledger" || kind === "vehicles" || kind === 'fleet') { query.set("page", String(page)); query.set("size", size); }
   query.set('section_pages', JSON.stringify(sectionPaging[slot]?.filter === filter ? sectionPaging[slot].pages : {}));
   const valid = !!from && !!to && from <= to && from <= today && to <= today, params = query.toString();
-  const report = useQuery({ queryKey: ["sales-report", session!.user.id, kind, params], queryFn: ({ signal }) => api!.salesReport(kind, params, signal), enabled: allowed && valid, retry: false });
+  const report = useQuery({ queryKey: ["sales-report", session!.user.id, session!.user.scopeAllRevenue, kind, params], queryFn: ({ signal }) => api!.salesReport(kind, params, signal), enabled: allowed && valid, retry: false });
+  const pullRefresh = usePullToRefresh(() => Promise.allSettled([report.refetch(), options.refetch()]));
   if (!allowed) return <StateView title="Không có quyền xem báo cáo thuê xe" />;
   function chooseKind(value: SalesReportKind) { setKind(value); setInput(""); setCategory(""); setMethod(""); setSide("in"); setView("stores"); setDepartment(""); setSource(""); setPresence(""); setSort("revenue"); setDirection("desc"); setPaging({}); }
   function changePage(next: number, nextSize: number, section?: string) {
@@ -72,7 +75,7 @@ export function SalesReportScreen() {
   }
   const mainChoices = SALES_REPORTS.filter(row => !["by-staff", "by-store", "new-customers", "assigned"].includes(row.value) && (row.value !== "fleet" || options.data?.canViewFleet));
   const storeName = store === "all" ? "Tất cả cơ sở" : (options.data?.stores || []).find(r => String(r.id) === store)?.name || "Cơ sở đã chọn";
-  return <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, width: "100%", maxWidth: 760, alignSelf: "center" }} refreshControl={<RefreshControl refreshing={report.isRefetching || options.isRefetching} tintColor={theme.primary} onRefresh={() => { void report.refetch(); void options.refetch(); }} />}>
+  return <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, width: "100%", maxWidth: 760, alignSelf: "center" }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}>
     <Text style={{ color: theme.muted, fontSize: 13 }}>{storeName} · {from.split("-").reverse().join("/")} → {to.split("-").reverse().join("/")}</Text>
     {/* Horizontal Report Kind Chips */}
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
@@ -115,7 +118,7 @@ export function SalesReportScreen() {
     {(kind === "vehicles" || kind === "ledger") && <ChoiceField label="Số dòng mỗi trang" value={size} choices={(kind === "ledger" ? [10, 20, 50, 100] : [10, 20, 50]).map(value => ({ value: String(value), label: String(value) }))} onChange={value => changePage(1, Number(value))} />}
     {options.isError && <InlineError message={options.error.message} />}
     {!valid ? <StateView title="Kiểm tra ngày báo cáo" message="Chọn khoảng ngày hợp lệ, không sau hôm nay." /> : report.isPending ? <SkeletonList count={4} lines={3} /> : report.isError ? <StateView title="Chưa tải được báo cáo" message={report.error.message} retry={() => { void report.refetch(); }} /> : <>
-      {!report.data.canExport && report.data.sections.length === 1 && report.data.sections[0].rows.length > 0 && (
+      {!report.data.canExport && report.data.sections.length === 1 && report.data.sections[0].key !== "staff" && report.data.sections[0].rows.length > 0 && (
         <FileExportButton
           key={`${kind}:${params}:section0`}
           label={`Tải Excel · ${report.data.sections[0].title}`}

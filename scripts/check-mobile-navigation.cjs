@@ -11,13 +11,14 @@ let user, pathname, params, hookIndex, hookValues, infiniteOptions, statisticsOp
 const theme = new Proxy({}, { get: (_o, key) => key });
 const components = Object.fromEntries(['Button','Card','Chip','InlineError','KeyValueRow','ListActionRow','PaginationBar','SegmentedBar','SkeletonCard','SkeletonList','StateView','StatusBadge','Brand'].map(name => [name, name]));
 const native = Object.fromEntries(['Modal','Pressable','ScrollView','Text','View','FlatList','ActivityIndicator','RefreshControl','TextInput'].map(name => [name, name]));
+let dimensions = { width: 375, height: 812, fontScale: 1 };
 class AnimatedValue { constructor(v) { this.v = v; } setValue(v) { this.v = v; } stopAnimation() {} interpolate() { return this.v; } }
 const animOp = () => ({ start(cb) { if (cb) cb({ finished: true }); } });
 Object.assign(native, {
   StyleSheet: { create: value => value, absoluteFill: {} },
   Platform: { OS: 'android' },
   Keyboard: { dismiss() {} },
-  useWindowDimensions: () => ({ width: 375, height: 812 }),
+  useWindowDimensions: () => dimensions,
   Animated: { Value: AnimatedValue, View: 'AnimatedView', timing: animOp, spring: animOp, parallel: animOp },
   Easing: { out: fn => fn, in: fn => fn, cubic: x => x, quad: x => x },
   PanResponder: { create: () => ({ panHandlers: {} }) },
@@ -27,22 +28,27 @@ const hooks = { ...React, useMemo: fn => fn(), useCallback: fn => fn, useEffect(
 const queryClient = { invalidateQueries: async () => {}, prefetchQuery: async () => {} };
 const api = { origin: 'https://fixture.invalid', catalogue: async (kind, query) => { requests.push({ kind, query: new URLSearchParams(query) }); return listPage; } };
 const base = { react: hooks, 'react/jsx-runtime': jsx, 'react-native': native, 'lucide-react-native': new Proxy({}, { get: () => () => null }),
-  'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+  'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 34, top: 0 }) },
   'expo-router': { Stack: { Screen: 'StackScreen' }, router: { push: value => pushed.push(value) }, useRouter: () => ({ push: value => pushed.push(value) }), usePathname: () => pathname, useLocalSearchParams: () => params },
   '@/theme': { useTheme: () => theme, cardShadow: {}, statuses: { renting: 'Đang thuê', draft: 'Nháp' }, roles: {}, money: String, dateTime: String },
   '@/components/ui': components, './ui': components,
   '@/providers/branch': { useGlobalBranch: (fallback = 'all') => { const [selectedStore, selectStore] = hooks.useState(fallback); return { selectedStore, selectStore }; } },
   '@/lib/catalogue-config': config, '../../../shared/mobile-contract-workspaces': workspaces,
+  '@/lib/contract-payment-entry': loadDomain(path.join(root,'mobile/src/lib/contract-payment-entry')),
   '@/lib/catalogue-pages': loadDomain(path.join(root,'mobile/src/lib/catalogue-pages')),
   '../../../shared/mobile-backfill': loadDomain(path.join(root, 'shared/mobile-backfill')),
   '../../../../shared/mobile-backfill': loadDomain(path.join(root, 'shared/mobile-backfill')),
   '../../../../shared/vietnam-date': loadDomain(path.join(root, 'shared/vietnam-date')),
   '../../../shared/mobile-managed-accounts': loadDomain(path.join(root, 'shared/mobile-managed-accounts')),
   '../../../shared/contract-approval': loadDomain(path.join(root, 'shared/contract-approval')),
+  '../../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),
   '../../../shared/access-permissions': loadDomain(path.join(root, 'shared/access-permissions')),
   '../../../../shared/mobile-contract-workspaces': workspaces,
+  '../../../../shared/mobile-contract-lifecycle': loadDomain(path.join(root, 'shared/mobile-contract-lifecycle')),
   '@/providers/session': { useSession: () => ({ session: { user }, api, logout: async () => {}, restore: async () => {} }) },
   '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
+  '@/hooks/use-pull-to-refresh': { usePullToRefresh: (onRefresh) => ({ refreshing: false, onRefresh }) },
+  '@/lib/haptics': { haptics: { selection() {}, light() {}, medium() {}, success() {}, warning() {}, error() {} } },
   '@/hooks/use-workspace': { useWorkspace: () => ({ data: { stores: [{ id: 23, name: 'Branch A' }, { id: 24, name: 'Branch B' }] } }) },
   '@tanstack/react-query': { useQueryClient: () => queryClient,
     useInfiniteQuery: options => { infiniteOptions = options; return { data: { pages: [listPage] }, isSuccess: true, fetchNextPage: async () => { nextCalls++; }, ...infiniteState }; },
@@ -66,32 +72,57 @@ function reset() {
   infiniteState = {}; nextCalls = 0;
   statisticsPage = { ...listPage, active: 0, overdue: 0, tabCount: 10, statusCounts: [['renting', 4], ['overdue', 2], ['bad_debt', 1], ['completed', 3]] };
 }
+base['@/hooks/use-text-layout'] = load('mobile/src/hooks/use-text-layout.ts');
 const { RecordActionsModal } = load('mobile/src/components/record-actions-modal.tsx');
+const { mobileRecord } = loadDomain(path.join(root,'src/lib/server/mobile-catalogue'));
 const record = { id: 101, code: 'QA-101', name: 'Same Name', status: 'renting', license: 'QA-TEST', reminderEligible: true };
+function actionMenu(kind, row, permissions) {
+  const previous=user;
+  user={...user,permissions};
+  try {
+    const account = { id: user.id, role: user.role, access_role: user.role, store_id: user.storeId, scope_all: user.allStores, permissions };
+    const raw = { ...row, total_amount: 200000, paid_amount: row.reminderEligible ? 0 : 200000, rental_type: row.monitoring?.rentalType,
+      store_kind: row.storeKind, approval_at: row.approvedAt, billing_plan_json: row.billingPlan, collection_overdue: row.collectionOverdue };
+    const projected = kind === 'contracts' ? { ...row, contractMenu: mobileRecord(kind, raw, account).contractMenu } : row;
+    return RecordActionsModal({ visible: true, onClose() {}, kind, record: projected, permissions });
+  } finally { user=previous; }
+}
 function actions(kind, row = record, permissions = user.permissions) {
-  return nodes(RecordActionsModal({ visible: true, onClose() {}, kind, record: row, permissions })).filter(n => n.type === 'Pressable' && n.key);
+  return nodes(actionMenu(kind,row,permissions)).filter(n => n.key && (n.type === 'Pressable' || n.type === 'View' && n.props.accessible));
 }
 function actionKeys(kind, row, permissions) { return actions(kind, row, permissions).map(n => n.key); }
 async function main() {
   reset();
   assert.deepEqual(actionKeys('contracts'), ['view','telegram','print','qr']);
-  for (const [permission, enabled] of [['contracts.return',['return','swap']], ['contracts.renew',['renew']], ['finance.write',['payment','reminder']], ['contracts.draft',['reminder','battery','contract_edit']]]) {
+  assert(text(actionMenu('contracts',record,user.permissions)).includes('Sửa hợp đồng') === false);
+  for (const [permission, enabled] of [['contracts.return',['return','vehicle']], ['contracts.renew',['renew']], ['finance.write',['payment','reminder']], ['contracts.draft',['reminder','battery','edit']]]) {
     const keys = actionKeys('contracts', record, ['contracts.read',permission]);
-    for (const key of ['return','swap','renew','payment','reminder','battery','contract_edit']) assert.equal(keys.includes(key), enabled.includes(key), permission + ': ' + key);
+    for (const key of ['return','vehicle','renew','payment','reminder','battery','edit']) assert.equal(keys.includes(key), enabled.includes(key), permission + ': ' + key);
     for (const extra of ['payment_settlement','battery_swap','bad_debt_recovery','collection_followup']) assert(!keys.includes(extra), 'Extra non-web action must not appear in row menu: ' + extra);
   }
-  assert(!actionKeys('contracts', { ...record, status: 'draft' }).includes('draft_edit'));
-  assert(actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read','contracts.draft']).includes('draft_edit'));
+  assert(!actionKeys('contracts', { ...record, status: 'draft' }).includes('edit'));
+  assert(actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read','contracts.draft']).includes('edit'));
   assert(!actionKeys('contracts', { ...record, status: 'draft' }, ['contracts.read']).includes('telegram'));
+  const editPermissions = ['contracts.read','contracts.draft'];
+  actions('contracts', record, editPermissions).find(n => n.key === 'battery').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname: '/battery-editor/[id]', params: { id: 'new', source: '101' } });
+  assert(!actionKeys('contracts', { ...record, status: 'draft' }, editPermissions).includes('battery'));
+  assert(!actionKeys('contracts', { ...record, monitoring: { rentalType: 'daily', hasBillingPlan: true } }, editPermissions).includes('rental_terms'));
   assert(!actionKeys('contracts', { ...record, reminderEligible: false }, ['contracts.read','finance.write']).includes('reminder'));
   const overdueRow = { ...record, status: 'overdue' };
-  const markBadDebt = actions('contracts', overdueRow, ['contracts.read','contracts.return']).find(n => n.key === 'mark_bad_debt');
+  const markBadDebt = actions('contracts', overdueRow, ['contracts.read','contracts.return']).find(n => n.key === 'mark-bad-debt');
   assert(markBadDebt, 'Overdue contract must expose Chuyển sang Nợ xấu in row menu');
   markBadDebt.props.onPress(); assert.deepEqual(pushed.pop(), { pathname: '/contract-lifecycle/[id]', params: { id: '101', action: 'mark_bad_debt' } });
   const ownershipRow = { ...record, monitoring: { rentalType: 'ownership' } };
-  assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership_terms'));
+  assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership-terms'));
+  user.role = 'ownership_staff';
+  assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.draft']).includes('ownership-terms'));
+  user.role = 'staff';
+  assert(!actionKeys('contracts', ownershipRow, ['contracts.read','contracts.finalize']).includes('approve'));
+  user.role = 'branch_manager';
   assert(actionKeys('contracts', ownershipRow, ['contracts.read','contracts.finalize']).includes('approve'));
   assert(!actionKeys('contracts', { ...ownershipRow, approvedAt: '2026-11-20T00:00:00Z' }, ['contracts.read','contracts.finalize']).includes('approve'));
+  user.role = 'staff';
   assert.deepEqual(actionKeys('vehicles'), ['view','history']);
   assert(actionKeys('vehicles', record, ['vehicles.read','vehicles.transfer']).includes('transfer'));
   assert(actionKeys('vehicles', record, ['vehicles.read','vehicles.write']).includes('status'));
@@ -104,15 +135,37 @@ async function main() {
   assert.deepEqual(actionKeys('customers', record, ['customers.read']), ['view']);
   checks.push('Row menus match web DataTable actions and require each projected write grant; read-only accounts keep only readable actions, draft/reminder/bad-debt/ownership eligibility is preserved');
 
+  const menuAdmin = { ...record, reminderEligible: false };
+  user = { ...user, id:202, role:'admin', allStores:true };
+  const adminGrants = ['contracts.read','contracts.finalize','contracts.return','contracts.draft','finance.write','contracts.settle'];
+  assert.deepEqual(actionKeys('contracts', menuAdmin, adminGrants), [
+    'view','telegram','print','qr','payment','handover','return','renew','vehicle','battery','edit','rental-terms',
+  ]);
+  const items = actions('contracts', menuAdmin, adminGrants);
+  assert.match(items.find(item=>item.key==='handover').props.accessibilityLabel,/Xe đã giao/);
+  items.find(item=>item.key==='payment').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname:'/contract-operation/[action]/[id]', params:{ action:'payment_settlement',id:'101' } });
+  user.allStoreOperations = true;
+  actions('contracts',menuAdmin,adminGrants).find(item=>item.key==='payment').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname:'/payment/[id]', params:{ id:'101',purpose:'debt',fromMenu:'1' } });
+  reset();
+  actions('contracts',record,['contracts.read','finance.write']).find(item=>item.key==='payment').props.onPress();
+  assert.deepEqual(pushed.pop(), { pathname:'/payment/[id]', params:{ id:'101',purpose:'debt',fromMenu:'1' } });
   const bad = { ...record, status: 'bad_debt' };
-  assert(!actionKeys('contracts', bad, ['contracts.read']).includes('close_bad_debt'));
-  const close = actions('contracts', bad, ['contracts.read','contracts.settle']).find(n => n.key === 'close_bad_debt');
+  assert(!actionKeys('contracts', bad, ['contracts.read']).includes('close-bad-debt'));
+  user = { ...user, id:202, role:'admin', allStores:true };
+  const close = actions('contracts', bad, ['contracts.read','contracts.settle']).find(n => n.key === 'close-bad-debt');
+  reset();
   close.props.onPress(); assert.deepEqual(pushed.pop(), { pathname: '/contract-lifecycle/[id]', params: { id: '101', action: 'close_bad_debt' } });
   const { default: Lifecycle } = load('mobile/src/app/contract-lifecycle/[id].tsx', { '@/components/contract-lifecycle-editor': { ContractLifecycleEditor: 'Lifecycle' } });
   params = { id: '101', action: 'close_bad_debt' }; assert.equal(Lifecycle().props.initialAction, 'close_bad_debt');
   params = { id: '101', action: 'mark_bad_debt' }; assert.equal(Lifecycle().props.initialAction, 'mark_bad_debt');
+  for (const action of ['settle', 'hold', 'update_hold', 'resume', 'complete_hold']) {
+    params = { id: '101', action };
+    assert.equal(Lifecycle().props.initialAction, action);
+  }
   params = { id: '101', action: 'arbitrary' }; assert.equal(Lifecycle().props.initialAction, undefined);
-  checks.push('Lifecycle presets accept close_bad_debt and mark_bad_debt for server review while arbitrary action presets are ignored');
+  checks.push('Lifecycle presets accept the seven approved actions from contract detail and ignore arbitrary action names');
 
   actions('customers').find(n => n.key === 'history').props.onPress();
   const history = pushed.pop(); assert.equal(history.params.customer_id, '101'); assert.equal(history.params.status, 'all'); assert(!Object.hasOwn(history.params, 'search'));
@@ -186,6 +239,39 @@ async function main() {
     assert.deepEqual(pushed.pop(), { pathname: '/draft/new', params: { store_id: allStores ? '24' : '23' } });
   }
   checks.push('New contract inherits the selected branch for managers while branch staff cannot replace their assigned store through local selection');
+
+  const { VehicleProfileCard } = load('mobile/src/components/vehicle-profile-card.tsx', {
+    '../../../shared/mobile-gps': loadDomain(path.join(root, 'shared/mobile-gps')),
+  });
+  const { default: TabLayout } = load('mobile/src/app/(tabs)/_layout.tsx', {
+    'expo-router': { Tabs: Object.assign(() => null, { Screen: 'Tabs.Screen' }) },
+    '@/lib/query-persistence': {},
+  });
+  const profile = { values: { license: '29AN-040.07', status: 'ready', name: 'VISION', odometer: null, cost_price: 33000000 } };
+  const normal = dimensions;
+  for (const [width, fontScale, singleColumn] of [[320,1,true],[375,1,false],[393,1.15,true],[428,1,false],[428,2,true],[375,3.1,true],[844,1.5,false],[1024,2,false]]) {
+    dimensions = { ...normal, width, fontScale };
+    reset();
+    user.permissions.push('revenue.read');
+    user.name = 'Quản lý vận hành';
+    statisticsPage = { ...statisticsPage, total: { revenue: 377372618, contracts: 292 }, unreadCount: 6 };
+    const home = nodes(Overview());
+    const action = home.find(n => n.props?.accessibilityLabel === 'Chấm công vào ra ca');
+    assert.equal(action.props.style({pressed: false}).some(style => style?.width === '100%'), singleColumn);
+    const metrics = home.find(n => n.type === 'View' && n.props.children?.[0]?.key === 'Doanh thu tháng này');
+    assert.equal(metrics.props.style.flexDirection, Math.min(width,760) / fontScale < 400 ? 'column' : 'row');
+    const amount = home.find(n => n.type === 'Text' && text(n) === '377372618');
+    assert(amount.props.adjustsFontSizeToFit && amount.props.numberOfLines === 1);
+    const plate = nodes(VehicleProfileCard({ profile })).find(n => n.type === 'Text' && text(n) === profile.values.license);
+    assert(plate.props.adjustsFontSizeToFit && plate.props.numberOfLines === 1);
+    const options = TabLayout().props.screenOptions;
+    const label = options.tabBarLabel({ children: 'Danh sách xe' });
+    assert.equal(text(label).replace(/\s+/g,' '), 'Danh sách xe');
+    assert(text(label).split('\n').length <= label.props.numberOfLines);
+    assert(options.tabBarStyle.height >= 34 + 32 + label.props.numberOfLines * 11 * Math.min(fontScale, label.props.maxFontSizeMultiplier));
+  }
+  dimensions = normal;
+  checks.push('Home actions and metrics reflow with system text size, tab labels retain all words and vehicle plates and amounts fit on one line across eight layouts');
 
   reset(); const { CatalogueScreen } = load('mobile/src/components/catalogue-screen.tsx', {
     './vehicle-thumbnail': { VehicleThumbnail: 'Thumbnail' }, '@/lib/record-preview': { rememberRecordPreview() {} },

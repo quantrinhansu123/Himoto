@@ -20,6 +20,27 @@ const template = JSON.parse(
 const clone = (v) => structuredClone(v),
   checks = [],
   statements = [];
+{
+  const {contractVehicleDisplay} = load(path.join(root, "lib/management/contract-vehicle-display"));
+  const registered = {name:"KHÁCH MẪU ĐÃ SỬA",driver_license_number:"",driver_license_issued_on:""};
+  const signed = {name:"KHÁCH MẪU CŨ",driver_license_number:"123",driver_license_issued_on:"2024-05-27"};
+  const vehicle = {id:303,name:"QA",type:"xe_ga",driver_name:signed.name,driver_license_number:signed.driver_license_number,borrow_hats:0};
+  const row = {id:101,code:"QA-101",name:"QA-101",status:"renting",linked_customer_name:registered.name,signed_customer_name:signed.name,
+    vehicles_json:JSON.stringify([{...vehicle,line_id:10}, {...vehicle,line_id:11,driver_name:"NGƯỜI LÁI KHÁC",driver_license_number:"456"}])};
+  const draft = {customer:signed,vehicles:[]};
+  const vehicles = contractVehicleDisplay(row,draft);
+  assert.deepEqual(vehicles.map(v=>[v.driverName,v.driverLicenseNumber,v.stockStoreName,v.borrowHats]),
+    [[registered.name,"","","0"],["NGƯỜI LÁI KHÁC","456","","0"]]);
+  assert.equal(contractVehicleDisplay({...row,vehicles_json:JSON.stringify([{...vehicle,id:304,driver_name:null}])},draft)[0].driverName,registered.name);
+  const accentRow = {...row, customer_name:"NGƯỜI MẪU THẮM", linked_customer_name:"NGƯỜI MẪU THẨM",
+    vehicles_json:JSON.stringify([{...vehicle,driver_name:"NGƯỜI MẪU THẨM"}])};
+  const accentDraft={...draft,customer:{name:accentRow.customer_name,driver_license_number:"",driver_license_issued_on:""}};
+  assert.equal(contractVehicleDisplay(accentRow,accentDraft)[0].driverName,accentRow.customer_name);
+  assert.equal(contractVehicleDisplay(accentRow,accentDraft)[0].driverLicenseNumber,"");
+  assert.equal(contractVehicleDisplay(accentRow,{...draft,customer:{...accentDraft.customer,driver_license_number:"901"}})[0].driverName,"NGƯỜI MẪU THẨM");
+  assert.equal(contractVehicleDisplay({...row,status:"draft"},{...draft,vehicles:[{id:"303",driver_name:signed.name}]})[0].driverName,signed.name);
+  checks.push("Web and app resolve corrected inherited driver fields on exact issued lines without relabeling another driver or altering a signed draft");
+}
 const user = {
   id: 7,
   name: "QA",
@@ -533,6 +554,37 @@ async function run() {
   checks.push(
     "Financial client decoding rejects another contract's preparation/acknowledgement and sends an origin-bound bearer request with its original idempotency key",
   );
+  const terms = load(path.join(root, "lib/server/mobile-ownership-terms"));
+  const owner = { ...user, access_role: "ownership_manager", permissions: ["contracts.read", "contracts.draft"], scope_all_contracts_read: true };
+  const fail = Object.assign(Error("QA statement failed"), { code: "42703" });
+  let termsStore = 24, termsFailure = false;
+  const termsSql = [];
+  Object.defineProperty(db.himotoPool, "connect", {
+    configurable: true,
+    value: async () => ({
+      release() {},
+      async query(sql) {
+        termsSql.push(sql);
+        if (!sql.includes("FROM himoto.orders o")) return { rows: [] };
+        if (termsFailure) throw fail;
+        const scope = dataAccess.getStore();
+        const row = { id: 104, order_status: "renting", store_id: termsStore, contract_number: "QA-104", revision: "101", rental_type: "ownership", draft_payload: { management_composer: { profile: { ownership_term_months: "12" }, ownership_terms: { daily_amount: 135000 } } } };
+        return { rows: scope.scope_all || scope.store_id === termsStore ? [row] : [] };
+      },
+    }),
+  });
+  await assert.rejects(() => terms.readMobileOwnershipTerms(user, "104"), error => error.status === 404);
+  const foreignTerms = await terms.readMobileOwnershipTerms(owner, "104");
+  assert.equal(foreignTerms.daily_amount, 135000);
+  assert.equal(foreignTerms.term_months, "12");
+  assert.equal(foreignTerms.can_edit, false);
+  termsStore = 23;
+  assert.equal((await terms.readMobileOwnershipTerms(owner, "104")).can_edit, true);
+  termsFailure = true;
+  await assert.rejects(() => terms.readMobileOwnershipTerms(owner, "104"), error => error === fail);
+  assert.equal(termsSql.at(-1), "ROLLBACK");
+  assert(termsSql.filter(sql => sql.startsWith("BEGIN")).every(sql => sql.endsWith("READ ONLY")));
+  checks.push("Ownership terms follow the contract read scope, preserve own-branch edit rights, and surface SQL failures");
   const result = {
     passed: checks.length,
     checks,

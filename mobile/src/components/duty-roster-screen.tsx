@@ -9,15 +9,33 @@ import { useGlobalBranch } from "@/providers/branch";
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDutyWrite } from "@/hooks/use-duty-write";
-import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { parseVietnamLocalDateTime } from "@/lib/write-error";
 import { useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, SkeletonList, StateView } from "./ui";
 import { ChoiceField, FormField } from "./form-fields";
 import { DateField } from "./date-field";
 import { TimeField } from "./time-field";
 import { ConfirmEdit, EditorSheet } from "./editor-sheet";
+import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { DutyScheduleCard } from "./duty-schedule-card";
 import {ATTENDANCE_SHIFTS,attendanceShift,shiftCreditLabel} from '../../../shared/attendance-shifts';
+import type { MobileDirectoryRecord } from "../../../shared/mobile-directory";
+
+async function loadActiveStaffDirectory(
+  fetchPage: (params: string, signal?: AbortSignal) => Promise<{ rows: MobileDirectoryRecord[]; pages: number }>,
+  storeId: string,
+  signal?: AbortSignal,
+) {
+  const all: MobileDirectoryRecord[] = [];
+  for (let page = 1; page <= 40; page++) {
+    const qs = new URLSearchParams({ status: "active", page: String(page), ...(storeId && storeId !== "all" ? { store: storeId } : {}) }).toString();
+    const res = await fetchPage(qs, signal);
+    all.push(...res.rows);
+    if (page >= res.pages) break;
+  }
+  return all;
+}
 
 // Adapted selectively from the colleague's duty-roster screen (c08bfb9):
 // weekly navigation and 08:00–17:00 defaults; current DTO/auth/domain are used.
@@ -32,38 +50,40 @@ function DutyEditor({ row, date, store, onClose }: { row: MobileDutySchedule | n
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
   const writer = useDutyWrite();
   const [form, setForm] = useState(() => dutyForm(row, date, store));
-  const [staffSearch, setStaffSearch] = useState(""), [confirm, setConfirm] = useState<"save" | "close" | null>(null);
-  const search = useDebouncedValue(staffSearch, 300);
-  const people = useQuery({ queryKey: ["shift-registrations", session!.user.id, date.slice(0,7)], queryFn: ({ signal }) => api!.registrationMonth(date.slice(0,7), signal) });
+  const [baseline] = useState(() => JSON.stringify(form));
+  const [confirmClose, setConfirmClose] = useState(false);
+  const dirty = JSON.stringify(form) !== baseline;
+  const people = useQuery({
+    queryKey: ["duty-editor-staff", session!.user.id, "all"],
+    queryFn: ({ signal }) => loadActiveStaffDirectory((params, s) => api!.directory("staff", params, s), "all", signal),
+  });
   const change = <K extends keyof MobileDutyInput>(key: K, value: MobileDutyInput[K]) => setForm(current => ({ ...current, [key]: value }));
-  const stores = (workspace.data?.stores || []);
-  const staffChoices = people.data?.staff.filter(item => item.status === "active" && `${item.name} ${item.store_name}`.toLocaleLowerCase("vi-VN").includes(search.toLocaleLowerCase("vi-VN"))).map(item => ({ value: String(item.id), label: `${item.name} · ${item.store_name}` })) || [];
+  const stores = (workspace.data?.stores || []).filter(item => ["active", "opening"].includes(String((item as { status?: string }).status || "active")) || item.id === row?.store_id || item.id === form.store_id);
+  const staffChoices = (people.data || []).filter(item => item.status === "active").map(item => ({ value: String(item.id), label: `${item.name}${item.storeName ? ` · ${item.storeName}` : ""}` }));
   if (row?.staff_id && !staffChoices.some(item => item.value === String(row.staff_id))) staffChoices.unshift({ value: String(row.staff_id), label: `${row.staff_name} (hiện đang phân công)` });
-  const duration = Date.parse(`${form.ends_at}+07:00`) - Date.parse(`${form.starts_at}+07:00`);
+  const duration = parseVietnamLocalDateTime(form.ends_at) - parseVietnamLocalDateTime(form.starts_at);
   const valid = form.store_id > 0 && form.staff_id > 0 && form.shift_name.trim() && form.role_in_shift.trim() && duration > 0 && duration <= 24 * 3600000;
   const title = row ? "Sửa ca trực" : "Tạo ca trực";
-  return <EditorSheet title={title} onClose={() => { if (!writer.busy) setConfirm("close"); }}>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
-      <ChoiceField label="Cơ sở ca trực" value={String(form.store_id)} choices={stores.map(item => ({ value: String(item.id), label: item.name }))} onChange={value => change("store_id", Number(value))} disabled={writer.busy} searchable />
+  return <EditorSheet title={title} onClose={() => { if (!writer.busy) { if (dirty) setConfirmClose(true); else onClose(); } }}>
+    <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
+      <ChoiceField label="Cơ sở ca trực *" value={String(form.store_id)} choices={stores.map(item => ({ value: String(item.id), label: item.name }))} onChange={value => change("store_id", Number(value))} disabled={writer.busy} searchable />
       {workspace.isError && <><InlineError message="Chưa tải được cơ sở." /><Button secondary label="Tải lại cơ sở" onPress={() => { void workspace.refetch(); }} /></>}
-      <FormField label="Tìm nhân sự đang hoạt động" value={staffSearch} onChangeText={setStaffSearch} maxLength={120} editable={!writer.busy} />
-      <ChoiceField label="Nhân sự trực" value={String(form.staff_id)} choices={staffChoices} onChange={value => change("staff_id", Number(value))} disabled={writer.busy || people.isPending} />
+      <ChoiceField label="Nhân sự trực *" value={String(form.staff_id)} choices={staffChoices} onChange={value => change("staff_id", Number(value))} disabled={writer.busy || people.isPending} searchable />
       {people.isError && <><InlineError message={people.error.message} /><Button secondary label="Tải lại nhân sự" onPress={() => { void people.refetch(); }} /></>}
-      <FormField label="Tên ca" value={form.shift_name} onChangeText={value => change("shift_name", value)} maxLength={80} editable={!writer.busy} />
       <ChoiceField label="Ca chấm công" value={attendanceShift(form.shift_name)?.code||''} choices={[{value:'',label:'Ca tùy chỉnh'},...ATTENDANCE_SHIFTS.filter(item=>item.start).map(item=>({value:item.code,label:`${item.code} · ${item.name} · ${item.start}–${item.end} · ${shiftCreditLabel(item.credit)} công`}))]} disabled={writer.busy} onChange={value=>{const shift=attendanceShift(value);if(shift?.start&&shift.end)setForm(current=>({...current,shift_name:shift.code,starts_at:current.starts_at.slice(0,10)+'T'+shift.start,ends_at:current.starts_at.slice(0,10)+'T'+shift.end}));}}/>
-      <FormField label="Vai trò trong ca" value={form.role_in_shift} onChangeText={value => change("role_in_shift", value)} maxLength={100} editable={!writer.busy} />
-      <DateField label="Ngày bắt đầu" value={form.starts_at.slice(0, 10)} onChange={value => change("starts_at", value + form.starts_at.slice(10))} disabled={writer.busy} />
-      <TimeField label="Giờ bắt đầu" value={form.starts_at.slice(11, 16)} onChange={value => change("starts_at", form.starts_at.slice(0, 11) + value)} disabled={writer.busy} />
-      <DateField label="Ngày kết thúc" value={form.ends_at.slice(0, 10)} onChange={value => change("ends_at", value + form.ends_at.slice(10))} disabled={writer.busy} />
-      <TimeField label="Giờ kết thúc" value={form.ends_at.slice(11, 16)} onChange={value => change("ends_at", form.ends_at.slice(0, 11) + value)} disabled={writer.busy} />
+      <DateField label="Ngày bắt đầu *" value={form.starts_at.slice(0, 10)} onChange={value => { if (value) change("starts_at", value + form.starts_at.slice(10)); }} disabled={writer.busy} />
+      <TimeField label="Giờ bắt đầu *" value={form.starts_at.slice(11, 16)} onChange={value => change("starts_at", form.starts_at.slice(0, 11) + value)} disabled={writer.busy} />
+      <DateField label="Ngày kết thúc *" value={form.ends_at.slice(0, 10)} onChange={value => { if (value) change("ends_at", value + form.ends_at.slice(10)); }} disabled={writer.busy} />
+      <TimeField label="Giờ kết thúc *" value={form.ends_at.slice(11, 16)} onChange={value => change("ends_at", form.ends_at.slice(0, 11) + value)} disabled={writer.busy} />
       <Text style={{ color: theme.muted, lineHeight: 22 }}>Giờ Việt Nam. Một ca tối đa 24 giờ; máy chủ kiểm tra trùng giờ ở mọi cơ sở.</Text>
       {(!Number.isFinite(duration) || duration <= 0 || duration > 24 * 3600000) && <InlineError message="Giờ kết thúc phải sau giờ bắt đầu; một ca tối đa 24 giờ." />}
+      <FormField label="Tên ca *" value={form.shift_name} onChangeText={value => change("shift_name", value)} maxLength={80} editable={!writer.busy} />
+      <FormField label="Vai trò trong ca *" value={form.role_in_shift} onChangeText={value => change("role_in_shift", value)} maxLength={100} editable={!writer.busy} />
       <FormField label="Ghi chú ca trực" value={form.notes} onChangeText={value => change("notes", value)} multiline maxLength={2000} editable={!writer.busy} />
       {!!writer.error && <><InlineError message={writer.error} /><Button secondary label="Mở Tài khoản để đối chiếu" onPress={() => { onClose(); router.push("/(tabs)/account"); }} /></>}
-      <Button label="Rà soát và lưu ca trực" disabled={!valid} loading={writer.busy} onPress={() => setConfirm("save")} />
-    </ScrollView>
-    {confirm === "save" && <ConfirmEdit title="Lưu ca trực?" message={`${form.shift_name} · ${form.role_in_shift}\n${stores.find(item => item.id === form.store_id)?.name || form.store_id}\n${staffChoices.find(item => item.value === String(form.staff_id))?.label || form.staff_id}\n${form.starts_at.replace("T", " ")} → ${form.ends_at.replace("T", " ")}`} busy={writer.busy} onCancel={() => { if (!writer.busy) setConfirm(null); }} onConfirm={() => { setConfirm(null); void writer.save(row?.id || null, form).then(saved => { if (saved) onClose(); }); }} />}
-    {confirm === "close" && <ConfirmEdit title="Đóng biểu mẫu ca trực?" message="Thông tin chưa gửi trong biểu mẫu sẽ không được lưu. Yêu cầu đã gửi vẫn được giữ để đối chiếu trong Tài khoản." confirmLabel="Đóng biểu mẫu" onCancel={() => setConfirm(null)} onConfirm={onClose} />}
+      <Button label={row ? "Lưu ca trực" : "Tạo ca trực"} disabled={!valid} loading={writer.busy} onPress={() => { void writer.save(row?.id || null, form).then(saved => { if (saved) onClose(); }); }} />
+    </KeyboardFormScrollView>
+    {confirmClose && <ConfirmEdit title="Đóng biểu mẫu ca trực?" message="Thông tin chưa gửi trong biểu mẫu sẽ không được lưu. Yêu cầu đã gửi vẫn được giữ để đối chiếu trong Tài khoản." confirmLabel="Đóng biểu mẫu" onCancel={() => setConfirmClose(false)} onConfirm={onClose} />}
   </EditorSheet>;
 }
 
@@ -86,9 +106,19 @@ export function DutyRosterScreen({initialStore}:{initialStore?:string}={}) {
   const [day, setDay] = useState("all"), [editor, setEditor] = useState<{ row: MobileDutySchedule | null } | null>(null), [deleting, setDeleting] = useState<MobileDutySchedule | null>(null);
   const readable = session!.user.permissions.includes("hr.read"), writable = session!.user.permissions.includes("hr.write");
   const roster = useQuery({ queryKey: ["duty-roster", session!.user.id, week, store], queryFn: ({ signal }) => api!.dutyRoster(new URLSearchParams({ week, ...(store === "all" ? {} : { store_id: store }) }).toString(), signal), enabled: readable });
+  const activeStaffQuery = useQuery({
+    queryKey: ["duty-roster-staff-filter", session!.user.id, store],
+    queryFn: ({ signal }) => loadActiveStaffDirectory((params, s) => api!.directory("staff", params, s), store, signal),
+    enabled: readable,
+    staleTime: 60_000,
+  });
+  const pullRefresh = usePullToRefresh(() => roster.refetch());
   if (!readable) return <StateView title="Không có quyền xem lịch trực" />;
   const days = Array.from({ length: 7 }, (_, index) => dutyAddDays(week, index));
-  const staffOptions = [...new Map((roster.data?.schedules || []).map(r => [String(r.staff_id), r.staff_name])).entries()].map(([value, label]) => ({ value, label }));
+  const staffMap = new Map<string, string>();
+  for (const s of activeStaffQuery.data || []) staffMap.set(String(s.id), s.name);
+  for (const r of roster.data?.schedules || []) if (!staffMap.has(String(r.staff_id))) staffMap.set(String(r.staff_id), r.staff_name);
+  const staffOptions = [...staffMap.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "vi"));
   const visible = (roster.data?.schedules || []).filter(row => {
     if (staffFilter !== "all" && String(row.staff_id) !== staffFilter) return false;
     if (day === "all") return true;
@@ -97,11 +127,11 @@ export function DutyRosterScreen({initialStore}:{initialStore?:string}={}) {
   });
   const stores = (workspace.data?.stores || []).filter(item => canReadAll || item.id === session!.user.storeId);
   const filterCount = Number(store !== (initialStore || defaultStore)) + Number(staffFilter !== "all");
-  function moveWeek(value: string) { setWeek(dutyWeekStart(value)); setDay("all"); }
+  function moveWeek(value: string) { setWeek(dutyWeekStart(value || dutyToday())); setDay("all"); }
   const shortDay = (d: string, i: number) => `${["T2", "T3", "T4", "T5", "T6", "T7", "CN"][i]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
   return <>
     <FlatList data={visible} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: "100%", alignSelf: "center" }}
-      refreshControl={<RefreshControl refreshing={roster.isRefetching} onRefresh={() => { void roster.refetch(); }} tintColor={theme.primary} />}
+      refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 11 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>{visible.length} ca · {week.split("-").reverse().join("/")} → {days[6].split("-").reverse().join("/")}</Text>

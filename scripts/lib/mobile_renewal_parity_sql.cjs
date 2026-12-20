@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 module.exports=async function({pg,raw,load,root,user}){
  const api=load(path.join(root,'lib/server/mobile-finance')),renewal=load(path.join(root,'lib/server/mobile-renewals')),write=load(path.join(root,'lib/server/mobile-renewal-write')),web=load(path.join(root,'lib/server/contract-payments')),table=load(path.join(root,'lib/server/mobile-catalogue')),domain=load(path.join(root,'lib/server/contract-renewals')),checks=[];
  const read=(id,who=user)=>api.readMobileFinance(who,String(id),new NextRequest(`https://fixture.invalid/api/mobile/v1/contracts/${id}/finance`)),request=(id,body,key)=>new NextRequest(`https://fixture.invalid/api/mobile/v1/contracts/${id}/payments`,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
- await pg.exec(`CREATE TABLE himoto.customers(id bigint PRIMARY KEY,name text,id_card text,phone text);CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text);INSERT INTO himoto.stores VALUES(23,'QA Cơ sở');
+ await pg.exec(`CREATE TABLE himoto.customers(id bigint PRIMARY KEY,name text,id_card text,phone text);CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text);INSERT INTO himoto.stores VALUES(23,'QA Cơ sở','physical');
  ALTER TABLE himoto.orders ADD customer_id bigint,ADD customer_name text,ADD customer_phone text,ADD customer_idnumber text;GRANT SELECT ON himoto.customers,himoto.stores TO himoto_scoped;
  ALTER TABLE himoto.vehicles ADD status text DEFAULT 'using',ADD current_store_id bigint DEFAULT 24;
  INSERT INTO himoto.vehicles(id,name,license)VALUES(29101,'Xe gia hạn A','RENEW29101'),(29102,'Xe gia hạn B','RENEW29102'),(29103,'Xe gia hạn giờ','RENEW29103');

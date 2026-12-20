@@ -9,7 +9,7 @@ import { canSettleContract } from '@/lib/management/permissions';
 type Database=Pick<PoolClient,'query'>;
 export async function readContractResolution(db:Database,id:number){
   const row=(await db.query(`SELECT o.order_status,o.draft_payload,o.total,${rentalPaidSql()} AS paid,
-    dep.paid AS deposit_paid,dep.refunded AS deposit_refunded,
+    dep.paid AS deposit_paid,dep.refunded AS deposit_refunded,dep.offset_amount AS deposit_offset,
     (SELECT count(*)::int FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL) AS item_count,
     (SELECT count(*)::int FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NOT NULL) AS returned_count
     FROM himoto.orders o ${depositLateral()} WHERE o.id=$1 AND o.deleted_at IS NULL`,[id])).rows[0];
@@ -25,7 +25,7 @@ export async function readContractResolution(db:Database,id:number){
   const target=!closure&&balance&&plan&&!plan.stopped_at&&row.order_status!=='bad_debt'&&base!==null?base+balance.expected_total-plan.amount:total;
   const remaining=target===null||paid===null?null:Math.max(target-paid,0);
   const overpayment=target===null||paid===null?null:Math.max(paid-target,0);
-  const depositHeld=Math.max(Number(row.deposit_paid)-Number(row.deposit_refunded),0);
+  const depositHeld=Math.max(Number(row.deposit_paid)-Number(row.deposit_refunded)-Number(row.deposit_offset||0),0);
   const allReturned=Number(row.item_count)>0&&Number(row.item_count)===Number(row.returned_count);
   const clear=remaining===0&&overpayment===0&&depositHeld===0;
   const settlement=row.draft_payload?.management_composer?.lifecycle?.settlement;

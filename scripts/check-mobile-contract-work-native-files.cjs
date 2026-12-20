@@ -3,7 +3,7 @@ require('./lib/offline-tests.cjs');
 const assert=require('node:assert/strict'),path=require('node:path'),Module=require('node:module'),{randomUUID,createHash}=require('node:crypto');
 const {load,root}=require('./lib/load-typescript.cjs'),copy=v=>JSON.parse(JSON.stringify(v));
 const files=new Map(),dirs=new Set(['file:///app/documents','file:///app/cache','file:///personal-gallery']),calls=[];
-let copiesStarted=0,copiesFinished=0;
+let copiesStarted=0,copiesFinished=0,failMove=false;
 const uri=(...parts)=>new URL(parts.map(p=>typeof p==='string'?p:p.uri).join('/')).href.replace(/\/$/,'');
 const parent=p=>p.slice(0,p.lastIndexOf('/'));
 class Directory{
@@ -23,6 +23,7 @@ class File{
   async digest(algorithm){assert.equal(algorithm,'SHA-256');calls.push(['hash',this.uri]);return createHash('sha256').update(files.get(this.uri)).digest('hex');}
   async copy(destination,options){copiesStarted++;assert(options.overwrite===false);assert(!destination.exists);await Promise.resolve();files.set(destination.uri,Buffer.from(files.get(this.uri)));copiesFinished++;calls.push(['copy',this.uri,destination.uri]);}
   async arrayBuffer(){calls.push(['bytes',this.uri]);const b=files.get(this.uri);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);}
+  move(destination){assert(this.exists);assert(!destination.exists);if(failMove)throw Error('Interrupted metadata publish');files.set(destination.uri,files.get(this.uri));files.delete(this.uri);this.uri=destination.uri;}
   delete(){assert(this.exists);calls.push(['delete',this.uri]);files.delete(this.uri);}
 }
 const originalLoad=Module._load;let openNativeContractWorkStore;
@@ -51,6 +52,28 @@ async function run(){
   files.set(restored.uri,Buffer.from([255,216,255,224,9,9,9,9]));await assert.rejects(()=>restored.bytes());files.set(restored.uri,jpeg);
   assert.deepEqual(files.get(gallery),jpeg);assert.deepEqual(files.get(cache),jpeg);assert.equal(disposed,0);
   assert(calls.filter(([action])=>action==='delete').every(([,p])=>/^file:\/\/\/app\/documents\/himoto-contract-work-v1\/scope-[0-9a-f-]{36}\.tmp$/.test(p)));
-  console.log(JSON.stringify({passed:4,checks:['Actor/origin directories are hashed before listing form/photo payloads; same-actor store changes retain original scope','Prepared JPEG copy is awaited and bound by owned UUID path/bytes/SHA; cold factory reads original form/photo while view dispose preserves durable file','Gallery/content/network/escaping paths and duplicate destinations reject; manifests carry relative file IDs and no source URI','Changed file bytes and non-JPEG cache payload reject; only the current owned scope header is deleted, original gallery/cache images remain untouched'],sdkAdapterMocked:true,nativeAdapterExecuted:false,fixtureOnly:true,operationalWrites:0},null,2));
+  const videoBytes=Buffer.from([0,0,0,24,102,116,121,112,105,115,111,109]);
+  const videoCache='file:///app/cache/prepared-qa.mp4', videoGallery='file:///personal-gallery/original.mp4';
+  files.set(videoCache,videoBytes);files.set(videoGallery,Buffer.from(videoBytes));
+  const video={id:randomUUID(),slot:'rental-video-1',video:{uri:videoCache,size:videoBytes.length,duration:1.5}};
+  await assert.rejects(()=>changedScope.importVideo(id,video));
+  await assert.rejects(()=>foreign.listVideos(id));
+  await assert.rejects(()=>j.importVideo(id,{...video,video:{...video.video,uri:videoGallery}}));
+  failMove=true;
+  await assert.rejects(()=>j.importVideo(id,video),/Interrupted metadata publish/);
+  failMove=false;
+  assert.deepEqual(await j.listVideos(id),[]);
+  const clip=await j.importVideo(id,video);
+  await assert.rejects(()=>j.importVideo(id,{...video,id:randomUUID()}));
+  const clipSha=createHash('sha256').update(videoBytes).digest('hex');
+  const cold=await openNativeContractWorkStore(scope), [loadedClip]=await cold.listVideos(id);
+  assert.equal(loadedClip.id,video.id);assert.equal(loadedClip.slot,video.slot);assert.equal(await loadedClip.video.sha256(),clipSha);
+  clip.video.dispose();assert(files.has(clip.video.uri));
+  files.set(clip.video.uri,Buffer.alloc(videoBytes.length));await assert.rejects(()=>cold.listVideos(id));files.set(clip.video.uri,videoBytes);
+  await assert.rejects(()=>changedScope.removeVideo(id,video.id));
+  await cold.removeVideo(id,video.id);
+  assert.deepEqual(await j.listVideos(id),[]);assert(!files.has(clip.video.uri));
+  assert.deepEqual(files.get(videoCache),videoBytes);assert.deepEqual(files.get(videoGallery),videoBytes);
+  console.log(JSON.stringify({passed:5,checks:['Actor/origin directories are hashed before listing form/photo payloads; same-actor store changes retain original scope','Prepared JPEG copy is awaited and bound by owned UUID path/bytes/SHA; cold factory reads original form/photo while view dispose preserves durable file','Gallery/content/network/escaping paths and duplicate destinations reject; manifests carry relative file IDs and no source URI','Changed file bytes and non-JPEG cache payload reject; only the current owned scope header is deleted, original gallery/cache images remain untouched','Videos restore the exact digest and slot after a cold open; wrong actor, wrong scope, interrupted publish, duplicate slot and corruption are rejected, and removal preserves the original clip'],sdkAdapterMocked:true,nativeAdapterExecuted:false,fixtureOnly:true,operationalWrites:0},null,2));
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

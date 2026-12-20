@@ -106,6 +106,10 @@ export async function updateRentalTerms(db:Database,id:number,user:PermissionAcc
   const span=(await db.query(`SELECT min(d.rent_at) AS start_at,COALESCE(max(d.return_at) FILTER(WHERE d.completed_at IS NULL),max(d.return_at)) AS end_at,
     CASE WHEN count(${rentalTermsRateSql})=count(*) THEN sum(${rentalTermsRateSql}) END AS unit_price
     FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id WHERE d.order_id=$1 AND d.deleted_at IS NULL`,[id])).rows[0];
+  if(priceChanged){
+    if(payload.overdue_daily_rate_review&&typeof payload.overdue_daily_rate_review==='object')delete payload.overdue_daily_rate_review[String(d.id)];
+    if(composer.renewal_daily_rates&&typeof composer.renewal_daily_rates==='object')delete composer.renewal_daily_rates[String(d.id)];
+  }
   const at=new Date().toISOString(),edit={request_id:input.request_id,hash,at,actor_id:user.id,reason:input.reason,before,after,original_contract_snapshot:o.contract_snapshot,renewal_versions_before:amendedVersions,payment_metadata_before:amendedReceipts};
   payload.management_composer={...composer,draft:{...composer.draft,total_amount:input.total_amount,
     ...(datesChanged?{start_date:local(span.start_at),end_date:local(span.end_at)}:{}),

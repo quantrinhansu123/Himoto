@@ -1,8 +1,8 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import type { SessionUser } from "./management-session";
-import { hasPermission, canViewOwnedFleetRevenue } from "@/lib/management/permissions";
-import { withMobileData } from "./mobile-context";
+import { hasWebRevenueAccess, canViewOwnedFleetRevenue } from "@/lib/management/permissions";
+import { withMobileRevenueData } from "./mobile-context";
 import { himotoPool, ownerDatabase } from "./himoto-database";
 import { MobileError } from "./mobile-session";
 import { rentalRevenue, RentalRevenueError } from "./rental-revenue";
@@ -40,7 +40,7 @@ const keys: Record<SalesReportKind, string[]> = {
   "new-customers": ["search", "source", "sourcePresence", "detail"], assigned: ["department"],
 };
 function permission(user: SessionUser, kind?: SalesReportKind) {
-  if (!hasPermission(user, "revenue.read")) throw new MobileError("Tài khoản không có quyền xem báo cáo thuê xe.", 403, "FORBIDDEN");
+  if (!hasWebRevenueAccess(user)) throw new MobileError("Tài khoản không có quyền xem báo cáo thuê xe.", 403, "FORBIDDEN");
   if (kind === "fleet" && !canViewOwnedFleetRevenue(user)) throw new MobileError("Tài khoản không có quyền xem doanh thu đội xe chủ quản.", 403, "FORBIDDEN");
 }
 export function reportQuery(kind: SalesReportKind, raw: URLSearchParams, user?: SessionUser) {
@@ -49,7 +49,7 @@ export function reportQuery(kind: SalesReportKind, raw: URLSearchParams, user?: 
   reportSectionPages(query.get('section_pages'));
   query.delete('section_pages');
   if (query.get("store_id") === "all") query.delete("store_id");
-  if (user && !user.scope_all && query.has("store_id") && query.get("store_id") !== String(user.store_id)) throw new MobileError("Cơ sở nằm ngoài phạm vi xem doanh thu.", 403, "FORBIDDEN");
+  if (user && !user.scope_all && !user.scope_all_revenue && query.has("store_id") && query.get("store_id") !== String(user.store_id)) throw new MobileError("Cơ sở nằm ngoài phạm vi xem doanh thu.", 403, "FORBIDDEN");
   if (kind === "ledger" && !query.get("side")) query.set("side", "in");
   if (query.has("detail") && query.get("detail") !== "1") throw new MobileError("Mục chi tiết báo cáo không hợp lệ.");
   const from = query.get("from") || "", to = query.get("to") || "";
@@ -60,7 +60,7 @@ export function reportQuery(kind: SalesReportKind, raw: URLSearchParams, user?: 
 }
 async function read<T>(user: SessionUser, kind: SalesReportKind | null, run: (client: PoolClient) => Promise<T>) {
   permission(user, kind || undefined);
-  return withMobileData(user, "", async () => {
+  return withMobileRevenueData(user, async () => {
     // Exactly the web's individual, read-only exception. Never widen workspace scope.
     const client = await (kind === "fleet" ? ownerDatabase : himotoPool).connect();
     try {
@@ -105,7 +105,7 @@ export async function readMobileSalesReport(user: SessionUser, rawKind: string, 
         ...metrics("Công nợ", summary.kpis, [["debt", "Tiền thuê còn thiếu"], ["debtContracts", "Hợp đồng còn thiếu tiền", "count"], ["overdueDebt", "Nợ quá hạn chưa thu đủ"], ["overdueContracts", "Hợp đồng quá hạn chưa thu đủ", "count"], ["badDebt", "Nợ xấu riêng"]])];
       if (received.unclassified_count) doc.notes.push(`Có ${received.unclassified_count} phiếu chưa phân loại (${received.unclassified_amount.toLocaleString("vi-VN")} đồng), chưa cộng doanh thu; cần đối chiếu Sổ quỹ trước chốt KPI.`);
       const staffRows = received.staff.filter(row => row.key !== "company" && row.key !== "unassigned");
-      const staffFields: Fields = [["name", "Nhân viên", "text"], ["staffId", "ID nhân viên", "text"], ["rental", "Tiền thuê đã thu"], ["renewal", "Gia hạn đã thu"], ["early", "Tiền thuê đã hoàn"], ["revenue", "Doanh thu thực thu"]];
+      const staffFields: Fields = [["name", "Nhân viên", "text"], ["staffId", "ID nhân viên", "text"], ["rental", "Tiền thuê đã thu"], ["renewal", "Gia hạn đã thu"], ["late", "Phí quá hạn đã thu"], ["early", "Tiền thuê đã hoàn"], ["revenue", "Doanh thu thực thu"]];
       doc.sections.push(section(
         "staff",
         "Doanh thu thực thu theo nhân viên",
@@ -119,7 +119,7 @@ export async function readMobileSalesReport(user: SessionUser, rawKind: string, 
       const report = await revenueLedger(client, query,true); checked(validRevenueLedger(report));
       const other = {...report,rows:[],total:report.oppositeTotals!.count,page:1,pages:Math.max(1,Math.ceil(report.oppositeTotals!.count/report.page_size)),totals:report.oppositeTotals!}; checked(validRevenueLedgerTotals(other));
       const income = query.get("side") === "out" ? other : report, expense = query.get("side") === "out" ? report : other;
-      const fields: Fields = [["code", "Hợp đồng", "text"], ["id", "Mã phiếu", "text"], ["at", "Thời điểm", "datetime"], ["customer", "Khách", "text"], ["vehicles", "Biển số", "text"], ["store_name", "Cơ sở", "text"], ["categoryLabel", "Nghiệp vụ", "text"], ["methodLabel", "Hình thức", "text"], ["signedAmount", "Số thu (+) / chi (−)"], ["revenue", "Tính doanh thu"], ["staff_name", "NVKD", "text"], ["actor_name", "Người ghi nhận", "text"], ["start_at", "Bắt đầu thuê", "datetime"], ["end_at", "Kết thúc thuê", "datetime"], ["note", "Ghi chú", "text"]];
+      const fields: Fields = [["code", "Hợp đồng", "text"], ["id", "Mã phiếu", "text"], ["at", "Thời điểm", "datetime"], ["customer", "Khách", "text"], ["vehicles", "Biển số", "text"], ["store_name", "Cơ sở", "text"], ["categoryLabel", "Nghiệp vụ", "text"], ["methodLabel", "Hình thức", "text"], ["signedAmount", "Số thu (+) / chi (−)"], ["revenue", "Tính doanh thu"], ["staff_name", "Ghi nhận cho", "text"], ["actor_name", "Người ghi nhận", "text"], ["start_at", "Bắt đầu thuê", "datetime"], ["end_at", "Kết thúc thuê", "datetime"], ["note", "Ghi chú", "text"]];
       doc.notes = ["Phiếu đã duyệt theo ngày thực thu/chi trong kỳ. Cọc không tính doanh thu; hoàn tiền thuê làm giảm doanh thu.", "Số tiền chưa tách tiền mặt / chuyển khoản được giữ riêng để đối chiếu, không tự phân bổ."];
       doc.metrics = metrics("Sổ thu / chi theo bộ lọc", { count: income.total + expense.total, contracts: Math.max(income.totals.contracts, expense.totals.contracts), income: income.totals.income, expense: expense.totals.expense, net: income.totals.income - expense.totals.expense, revenue: income.totals.revenue + expense.totals.revenue, deposit: income.totals.deposit, deposit_refund: expense.totals.deposit_refund }, [["count", "Tổng phiếu hai sổ", "count"], ["contracts", "Hợp đồng (tham chiếu hai sổ)", "count"], ["income", "Tổng thu"], ["expense", "Tổng chi"], ["net", "Thu − chi"], ["revenue", "Tính doanh thu"], ["deposit", "Thu cọc"], ["deposit_refund", "Hoàn cọc"]]);
       const rows = report.rows.map(row => ({ key: row.id, values: values({ ...row, categoryLabel: REVENUE_LEDGER_CATEGORIES[row.category], methodLabel: REVENUE_LEDGER_METHODS[row.method], signedAmount: row.type === "out" ? -row.amount : row.amount }, fields), action: action("Mở hợp đồng", "contract", new URLSearchParams({ id: String(row.order_id) })) }));
@@ -188,7 +188,7 @@ export async function readMobileSalesReport(user: SessionUser, rawKind: string, 
       doc.sections.push(section("customers", "Khách hàng mới", fields, filtered.rows.map(row => ({ key: String(row.customer_id), values: values({ ...row, customer_source: row.customer_source || "Chưa ghi nguồn", store_name: row.store_name || "Chưa có cơ sở", contract_status: CONTRACT_STATUSES.find(option => option.value === row.contract_status)?.label || row.contract_status || "—" }, fields), action: action("Mở hợp đồng đầu tiên", "contract", new URLSearchParams({ id: String(row.order_id) })) })))); doc.canExport = true;
     }
     const sectionPages = reportSectionPages(raw.get('section_pages'));
-    const response = sectionPages ? paginateReportSections(doc, sectionPages) : doc;
+    const response = sectionPages && kind !== "actual" ? paginateReportSections(doc, sectionPages) : doc;
     checked(isMobileSalesReport(response)); return response;
   });
 }

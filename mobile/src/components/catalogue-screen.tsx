@@ -15,7 +15,6 @@ import {
   TextInput,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -35,8 +34,8 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react-native";
-import type { CatalogueKind, MobileRecord } from "@himoto/mobile-contract";
-import { contractWorkspace, type MobileContractScope } from "../../../shared/mobile-contract-workspaces";
+import type { CatalogueKind, MobileContractSummary, MobileRecord } from "@himoto/mobile-contract";
+import { contractWorkspace, MOBILE_OVERDUE_BUCKETS, type MobileContractScope } from "../../../shared/mobile-contract-workspaces";
 import { VehicleThumbnail } from './vehicle-thumbnail';
 import {
   Button,
@@ -50,8 +49,11 @@ import { CatalogueFilters } from "@/components/catalogue-filters";
 import { OverdueRateReviews } from "@/components/overdue-rate-reviews";
 import { catalogueConfig, catalogueStatuses, catalogueAllLabel, activeRentalCount, contextualStatusLabel } from "@/lib/catalogue-config";
 import { useSession } from "@/providers/session";
+import { useTextLayout } from "@/hooks/use-text-layout";
 import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { haptics } from "@/lib/haptics";
 import { dateTime, money, statuses, useTheme } from "@/theme";
 import { rememberRecordPreview } from '@/lib/record-preview';
 import { ManagementDrawer } from "@/components/management-drawer";
@@ -70,15 +72,126 @@ const GPS_CARD_LABELS: Record<string, string> = {
   none: "Chưa gắn GPS",
 };
 
+function ContractSummaryCard({ summary }: { summary: MobileContractSummary }) {
+  const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const stacked = textWidth < 360;
+  const [expanded, setExpanded] = useState(true);
+  const tileStyle = {
+    flex: stacked ? 0 : 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.background,
+    gap: 2,
+  } as const;
+  const labelStyle = { color: theme.muted, fontSize: 11.5, fontWeight: "500" as const };
+  const valueStyle = {
+    fontSize: 14.5,
+    fontWeight: "800" as const,
+    fontVariant: ["tabular-nums" as const],
+  };
+
+  return (
+    <Card style={{ padding: 10, gap: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((current) => !current)}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          paddingHorizontal: 2,
+        }}
+      >
+        <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: "700", flex: 1 }}>
+          Tổng hợp theo bộ lọc
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Text style={{ color: theme.muted, fontSize: 12, fontWeight: "600" }}>
+            {expanded ? "Thu gọn" : "Mở rộng"}
+          </Text>
+          <ChevronDown
+            size={14}
+            color={theme.muted}
+            style={expanded ? { transform: [{ rotate: "180deg" }] } : undefined}
+          />
+        </View>
+      </Pressable>
+      {expanded && (
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: stacked ? "column" : "row", gap: 8 }}>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Tổng hợp đồng</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+                style={[valueStyle, { color: theme.text }]}
+              >
+                {summary.contractCount.toLocaleString("vi-VN")}
+              </Text>
+            </View>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Tổng giá trị</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[valueStyle, { color: theme.text }]}
+              >
+                {money(summary.totalAmount)}
+              </Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: stacked ? "column" : "row", gap: 8 }}>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Còn phải thu</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[
+                  valueStyle,
+                  { color: (summary.receivableAmount ?? 0) > 0 ? theme.warning : theme.text },
+                ]}
+              >
+                {money(summary.receivableAmount)}
+              </Text>
+            </View>
+            <View style={tileStyle}>
+              <Text style={labelStyle}>Công nợ xấu</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[
+                  valueStyle,
+                  { color: (summary.badDebtAmount ?? 0) > 0 ? theme.danger : theme.text },
+                ]}
+              >
+                {money(summary.badDebtAmount)}
+              </Text>
+            </View>
+          </View>
+        </View>
+      )}
+    </Card>
+  );
+}
+
 const RecordCard = memo(function RecordCard({
   record,
   kind,
+  stackActions,
   scope,
   operationAction,
   onOpenActions,
 }: {
   record: MobileRecord;
   kind: CatalogueKind;
+  stackActions: boolean;
   scope: MobileContractScope;
   operationAction?: "return" | "renew" | "active" | "overdue";
   onOpenActions?: (record: MobileRecord) => void;
@@ -88,6 +201,7 @@ const RecordCard = memo(function RecordCard({
   const { session, api } = useSession();
 
   const handlePress = () => {
+    haptics.selection();
     if (session && api) rememberRecordPreview(cache, api.origin, session.user, kind, record);
     if (kind === "contracts" && operationAction === "return") {
       router.push({ pathname: "/return-editor/[id]", params: { id: String(record.id) } });
@@ -107,6 +221,21 @@ const RecordCard = memo(function RecordCard({
         params: { id: String(record.id) },
       });
     } else {
+      if (api && session) {
+        if (kind === "contracts" && session.user.permissions.includes("contracts.read")) {
+          void cache.prefetchQuery({
+            queryKey: ["contract-detail", session.user.id, String(record.id)],
+            queryFn: ({ signal }) => api.contractDetail(String(record.id), signal),
+            staleTime: 30_000,
+          });
+        } else if (kind === "customers" && session.user.permissions.includes("customers.read")) {
+          void cache.prefetchQuery({
+            queryKey: ["customer-detail", session.user.id, String(record.id)],
+            queryFn: ({ signal }) => api.customerDetail(String(record.id), signal),
+            staleTime: 30_000,
+          });
+        }
+      }
       router.push({
         pathname: "/record/[kind]/[id]",
         params: { kind, id: String(record.id) },
@@ -140,13 +269,14 @@ const RecordCard = memo(function RecordCard({
               <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: "800" }}>
                 {record.code}
               </Text>
-              <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flexShrink: 1 }}>
+              <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flexShrink: 1 }}>
                 {record.name || "Chưa có tên"}
               </Text>
             </View>
           ) : (
             <Text
-              numberOfLines={1}
+              numberOfLines={kind === "vehicles" ? 1 : undefined}
+              adjustsFontSizeToFit={kind === "vehicles"}
               style={{
                 color: theme.text,
                 fontSize: 16,
@@ -160,14 +290,14 @@ const RecordCard = memo(function RecordCard({
           )}
           {kind === "vehicles" && (
             <>
-              <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
-                {[record.name, record.brand, record.color, record.odometer !== null ? `${record.odometer.toLocaleString("vi-VN")} km` : ""].filter(Boolean).join(" · ")}
+              <Text style={{ color: theme.muted, fontSize: 13 }}>
+                {[record.name, record.brand, record.color, record.odometer !== null ? `${record.odometer.toLocaleString("vi-VN")}\u00a0km` : ""].filter(Boolean).join(" · ")}
               </Text>
               <Text style={{ color: theme.muted, fontSize: 13 }}>Năm sản xuất: {record.year || "—"}</Text>
             </>
           )}
           {kind === "customers" && (
-            <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
+            <Text style={{ color: theme.muted, fontSize: 13 }}>
               {[record.code, record.phone || record.contactDetail].filter(Boolean).join(" · ")}
             </Text>
           )}
@@ -230,17 +360,17 @@ const RecordCard = memo(function RecordCard({
         {kind === "vehicles" && (!!record.holderName || !!record.beneficiaryStoreName || !!record.transferRoute) && (
           <View style={{ gap: 3 }}>
             {!!record.holderName && record.holderName !== "Lưu kho" && (
-              <Text numberOfLines={1} style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>
+              <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>
                 Người giữ: {record.holderName}
               </Text>
             )}
             {!!record.beneficiaryStoreName && (
-              <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 12.5 }}>
+              <Text style={{ color: theme.muted, fontSize: 12.5 }}>
                 Nguồn khách: {record.beneficiaryStoreName}
               </Text>
             )}
             {!!record.transferRoute && (
-              <Text numberOfLines={1} style={{ color: theme.primary, fontSize: 12.5, fontWeight: "700" }}>
+              <Text style={{ color: theme.primary, fontSize: 12.5, fontWeight: "700" }}>
                 Điều chuyển: {record.transferRoute}
               </Text>
             )}
@@ -277,7 +407,6 @@ const RecordCard = memo(function RecordCard({
             <StatusBadge status="overdue" label={`Quá hạn ${record.overdueDays} ngày`} />
           )}
           <Text
-            numberOfLines={1}
             style={{
               color: theme.muted,
               fontSize: 12.5,
@@ -289,13 +418,13 @@ const RecordCard = memo(function RecordCard({
         </View>
 
         {kind === "customers" && !!record.address && (
-          <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 12.5 }}>
+          <Text style={{ color: theme.muted, fontSize: 12.5 }}>
             {record.address}
           </Text>
         )}
 
         {kind === "customers" && !!record.customerNote && (
-          <Text numberOfLines={2} style={{ color: theme.warning, fontSize: 12.5, lineHeight: 17 }}>
+          <Text style={{ color: theme.warning, fontSize: 12.5, lineHeight: 17 }}>
             Lưu ý: {record.customerNote}
           </Text>
         )}
@@ -317,11 +446,11 @@ const RecordCard = memo(function RecordCard({
       </Pressable>
 
       {(canReceiveTransfer || canApproveContract || showContractTelegram) && (
-        <View style={{ flexDirection: "row", gap: 8, paddingTop: 2 }}>
+        <View style={{ flexDirection: stackActions ? "column" : "row", gap: 8, paddingTop: 2 }}>
           {canReceiveTransfer && (
             <Button
               size="sm"
-              equalWidth
+              equalWidth={!stackActions}
               label={perms.includes("vehicles.receive") ? "Nhận / Từ chối xe" : "Xem / Huỷ chuyển"}
               onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id: String(record.id) } })}
             />
@@ -329,7 +458,7 @@ const RecordCard = memo(function RecordCard({
           {canApproveContract && (
             <Button
               size="sm"
-              equalWidth
+              equalWidth={!stackActions}
               icon={<CheckCircle2 size={14} color={theme.primaryText} accessible={false} />}
               label="Duyệt hợp đồng"
               onPress={() => router.push({ pathname: "/contract-approval/[id]", params: { id: String(record.id) } })}
@@ -338,7 +467,7 @@ const RecordCard = memo(function RecordCard({
           {showContractTelegram && (
             <Button
               size="sm"
-              equalWidth={canApproveContract}
+              equalWidth={canApproveContract && !stackActions}
               secondary
               icon={<Send size={13} color={theme.text} accessible={false} />}
               label="Telegram"
@@ -379,7 +508,8 @@ export function CatalogueScreen({
   const { session, api, restore } = useSession();
   const cache = useQueryClient();
   const workspace = useWorkspace();
-  const { height } = useWindowDimensions();
+  const { height, textWidth } = useTextLayout();
+  const stackActions = textWidth < 300;
   const compact = height < 500;
   const [input, setInput] = useState(initialSearch);
   const [search, setSearch] = useState(initialSearch);
@@ -390,28 +520,34 @@ export function CatalogueScreen({
   const [to, setTo] = useState("");
   const [storeBasis, setStoreBasis] = useState("source");
   const datesValid = !from || !to || from <= to;
+  const isBranchScoped = Boolean(session?.user.allowedStores?.length);
+  const canReadAllFleet = kind === "vehicles" && !isBranchScoped;
   const defaultStore =
-    kind === "vehicles"
+    canReadAllFleet
       ? "all"
       : session?.user.storeId
         ? String(session.user.storeId)
         : "all";
-  const canReadAllStores = Boolean(session?.user.allStores || session?.user.allStoresRead);
+  const canReadAllStores = Boolean(
+    session?.user.allStores ||
+      session?.user.allStoresRead ||
+      (kind === "contracts" && session?.user.allContractsRead),
+  );
   const { selectedStore: globalStore, selectStore: setGlobalStore } = useGlobalBranch(defaultStore);
   const [storeOverride, setStoreOverride] = useState<string | null>(
-    initialStore ? (kind === "vehicles" || canReadAllStores ? initialStore : defaultStore) : null,
+    initialStore ? (canReadAllFleet || canReadAllStores ? initialStore : defaultStore) : null,
   );
   const store =
-    kind !== "vehicles" && !canReadAllStores
+    !canReadAllFleet && !canReadAllStores
       ? defaultStore
       : storeOverride !== null
         ? storeOverride
-        : kind === "vehicles"
+        : canReadAllFleet
           ? "all"
           : globalStore || defaultStore;
   const setStore = (next: string) => {
-    if (kind !== "vehicles" && !canReadAllStores) return;
-    if (initialStore || kind === "vehicles") setStoreOverride(next);
+    if (!canReadAllFleet && !canReadAllStores) return;
+    if (initialStore || canReadAllFleet) setStoreOverride(next);
     else {
       setStoreOverride(null);
       setGlobalStore(next);
@@ -424,8 +560,11 @@ export function CatalogueScreen({
   const [actionRecord, setActionRecord] = useState<MobileRecord | null>(null);
   const [extraFilters, setExtraFilters] = useState<{
     rentalType?: string;
+    contractTypeId?: string;
     ownershipTerm?: string;
     overdueBucket?: string;
+    overdueDays?: string;
+    overdueCompare?: string;
     sort?: string;
     direction?: string;
     vehicleType?: string;
@@ -500,8 +639,10 @@ export function CatalogueScreen({
     ...(kind === "contracts"
       ? {
         ...(extraFilters.rentalType ? { rental_type: extraFilters.rentalType } : {}),
+        ...(extraFilters.contractTypeId ? { contract_type_id: extraFilters.contractTypeId } : {}),
         ...(extraFilters.ownershipTerm ? { ownership_term_months: extraFilters.ownershipTerm } : {}),
         ...(extraFilters.overdueBucket ? { overdue_bucket: extraFilters.overdueBucket } : {}),
+        ...(extraFilters.overdueDays ? { overdue_days: extraFilters.overdueDays, overdue_compare: extraFilters.overdueCompare || "eq" } : {}),
       }
       : {}),
     ...(kind === "vehicles"
@@ -511,11 +652,12 @@ export function CatalogueScreen({
         ...(extraFilters.warehouseStore ? { warehouse_store_id: extraFilters.warehouseStore } : {}),
         ...(extraFilters.beneficiaryStore ? { beneficiary_store_id: extraFilters.beneficiaryStore } : {}),
         ...(extraFilters.missingContract ? { missing_contract: extraFilters.missingContract } : {}),
+        ...(extraFilters.overdueDays ? { overdue_days: extraFilters.overdueDays, overdue_compare: extraFilters.overdueCompare || "eq" } : {}),
       }
       : {}),
   }), [kind, extraFilters]);
   const query = useInfiniteQuery({
-    queryKey: ["catalogue", session?.user.id, session?.user.storeId, session?.user.allStores, kind, search, status, store, scope, from, to, storeBasis, operationsCatalogue, customerId, extraParams],
+    queryKey: ["catalogue", session?.user.id, session?.user.storeId, session?.user.allStores, session?.user.allStoresRead, session?.user.allContractsRead, kind, search, status, store, scope, from, to, storeBasis, operationsCatalogue, customerId, extraParams],
     initialPageParam: 1,
     queryFn: ({ pageParam, signal }) =>
       (operationsCatalogue ? (_kind: CatalogueKind, query: string, signal: AbortSignal) => api!.operationContracts(query, signal) : api!.catalogue)(
@@ -536,10 +678,18 @@ export function CatalogueScreen({
     staleTime: 30_000,
     gcTime: 300_000,
   });
-  // Counts are independent of the selected status and never block the first page.
+  const contractTypesQuery = useQuery({
+    queryKey: ["contract-types", session?.user.id],
+    queryFn: ({ signal }) => api!.contractTypes(signal),
+    enabled: kind === "contracts" && !!api && !!allowed && filtersOpen,
+    staleTime: 300_000,
+    retry: false,
+  });
+  const statsStatus = status === "overdue" || status === "bad_debt" ? status : "";
+  // Counts are independent of normal status tabs; include overdue/bad_debt when computing overdueCounts.
   const statistics = useQuery({
-    queryKey: ['catalogue', 'status-counts', 'contracts', session?.user.id, session?.user.storeId, session?.user.allStores, scope, search, store, from, to, storeBasis, customerId, extraParams],
-    queryFn: ({ signal }) => api!.catalogue('contracts', new URLSearchParams({ statistics: '1', size: '1', scope, search, store, from, to, store_basis: storeBasis, ...(customerId ? { customer_id: customerId } : {}), ...(kind === 'contracts' ? extraParams : {}) }).toString(), signal),
+    queryKey: ['catalogue', 'status-counts', 'contracts', session?.user.id, session?.user.storeId, session?.user.allStores, session?.user.allStoresRead, session?.user.allContractsRead, scope, statsStatus, search, store, from, to, storeBasis, customerId, extraParams],
+    queryFn: ({ signal }) => api!.catalogue('contracts', new URLSearchParams({ statistics: '1', size: '1', scope, ...(statsStatus ? { status: statsStatus } : {}), search, store, from, to, store_basis: storeBasis, ...(customerId ? { customer_id: customerId } : {}), ...(kind === 'contracts' ? extraParams : {}) }).toString(), signal),
     enabled: kind === 'contracts' && !!api && !!allowed && datesValid && query.isSuccess,
     staleTime: 30_000, gcTime: 300_000, retry: false,
   });
@@ -549,12 +699,13 @@ export function CatalogueScreen({
   const renderRecord = useCallback(({ item }: { item: MobileRecord }) => (
     <RecordCard
       record={item}
+      stackActions={stackActions}
       kind={kind}
       scope={scope}
       operationAction={operationAction}
       onOpenActions={setActionRecord}
     />
-  ), [kind, scope, operationAction]);
+  ), [kind, scope, operationAction, stackActions]);
   const statusCountsMap = useMemo(() => {
     const map = new Map<string, number>();
     const counts = kind === 'contracts' ? statistics.data?.statusCounts : query.data?.pages[0]?.statusCounts;
@@ -576,6 +727,14 @@ export function CatalogueScreen({
     if (contentSize.height > 0 && contentSize.height - contentOffset.y - layoutMeasurement.height <= layoutMeasurement.height * 0.4)
       fetchMore();
   }, [fetchMore]);
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([
+      restore(true),
+      query.refetch(),
+      ...(kind === 'contracts' ? [statistics.refetch()] : []),
+      ...(kind === 'vehicles' ? [cache.invalidateQueries({ queryKey: ['record-media', 'vehicle-thumbnail'] })] : []),
+    ]);
+  });
   if (!allowed)
     return (
       <StateView
@@ -583,15 +742,17 @@ export function CatalogueScreen({
         message="Liên hệ quản trị viên nếu cần thay đổi phạm vi công việc."
       />
     );
-  const stores = (workspace.data?.stores || []).filter(
-    (item) =>
-      kind === "vehicles" ||
-      canReadAllStores ||
-      item.id === session?.user.storeId,
-  );
+  const stores = isBranchScoped && !canReadAllStores
+    ? (session?.user.allowedStores || [])
+    : (workspace.data?.stores || []).filter(
+        (item) =>
+          canReadAllFleet ||
+          canReadAllStores ||
+          item.id === session?.user.storeId,
+      );
   const storeName =
     store === "all"
-      ? kind === "vehicles" || canReadAllStores
+      ? canReadAllFleet || canReadAllStores
         ? "Toàn bộ cơ sở"
         : "Cơ sở được phân công"
       : stores.find((item) => String(item.id) === store)?.name ||
@@ -619,6 +780,15 @@ export function CatalogueScreen({
       actions.push({ label: "Nhắc nợ hợp đồng", onPress: () => router.push("/debt-reminders") });
   }
   if (kind === "vehicles") {
+    actions.push({ label: "Kho xe toàn hệ thống", onPress: () => router.push("/fleet-inventory") });
+    if (session?.user.permissions.includes("vehicles.transfer"))
+      actions.push({ label: "Chuyển xe", onPress: () => router.push({ pathname: "/fleet-inventory", params: { purpose: "transfer", store } }) });
+    if (session?.user.permissions.includes("vehicles.write"))
+      actions.push({ label: "Đổi trạng thái xe", onPress: () => router.push({ pathname: "/fleet-inventory", params: { purpose: "status", store } }) });
+    actions.push({ label: "Lịch sử luân chuyển", onPress: () => router.push("/vehicle-transfers") });
+    if (!operationsCatalogue) actions.push({ label: "Tải Excel theo bộ lọc",
+      disabled: !datesValid || query.isPending || query.isError || input.trim() !== search,
+      onPress: () => router.push({ pathname: "/catalogue-export/[kind]", params: { kind, filters: exportFilters } }) });
     if (session?.user.permissions.includes("settings.write"))
       actions.push({ label: "Nhập và đồng bộ Excel xe", onPress: () => router.push("/vehicle-import") });
   }
@@ -662,9 +832,7 @@ export function CatalogueScreen({
 
           <Text
             accessibilityRole="header"
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.82}
+            maxFontSizeMultiplier={1.8}
             style={[styles.headerTitle, { color: theme.text }]}
           >
             {settings.title}
@@ -673,8 +841,8 @@ export function CatalogueScreen({
       )}
 
       {!compact && (
-        <View style={styles.row}>
-          <Text style={{ color: theme.muted, fontSize: 12.5, flex: 1 }}>
+        <View style={[styles.row, stackActions && { flexDirection: "column", alignItems: "flex-start" }]}>
+          <Text style={{ color: theme.muted, fontSize: 12.5, flex: stackActions ? 0 : 1 }}>
             {query.data
               ? `${query.data.pages[0].total.toLocaleString("vi-VN")} ${settings.noun}`
               : "Đang tải…"}
@@ -686,6 +854,7 @@ export function CatalogueScreen({
             onPress={() => setStoreModalOpen(true)}
             style={({ pressed }) => [
               styles.storePillHeader,
+              stackActions && { maxWidth: "100%" },
               {
                 borderColor: theme.border,
                 backgroundColor: theme.surface,
@@ -694,7 +863,7 @@ export function CatalogueScreen({
             ]}
           >
             <MapPin size={13} color={theme.primary} />
-            <Text numberOfLines={1} style={{ color: theme.text, fontSize: 12, fontWeight: "600", maxWidth: 145 }}>
+            <Text style={{ color: theme.text, fontSize: 12, fontWeight: "600", flexShrink: 1 }}>
               {storeName}
             </Text>
             <ChevronDown size={13} color={theme.muted} />
@@ -702,6 +871,78 @@ export function CatalogueScreen({
         </View>
       )}
       {kind === "customers" && !!blacklistError && <InlineError message={blacklistError} />}
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View
+          style={[
+            styles.search,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.controlBorder,
+            },
+          ]}
+        >
+          <Search size={20} color={theme.muted} accessible={false} />
+          <TextInput
+            accessibilityLabel={`Tìm ${settings.title.toLowerCase()}`}
+            placeholder={textWidth < 360 ? "Tìm kiếm" : kind === "vehicles" ? "Tìm biển số, xe, khách…" : settings.placeholder}
+            placeholderTextColor={theme.muted}
+            value={input}
+            onChangeText={setInput}
+            autoCorrect={false}
+            returnKeyType="search"
+            style={{
+              color: theme.text,
+              flex: 1,
+              minWidth: 0,
+              minHeight: 44,
+              fontSize: 15,
+            }}
+            maxLength={120}
+          />
+          {input ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Xóa tìm kiếm"
+              onPress={() => setInput("")}
+              style={styles.iconButton}
+            >
+              <X size={19} color={theme.muted} />
+            </Pressable>
+          ) : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            filterCount ? `Bộ lọc, ${filterCount} đang áp dụng` : "Bộ lọc"
+          }
+          onPress={() => setFiltersOpen(true)}
+          style={({ pressed }) => [
+            styles.filterButton,
+            {
+              borderColor: filterCount ? theme.primary : theme.controlBorder,
+              backgroundColor: filterCount ? theme.tint : theme.surface,
+              opacity: pressed ? 0.72 : 1,
+            },
+          ]}
+        >
+          <SlidersHorizontal
+            size={21}
+            color={filterCount ? theme.primary : theme.text}
+            accessible={false}
+          />
+          {!!filterCount && (
+            <Text
+              style={{
+                color: theme.primary,
+                fontWeight: "700",
+                fontSize: 12,
+              }}
+            >
+              {filterCount}
+            </Text>
+          )}
+        </Pressable>
+      </View>
       {kind === "customers" && !!blacklistNotice && (
         <View style={{ padding: 10, borderRadius: 10, borderWidth: 1, borderColor: theme.success, backgroundColor: theme.successBackground }}>
           <Text style={{ color: theme.success, fontSize: 13, fontWeight: "600" }}>{blacklistNotice}</Text>
@@ -710,17 +951,17 @@ export function CatalogueScreen({
       {kind === "contracts" && !scope && !customerId && !operationsCatalogue && isAdminAccount(session?.user) && <OverdueRateReviews />}
       {/* Compact Primary CTA Row */}
       {kind === "contracts" && session?.user.permissions.includes("contracts.draft") && (
-        <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flexDirection: stackActions ? "column" : "row", gap: 8 }}>
           <Button
             size="sm"
-            equalWidth
+            equalWidth={!stackActions}
             label="Nhập hợp đồng"
             icon={<Plus size={15} color={theme.primaryText} />}
             onPress={() => router.push({ pathname: "/draft/new", params: { store_id: store } })}
           />
           <Button
             size="sm"
-            equalWidth
+            equalWidth={!stackActions}
             secondary
             label="Nhận cọc giữ xe"
             icon={<Plus size={15} color={theme.text} />}
@@ -728,26 +969,15 @@ export function CatalogueScreen({
           />
         </View>
       )}
-      {kind === "vehicles" && (session?.user.permissions.includes("vehicles.write") || session?.user.permissions.includes("vehicles.transfer")) && (
+      {kind === "vehicles" && (
         <View style={{ flexDirection: "row", gap: 8 }}>
           {session?.user.permissions.includes("vehicles.write") && (
-            <Button
-              size="sm"
-              equalWidth
-              label="Thêm xe"
-              icon={<Plus size={15} color={theme.primaryText} />}
-              onPress={() => router.push({ pathname: "/vehicle-editor/[id]", params: { id: "new", store } })}
-            />
+            <Button size="sm" equalWidth label="Thêm xe" icon={<Plus size={15} color={theme.primaryText} />}
+              onPress={() => router.push({ pathname: "/vehicle-editor/[id]", params: { id: "new", store } })} />
           )}
-          {session?.user.permissions.includes("vehicles.transfer") && (
-            <Button
-              size="sm"
-              equalWidth
-              secondary
-              label="Chuyển xe"
-              onPress={() => router.push({ pathname: "/fleet-inventory", params: { purpose: "transfer", store } })}
-            />
-          )}
+          <Button size="sm" equalWidth secondary label={actionsOpen ? "Thu gọn" : "Tác vụ"}
+            icon={<ChevronDown size={16} color={theme.text} style={{ transform: [{ rotate: actionsOpen ? "180deg" : "0deg" }] }} />}
+            onPress={() => setActionsOpen(value => !value)} />
         </View>
       )}
       {kind === "customers" && session?.user.permissions.includes("customers.write") && (
@@ -758,35 +988,8 @@ export function CatalogueScreen({
           onPress={() => router.push("/customer/new")}
         />
       )}
-      {/* Compact Horizontal Secondary Action Strip */}
+      {kind !== "vehicles" && (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-        {kind === "vehicles" && (
-          <>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push("/fleet-inventory")}
-              style={({ pressed }) => [styles.actionPill, { borderColor: theme.border, backgroundColor: theme.surface, opacity: pressed ? 0.72 : 1 }]}
-            >
-              <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: "600" }}>Kho xe toàn hệ thống</Text>
-            </Pressable>
-            {session?.user.permissions.includes("vehicles.write") && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push({ pathname: "/fleet-inventory", params: { purpose: "status", store } })}
-                style={({ pressed }) => [styles.actionPill, { borderColor: theme.border, backgroundColor: theme.surface, opacity: pressed ? 0.72 : 1 }]}
-              >
-                <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: "600" }}>Đổi trạng thái xe</Text>
-              </Pressable>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push("/vehicle-transfers")}
-              style={({ pressed }) => [styles.actionPill, { borderColor: theme.border, backgroundColor: theme.surface, opacity: pressed ? 0.72 : 1 }]}
-            >
-              <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: "600" }}>Lịch sử luân chuyển</Text>
-            </Pressable>
-          </>
-        )}
         {kind === "contracts" && !operationsCatalogue && (scope === "due" || scope === "overdue") && (session?.user.permissions.includes("contracts.draft") || session?.user.permissions.includes("finance.write")) && (
           <Pressable
             accessibilityRole="button"
@@ -854,7 +1057,7 @@ export function CatalogueScreen({
             <ChevronDown size={14} color={actionsOpen ? theme.primary : theme.muted} accessible={false} style={{ transform: [{ rotate: actionsOpen ? "180deg" : "0deg" }] }} />
           </Pressable>
         )}
-      </ScrollView>
+      </ScrollView>)}
       {actionsOpen && actions.length > 0 && (
         <Card style={{ gap: 8, padding: 10 }}>
           {actions.map((action) => (
@@ -862,78 +1065,7 @@ export function CatalogueScreen({
           ))}
         </Card>
       )}
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <View
-          style={[
-            styles.search,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.controlBorder,
-            },
-          ]}
-        >
-          <Search size={20} color={theme.muted} accessible={false} />
-          <TextInput
-            accessibilityLabel={`Tìm ${settings.title.toLowerCase()}`}
-            placeholder={settings.placeholder}
-            placeholderTextColor={theme.muted}
-            value={input}
-            onChangeText={setInput}
-            autoCorrect={false}
-            returnKeyType="search"
-            style={{
-              color: theme.text,
-              flex: 1,
-              minWidth: 0,
-              minHeight: 44,
-              fontSize: 15,
-            }}
-            maxLength={120}
-          />
-          {input ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Xóa tìm kiếm"
-              onPress={() => setInput("")}
-              style={styles.iconButton}
-            >
-              <X size={19} color={theme.muted} />
-            </Pressable>
-          ) : null}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            filterCount ? `Bộ lọc, ${filterCount} đang áp dụng` : "Bộ lọc"
-          }
-          onPress={() => setFiltersOpen(true)}
-          style={({ pressed }) => [
-            styles.filterButton,
-            {
-              borderColor: filterCount ? theme.primary : theme.controlBorder,
-              backgroundColor: filterCount ? theme.tint : theme.surface,
-              opacity: pressed ? 0.72 : 1,
-            },
-          ]}
-        >
-          <SlidersHorizontal
-            size={21}
-            color={filterCount ? theme.primary : theme.text}
-            accessible={false}
-          />
-          {!!filterCount && (
-            <Text
-              style={{
-                color: theme.primary,
-                fontWeight: "700",
-                fontSize: 12,
-              }}
-            >
-              {filterCount}
-            </Text>
-          )}
-        </Pressable>
-      </View>
+
       {!compact && (
         <View style={{ gap: 6 }}>
           {/* 10 Standard Status Tabs matching Web contract-tabs.ts */}
@@ -993,6 +1125,11 @@ export function CatalogueScreen({
           {!!customerId && <Text style={{ color: theme.text, fontSize: 14 }}>Hợp đồng của khách: {customerName || `#${customerId}`}</Text>}
           {kind === 'contracts' && statistics.isError && <Button label="Tải lại số lượng theo trạng thái" secondary loading={statistics.isFetching} onPress={() => void statistics.refetch()} />}
 
+          {kind === "contracts" && (() => {
+            const contractSummary = statistics.data?.summary ?? query.data?.pages[0]?.summary;
+            return contractSummary ? <ContractSummaryCard summary={contractSummary} /> : null;
+          })()}
+
           {kind === "contracts" && !scope && (statistics.data?.dueCount || 0) > 0 && (
             <Pressable
               accessibilityRole="button"
@@ -1006,15 +1143,11 @@ export function CatalogueScreen({
           )}
 
           {/* Overdue Bucket Chips on Overdue tab/workspace */}
-          {kind === "contracts" && (scope === "overdue" || status === "overdue") && (
+          {kind === "contracts" && (scope === "overdue" || status === "overdue" || status === "bad_debt") && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
               {[
                 { key: "", label: "Tất cả mức trễ" },
-                { key: "d1_3", label: "1–3 ngày" },
-                { key: "d4_7", label: "4–7 ngày" },
-                { key: "d8_15", label: "8–15 ngày" },
-                { key: "d16_30", label: "16–30 ngày" },
-                { key: "gt30", label: "> 30 ngày" },
+                ...MOBILE_OVERDUE_BUCKETS,
               ].map((b) => {
                 const active = (extraFilters.overdueBucket || "") === b.key;
                 const bCount = b.key ? new Map(statistics.data?.overdueCounts || query.data?.pages[0]?.overdueCounts || []).get(b.key) : undefined;
@@ -1083,9 +1216,9 @@ export function CatalogueScreen({
           )}
         </View>
       )}
+      {(kind !== "vehicles" || storeBasis === "warehouse" || from || to || (compact && status) || !!input || filterCount > 0) && (
       <View style={styles.row}>
         <Text
-          numberOfLines={2}
           style={{
             color: theme.muted,
             flex: 1,
@@ -1121,6 +1254,7 @@ export function CatalogueScreen({
           </Pressable>
         )}
       </View>
+      )}
     </View>
   );
   return (
@@ -1147,13 +1281,7 @@ export function CatalogueScreen({
         ItemSeparatorComponent={CatalogueSeparator}
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching && !query.isFetchingNextPage}
-            onRefresh={() => {
-              void restore(true);
-              void query.refetch();
-              if (kind === 'contracts') void statistics.refetch();
-              if (kind === 'vehicles') void cache.invalidateQueries({ queryKey: ['record-media', 'vehicle-thumbnail'] });
-            }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }
@@ -1247,7 +1375,8 @@ export function CatalogueScreen({
           selected={{ status, store, from, to, storeBasis, ...extraFilters }}
           defaultStore={defaultStore}
           stores={stores}
-          allowAll={kind === "vehicles" || canReadAllStores}
+          allowAll={canReadAllFleet || canReadAllStores}
+          contractTypes={contractTypesQuery.data?.filter((t) => t.active).map((t) => ({ id: t.id, label: t.label }))}
           loading={workspace.isPending}
           error={workspace.isError}
           retry={() => {
@@ -1262,6 +1391,7 @@ export function CatalogueScreen({
             setStoreBasis(selection.storeBasis || "source");
             setExtraFilters({
               rentalType: selection.rentalType || undefined,
+              contractTypeId: selection.contractTypeId || undefined,
               ownershipTerm: selection.ownershipTerm || undefined,
               overdueBucket: selection.overdueBucket || undefined,
               sort: selection.sort || undefined,
@@ -1271,6 +1401,8 @@ export function CatalogueScreen({
               warehouseStore: selection.warehouseStore || undefined,
               beneficiaryStore: selection.beneficiaryStore || undefined,
               missingContract: selection.missingContract || undefined,
+              overdueDays: selection.overdueDays || undefined,
+              overdueCompare: selection.overdueDays ? (selection.overdueCompare || "eq") : undefined,
             });
             setFiltersOpen(false);
           }}
@@ -1373,16 +1505,16 @@ export function CatalogueScreen({
               >
                 Chọn cơ sở xem {settings.noun}
               </Text>
-              <Pressable
+              <Pressable accessibilityRole="button" accessibilityLabel="Đóng chọn cơ sở"
                 onPress={() => setStoreModalOpen(false)}
-                hitSlop={8}
+                hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}
               >
                 <X size={20} color={theme.muted} />
               </Pressable>
             </View>
 
             <ScrollView style={{ maxHeight: 360 }}>
-              {(kind === "vehicles" || canReadAllStores) && (
+              {(canReadAllFleet || canReadAllStores) && (
                 <Pressable
                   onPress={() => {
                     setStore("all");
@@ -1482,6 +1614,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   storePillHeader: {
+    maxWidth: "60%",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

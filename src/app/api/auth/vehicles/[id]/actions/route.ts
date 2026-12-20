@@ -25,7 +25,7 @@ async function POSTHandler(request: NextRequest, { params }: Params) {
     await client.query('BEGIN');
     const data = await applyVehicleAction(client, Number(id), input, actorId);
     await client.query('COMMIT');
-    if (input.action === 'transfer' && input.to_store_id && data?.event_id) {
+    if (input.action === 'transfer' && input.to_store_id && data?.event_id && !data.transfer_completed) {
       notifyVehicleTransferCreated({
         vehicleId: Number(id),
         eventId: Number(data.event_id),

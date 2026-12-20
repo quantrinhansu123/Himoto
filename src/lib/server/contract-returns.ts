@@ -4,7 +4,7 @@ import { contractVehicleLabelSource } from './contract-vehicle-reads';
 import { VEHICLE_ORDER_SQL, EFFECTIVE_RENTAL_TYPE_SQL } from './contract-classification';
 import type { PoolClient } from 'pg';
 import type { BadDebtRecoveryInput, BadDebtRecoveryResult, ReturnableContractItem, ReturnInput, ReturnResult } from '@/lib/management/contract-returns';
-import { dailyPriceSql, depositLateral, rentalPaid, rentalPaidSql } from './contract-deposits';
+import { dailyPriceSql, depositHeldSql, depositLateral, rentalPaid, rentalPaidSql } from './contract-deposits';
 import { installmentBalance, parseInstallmentPlan, type InstallmentPlan } from '@/lib/management/contract-billing';
 import { badDebtCutoff } from '@/lib/management/contract-bad-debt';
 import { usesScopedDatabase } from './access-context';
@@ -59,7 +59,7 @@ const RETURNABLE_SQL = `SELECT d.id AS item_id,o.id AS order_id,
   COALESCE(c.name,o.customer_name,'') AS customer_name,COALESCE(c.id_card::text,o.customer_idnumber::text,'') AS customer_id_card,
   d.vehicle_id AS vehicle_id,v.name AS vehicle_name,v.license, o.store_id,s.store_name,${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type,
   d.rent_at AS scheduled_start_at,d.return_at AS scheduled_return_at,d.completed_at,d.xmin::text AS item_revision,o.xmin::text AS order_revision,
-  NULLIF(o.total::text,'')::numeric AS total_amount,o.draft_payload,${rentalPaidSql()} AS paid_amount,dep.paid AS deposit_paid,dep.paid-dep.refunded AS deposit_held,
+  NULLIF(o.total::text,'')::numeric AS total_amount,o.draft_payload,${rentalPaidSql()} AS paid_amount,dep.paid AS deposit_paid,${depositHeldSql()} AS deposit_held,
   (d.completed_at IS NULL AND d.return_at < now()) AS overdue,
   ${dailyPriceSql()} AS daily_price
   FROM himoto.order_vehicle_details d

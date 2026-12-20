@@ -4,7 +4,10 @@ import { uuid } from 'expo';
 import { router } from 'expo-router';
 import type { MobileRentalTermsInput, MobileRentalTermsResult } from '../../../shared/mobile-rental-terms';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
+import { toast } from '@/components/toast';
 
 export function useRentalTermsWrite(id: string) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `contract.terms:${id}`;
@@ -27,17 +30,32 @@ export function useRentalTermsWrite(id: string) {
       return { key: null, result: null, profile, options };
     } });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
-  async function save(input: MobileRentalTermsInput) {
+  function invalidate() { for (const queryKey of [['record'], ['contract-detail'], ['contract-detail-lifecycle'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['contract-history'], ['telegram'], ['print']]) void cache.invalidateQueries({ queryKey }); }
+  async function save(input: MobileRentalTermsInput, onSaved: () => void) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.profile) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, [operation], () => uuid.v4().toLowerCase());
       if (!active(version)) return; setPending(reserved.key);
       if (!reserved.created) { const found = await api.rentalTermsResult(reserved.key); if (found.result && found.result.operation !== operation) throw Error('Kết quả sửa không khớp hợp đồng gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
+      reservedKey = reserved.key;
       const found = await api.saveRentalTerms(id, input, reserved.key);
-      if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+      await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
+      if (active(version)) {
+        setPending(null);
+        setReceipt(found);
+        invalidate();
+        haptics.success();
+        toast.success('Đã lưu tiền / ngày thuê mới.');
+        onSaved();
+      }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (active(version)) setPending(null);
+      }
+      if (active(version)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {

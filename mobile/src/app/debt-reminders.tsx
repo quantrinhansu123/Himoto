@@ -9,6 +9,7 @@ import type { MobileRecord } from "../../../shared/mobile-contract";
 import { useGlobalBranch } from "@/providers/branch";
 import { useSession } from "@/providers/session";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useTheme, money } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, PaginationBar, SegmentedBar, SkeletonList, StateView } from "@/components/ui";
 import { ChoiceField } from "@/components/form-fields";
@@ -43,6 +44,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
   const contractParams = filters.toString();
   const history = useQuery({ queryKey: ["reminder-history", session!.user.id, params], queryFn: ({ signal }) => api!.reminderHistory(params, signal), enabled: allowed && tab === "history", retry: false });
   const contracts = useQuery({ queryKey: ["reminder-contracts", session!.user.id, contractParams], queryFn: ({ signal }) => api!.reminderContracts(contractParams, signal), enabled: canSend && tab === "compose", retry: false });
+  const pullRefresh = usePullToRefresh(() => (tab === "history" ? history : contracts).refetch());
   if (!allowed) return <StateView title="Không có quyền xem lịch sử nhắc nợ" />;
   const current = tab === "history" ? history : contracts, total = current.data?.total || 0, pages = current.data?.pages || 1, selected = Object.values(selection);
   const toggle = (row: MobileRecord) => setSelection(previous => { const next = { ...previous }; if (next[row.id]) delete next[row.id]; else next[row.id] = row; return next; });
@@ -59,7 +61,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: "100%", alignSelf: "center" }}
-        refreshControl={<RefreshControl refreshing={current.isRefetching} tintColor={theme.primary} onRefresh={() => { void current.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13 }}>{storeName} · {total} {tab === "history" ? "lần gửi" : "hợp đồng đến hạn"}</Text>
         {canSend && (
@@ -86,7 +88,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
                 autoCorrect={false}
                 style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
               />
-              {!!input && <Pressable onPress={() => { setInput(""); setPage(1); }} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+              {!!input && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => { setInput(""); setPage(1); }} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
             </View>
           ) : (
             <View style={{ flex: 1 }}><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>“Webhook đã tiếp nhận” chưa xác nhận khách đã đọc tin.</Text></View>
@@ -95,9 +97,9 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
             accessibilityRole="button"
             accessibilityLabel="Chọn cơ sở và xuất Excel"
             onPress={() => setFiltersOpen(v => !v)}
-            style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || store !== "all" ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || store !== "all" ? theme.tint : theme.surface, alignItems: "center", justifyContent: "center" }}
+            style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || store !== defaultStore ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || store !== defaultStore ? theme.tint : theme.surface, alignItems: "center", justifyContent: "center" }}
           >
-            <SlidersHorizontal size={18} color={filtersOpen || store !== "all" ? theme.primary : theme.text} />
+            <SlidersHorizontal size={18} color={filtersOpen || store !== defaultStore ? theme.primary : theme.text} />
           </Pressable>
         </View>
         {filtersOpen && (
@@ -134,7 +136,7 @@ function Reminders({ initialTab = "history", initialStore }: { initialTab?: stri
             <Card key={row.id} style={{ gap: 8, padding: 13 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: "800" }}>{row.code}</Text>
-                <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flex: 1 }}>{row.name}</Text>
+                <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "700", flex: 1 }}>{row.name}</Text>
               </View>
               <View style={{ gap: 2 }}>
                 <KeyValueRow label="SĐT / Cơ sở" value={[row.phone, row.storeName].filter(Boolean).join(" · ")} />

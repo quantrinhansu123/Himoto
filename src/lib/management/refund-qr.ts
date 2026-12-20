@@ -1,4 +1,4 @@
-import banks from './vietqr-banks.json';
+import banks from '../../../shared/vietqr-banks.json';
 import { normalizeRefundAccount,validRefundAccount } from './return-refunds';
 import { bankBin } from './transfer-qr';
 

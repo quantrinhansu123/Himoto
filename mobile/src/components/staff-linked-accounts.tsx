@@ -1,9 +1,13 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { router, useFocusEffect } from 'expo-router';
-import { ScrollView, Text, View } from 'react-native';
-import { canManageAccounts, canRecoverAccountPasswords, validateNewPassword } from '../../../shared/mobile-managed-accounts';
+import { uuid } from 'expo';
+import { Text, View } from 'react-native';
+import { KeyboardFormScrollView } from './keyboard-form-scroll-view';
+import { canRecoverAccountPasswords, validateNewPassword } from '../../../shared/mobile-managed-accounts';
 import type { MobileStaffAccount } from '../../../shared/mobile-staff-accounts';
+import { isDefiniteClientRejection } from '@/lib/write-error';
+import { copyText } from '@/lib/clipboard';
 import { useSession } from '@/providers/session';
 import { useTheme } from '@/theme';
 import { Button, Card, InlineError, StateView, StatusBadge } from './ui';
@@ -13,7 +17,7 @@ import { FormField } from './form-fields';
 export function StaffLinkedAccounts({ id }: { id: number }) {
   const { api, session } = useSession();
   const theme = useTheme();
-  const allowed = canManageAccounts(session?.user);
+  const allowed = session?.user.permissions.includes('accounts.manage') === true;
   const canSetPassword = canRecoverAccountPasswords(session?.user);
   const query = useQuery({
     queryKey: ['staff-accounts', session?.user.id, id],
@@ -27,15 +31,52 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
   const [confirmation, setConfirmation] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uncertainAccount, setUncertainAccount] = useState<number | null>(null);
   const [saveError, setSaveError] = useState('');
   const [notice, setNotice] = useState('');
+  const [revealed, setRevealed] = useState<Record<number, string>>({});
+  const [revealBusyId, setRevealBusyId] = useState<number | null>(null);
+  const [revealError, setRevealError] = useState('');
+
+  useEffect(() => {
+    if (!Object.keys(revealed).length) return;
+    const timer = setTimeout(() => setRevealed({}), 60_000);
+    return () => clearTimeout(timer);
+  }, [revealed]);
 
   const refetch = query.refetch;
   useFocusEffect(
     useCallback(() => {
       if (allowed) void refetch();
+      return () => setRevealed({});
     }, [allowed, refetch]),
   );
+
+  async function toggleReveal(account: MobileStaffAccount) {
+    if (!api || !canSetPassword || revealBusyId !== null) return;
+    if (revealed[account.id]) {
+      setRevealed((cur) => {
+        const next = { ...cur };
+        delete next[account.id];
+        return next;
+      });
+      return;
+    }
+    setRevealBusyId(account.id);
+    setRevealError('');
+    try {
+      const res = await api.revealManagedPassword(String(account.id), uuid.v4().toLowerCase());
+      if (res.password === null) {
+        setRevealError('Tài khoản này chưa có bản lưu mật khẩu (chờ nhân viên đổi mật khẩu hoặc đặt lại).');
+      } else {
+        setRevealed((cur) => ({ ...cur, [account.id]: res.password! }));
+      }
+    } catch (cause) {
+      setRevealError((cause as Error).message || 'Chưa xem được mật khẩu.');
+    } finally {
+      setRevealBusyId(null);
+    }
+  }
 
   if (!allowed) return null;
 
@@ -49,7 +90,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
   }
 
   async function submitEdit() {
-    if (!api || !editing || saving) return;
+    if (!api || !editing || saving || uncertainAccount === editing.id) return;
     setSaveError('');
     const normalized = loginName.trim().toLowerCase();
     if (!/^[a-z0-9._-]{3,80}$/.test(normalized)) {
@@ -87,6 +128,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
       );
       await query.refetch();
     } catch (cause) {
+      if (!isDefiniteClientRejection(cause)) setUncertainAccount(editing.id);
       setSaveError((cause as Error).message);
     } finally {
       setSaving(false);
@@ -103,6 +145,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
           {notice}
         </Text>
       )}
+      {!!revealError && <InlineError message={revealError} />}
       {query.isPending ? (
         <StateView title="Đang tải tài khoản…" loading />
       ) : query.isError ? (
@@ -116,7 +159,33 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
               </Text>
               <StatusBadge status={account.enabled ? 'active' : 'inactive'} label={account.enabled ? 'Hoạt động' : 'Đã khóa'} />
             </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            {!!revealed[account.id] && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: 10, borderRadius: 10, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border }}>
+                <Text selectable style={{ color: theme.text, fontSize: 14.5, fontWeight: '800', flex: 1 }}>
+                  Mật khẩu: {revealed[account.id]}
+                </Text>
+                <Button
+                  size="sm"
+                  secondary
+                  label="Sao chép"
+                  onPress={() => {
+                    void copyText(revealed[account.id]).then(() => setNotice('Đã sao chép mật khẩu.'));
+                  }}
+                />
+              </View>
+            )}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {canSetPassword && (
+                <Button
+                  size="sm"
+                  equalWidth
+                  secondary
+                  loading={revealBusyId === account.id}
+                  disabled={revealBusyId !== null && revealBusyId !== account.id}
+                  label={revealed[account.id] ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  onPress={() => { void toggleReveal(account); }}
+                />
+              )}
               <Button
                 size="sm"
                 equalWidth
@@ -144,7 +213,7 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
             if (!saving) setEditing(null);
           }}
         >
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
+          <KeyboardFormScrollView inModal keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
             <FormField
               label="Tên đăng nhập"
               value={loginName}
@@ -185,8 +254,18 @@ export function StaffLinkedAccounts({ id }: { id: number }) {
               </>
             )}
             {!!saveError && <InlineError message={saveError} />}
-            <Button label="Lưu thay đổi tài khoản" loading={saving} onPress={() => void submitEdit()} />
-          </ScrollView>
+            {uncertainAccount === editing.id && <Button secondary label="Tải lại tài khoản để đối chiếu" loading={query.isFetching}
+              onPress={async () => {
+                const refreshed = await query.refetch();
+                if (refreshed.isSuccess) { setUncertainAccount(null); setEditing(null); }
+              }} />}
+            <Button
+              label="Lưu thay đổi tài khoản"
+              loading={saving}
+              disabled={uncertainAccount === editing.id || (loginName.trim().toLowerCase() === editing.login_name.trim().toLowerCase() && !password && !confirmation)}
+              onPress={() => void submitEdit()}
+            />
+          </KeyboardFormScrollView>
         </EditorSheet>
       )}
     </Card>

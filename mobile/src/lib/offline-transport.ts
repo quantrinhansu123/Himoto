@@ -43,17 +43,23 @@ export function createOfflineTransport(store: OfflineStore, scope: string, activ
       } catch (error) {
         if(readable&&error instanceof ApiError&&[401,403,404].includes(error.status))await store.invalidateRead(scope,path).catch(()=>{});
         const network = error instanceof ApiError && !['INVALID_RESPONSE', 'CONFIGURATION', 'SESSION_CHANGED'].includes(error.code) && (error.status === 0 || error.status >= 500 || error.status === 429);
-        if (queued) await store.failed(scope, queued.key, (error as Error).message, network, queued.attempts);
+        const validationRejected = error instanceof ApiError && [400, 403, 404, 413, 415, 422].includes(error.status);
+        if (queued) {
+          if (validationRejected) await store.remove(scope, queued.key).catch(() => {});
+          else await store.failed(scope, queued.key, (error as Error).message, network, queued.attempts);
+        }
         if (!await active() || options.signal?.aborted) throw error;
         if (error instanceof ApiError && error.status === 0) {
           lastFailedAt = Date.now();
           offlineStatus.update({ connected: false });
         }
         if (network && readable) {
-          const cached = await store.read(scope, path);
+          const cached = await store.read(scope, path).catch(() => null);
+          if (!await active() || options.signal?.aborted) throw error;
           if (cached && validate(cached.data)) {
             offlineStatus.servedCache(cached.savedAt); return cached.data;
           }
+          if (error instanceof ApiError && error.status > 0) throw error;
           const maxAge = path.split('?')[0] === '/gps/devices' ? '5 phút' : '24 giờ';
           throw new ApiError(`Chưa có dữ liệu này được lưu trên máy hoặc dữ liệu đã quá ${maxAge}. Kết nối mạng để tải lần đầu; bản đang soạn vẫn được giữ.`, 0, 'OFFLINE_CACHE_MISS');
         }

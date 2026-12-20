@@ -39,6 +39,7 @@ export async function handleShiftMedia(request:NextRequest,context:Context,mobil
     const hash=shiftRequestHash(JSON.stringify({kind:'shift-media',method:request.method,actor:actor.id,id,mediaId,stage,category,revision,filename,mime,cloud}),bytes||'');
     const storedPhoto=bytes&&cloudflyPhotosEnabled()?await storeObjectPhoto(bytes,mime,actor.id,mediaId):undefined;
     client=await himotoPool.connect();await client.query('BEGIN');
+    if(writing)await client.query("SET LOCAL lock_timeout='5s'");
     if(mobile&&writing)await reserveShiftMobileReceipt(client,actor.id,key!,`shift.media:${id}`,hash);
     const receipt=await readShiftReceipt(client,key,actor.id,hash);if(receipt){await client.query('COMMIT');client.release();client=undefined;if(cloud&&!isBrowserVideoReceipt(cloud))await cleanupConvertedVideo(cloud);return NextResponse.json({data:receipt});}
     const report=(await client.query(`SELECT store_id,status,revision,reopen_request FROM himoto.management_shift_reports WHERE id=$1${writing?' FOR UPDATE':''}`,[id])).rows[0];

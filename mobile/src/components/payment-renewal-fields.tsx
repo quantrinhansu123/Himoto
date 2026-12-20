@@ -11,7 +11,7 @@ import {
   PaginationBar,
   StatusBadge,
 } from "./ui";
-import { ChoiceField, FormField } from "./form-fields";
+import { CheckboxField, FormField } from "./form-fields";
 import { CollapsibleList } from "./collapsible-list";
 
 export function PaymentRenewalFields({
@@ -67,7 +67,7 @@ export function PaymentRenewalFields({
       <FormField
         label="Số ngày gia hạn trong phiếu thu"
         value={days}
-        onChangeText={changeDays}
+        onChangeText={(value) => changeDays(value.replace(/\D/g, ""))}
         keyboardType="number-pad"
         maxLength={3}
         editable={!disabled}
@@ -121,6 +121,10 @@ export function PaymentRenewalFields({
             <View style={{ gap: 2 }}>
               <KeyValueRow label="Dòng xe" value={item.name} />
               <KeyValueRow
+                label="Đơn giá ngày"
+                value={item.dailyPrice !== null ? `${money(item.dailyPrice)}/ngày` : "Chưa có đơn giá/ngày"}
+              />
+              <KeyValueRow
                 label="Hẹn trả hiện tại"
                 value={item.returnAt ? dateTime(item.returnAt) : "Chưa có"}
               />
@@ -133,17 +137,13 @@ export function PaymentRenewalFields({
                 />
               )}
             </View>
-            <ChoiceField
-              label={`Chọn gia hạn ${item.license || key}`}
-              value={checked ? "yes" : "no"}
-              choices={[
-                { value: "no", label: "Không gia hạn" },
-                { value: "yes", label: "Gia hạn & thu tiền" },
-              ]}
+            <CheckboxField
+              label={`Gia hạn & thu tiền · ${item.license || key}`}
+              checked={checked}
               disabled={disabled || (!checked && selected >= 50)}
-              onChange={(value) => {
+              onChange={(nextChecked) => {
                 const nextPicks = { ...picks };
-                if (value === "yes") nextPicks[key] = suggested;
+                if (nextChecked) nextPicks[key] = suggested;
                 else delete nextPicks[key];
                 onPicks(nextPicks);
               }}
@@ -162,7 +162,7 @@ export function PaymentRenewalFields({
                       ? `Gợi ý ${money(Number(suggested))} cho ${days} ngày.`
                       : "Chưa có đơn giá; nhập đúng thỏa thuận."
                 }
-                onChangeText={(value) => onPicks({ ...picks, [key]: value })}
+                onChangeText={(value) => onPicks({ ...picks, [key]: value.replace(/\D/g, "") })}
               />
             )}
             {checked &&
@@ -171,7 +171,7 @@ export function PaymentRenewalFields({
               Number(picks[key]) < Number(suggested) && (
                 <InfoBanner
                   tone="warning"
-                  message={`Phí thấp hơn gợi ý ${money(Number(suggested))}; rà soát thỏa thuận trước khi thu.`}
+                  message={`Phí thấp hơn gợi ý ${money(Number(suggested))} (chênh thiếu ${money(Number(suggested) - Number(picks[key]))}); rà soát thỏa thuận trước khi thu.`}
                 />
               )}
           </Card>

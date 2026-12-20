@@ -5,18 +5,20 @@ import { FlatList, RefreshControl, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { CashbookAccountKind } from "../../../../../shared/mobile-cashbook";
 import { useSession } from "@/providers/session";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { money, useTheme } from "@/theme";
-import { Card, InlineError, KeyValueRow, SegmentedBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
+import { Button, Card, InlineError, KeyValueRow, SegmentedBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { FileExportButton } from "@/components/file-export-button";
 function Transactions({ kind, id }: { kind: CashbookAccountKind; id: string }) {
   const { api, session } = useSession(), theme = useTheme(), [from, setFrom] = useState(""), [to, setTo] = useState(""), [type, setType] = useState<"income" | "expense">("income");
   const valid = !from || !to || from <= to, allowed = session!.user.permissions.includes("finance.read");
   const query = useQuery({ queryKey: ["cashbook-account-transactions", session!.user.id, kind, id, from, to], queryFn: ({ signal }) => api!.cashbookAccountTransactions(kind, id, new URLSearchParams({ from, to }).toString(), signal), enabled: allowed && valid });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem thu chi tài khoản" />;
   const rows = valid ? query.data?.rows || [] : [], visible = rows.filter(row => row.type === type), income = rows.filter(row => row.type === "income"), expense = rows.filter(row => row.type === "expense");
   return <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}><FlatList data={visible} keyExtractor={row => row.id} contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12, maxWidth: 760, width: "100%", alignSelf: "center" }}
-    refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
+    refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
     ListHeaderComponent={<View style={{ gap: 12 }}>
       <View style={{ gap: 2 }}>
         <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>Thu chi {kind === "cash" ? "két" : "ngân hàng"} #{id}</Text>
@@ -26,6 +28,9 @@ function Transactions({ kind, id }: { kind: CashbookAccountKind; id: string }) {
         <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={setFrom} /></View>
         <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={setTo} /></View>
       </View>
+      {!!(from || to) && (
+        <Button size="sm" secondary label="Xóa lọc ngày" onPress={() => { setFrom(""); setTo(""); }} />
+      )}
       {!valid && <InlineError message="Đến ngày phải bằng hoặc sau Từ ngày." />}
       <Card style={{ gap: 4, padding: 13 }}>
         <KeyValueRow label={`Tổng thu (${income.length} phiếu)`} value={query.data && valid ? money(income.reduce((sum, row) => sum + row.amount, 0)) : "—"} valueColor={theme.success} emphasize />
@@ -33,27 +38,12 @@ function Transactions({ kind, id }: { kind: CashbookAccountKind; id: string }) {
       </Card>
       <SegmentedBar value={type} onChange={setType} options={[{ value: "income", label: "Phiếu thu", count: income.length }, { value: "expense", label: "Phiếu chi", count: expense.length }]} />
       <FileExportButton
-        label={`Tải Excel phiếu ${type === "income" ? "thu" : "chi"} (${visible.length})`}
-        disabled={!valid || query.isFetching || query.isError || !visible.length}
-        load={(signal) =>
-          api!.exportWorkbook(
-            {
-              filename: `himoto-so-quy-${kind}-${id}-${type}`,
-              headers: ["Mã phiếu", "Loại", "Số tiền (VND)", "Hợp đồng", "Ngày", "Giờ", "Người ghi", "Nội dung"],
-              rows: visible.map((r) => [
-                r.id,
-                type === "income" ? "Thu" : "Chi",
-                r.amount,
-                r.contractCode || "",
-                r.date || "",
-                r.time || "",
-                r.actorName || "",
-                r.content || "",
-              ]),
-            },
-            signal,
-          )
-        }
+        key={`${from}:${to}:${type}`}
+        label={`Tải Excel phiếu ${type === "income" ? "thu" : "chi"}`}
+        disabled={!valid || query.isFetching || query.isError}
+        load={signal => api!.exportCashbookAccountTransactions(kind, id, new URLSearchParams({
+          export: type, ...(from ? { from } : {}), ...(to ? { to } : {}),
+        }), signal)}
       />
     </View>}
     renderItem={({ item }) => <Card style={{ gap: 6, padding: 13 }}>

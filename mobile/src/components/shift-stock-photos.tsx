@@ -26,11 +26,15 @@ export function ShiftStockPhotos({
   writable,
   onRevealPreview,
   onScrollToList,
+  onChanged,
+  onStateChange,
 }: {
   report: ShiftReport;
   writable: boolean;
   onRevealPreview?: (relativeY: number) => void;
   onScrollToList?: () => void;
+  onChanged?: () => void;
+  onStateChange?: (state: { hasPhoto: boolean; blocking: boolean }) => void;
 }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient();
   const currentDay = isShiftStockDay(report.payload.date);
@@ -45,6 +49,7 @@ export function ShiftStockPhotos({
   const [showSaved, setShowSaved] = useState(!canWrite);
   const file = useRef<Photo | null>(null), controller = useRef<AbortController | null>(null);
   const attempt = useRef<{ key: string; revision: number } | null>(null);
+  const deleteAttempt = useRef<{ vehicleId: number; key: string; revision: number } | null>(null);
   const previewAnchorY = useRef(0);
   const captures = (canWrite ? query.data?.captures : undefined) ?? report.stock_captures ?? noCaptures;
   const comparison = query.data ? compareShiftStock(query.data.expected, captures) : null;
@@ -72,10 +77,15 @@ export function ShiftStockPhotos({
     if (!controller.current) setLeave(() => repeat);
   });
 
+  useEffect(() => {
+    onStateChange?.({ hasPhoto: !!platePhoto, blocking: !!busy });
+  }, [platePhoto, busy, onStateChange]);
+
   useEffect(() => () => {
+    onStateChange?.({ hasPhoto: false, blocking: false });
     controller.current?.abort();
     file.current?.photo.dispose();
-  }, []);
+  }, [onStateChange]);
 
   if ((report.payload.report_type ?? 'end_shift') !== 'end_shift' ||
     !canWrite && !report.stock_captures?.length && report.status === 'submitted') return null;
@@ -118,6 +128,7 @@ export function ShiftStockPhotos({
 
   function refreshReport() {
     void cache.invalidateQueries({ queryKey: ['shifts'] });
+    onChanged?.();
     return cache.invalidateQueries({ queryKey: ['shift', session!.user.id, String(report.id)] });
   }
 
@@ -149,13 +160,24 @@ export function ShiftStockPhotos({
 
   async function removeCapture(target: ShiftStockCapture) {
     if (!api || !query.data) return;
+    if (!deleteAttempt.current || deleteAttempt.current.vehicleId !== target.vehicle.id) {
+      deleteAttempt.current = { vehicleId: target.vehicle.id, key: uuid.v4().toLowerCase(), revision: query.data.revision };
+    }
+    const currentDelete = deleteAttempt.current;
     try {
-      await api.deleteShiftStock(report.id, query.data.revision, uuid.v4().toLowerCase(), target.vehicle.id);
-    } finally {
+      await api.deleteShiftStock(report.id, currentDelete.revision, currentDelete.key, target.vehicle.id);
+      deleteAttempt.current = null;
+      setOpenId(null);
       await query.refetch();
       await refreshReport();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
+        deleteAttempt.current = null;
+        await query.refetch();
+        await refreshReport();
+      }
+      throw cause;
     }
-    setOpenId(null);
   }
 
   return <Card style={{gap:12}}>
@@ -175,7 +197,7 @@ export function ShiftStockPhotos({
         {!!comparison.missing.length && <Text style={{color:theme.muted,fontSize:13.5,lineHeight:20}}>
           Còn thiếu: {comparison.missing.map(vehicle=>vehicle.license || vehicle.name || `#${vehicle.id}`).join(', ')}
         </Text>}
-        {!!comparison.unexpected.length && <InlineError message={`Xe đã chụp lệch danh sách kho: ${comparison.unexpected.map(entry => entry.plate).join(', ')}.`} />}
+        {!!comparison.unexpected.length && <InlineError message={`Xe đã chụp lệch danh sách kho: ${comparison.unexpected.map(entry => entry.vehicle.license || entry.plate).join(', ')}.`} />}
       </>}
       <View style={{flexDirection:'row',gap:8}}>
         {query.data && query.data.expected.length > 0 && (
@@ -226,7 +248,6 @@ export function ShiftStockPhotos({
           })}
         >
           <Text
-            numberOfLines={1}
             style={{
               flex: 1,
               color: isSelected ? theme.primary : theme.text,

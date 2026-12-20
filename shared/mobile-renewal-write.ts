@@ -8,13 +8,16 @@ export interface MobileRenewalInput {
   return_at: string;
   amount: string;
   expected_amount?: string;
+  daily_rate?: string;
   outside_amount?: string;
   outside_name?: string;
   note: string;
   occurred_at?: string;
+  effective_at?: string;
   source_staff_id?: number;
   receipt?: {method:MobileCollectionMethod;account_id:number;paid_at:string};
   bill_revision?: string;
+  bill_slot?: string;
 }
 export interface MobileRenewalReceipt extends MobileWriteReceipt {
   version: number;

@@ -1,14 +1,18 @@
 import { isMobileReturnPreview, type MobileReturnPreview, type MobileReturnPreviewInput } from './mobile-returns';
 import type { MobileCollectionMethod } from './mobile-contract';
 
+export type MobileReturnReceiptMethod = MobileCollectionMethod | 'deposit_offset';
 export interface MobileReturnMoney {
   amount: string; method: MobileCollectionMethod; account_id: number; paid_at: string;
+}
+export interface MobileReturnReceiptMoney {
+  amount: string; method: MobileReturnReceiptMethod; account_id: number; paid_at: string;
 }
 export interface MobileReturnRefund extends MobileReturnMoney {
   recipient_bank?: string; recipient_account?: string; recipient_name?: string;
 }
 export interface MobileReturnSettlement {
-  receipts: (MobileReturnMoney & { kind: 'late_fee' | 'repair_fee' | 'rental_debt' })[];
+  receipts: (MobileReturnReceiptMoney & { kind: 'late_fee' | 'repair_fee' | 'rental_debt' })[];
   refund?: MobileReturnRefund; refund_transfer?: MobileReturnRefund; rental_refund?: MobileReturnRefund; refund_deferred?: true;
   refund_recipient?: { bank?: string; account?: string; name?: string };
 }
@@ -18,7 +22,7 @@ export interface MobileReturnSettlementInput extends MobileReturnPreviewInput {
 export interface MobileReturnSettlementPreview {
   phase: 'settlement'; id: number; revision: string; snapshot: string; fees: MobileReturnPreview;
   settlement: MobileReturnSettlement;
-  payments: (MobileReturnMoney & { kind: 'late_fee' | 'repair_fee' | 'rental_debt' | 'rental_refund' | 'deposit_refund'; label: string; totalIncrease: number })[];
+  payments: (MobileReturnReceiptMoney & { kind: 'late_fee' | 'repair_fee' | 'rental_debt' | 'rental_refund' | 'deposit_refund'; label: string; totalIncrease: number })[];
   totals: { income: number; rentalRefund: number; depositRefund: number; totalIncrease: number };
   overpayment: boolean; overpaymentAcknowledged: boolean;
   after: MobileReturnPreview['after']; observedAt: string;
@@ -32,11 +36,18 @@ function payment(v: unknown): v is MobileReturnMoney {
   return object(v) && typeof v.amount === 'string' && /^[1-9]\d{0,12}$/.test(v.amount) && money(Number(v.amount)) &&
     ['cash', 'transfer', 'company_transfer'].includes(String(v.method)) && typeof v.account_id === 'number' && Number.isSafeInteger(v.account_id) && v.account_id > 0 && time(v.paid_at);
 }
+function receiptPayment(v: unknown): v is MobileReturnReceiptMoney {
+  if (!object(v)) return false;
+  if (v.method === 'deposit_offset') {
+    return typeof v.amount === 'string' && /^[1-9]\d{0,12}$/.test(v.amount) && money(Number(v.amount)) && v.account_id === 0 && time(v.paid_at);
+  }
+  return payment(v);
+}
 function refund(v: unknown): v is MobileReturnRefund {
   return payment(v) && ['recipient_bank', 'recipient_account', 'recipient_name'].every(k => !(k in v) || text((v as unknown as Record<string, unknown>)[k]));
 }
 export function isMobileReturnSettlement(v: unknown): v is MobileReturnSettlement {
-  return object(v) && Array.isArray(v.receipts) && v.receipts.length <= 50 && v.receipts.every(row => payment(row) && object(row) && ['late_fee', 'repair_fee', 'rental_debt'].includes(String(row.kind))) &&
+  return object(v) && Array.isArray(v.receipts) && v.receipts.length <= 50 && v.receipts.every(row => receiptPayment(row) && object(row) && ['late_fee', 'repair_fee', 'rental_debt'].includes(String(row.kind))) &&
     (v.refund === undefined || refund(v.refund)) &&
     (v.refund_transfer === undefined || refund(v.refund_transfer) && refund(v.refund) && v.refund.method === 'cash' && v.refund_transfer.method !== 'cash') &&
     (v.rental_refund === undefined || refund(v.rental_refund)) &&
@@ -57,13 +68,13 @@ export function isMobileReturnSettlementPreview(v: unknown): v is MobileReturnSe
   let remainingBeforeRentalRefund: number | undefined;
   const sums = { income: 0, rentalRefund: 0, depositRefund: 0, totalIncrease: 0 };
   for (let i = 0; i < expected.length; i++) {
-    const row = v.payments[i], input = expected[i];
-    if (!payment(row) || !object(row) || !money(row.totalIncrease) || typeof row.label !== 'string' || row.label.length > 4000 ||
+    const row = v.payments[i], input = expected[i], income = i < v.settlement.receipts.length;
+    if (!(income ? receiptPayment(row) : payment(row)) || !object(row) || !money(row.totalIncrease) || typeof row.label !== 'string' || row.label.length > 4000 ||
       !['amount', 'method', 'account_id', 'paid_at', 'kind'].every(k => row[k] === input[k as keyof typeof input])) return false;
-    const amount = Number(row.amount), remaining = Math.max(total - paid, 0), income = i < v.settlement.receipts.length;
+    const amount = Number(row.amount), remaining = Math.max(total - paid, 0);
     const increase = income && remaining > 0 && amount > remaining ? amount - remaining : 0;
     if (row.totalIncrease !== increase) return false;
-    if (income) { overpayment ||= amount > remaining; total += increase; paid += amount; sums.income += amount; sums.totalIncrease += increase; }
+    if (income) { overpayment ||= amount > remaining; total += increase; paid += amount; if (row.method === 'deposit_offset') deposit -= amount; sums.income += amount; sums.totalIncrease += increase; }
     else if (row.kind === 'rental_refund') { remainingBeforeRentalRefund = remaining; paid = Math.max(paid - amount, 0); sums.rentalRefund += amount; }
     else { deposit -= amount; sums.depositRefund += amount; }
   }
@@ -87,7 +98,7 @@ export function matchesReturnFees(value: MobileReturnPreview, input: MobileRetur
 }
 
 export function matchesReturnSettlement(value: MobileReturnSettlementPreview, input: MobileReturnSettlementInput) {
-  const canonicalMoney = (row: MobileReturnMoney, refund = false) => ({
+  const canonicalMoney = (row: MobileReturnReceiptMoney, refund = false) => ({
     amount: row.amount, method: row.method, account_id: row.account_id, paid_at: row.paid_at,
     ...(refund && row.method !== 'cash' ? Object.fromEntries((['recipient_bank', 'recipient_account', 'recipient_name'] as const).flatMap(k => {
       const text = String((row as MobileReturnRefund)[k] ?? '').trim(); return text ? [[k, k === 'recipient_account' ? text.replace(/[\s.]/g, '') : text]] : [];

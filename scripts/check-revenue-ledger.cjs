@@ -21,15 +21,15 @@ async function apiChecks(){
  try{
   session.readSessionUser=async()=>user;
   assert.equal((await request()).status,401);assert.equal(connections,0);
-  user={id:7,access_role:'branch_staff',store_id:23,scope_all:false,permissions:[]};
+  user={id:7,access_role:'branch_manager',store_id:23,scope_all:false,permissions:[]};
   assert.equal((await request()).status,403);assert.equal(connections,0);
-  user={...user,permissions:['contracts.read']};
+  user={...user,permissions:['contracts.read','revenue.read']};
   const response=await request();assert.equal(response.status,200);assert.match(response.headers.get('Cache-Control'),/private, no-store/);
   assert(queries.includes('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'));assert(queries.includes('COMMIT'));assert.equal(connections,releases);
   failure=true;queries.length=0;assert.equal((await request()).status,409);assert(queries.includes('ROLLBACK'));assert(!queries.includes('COMMIT'));
   assert.equal((await request(params({from:'bad'}))).status,400);assert.equal(connections,releases);
   assert.deepEqual(Object.keys(mod.exports).sort(),['GET','maxDuration','runtime']);
-  checks.push('API: anonymous/unauthorized blocked before DB; contracts.read retains branch context; GET uses a read-only repeatable snapshot, no cache, rollback/release on failure, and exposes no write method');
+  checks.push('API: anonymous/unauthorized blocked before DB; revenue.read retains branch context; GET uses a read-only repeatable snapshot, no cache, rollback/release on failure, and exposes no write method');
  }finally{session.readSessionUser=original;}
 }
 async function main(){

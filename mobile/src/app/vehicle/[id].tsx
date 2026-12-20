@@ -31,7 +31,10 @@ import { FormField, ChoiceField } from "@/components/form-fields";
 import { FileExportButton } from "@/components/file-export-button";
 import { ConfirmEdit } from "@/components/editor-sheet";
 import { VehicleChanges } from "@/components/vehicle-changes";
+import { InlineRecordMedia } from "@/components/inline-record-media";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useTextLayout } from "@/hooks/use-text-layout";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, useTheme } from "@/theme";
 
 type VehicleTab = "details" | "history";
@@ -45,6 +48,8 @@ function VehicleProfile({ id }: { id: string }) {
   const { api, session } = useSession();
   const cache = useQueryClient();
   const theme = useTheme();
+  const { textWidth } = useTextLayout();
+  const singleColumn = textWidth < 360;
   const [activeTab, setActiveTab] = useState<VehicleTab>("details");
 
   // History Tab states
@@ -92,6 +97,13 @@ function VehicleProfile({ id }: { id: string }) {
     staleTime: 30_000,
   });
 
+  const detailsPullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([query.refetch(), contractsQuery.refetch()]);
+  });
+  const historyPullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([query.refetch(), historyQuery.refetch()]);
+  });
+
   if (!valid) return <StateView title="Không mở được xe" message="Bạn không có quyền truy cập hoặc ID xe không hợp lệ." />;
 
   if (query.isPending) return <StateView title="Đang tải hồ sơ xe" loading />;
@@ -117,23 +129,36 @@ function VehicleProfile({ id }: { id: string }) {
   const openRentals = (contractsQuery.data?.rows || []).filter((item) =>
     ["renting", "overdue", "wait_payment", "deposit_contract", "pending"].includes(item.status.toLowerCase()),
   );
-  const primaryRental = openRentals[0];
-
-  const handleRefresh = () => {
-    void query.refetch();
-    void contractsQuery.refetch();
-    if (activeTab === "history") {
-      void historyQuery.refetch();
-    }
-  };
+  const transfer = row.pendingTransfer;
+  const isTransferSender = Boolean(transfer?.actorId && transfer.actorId === session?.user.id);
+  const canReceiveTransfer = Boolean(session?.user.permissions.includes("vehicles.receive"));
+  const transferActionLabel = isTransferSender
+    ? "Hủy điều chuyển"
+    : canReceiveTransfer
+      ? "Nhận xe / Từ chối"
+      : "Xem trạng thái luân chuyển";
 
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
-      <Stack.Screen options={{ title }} />
+      <Stack.Screen options={{
+        title,
+        headerTitle: ({ tintColor }) => (
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            maxFontSizeMultiplier={1.6}
+            style={{ color: tintColor ?? theme.text, fontSize: 17, fontWeight: "700" }}
+          >
+            {title}
+          </Text>
+        ),
+      }} />
 
       <View style={styles.tabBarWrapper}>
         <SectionTabs
           sections={TABS}
+          equalWidth
           active={activeTab}
           onChange={(tab) => setActiveTab(tab)}
         />
@@ -144,9 +169,9 @@ function VehicleProfile({ id }: { id: string }) {
           contentContainerStyle={styles.scrollContent}
           refreshControl={
             <RefreshControl
-              refreshing={query.isRefetching || contractsQuery.isRefetching}
+              {...detailsPullRefresh}
               tintColor={theme.primary}
-              onRefresh={handleRefresh}
+              colors={[theme.primary]}
             />
           }
         >
@@ -159,18 +184,32 @@ function VehicleProfile({ id }: { id: string }) {
             <Card style={[styles.alertCard, { borderColor: theme.warning, backgroundColor: theme.warningBackground }]}>
               <View style={styles.alertHeader}>
                 <Truck size={20} color={theme.warning} />
-                <Text style={[styles.alertTitle, { color: theme.warning }]}>
+                <Text style={[styles.alertTitle, { color: theme.warning, flex: 1 }]}>
                   Xe đang Chờ luân chuyển cơ sở
                 </Text>
               </View>
+              {!!(transfer?.fromStoreName || transfer?.toStoreName) && (
+                <Text style={{ color: theme.primary, fontSize: 14, fontWeight: "700" }}>
+                  Tuyến: {transfer?.fromStoreName || "CS đi"} → {transfer?.toStoreName || "CS đến"}
+                </Text>
+              )}
               <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21 }}>
-                Xe đang trong lượt điều chuyển. Nhân viên cơ sở đích có thể kiểm tra và nhận xe vào kho.
+                {isTransferSender
+                  ? "Bạn là người tạo lượt điều chuyển này. Bạn có thể hủy điều chuyển nếu chưa giao xe."
+                  : canReceiveTransfer
+                    ? "Xe đang trên đường đến cơ sở nhận. Kiểm tra xe và xác nhận nhận hoặc từ chối điều chuyển."
+                    : "Xe đang trong lượt điều chuyển. Cơ sở đích sẽ kiểm tra và nhận xe vào kho."}
               </Text>
               <View style={styles.actionRow}>
                 <Button
-                  label="Xác nhận nhận xe"
+                  label={transferActionLabel}
                   icon={<Check size={16} color={theme.primaryText} />}
-                  onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id } })}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/vehicle-transfer-editor/[id]",
+                      params: { id, ...(!isTransferSender && transfer?.id ? { eventId: String(transfer.id) } : {}) },
+                    })
+                  }
                 />
               </View>
             </Card>
@@ -180,63 +219,77 @@ function VehicleProfile({ id }: { id: string }) {
           {(row.hasDraftContract || draftContracts.length > 0) && (
             <Card style={[styles.alertCard, { borderColor: theme.warning, backgroundColor: theme.warningBackground }]}>
               <Text style={[styles.alertTitle, { color: theme.warning }]}>
-                Xe đang nằm trong hợp đồng nháp{draftContracts[0] ? ` (${draftContracts[0].code})` : ""}
+                Xe đang nằm trong hợp đồng nháp{draftContracts[0] ? ` (${draftContracts.map((d) => d.code).join(", ")})` : ""}
               </Text>
               <Text style={{ color: theme.text, fontSize: 14, lineHeight: 20 }}>
                 Kiểm tra danh sách hợp đồng của xe trước khi tạo hợp đồng mới hoặc điều chuyển để tránh giữ trùng xe.
               </Text>
-              {draftContracts[0] && session!.user.permissions.includes("contracts.read") && (
-                <Button
-                  size="sm"
-                  secondary
-                  label={`Mở bản nháp ${draftContracts[0].code}`}
-                  onPress={() => router.push({ pathname: "/record/[kind]/[id]", params: { kind: "contracts", id: String(draftContracts[0].id) } })}
-                />
+              {draftContracts.length > 0 && session!.user.permissions.includes("contracts.read") && (
+                <View style={{ gap: 8 }}>
+                  {draftContracts.map((draft) => (
+                    <Button
+                      key={draft.id}
+                      size="sm"
+                      secondary
+                      label={`Mở bản nháp ${draft.code}`}
+                      onPress={() => router.push({ pathname: "/record/[kind]/[id]", params: { kind: "contracts", id: String(draft.id) } })}
+                    />
+                  ))}
+                </View>
               )}
             </Card>
           )}
 
-          {/* Active Contract Prominent Card (Chuẩn Web) */}
-          {session!.user.permissions.includes("contracts.read") && primaryRental && (
-            <Card style={[styles.activeContractCard, { borderColor: theme.primary, backgroundColor: theme.surface }]}>
-              <View style={styles.activeContractHeader}>
-                <View style={{ gap: 2, flex: 1 }}>
+          {/* Active Contract Prominent Cards (Hiển thị toàn bộ hợp đồng đang mở chuẩn Web) */}
+          {session!.user.permissions.includes("contracts.read") && openRentals.map((rental, index) => (
+            <Card key={rental.id} style={[styles.activeContractCard, { borderColor: theme.primary, backgroundColor: theme.surface }]}>
+              <View style={[styles.activeContractHeader, singleColumn && { flexDirection: "column" }]}>
+                <View style={{ gap: 2, flex: singleColumn ? 0 : 1, maxWidth: "100%" }}>
                   <Text style={{ color: theme.primary, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }}>
-                    Hợp đồng đang thực hiện
+                    {openRentals.length > 1 ? `Hợp đồng đang mở (${index + 1}/${openRentals.length})` : "Hợp đồng đang thực hiện"}
                   </Text>
                   <Text style={{ color: theme.text, fontSize: 18, fontWeight: "800" }}>
-                    {primaryRental.code}
+                    {rental.code}
                   </Text>
                 </View>
-                <StatusBadge status={primaryRental.status} />
+                <StatusBadge status={rental.status} />
               </View>
 
               <View style={{ gap: 4 }}>
                 <Text style={{ color: theme.text, fontSize: 15, fontWeight: "600" }}>
-                  Khách thuê: {primaryRental.customer || "Chưa có tên khách"}
+                  Khách thuê: {rental.customer || "Chưa có tên khách"}
                 </Text>
-                {(primaryRental.startsAt || primaryRental.endsAt) && (
+                {(rental.startsAt || rental.endsAt) && (
                   <Text style={{ color: theme.muted, fontSize: 13 }}>
-                    Thời hạn: {primaryRental.startsAt ? dateTime(primaryRental.startsAt) : "—"} đến {primaryRental.endsAt ? dateTime(primaryRental.endsAt) : "—"}
+                    Thời hạn: {rental.startsAt ? dateTime(rental.startsAt) : "—"} đến {rental.endsAt ? dateTime(rental.endsAt) : "—"}
                   </Text>
                 )}
               </View>
 
               <Button
-                label={`Mở hợp đồng ${primaryRental.code}`}
+                label={`Mở hợp đồng ${rental.code}`}
                 icon={<FileText size={16} color={theme.primaryText} />}
                 onPress={() =>
                   router.push({
                     pathname: "/record/[kind]/[id]",
-                    params: { kind: "contracts", id: String(primaryRental.id) },
+                    params: { kind: "contracts", id: String(rental.id) },
                   })
                 }
               />
             </Card>
-          )}
+          ))}
 
           {/* Grouped Technical Specifications */}
           <VehicleProfileCard profile={row} />
+
+          {/* Inline Vehicle Photos & Registration Papers (Giống Web VehicleDetail) */}
+          {isAdminAccount(session?.user) && <InlineRecordMedia
+            target={{ entity: "vehicles", id: Number(id), kind: "vehicle", referenceId: Number(id) }}
+            title="Ảnh xe & Giấy tờ xe"
+            description="Xem và bổ sung ảnh hiện trạng xe hoặc giấy tờ xe (Cà vẹt chỉ quản trị viên quản lý)."
+            defaultCollapsed
+            readOnly={!row.canEdit}
+          />}
 
           {/* Counter Action Grid (Lưới tác vụ quầy 2 cột chuẩn Mobile & Web) */}
           <Card style={{ gap: 14, padding: 16 }}>
@@ -252,6 +305,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-editor/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.primary },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -270,6 +324,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-status-editor/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.border },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -288,6 +343,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.border },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -298,27 +354,6 @@ function VehicleProfile({ id }: { id: string }) {
                   </Text>
                 </Pressable>
               )}
-
-              {isAdminAccount(session?.user) && <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Giấy tờ xe & Cà vẹt"
-                onPress={() =>
-                  router.push({
-                    pathname: "/record-media/[entity]/[id]",
-                    params: { entity: "vehicles", id, kind: "vehicle", referenceId: id },
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.gridBtn,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
-                  pressed && { opacity: 0.75 },
-                ]}
-              >
-                <FileText size={22} color={theme.text} />
-                <Text style={[styles.gridBtnText, { color: theme.text }]}>
-                  Giấy tờ xe
-                </Text>
-              </Pressable>}
 
               <Pressable
                 accessibilityRole="button"
@@ -331,6 +366,7 @@ function VehicleProfile({ id }: { id: string }) {
                 }
                 style={({ pressed }) => [
                   styles.gridBtn,
+                  singleColumn && styles.fullWidth,
                   { backgroundColor: theme.surface, borderColor: theme.border },
                   pressed && { opacity: 0.75 },
                 ]}
@@ -348,6 +384,7 @@ function VehicleProfile({ id }: { id: string }) {
                   onPress={() => router.push({ pathname: "/vehicle-contracts/[id]", params: { id } })}
                   style={({ pressed }) => [
                     styles.gridBtn,
+                    singleColumn && styles.fullWidth,
                     { backgroundColor: theme.surface, borderColor: theme.border },
                     pressed && { opacity: 0.75 },
                   ]}
@@ -382,9 +419,9 @@ function VehicleProfile({ id }: { id: string }) {
           keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
-              refreshing={historyQuery.isRefetching}
+              {...historyPullRefresh}
               tintColor={theme.primary}
-              onRefresh={handleRefresh}
+              colors={[theme.primary]}
             />
           }
           ListHeaderComponent={
@@ -414,27 +451,9 @@ function VehicleProfile({ id }: { id: string }) {
               )}
               {historyQuery.data && !!historyQuery.data.rows.length && (
                 <FileExportButton
-                  label={`Tải Excel lịch sử xe (${historyQuery.data.rows.length})`}
+                  label={`Tải Excel lịch sử xe (${historyQuery.data.total})`}
                   disabled={historyQuery.isFetching}
-                  load={(signal) =>
-                    api!.exportWorkbook(
-                      {
-                        filename: `himoto-lich-su-xe-${id}`,
-                        headers: ["Thời điểm", "Sự kiện", "Biển số", "Cơ sở đi", "Cơ sở đến", "Vị trí", "Người thực hiện", "Ghi chú"],
-                        rows: (historyQuery.data?.rows || []).map((r) => [
-                          r.at || "",
-                          r.label,
-                          r.license || "",
-                          r.responsible_store || "",
-                          r.beneficiary_store || "",
-                          r.location || "",
-                          r.actor || "",
-                          r.note || "",
-                        ]),
-                      },
-                      signal,
-                    )
-                  }
+                  load={signal => api!.exportVehicleHistory(id, new URLSearchParams({ export: "1", action: historyAction, search: debouncedSearch }), signal)}
                 />
               )}
               {historyQuery.isError && <InlineError message={historyQuery.error.message} />}
@@ -442,8 +461,12 @@ function VehicleProfile({ id }: { id: string }) {
           }
           renderItem={({ item }) => (
             <Card style={{ gap: 8, padding: 14 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>
+              <View style={{
+                flexDirection: singleColumn ? "column" : "row",
+                alignItems: singleColumn ? "stretch" : "center",
+                gap: singleColumn ? 4 : 8,
+              }}>
+                <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: singleColumn ? 0 : 1 }}>
                   {item.label}
                 </Text>
                 <Text style={{ color: theme.muted, fontSize: 12 }}>
@@ -470,11 +493,11 @@ function VehicleProfile({ id }: { id: string }) {
               <VehicleChanges changes={item.changes} />
 
               {(!!item.telegram_event_id || (!!item.order_id && session!.user.permissions.includes("contracts.read"))) && (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
+                <View style={{ flexDirection: singleColumn ? "column" : "row", gap: 8, paddingTop: 2 }}>
                   {!!item.telegram_event_id && (
                     <Button
                       size="sm"
-                      equalWidth
+                      equalWidth={!singleColumn}
                       secondary
                       label={`Telegram #${item.telegram_event_id}`}
                       onPress={() =>
@@ -488,7 +511,7 @@ function VehicleProfile({ id }: { id: string }) {
                   {!!item.order_id && session!.user.permissions.includes("contracts.read") && (
                     <Button
                       size="sm"
-                      equalWidth
+                      equalWidth={!singleColumn}
                       secondary
                       label={`Mở HĐ #${item.order_id}`}
                       onPress={() =>
@@ -620,6 +643,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: 8,
   },
   actionGrid: {
     flexDirection: "row",
@@ -638,8 +662,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   gridBtnText: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: "600",
     textAlign: "center",
   },
+  fullWidth: { width: "100%", flexDirection: "row", minHeight: 56 },
 });

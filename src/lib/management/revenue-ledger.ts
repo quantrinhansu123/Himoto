@@ -1,5 +1,5 @@
-export const REVENUE_LEDGER_CATEGORIES={rental:'Thu tiền thuê',renewal:'Thu gia hạn',late:'Thu phí trả muộn',early:'Hoàn tiền thuê',deposit:'Thu cọc',deposit_refund:'Hoàn cọc',repair:'Thu phí sửa chữa',extra:'Thu khác',unclassified:'Chưa phân loại'} as const;
-export const REVENUE_LEDGER_METHODS={cash:'Tiền mặt',personal:'TK cá nhân',company:'TK công ty',mixed:'Chưa tách TM / CK',unknown:'Chưa rõ hình thức'} as const;
+export const REVENUE_LEDGER_CATEGORIES={rental:'Thu tiền thuê',renewal:'Thu gia hạn',late:'Thu phí trả muộn',early:'Hoàn tiền thuê',deposit:'Thu cọc',deposit_refund:'Hoàn cọc',deposit_offset:'Khấu trừ cọc',repair:'Thu phí sửa chữa',extra:'Thu khác',unclassified:'Chưa phân loại'} as const;
+export const REVENUE_LEDGER_METHODS={cash:'Tiền mặt',personal:'TK cá nhân',company:'TK công ty',deposit_offset:'Trừ vào cọc',mixed:'Chưa tách TM / CK',unknown:'Chưa rõ hình thức'} as const;
 export type RevenueLedgerCategory=keyof typeof REVENUE_LEDGER_CATEGORIES;
 export type RevenueLedgerMethod=keyof typeof REVENUE_LEDGER_METHODS;
 export interface RevenueLedgerRow {

@@ -5,6 +5,7 @@ export type MobileLifecycleAction = typeof mobileLifecycleActions[number];
 export interface MobileLifecycleInput { action: MobileLifecycleAction; revision: string; at: string; note: string; confirmed: true; hold_until?: string; vehicle_ids?: number[]; resume_end?: string }
 export interface MobileLifecycleContext {
   id: number; code: string; status: string; revision: string; ownership: boolean; overdue: boolean;
+  rentalType?: string; contractTypeName?: string;
   items: { id: number; vehicleId: number; name: string; license: string; startsAt: string | null; endsAt: string | null; completedAt: string | null; reconciled: boolean }[];
   allReturned: boolean; returnedCount: number; totalAmount: number | null; rentalPaid: number | null; remaining: number | null; depositHeld: number; overpayment: number | null;
   settled: boolean; settlementNote: string; heldAt: string | null; holdUntil: string | null; holdExpired: boolean; resumeVehicleCount: number;
@@ -25,6 +26,7 @@ const revision = (v: unknown) => typeof v === 'string' && /^[1-9]\d{0,19}$/.test
 const stamp = (v: unknown) => text(v) && Number.isFinite(Date.parse(v));
 export function isMobileLifecycleContext(v: unknown): v is MobileLifecycleContext {
   return object(v) && id(v.id) && text(v.code) && text(v.status) && revision(v.revision) &&
+    (v.rentalType === undefined || text(v.rentalType)) && (v.contractTypeName === undefined || text(v.contractTypeName)) &&
     ['ownership', 'overdue', 'allReturned', 'settled', 'holdExpired', 'completedFromHold'].every(k => typeof v[k] === 'boolean') &&
     ['totalAmount', 'rentalPaid', 'remaining', 'overpayment', 'waivedAmount'].every(k => amount(v[k])) && nonnegative(v.depositHeld) && nonnegative(v.returnedCount) && nonnegative(v.resumeVehicleCount) && text(v.settlementNote) &&
     ['heldAt', 'holdUntil', 'suggestedResumeEnd'].every(k => v[k] === null || validDraftTime(v[k])) &&

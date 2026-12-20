@@ -11,21 +11,21 @@ import { Button, Card, InfoBanner, InlineError, KeyValueRow, StateView, StatusBa
 import { ConfirmEdit } from './editor-sheet';
 import { RecordVideoPlayer } from './record-video-player';
 
-export function RecordVideoReceipt({id}:{id:string}) {
+export function RecordVideoReceipt({id,receiptKey}:{id:string;receiptKey?:string}) {
   const {api,session}=useSession();
   if(!api||!session||!/^[1-9]\d{0,14}$/.test(id))return <StateView title="Không mở được phiếu video" message="Mở lại từ Tài khoản hoặc hồ sơ hợp đồng."/>;
-  return <Receipt key={[api.origin,session.token,session.user.storeId,session.user.allStores,id].join('|')} id={Number(id)}/>;
+  return <Receipt key={[api.origin,session.token,session.user.storeId,session.user.allStores,id].join('|')} id={Number(id)} receiptKey={receiptKey}/>;
 }
-function Receipt({id}:{id:number}) {
+function Receipt({id,receiptKey}:{id:number;receiptKey?:string}) {
   const {api,session}=useSession(),theme=useTheme(),cache=useQueryClient(),operation=videoOperation(id);
   const scope=useMemo(()=>({origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores}),[api,session]);
   const [key,setKey]=useState<string|null>(null),[receipt,setReceipt]=useState<MobileVideoReceipt|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[confirm,setConfirm]=useState(false),[epoch,setEpoch]=useState(0);
-  const alive=useRef(false),running=useRef(false);
+  const alive=useRef(false),running=useRef(false),loadedKey=useRef<string|null>(receiptKey && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receiptKey) ? receiptKey : null);
   const verify=useCallback((value:MobileVideoReceipt)=>{if(value.actorId!==scope.userId||value.id!==id)throw Error('Phiếu không khớp hồ sơ hoặc người lưu. Giữ mã để đối chiếu.');},[id,scope.userId]);
   const load=useCallback(async()=>{
     if(!api||running.current)return;running.current=true;setBusy(true);setError('');
-    try{const pending=await pendingWrites.lookup(scope,operation);if(!alive.current)return;setKey(pending);setReceipt(null);
-      if(pending){const found=await api.videoReceipt(pending);if(!alive.current)return;if(found.receipt)verify(found.receipt);setReceipt(found.receipt);}
+    try{const pending=loadedKey.current || await pendingWrites.lookup(scope,operation);if(!alive.current)return;setKey(pending);setReceipt(null);
+      if(pending){const found=await api.videoReceipt(pending);if(!alive.current)return;if(found.receipt){verify(found.receipt);loadedKey.current=pending;await pendingWrites.complete(scope,operation,pending).catch(()=>{});}setReceipt(found.receipt);}
     }catch(cause){if(alive.current)setError((cause as Error).message);}finally{running.current=false;if(alive.current)setBusy(false);}
   },[api,scope,operation,verify]);
   useFocusEffect(useCallback(()=>{alive.current=true;void load();return()=>{alive.current=false;};},[load]));

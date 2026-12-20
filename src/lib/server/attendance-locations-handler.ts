@@ -1,12 +1,15 @@
 import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
-import { isAdminAccount } from '@/lib/management/permissions';
+import { canConfigureAttendance, isAdminAccount, isRestrictedCallRole } from '@/lib/management/permissions';
 import { ownerDatabase } from './himoto-database';
 import type { SessionUser } from './management-session';
 import { failureResponse } from './public-failure';
 
 const error = (message: string, status: number) => NextResponse.json({ status: 'error', message }, { status });
 export async function handleAttendanceLocations(request: NextRequest, user: SessionUser) {
+  if (isRestrictedCallRole(user) || !canConfigureAttendance(user)) {
+    return error('Tài khoản không có quyền cài đặt vị trí chấm công.', 403);
+  }
   const scope = [isAdminAccount(user) || user.scope_all === true, user.store_id ?? null];
   try {
     if (request.method === 'GET') {

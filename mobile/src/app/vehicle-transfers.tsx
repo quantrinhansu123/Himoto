@@ -7,8 +7,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Search, SlidersHorizontal, X } from "lucide-react-native";
 import { dutyToday } from "../../../shared/mobile-duty-roster";
 import { useSession } from "@/providers/session";
+import { useGlobalBranch } from "@/providers/branch";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, useTheme } from "@/theme";
 import { Button, Card, Chip, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { ChoiceField } from "@/components/form-fields";
@@ -20,8 +22,14 @@ const actionBadgeStatus = (action: string) =>
 
 function TransferHistory() {
   const { api, session } = useSession(), theme = useTheme(), workspace = useWorkspace();
+  const canReadAll = Boolean(session?.user.allStores || session?.user.allStoresRead);
+  const defaultStore = canReadAll ? "all" : String(session?.user.storeId || "all");
+  const { selectedStore: globalStore } = useGlobalBranch(defaultStore);
+  const initialStore = canReadAll ? (globalStore || defaultStore) : defaultStore;
   const [from, setFrom] = useState(dutyToday), [to, setTo] = useState(dutyToday), [page, setPage] = useState(1);
-  const [store, setStore] = useState("all"), [fromStore, setFromStore] = useState(""), [toStore, setToStore] = useState(""), [action, setAction] = useState("");
+  const [storeOverride, setStoreOverride] = useState<string | null>(null), [fromStore, setFromStore] = useState(""), [toStore, setToStore] = useState(""), [action, setAction] = useState("");
+  const store = storeOverride ?? initialStore;
+  const setStore = (value: string) => setStoreOverride(value);
   const [input, setInput] = useState(""), [filters, setFilters] = useState(false), search = useDebouncedValue(input);
   const listRef = useRef<FlatList<NonNullable<typeof query.data>["rows"][number]>>(null);
   const validDates = !!from && !!to && from <= to, allowed = session!.user.permissions.includes("vehicles.read");
@@ -30,9 +38,11 @@ function TransferHistory() {
     queryFn: ({ signal }) => api!.transferHistory(new URLSearchParams({ from, to, page: String(page), store, from_store: fromStore, to_store: toStore, action, search }).toString(), signal),
     enabled: allowed && validDates,
   });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem điều chuyển" />;
   const stores = workspace.data?.stores.map(row => ({ value: String(row.id), label: row.name })) || [];
-  const filterCount = Number(store !== "all") + Number(!!fromStore) + Number(!!toStore) + Number(!!action);
+  const today = dutyToday();
+  const filterCount = Number(store !== initialStore) + Number(!!fromStore) + Number(!!toStore) + Number(from !== today || to !== today);
   function change(setter: (value: string) => void, value: string) { setter(value); setPage(1); }
 
   return (
@@ -43,7 +53,7 @@ function TransferHistory() {
         keyExtractor={row => String(row.id)}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, width: "100%", maxWidth: 760, alignSelf: "center" }}
-        refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
         ListHeaderComponent={<View style={{ gap: 11 }}>
           <Text style={{ color: theme.muted, fontSize: 13 }}>
             {query.data ? `${query.data.total}/${query.data.scopeCount} sự kiện · ${query.data.from.split("-").reverse().join("/")} → ${query.data.to.split("-").reverse().join("/")}` : "Theo dõi chuyển, nhận, từ chối và hủy điều chuyển xe"}
@@ -61,7 +71,7 @@ function TransferHistory() {
                 autoCorrect={false}
                 style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
               />
-              {!!input && <Pressable onPress={() => change(setInput, "")} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+              {!!input && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => change(setInput, "")} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
             </View>
             <Pressable
               accessibilityRole="button"
@@ -94,7 +104,7 @@ function TransferHistory() {
             <ChoiceField label="Cơ sở chuyển đi" value={fromStore} choices={[{ value: "", label: "Tất cả cơ sở đi" }, ...stores]} onChange={value => change(setFromStore, value)} searchable />
             <ChoiceField label="Cơ sở nhận đến" value={toStore} choices={[{ value: "", label: "Tất cả cơ sở đến" }, ...stores]} onChange={value => change(setToStore, value)} searchable />
             <FilteredListExport kind="transfers" filters={new URLSearchParams({ from, to, store, from_store: fromStore, to_store: toStore, action, search }).toString()} disabled={!validDates || query.isFetching || query.isError || !query.data?.total || input !== search} />
-            <Button size="sm" secondary label="Đặt lại bộ lọc" onPress={() => { setFrom(dutyToday()); setTo(dutyToday()); setStore("all"); setFromStore(""); setToStore(""); setAction(""); setInput(""); setPage(1); }} />
+            <Button size="sm" secondary label="Đặt lại bộ lọc" onPress={() => { setFrom(dutyToday()); setTo(dutyToday()); setStoreOverride(null); setFromStore(""); setToStore(""); setAction(""); setInput(""); setPage(1); }} />
           </Card>}
           {!validDates && <InlineError message="Chọn đủ ngày; ngày kết thúc phải từ ngày bắt đầu trở đi." />}
           {workspace.isError && <><InlineError message="Chưa tải được danh sách cơ sở." /><Button size="sm" secondary label="Tải lại cơ sở" onPress={() => { void workspace.refetch(); }} /></>}
@@ -102,7 +112,9 @@ function TransferHistory() {
         </View>}
         renderItem={({ item }) => <Card style={{ gap: 8, padding: 13 }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>{item.license || item.vehicle_name}</Text>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "800", flex: 1 }}>
+              {item.license && item.vehicle_name ? `${item.license} · ${item.vehicle_name}` : item.license || item.vehicle_name}
+            </Text>
             <StatusBadge status={actionBadgeStatus(item.action)} label={item.label} />
           </View>
           <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: "700" }}>{item.from_store || "Chưa rõ CS đi"} → {item.to_store || "Chưa rõ CS đến"}</Text>
@@ -114,9 +126,11 @@ function TransferHistory() {
           <VehicleChanges changes={item.changes} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
             <Button size="sm" equalWidth secondary label="Mở hồ sơ xe" onPress={() => router.push({ pathname: "/vehicle/[id]", params: { id: String(item.vehicle_id) } })} />
-            <Button size="sm" equalWidth secondary label="Điều chuyển" onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id: String(item.vehicle_id) } })} />
-            {(item.action === 'transfer' || item.action === 'receive') && (
-              <Button size="sm" equalWidth secondary label="Telegram" onPress={() => router.push({ pathname: '/transfer-telegram/[id]/[eventId]', params: { id: String(item.vehicle_id), eventId: String(item.id) } })} />
+            {session!.user.permissions.some(p => p === "vehicles.transfer" || p === "vehicles.receive") && (
+              <Button size="sm" equalWidth secondary label="Điều chuyển" onPress={() => router.push({ pathname: "/vehicle-transfer-editor/[id]", params: { id: String(item.vehicle_id) } })} />
+            )}
+            {!!item.telegram_event_id && (
+              <Button size="sm" equalWidth secondary label="Telegram" onPress={() => router.push({ pathname: '/transfer-telegram/[id]/[eventId]', params: { id: String(item.vehicle_id), eventId: String(item.telegram_event_id) } })} />
             )}
           </View>
         </Card>}

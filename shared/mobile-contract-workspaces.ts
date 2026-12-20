@@ -10,12 +10,24 @@ export const CONTRACT_WORKSPACES = [
   { key: "vat", title: "Hợp đồng VAT", description: "Hợp đồng có khoản thu vào tài khoản công ty để chuẩn bị chứng từ VAT." },
   { key: "backfill", title: "Nhập bổ sung giao dịch", description: "Hợp đồng đã có, gồm hồ sơ đã kết thúc, để bổ sung đúng giao dịch thực tế." },
 ] as const;
+export const MOBILE_OVERDUE_BUCKETS = [
+  { key: "traditional-overdue", label: "Thuê thường · Quá hạn" },
+  { key: "traditional-3", label: "Thuê thường · Trên 3 ngày" },
+  { key: "traditional-10", label: "Thuê thường · Trên 10 ngày" },
+  { key: "traditional-bad-debt", label: "Thuê thường · Nợ xấu" },
+  { key: "ownership-overdue", label: "Thuê sở hữu · Quá hạn" },
+  { key: "ownership-1-5", label: "Thuê sở hữu · 1–5 ngày" },
+  { key: "ownership-6-15", label: "Thuê sở hữu · 6–15 ngày" },
+  { key: "ownership-15-plus", label: "Thuê sở hữu · Trên 15 ngày" },
+  { key: "ownership-bad-debt", label: "Thuê sở hữu · Nợ xấu" },
+] as const;
 export type MobileContractScope = typeof CONTRACT_WORKSPACES[number]["key"];
 export function contractWorkspace(value: unknown) {
   return CONTRACT_WORKSPACES.find(item => item.key === value);
 }
 export interface MobileContractMonitoring {
   rentalType: string;
+  hasBillingPlan?: boolean;
   contractTypeName: string;
   nextDueAt: string;
   overdueAt: string;
@@ -33,6 +45,7 @@ export function isContractMonitoring(value: unknown): value is MobileContractMon
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
   return ["rentalType", "contractTypeName", "nextDueAt", "overdueAt"].every(key => typeof row[key] === "string")
+    && (row.hasBillingPlan === undefined || typeof row.hasBillingPlan === "boolean")
     && ["dueAmount", "rentalDebt", "lateFeeEstimate", "overdueMinutes", "companyPaidAmount"].every(key => row[key] === null || typeof row[key] === "number" && Number.isFinite(row[key]) && Number(row[key]) >= 0)
     && typeof row.collectionOverdue === "boolean" && ["payment", "return"].includes(String(row.basis))
     && (row.overdueDueAt === undefined || typeof row.overdueDueAt === "string");

@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useSession } from '@/providers/session';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
 import { Button, Card, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 
@@ -27,6 +28,8 @@ export default function ClientErrorsScreen() {
     retry: false,
   });
 
+  const pullRefresh = usePullToRefresh(() => query.refetch());
+
   if (!isAdmin) {
     return (
       <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -48,8 +51,7 @@ export default function ClientErrorsScreen() {
         }}
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching}
-            onRefresh={() => { void query.refetch(); }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }

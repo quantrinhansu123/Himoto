@@ -8,7 +8,7 @@ type Database = Pick<PoolClient, 'query'>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function localTime(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) &&
-    Number.isFinite(Date.parse(value + '+07:00')) && new Date(Date.parse(value + '+07:00') + 7 * 3600000).toISOString().slice(0, 16) === value;
+    Number.isFinite(Date.parse(value + ':00+07:00')) && new Date(Date.parse(value + ':00+07:00') + 7 * 3600000).toISOString().slice(0, 16) === value;
 }
 export function parseBatteryAction(raw: unknown): BatteryActionInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new BatteryContractError('Thao tác hợp đồng pin chưa hợp lệ.');
@@ -19,7 +19,7 @@ export function parseBatteryAction(raw: unknown): BatteryActionInput {
     typeof b.note !== 'string' || b.note.trim().length > 2000) throw new BatteryContractError('Kiểm tra thao tác, phiên bản và ghi chú hợp đồng pin.');
   const common = { revision: b.revision, request_id: b.request_id.toLowerCase(), note: b.note.trim() };
   if (b.action === 'return') {
-    if (!localTime(b.returned_at) || Date.parse(b.returned_at + '+07:00') > Date.now() + 60000) throw new BatteryContractError('Ngày giờ nhận lại pin / sạc chưa hợp lệ hoặc ở tương lai.');
+    if (!localTime(b.returned_at) || Date.parse(b.returned_at + ':00+07:00') > Date.now() + 60000) throw new BatteryContractError('Ngày giờ nhận lại pin / sạc chưa hợp lệ hoặc ở tương lai.');
     return { ...common, action: 'return', returned_at: b.returned_at };
   }
   if (!Number.isSafeInteger(b.amount) || Number(b.amount) < (b.action === 'collect_renewal' ? 1 : 0) || Number(b.amount) > 1e12) throw new BatteryContractError('Phí gia hạn phải là số nguyên không âm, tối đa 1.000 tỷ đồng.');
@@ -28,7 +28,7 @@ export function parseBatteryAction(raw: unknown): BatteryActionInput {
     const r = b.receipt as Record<string, unknown>;
     if (!r || typeof r !== 'object' || Array.isArray(r) || Object.keys(r).some(k => !['method', 'account_id', 'paid_at'].includes(k)) ||
       !['cash', 'transfer', 'company_transfer'].includes(String(r.method)) || !Number.isSafeInteger(r.account_id) || Number(r.account_id) <= 0 ||
-      !localTime(r.paid_at) || Date.parse(r.paid_at + '+07:00') > Date.now() + 60000 || Number(b.amount) <= 0) throw new BatteryContractError('Kiểm tra hình thức, tài khoản và thời điểm đã thực nhận tiền.');
+      !localTime(r.paid_at) || Date.parse(r.paid_at + ':00+07:00') > Date.now() + 60000 || Number(b.amount) <= 0) throw new BatteryContractError('Kiểm tra hình thức, tài khoản và thời điểm đã thực nhận tiền.');
     receipt = { method: r.method as BatteryReceipt['method'], account_id: Number(r.account_id), paid_at: r.paid_at };
   }
   if (b.action === 'collect_renewal') {

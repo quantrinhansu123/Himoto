@@ -11,6 +11,7 @@ import { ChoiceField } from '@/components/form-fields';
 import { EditorSheet } from '@/components/editor-sheet';
 import { FileExportButton } from '@/components/file-export-button';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useScreenActive } from '@/hooks/use-screen-active';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useGlobalBranch } from '@/providers/branch';
@@ -62,10 +63,12 @@ function CollectionReport() {
     }
   }
 
+  const pullRefresh = usePullToRefresh(() => query.refetch());
+
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
     <FlatList data={rows} keyExtractor={row => String(row.id)} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-      refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); }} tintColor={theme.primary} />}
+      refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 11 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <Text style={{ color: theme.muted, fontSize: 13, flex: 1 }}>
@@ -88,10 +91,10 @@ function CollectionReport() {
               autoCorrect={false}
               style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
             />
-            {!!search && <Pressable onPress={() => setSearch('')} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+            {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => setSearch('')} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Chọn PGD và xuất Excel" onPress={() => setFiltersOpen(v => !v)} style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || store !== 'all' ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || store !== 'all' ? theme.tint : theme.surface, alignItems: 'center', justifyContent: 'center' }}>
-            <SlidersHorizontal size={18} color={filtersOpen || store !== 'all' ? theme.primary : theme.text} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Chọn PGD và xuất Excel" onPress={() => setFiltersOpen(v => !v)} style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: filtersOpen || store !== defaultStore ? theme.primary : theme.controlBorder, backgroundColor: filtersOpen || store !== defaultStore ? theme.tint : theme.surface, alignItems: "center", justifyContent: "center" }}>
+            <SlidersHorizontal size={18} color={filtersOpen || store !== defaultStore ? theme.primary : theme.text} />
           </Pressable>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
@@ -122,7 +125,7 @@ function CollectionReport() {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
             <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: '800' }}>{item.code}</Text>
-            <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{item.customer}</Text>
+            <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{item.customer}</Text>
           </View>
           <StatusBadge status="overdue" label={`Trễ ${item.days} ngày`} />
         </View>
@@ -130,13 +133,14 @@ function CollectionReport() {
           <KeyValueRow label="Nợ đến hạn" strong valueColor={theme.danger} value={money(item.amount)} />
           {item.late_fee !== null && <KeyValueRow label="Phí trễ tạm tính" value={money(item.late_fee)} />}
           <KeyValueRow label="Biển số / PGD" value={`${item.vehicle || 'Chưa có BS'} · ${item.store_name}`} />
+          {!!item.started_at && <KeyValueRow label="Ngày thuê" value={dateTime(item.started_at)} />}
           <KeyValueRow label="Hạn trả / GPS" value={`${dateTime(item.due_at)} · ${item.gps.map(state => GPS_STATE_LABELS[state] ?? state).join(', ') || '—'}`} />
           <KeyValueRow label="Xử lý" value={`${CONTACT_STATUSES[item.followup.contact_status]} · ${HANDLING_STATUSES[item.followup.handling_status]}`} />
           {!!(item.followup.customer_condition || item.customer_status) && <KeyValueRow label="Tình trạng" value={item.followup.customer_condition || item.customer_status} />}
         </View>
-        {!!item.followup.notes && <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }} numberOfLines={3}>{item.followup.notes}</Text>}
+        {!!item.followup.notes && <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>{item.followup.notes}</Text>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 2 }}>
-          <Button size="sm" equalWidth secondary={!(user.permissions.includes('contracts.draft') || user.permissions.includes('finance.write'))} label={user.permissions.includes('contracts.draft') || user.permissions.includes('finance.write') ? 'Cập nhật xử lý' : 'Xem ghi chú'} onPress={() => router.push({ pathname: '/collection-followup/[id]', params: { id: String(item.id) } })} />
+          <Button size="sm" equalWidth secondary={!user.permissions.includes('contracts.draft')} label={user.permissions.includes('contracts.draft') ? 'Cập nhật xử lý' : 'Xem ghi chú'} onPress={() => router.push({ pathname: '/collection-followup/[id]', params: { id: String(item.id) } })} />
           <Button size="sm" equalWidth secondary label="Mở HĐ" onPress={() => router.push({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id: String(item.id) } })} />
           {!!item.phone && <Button size="sm" secondary icon={<Phone size={13} color={theme.text} />} label="Gọi" onPress={() => call(item.phone)} />}
         </View>

@@ -157,7 +157,7 @@ export default function Login() {
         >
           <View style={styles.top}>
             <View style={{ alignSelf: "center" }}>
-              <Brand />
+              <Brand highlight />
             </View>
             <Text style={[styles.eyebrow, { color: theme.muted }]}>
               KHÔNG GIAN LÀM VIỆC
@@ -295,7 +295,6 @@ export default function Login() {
                 />
                 <View style={styles.quickMeta}>
                   <Text
-                    numberOfLines={1}
                     style={{ color: theme.muted, fontSize: 12.5, flex: 1 }}
                   >
                     Đã lưu:{" "}

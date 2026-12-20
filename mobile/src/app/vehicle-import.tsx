@@ -81,17 +81,22 @@ function Importer() {
               load={(signal) =>
                 api!.exportWorkbook(
                   {
-                    filename: 'himoto-kiem-tra-excel-xe',
-                    headers: ['Dòng', 'Trạng thái', 'Biển số', 'Tên xe', 'Hãng', 'Màu', 'Cơ sở', 'Lỗi / Cảnh báo'],
+                    filename: 'himoto-kiem-tra-nhap-xe',
+                    headers: ['Dòng', 'ID', 'Tên xe', 'Biển số', 'Màu sắc', 'Loại / hãng', 'Năm', 'Số khung', 'Số máy', 'Số km', 'Cơ sở trong file', 'Trạng thái trong file', 'Kết quả'],
                     rows: visible.map((r) => [
                       r.rowNumber,
-                      r.state === 'skipped' ? 'Bỏ qua' : r.state === 'invalid' ? 'Lỗi' : r.action === 'update' ? 'Cập nhật' : 'Thêm mới',
-                      r.values.license || '',
+                      r.targetId || r.values.id || 'Mới',
                       r.values.name || '',
-                      r.values.brand || '',
+                      r.values.license || '',
                       r.values.color || '',
+                      `${r.values.type || ''} / ${r.values.brand || ''}`,
+                      r.values.year || '',
+                      r.values.chassis || '',
+                      r.values.engine || '',
+                      r.values.odometer || '',
                       r.values.store || '',
-                      [...r.errors, ...r.warnings].join('; '),
+                      r.values.status || '',
+                      [r.state === 'skipped' ? 'Bỏ qua' : r.state === 'invalid' ? 'Lỗi' : r.action === 'update' ? 'Cập nhật' : 'Thêm mới', ...r.errors, ...r.warnings].join(' · '),
                     ]),
                   },
                   signal,

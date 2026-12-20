@@ -90,7 +90,7 @@ function LedgerTable({
                           <summary>Thông tin phiếu</summary>
                           <dl>
                             <div><dt>Cơ sở</dt><dd>{row.store_name || 'Chưa ghi nhận'}</dd></div>
-                            <div><dt>NVKD</dt><dd>{row.staff_name || 'Chưa phân công'}</dd></div>
+                            <div><dt>Ghi nhận cho</dt><dd>{row.staff_name || 'Chưa phân công'}</dd></div>
                             <div><dt>Người ghi nhận</dt><dd>{row.actor_name || 'Chưa ghi nhận'}</dd></div>
                             <div><dt>Ghi chú</dt><dd>{row.note || '—'}</dd></div>
                           </dl>

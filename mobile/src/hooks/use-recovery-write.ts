@@ -4,8 +4,11 @@ import {router,usePreventRemove} from 'expo-router';
 import {useQueryClient} from '@tanstack/react-query';
 import type {MobileRecoveryRecordInput} from '../../../shared/mobile-bad-debt-recovery';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {contractReturnOperations,lookupContractReturnPending} from '@/lib/contract-return-pending';
+import {haptics} from '@/lib/haptics';
 import {useSession} from '@/providers/session';
+import {toast} from '@/components/toast';
 
 export function useRecoveryWrite(id:string,dirty:boolean) {
   const {api,session}=useSession(),cache=useQueryClient(),operation='return.recover:'+id;
@@ -31,18 +34,30 @@ export function useRecoveryWrite(id:string,dirty:boolean) {
     }).catch(cause=>{if(!cancelled&&alive.current){setError((cause as Error).message);setChecking(false);}});
     return()=>{cancelled=true;};
   },[api,scope,operation]);
-  function openReceipt(){disablePrevention();router.replace({pathname:'/recovery/[id]',params:{id}});}
+  function openReceipt(receiptKey?: string){disablePrevention();router.replace({pathname:'/recovery/[id]',params:{id,...(receiptKey ? { receiptKey } : {})}});}
   async function submit(input:MobileRecoveryRecordInput){
     if(!api||!scope||!checked||key||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');
+    let reservedKey:string|null=null;
     try{
       const pending=await pendingWrites.reserveExclusive(scope,operation,contractReturnOperations(id),()=>uuid.v4().toLowerCase());
       if(!alive.current)return;
       if(pending.operation!==operation){setChecked(false);throw Error('Còn thao tác trả, đổi hoặc thu hồi xe chưa rõ kết quả. Vào Tài khoản để đối chiếu.');}
       setKey(pending.key);if(!pending.created)return;
+      reservedKey=pending.key;
       await api.recordRecovery(id,input,pending.key);
-      if(alive.current)openReceipt();
-    }catch(cause){if(alive.current)setError((cause as Error).message);}
+      await pendingWrites.complete(scope,operation,pending.key).catch(()=>{});
+      if(alive.current){
+        for(const queryKey of [['recovery-preparation'],['return-preparation'],['swap-preparation'],['record'],['catalogue'],['contract-history']])void cache.invalidateQueries({queryKey});
+        disablePrevention();
+        haptics.success();
+        toast.success('Đã ghi nhận thu hồi xe nợ xấu.');
+        router.dismissTo({pathname:'/record/[kind]/[id]',params:{kind:'contracts',id}});
+      }
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(alive.current)setKey(null);}
+      if(alive.current)setError((cause as Error).message);
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve():Promise<boolean>{

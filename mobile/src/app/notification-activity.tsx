@@ -4,6 +4,7 @@ import {router} from 'expo-router';
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {activityLabel} from '../../../shared/mobile-activity';
 import {useSession} from '@/providers/session';
+import {usePullToRefresh} from '@/hooks/use-pull-to-refresh';
 import {useTheme} from '@/theme';
 import {Button,Card,InlineError,KeyValueRow,SkeletonList,StateView} from '@/components/ui';
 
@@ -12,8 +13,9 @@ export default function NotificationActivity(){
   const query=useInfiniteQuery({queryKey:['notifications','activity',session?.user.id],enabled:!!api,
     initialPageParam:null as number|null,queryFn:({pageParam,signal})=>api!.notificationActivity(pageParam,signal),
     getNextPageParam:last=>last.nextBefore??undefined});
+  const pullRefresh=usePullToRefresh(()=>query.refetch());
   const rows=[...new Map(query.data?.pages.flatMap(page=>page.rows).map(row=>[row.id,row])).values()];
-  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><FlatList data={rows} keyExtractor={row=>String(row.id)} contentContainerStyle={{padding:16,paddingBottom:36,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}} refreshControl={<RefreshControl refreshing={query.isRefetching&&!query.isFetchingNextPage} onRefresh={()=>{void query.refetch();}} tintColor={theme.primary}/> }
+  return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><FlatList data={rows} keyExtractor={row=>String(row.id)} contentContainerStyle={{padding:16,paddingBottom:36,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary}/> }
     ListHeaderComponent={<View style={{gap:6}}>
     <Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>Sự kiện trong 7 ngày theo quyền và cơ sở của tài khoản.</Text>
     {query.isError&&!!rows.length&&<InlineError message="Chưa cập nhật được sự kiện. Đang giữ danh sách đã tải."/>}

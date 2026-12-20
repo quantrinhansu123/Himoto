@@ -9,7 +9,8 @@ import { BATTERY_STATUSES, batteryStatusLabel } from "../../../shared/mobile-bat
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { useTheme, money } from "@/theme";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { useTheme, money, dateTime } from "@/theme";
 import { Button, Card, Chip, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView, StatusBadge } from "@/components/ui";
 import { ChoiceField } from "@/components/form-fields";
 
@@ -18,7 +19,7 @@ function List({ source }: { source: string }) {
   const workspace = useWorkspace();
   const theme = useTheme();
   const canReadAll = Boolean(session!.user.allStores || session!.user.allStoresRead);
-  const [store, setStore] = useState(session!.user.allStores ? '' : String(session!.user.storeId || ''));
+  const [store, setStore] = useState(canReadAll ? '' : String(session!.user.storeId || ''));
   const [status, setStatus] = useState('');
   const [input, setInput] = useState('');
   const search = useDebouncedValue(input);
@@ -30,6 +31,7 @@ function List({ source }: { source: string }) {
   const params = new URLSearchParams({ ...source ? { vehicle_contract_id: source } : store ? { store_id: store } : {}, status, search, page: String(page) }).toString();
   const query = useQuery({ queryKey: ['batteries', session!.user.id, session!.user.allStoresRead, params], queryFn: ({ signal }) => api!.batteries(params, signal), enabled: allowed, retry: false });
   const filterStores = (canReadAll && workspace.data?.stores.length ? workspace.data.stores : options.data?.stores || []).filter(s => canReadAll || s.id === session!.user.storeId);
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không có quyền xem hợp đồng pin / sạc" />;
 
   return (
@@ -38,7 +40,7 @@ function List({ source }: { source: string }) {
         ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }}
-        refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13 }}>
           {query.data ? `${query.data.scopeCount} hợp đồng trong phạm vi` : 'Đang tải…'}{source ? ` · HĐ xe #${source}` : ''}
@@ -67,7 +69,7 @@ function List({ source }: { source: string }) {
               autoCorrect={false}
               style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
             />
-            {!!input && <Pressable onPress={() => { setInput(''); setPage(1); }} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
+            {!!input && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => { setInput(''); setPage(1); }} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
           </View>
           <Pressable
             accessibilityRole="button"
@@ -80,7 +82,7 @@ function List({ source }: { source: string }) {
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-          <Chip label="Tất cả" selected={status === ''} onPress={() => { setStatus(''); setPage(1); }} />
+          <Chip label="Tất cả" count={query.data?.scopeCount} selected={status === ''} onPress={() => { setStatus(''); setPage(1); }} />
           {BATTERY_STATUSES.map(s => (
             <Chip
               key={s.value}
@@ -112,12 +114,15 @@ function List({ source }: { source: string }) {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
                     <Text style={{ color: theme.primary, fontSize: 13.5, fontWeight: '800' }}>{r.code}</Text>
-                    <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{r.customer_name}</Text>
+                    <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700', flexShrink: 1 }}>{r.customer_name}</Text>
                   </View>
                   <StatusBadge status={r.status} label={batteryStatusLabel(r.status)} />
                 </View>
                 <View style={{ gap: 2 }}>
                   <KeyValueRow label="Pin / Biển số" value={[r.battery_name, r.vehicle_license].filter(Boolean).join(' · ')} />
+                  {!!r.customer_phone && <KeyValueRow label="SĐT khách" value={r.customer_phone} />}
+                  <KeyValueRow label="Thời hạn" value={`${r.starts_at ? dateTime(r.starts_at) : '—'} → ${r.ends_at ? dateTime(r.ends_at) : '—'}`} />
+                  {!!r.vehicle_contract_code && <KeyValueRow label="HĐ xe liên kết" value={r.vehicle_contract_code} />}
                   <KeyValueRow label="Cơ sở" value={r.store_name} />
                   <KeyValueRow label="Giá thuê" strong value={r.rent_price === null ? 'Chưa ghi' : `${money(r.rent_price)} / ${r.price_unit}`} />
                 </View>

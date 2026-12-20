@@ -1,22 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
 import { useTheme } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from "@/components/ui";
+import { ConfirmEdit } from "@/components/editor-sheet";
 import { VehicleProfileCard } from "@/components/vehicle-profile-card";
 import {RecordPhotoBatch} from '@/components/record-photo-batch';
 import {bindStagedPhotos,completeStagedPhotos} from '@/lib/staged-photo-work';
 function VehicleResult({ requestKey,savePhotos }: { requestKey: string;savePhotos:boolean }) {
   const { api, session } = useSession(), theme = useTheme(), alive = useRef(true);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const[photosPending,setPhotosPending]=useState(true);
+  const [photosPending, setPhotosPending] = useState(true);
+  const [exitAction, setExitAction] = useState<(() => void) | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const allowed = /^[0-9a-f-]{36}$/.test(requestKey) && session!.user.permissions.includes("vehicles.read");
   const query = useQuery({ queryKey: ["vehicle-result", session!.user.id, requestKey], queryFn: async({ signal }) => {const result=await api!.vehicleResult(requestKey, signal);const photoBatchId=result.operation==='vehicle.create'?await bindStagedPhotos({origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores},result.receipt.id,requestKey):null;return{...result,photoBatchId};}, enabled: allowed });
+  const disableExitGuard = usePreventRemove(
+    Boolean(query.data?.photoBatchId && photosPending) || busy,
+    ({ repeat }) => setExitAction(() => repeat),
+  );
   if (!allowed) return <StateView title="Không mở được xác nhận lưu xe" />;
   if (query.isPending) return <StateView title="Đang đối chiếu kết quả lưu xe" loading />;
   if (query.isError) return <StateView title="Chưa tải được xác nhận lưu xe" message={query.error.message} retry={() => { void query.refetch(); }} />;
@@ -32,7 +38,10 @@ function VehicleResult({ requestKey,savePhotos }: { requestKey: string;savePhoto
       if(result.operation==='vehicle.create')await completeStagedPhotos(scope,result.receipt.id,requestKey);
       if (!alive.current) return;
       if (owner) await pendingWrites.complete(owner, result.operation, requestKey);
-      if (alive.current) router.replace({ pathname: "/vehicle/[id]", params: { id: String(result.receipt.id) } });
+      if (alive.current) {
+        disableExitGuard();
+        router.replace({ pathname: "/vehicle/[id]", params: { id: String(result.receipt.id) } });
+      }
     } catch (cause) { if (alive.current) setError((cause as Error).message); }
     finally { if (alive.current) setBusy(false); }
   }
@@ -52,6 +61,21 @@ function VehicleResult({ requestKey,savePhotos }: { requestKey: string;savePhoto
       {!!error && <InlineError message={error} />}
       <Button label="Đã kiểm tra xác nhận lưu xe" disabled={!!result.photoBatchId&&photosPending} loading={busy} onPress={() => { void acknowledge(); }} />
     </ScrollView>
+    {exitAction && (
+      <ConfirmEdit
+        title={busy ? "Đang hoàn tất xác nhận" : "Ảnh giấy tờ xe chưa lưu xong"}
+        message={busy ? "Vui lòng chờ hệ thống hoàn tất xác nhận." : "Ảnh đã chọn cho xe mới chưa được tải lên máy chủ. Nếu rời đi ngay, hãy mở lại từ Tài khoản để tải tiếp."}
+        confirmLabel="Vẫn rời trang"
+        busy={busy}
+        onCancel={() => setExitAction(null)}
+        onConfirm={() => {
+          const repeat = exitAction;
+          disableExitGuard();
+          setExitAction(null);
+          repeat?.();
+        }}
+      />
+    )}
   </SafeAreaView>;
 }
 export default function VehicleResultRoute() {

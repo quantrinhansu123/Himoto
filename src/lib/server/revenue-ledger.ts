@@ -1,6 +1,6 @@
 import 'server-only';
 import type {PoolClient} from 'pg';
-import {RENTAL_REVENUE_CTE} from './rental-revenue';
+import {lateFeeCollectorJoin,RENTAL_REVENUE_CTE} from './rental-revenue';
 import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {contractVehicleReadSource} from './contract-vehicle-reads';
 import {excludeDemoStores,nonDemoStoreIdSql} from './demo-store';
@@ -18,8 +18,8 @@ export function parseRevenueLedger(params:URLSearchParams){
  return {from,to,store,search,category,method,side:side as ''|'in'|'out',page:integer('page',1,1000000),size:integer('size',20,100),all:params.get('all')==='1'};
 }
 const REVENUE_AMOUNT=`CASE WHEN category='rental' THEN GREATEST(regular_total-initial_fees,0)-GREATEST(regular_total-value-initial_fees,0) WHEN category='early' THEN -value WHEN category IN ('renewal','late') THEN value ELSE 0 END`;
-const categorySql=`CASE WHEN category='company_fee' THEN CASE WHEN name='order:return_repair' THEN 'repair' ELSE 'extra' END WHEN category<>'excluded' THEN category WHEN name='order:deposit_refund' OR name LIKE 'order:complete:%' THEN 'deposit_refund' WHEN name='order:return_repair' THEN 'repair' WHEN name IN('order:extra','order:outside') THEN 'extra' ELSE 'deposit' END`;
-const methodSql=`CASE WHEN payment_method=3 THEN 'mixed' WHEN bank_owner_type='company' AND (bank_id IS NOT NULL OR payment_method=2) THEN 'company' WHEN bank_id IS NOT NULL OR payment_method=2 THEN CASE WHEN bank_owner_type='personal' THEN 'personal' ELSE 'unknown' END WHEN cash_id IS NOT NULL OR payment_method=1 THEN 'cash' ELSE 'unknown' END`;
+const categorySql=`CASE WHEN category='company_fee' THEN CASE WHEN name='order:return_repair' THEN 'repair' ELSE 'extra' END WHEN category<>'excluded' THEN category WHEN name='order:deposit_refund' OR name LIKE 'order:complete:%' THEN 'deposit_refund' WHEN name='order:deposit_offset' THEN 'deposit_offset' WHEN name='order:return_repair' THEN 'repair' WHEN name IN('order:extra','order:outside') THEN 'extra' ELSE 'deposit' END`;
+const methodSql=`CASE WHEN payment_method=4 THEN 'deposit_offset' WHEN payment_method=3 THEN 'mixed' WHEN bank_owner_type='company' AND (bank_id IS NOT NULL OR payment_method=2) THEN 'company' WHEN bank_id IS NOT NULL OR payment_method=2 THEN CASE WHEN bank_owner_type='personal' THEN 'personal' ELSE 'unknown' END WHEN cash_id IS NOT NULL OR payment_method=1 THEN 'cash' ELSE 'unknown' END`;
 const number=(value:unknown)=>{const n=Number(value);if(value==null||!Number.isSafeInteger(n))throw new RevenueLedgerError('Số tiền trong phiếu chưa hợp lệ; cần đối chiếu.',409);return n;};
 
 export async function revenueLedger(db:Database,params:URLSearchParams,includeOpposite=false):Promise<RevenueLedgerReport&{oppositeTotals?:RevenueLedgerTotals}>{
@@ -41,9 +41,9 @@ export async function revenueLedger(db:Database,params:URLSearchParams,includeOp
  if(input.category)where.push(input.category==='revenue'?`l.revenue_amount<>0`:`l.ledger_category=${bind(input.category)}`);
  if(input.method)where.push(`l.ledger_method=${bind(input.method)}`);
  const searchParameter=input.search?bind('%'+input.search.replace(/[\\%_]/g,'\\$&')+'%'):null;
- const searchSql=searchParameter?` AND (concat_ws(' ',o.contract_number,o.draft_reference,o.customer_name,c.name,l.id::text,l.order_id::text,l.note,st.full_name,l.staff_name,u.name) ILIKE ${searchParameter}
+ const searchSql=searchParameter?` AND (concat_ws(' ',o.contract_number,o.draft_reference,o.customer_name,c.name,l.id::text,l.order_id::text,l.note,st.full_name,l.staff_name,u.name,late_collector.staff_name) ILIKE ${searchParameter}
   OR EXISTS(SELECT 1 FROM himoto.order_vehicle_details d JOIN ${contractVehicleReadSource()} v ON v.id=d.vehicle_id WHERE d.order_id=l.order_id AND d.deleted_at IS NULL AND v.license ILIKE ${searchParameter}))`:'';
- const searchJoins=input.search?`LEFT JOIN himoto.customers c ON c.id=o.customer_id LEFT JOIN himoto.staff_profiles st ON st.id::text=l.staff_id LEFT JOIN himoto.users u ON u.id=l.user_id`:'';
+ const searchJoins=input.search?`LEFT JOIN himoto.customers c ON c.id=o.customer_id LEFT JOIN himoto.staff_profiles st ON st.id::text=l.staff_id LEFT JOIN himoto.users u ON u.id=l.user_id ${lateFeeCollectorJoin('l')}`:'';
  const limit=bind(input.all?10000:input.size),requestedPage=input.all?'1':bind(input.page);
  const aggregateMethods=Object.keys(REVENUE_LEDGER_METHODS).map(key=>`'${key}',jsonb_build_object('income',COALESCE(sum(value) FILTER(WHERE ledger_method='${key}' AND type<>'out'),0),'expense',COALESCE(sum(value) FILTER(WHERE ledger_method='${key}' AND type='out'),0),'revenue',COALESCE(sum(revenue_amount) FILTER(WHERE ledger_method='${key}'),0),'count',count(*) FILTER(WHERE ledger_method='${key}')::int)`).join(',');
  const aggregate=`SELECT count(*)::int AS count,count(DISTINCT order_id)::int AS contracts,count(*) FILTER(WHERE type<>'out')::int AS income_count,count(*) FILTER(WHERE type='out')::int AS expense_count,
@@ -61,11 +61,11 @@ ${aggregate} FROM matched
      OFFSET (SELECT ${input.all?'0':`(LEAST(${requestedPage},GREATEST(1,ceil(count::numeric/${limit})))::int-1)*${limit}`} FROM totals)
  ) SELECT ${includeOpposite?`(SELECT to_jsonb(other_totals) FROM (${aggregate} FROM matched_all WHERE ${oppositeWhere}) other_totals) AS opposite_totals,`:''}(SELECT to_jsonb(totals) FROM totals) AS totals,COALESCE((SELECT jsonb_agg(to_jsonb(p)||jsonb_build_object(
      'code',COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text),'customer',COALESCE(NULLIF(o.customer_name,''),c.name,''),
-     'store_name',COALESCE(s.store_name,''),'person',CASE WHEN p.category IN ('renewal','late','company_fee') THEN 'Công ty' ELSE COALESCE(NULLIF(p.staff_name,''),st.full_name,'') END,'actor',COALESCE(u.name,''),
+     'store_name',COALESCE(s.store_name,''),'person',CASE WHEN p.category IN ('renewal','late','company_fee') THEN COALESCE(late_collector.staff_name,'Công ty') ELSE COALESCE(NULLIF(p.staff_name,''),st.full_name,'') END,'actor',COALESCE(u.name,''),
      'vehicles',COALESCE((SELECT string_agg(DISTINCT v.license,', ' ORDER BY v.license) FROM himoto.order_vehicle_details d JOIN ${contractVehicleReadSource()} v ON v.id=d.vehicle_id WHERE d.order_id=o.id AND d.deleted_at IS NULL),''),
      'start_at',o.rent_at,'end_at',o.return_at) ORDER BY p.created_at DESC,p.id DESC)
      FROM page_rows p JOIN himoto.orders o ON o.id=p.order_id LEFT JOIN himoto.customers c ON c.id=o.customer_id LEFT JOIN himoto.stores s ON s.id=p.store_id
-     LEFT JOIN himoto.staff_profiles st ON st.id::text=p.staff_id LEFT JOIN himoto.users u ON u.id=p.user_id),'[]'::jsonb) AS rows`,values)).rows[0];
+     LEFT JOIN himoto.staff_profiles st ON st.id::text=p.staff_id LEFT JOIN himoto.users u ON u.id=p.user_id ${lateFeeCollectorJoin('p')}),'[]'::jsonb) AS rows`,values)).rows[0];
  if(!result?.totals||!Array.isArray(result.rows))throw new RevenueLedgerError('Không đọc được tổng sổ giao dịch.',409);
  const t=result.totals,count=number(t.count),pages=Math.max(1,Math.ceil(count/input.size));
  if(input.all&&count>10000)throw new RevenueLedgerError('Có hơn 10.000 phiếu. Chọn khoảng ngày hoặc cơ sở hẹp hơn để xuất đủ dữ liệu.',413);

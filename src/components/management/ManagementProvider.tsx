@@ -194,7 +194,7 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
     loader.update('contracts', rows => rows.map(row => row.id === context.id ? { ...row,
       total_amount: context.total_amount ?? undefined, paid_amount: context.paid_amount ?? undefined, draft_revision: context.revision,
       ...(context.billing ? { billing_base_total: context.billing_base_total ?? undefined } : {}),
-      deposit_paid: context.deposit_paid, deposit_refunded: context.deposit_refunded,
+      deposit_paid: context.deposit_paid, deposit_refunded: context.deposit_refunded, deposit_offset: context.deposit_offset ?? 0,
       end_date: context.end_date ?? undefined,
       company_paid_amount: context.company_paid_amount, company_payment_count: context.company_payment_count } : row));
   };

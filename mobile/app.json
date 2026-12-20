@@ -15,7 +15,9 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "UIBackgroundModes": ["remote-notification"]
+        "UIBackgroundModes": [
+          "remote-notification"
+        ]
       }
     },
     "android": {
@@ -25,7 +27,8 @@
       },
       "package": "vn.himoto.staff",
       "versionCode": 14,
-      "allowBackup": false
+      "allowBackup": false,
+      "softwareKeyboardLayoutMode": "resize"
     },
     "runtimeVersion": {
       "policy": "appVersion"
@@ -115,7 +118,7 @@
       "typedRoutes": true
     },
     "extra": {
-      "androidPushConfigured": false,
+      "androidPushConfigured": true,
       "router": {
         "asyncRoutes": {
           "web": true

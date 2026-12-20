@@ -1,4 +1,4 @@
-import { type ComponentRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -6,11 +6,10 @@ import {
   Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, router } from 'expo-router';
@@ -25,6 +24,7 @@ import {
   setAudioModeAsync,
   useAudioRecorder,
   useAudioPlayer,
+  useAudioPlayerStatus,
   type RecordingOptions,
 } from 'expo-audio';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -56,12 +56,16 @@ import {
 } from '../../../shared/call-queue';
 import { canManageCallQueue, canWorkCallQueue, canWorkDueCallQueue, isRestrictedCallRole } from '../../../shared/access-permissions';
 import { Button, Card, InfoBanner, InlineError, StateView } from '@/components/ui';
-import { ChoiceField } from '@/components/form-fields';
+import { ChoiceField, FormField } from '@/components/form-fields';
+import { DateField } from '@/components/date-field';
+import { RentalDateTime } from '@/components/rental-date-time';
+import { KeyboardFormScrollView } from '@/components/keyboard-form-scroll-view';
 import { ApiError } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
 import { useGlobalBranch } from '@/providers/branch';
 import { useSession } from '@/providers/session';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { dateTime, useTheme } from '@/theme';
 
 const VOICE_RECORDING_OPTIONS: RecordingOptions = {
@@ -81,6 +85,22 @@ function tomorrowMorningIso(): string {
   const mm = String(vn.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(vn.getUTCDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}T09:00:00+07:00`;
+}
+
+function isoToVnLocal(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  const vn = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${vn.getUTCFullYear()}-${pad(vn.getUTCMonth() + 1)}-${pad(vn.getUTCDate())}T${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}`;
+}
+
+function vnLocalToIso(local: string): string | null {
+  if (!local) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local)) return null;
+  const d = new Date(`${local}:00+07:00`);
+  return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
 function formatDateVi(iso: string | null): string {
@@ -148,7 +168,7 @@ const QueueItemRow = memo(function QueueItemRow({
         {item.phone_masked}
         {item.target_kind === 'due'
           ? ` · ${item.contract_code}${item.overdue_days > 0 ? ` · Quá hạn ${item.overdue_days} ngày` : ' · Đến hạn'}`
-          : ` · ${item.rental_type_label}`}
+          : ` · ${item.rental_type_label}${item.attempt_count > 0 ? ` · Đã gọi ${item.attempt_count} lần` : ''}`}
       </Text>
     </Pressable>
   );
@@ -189,7 +209,7 @@ export default function CallQueueScreen() {
       session?.user.permissions,
     ],
   );
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const focusCardY = useRef(0);
   const scrollToFocusCard = useCallback(() => {
     requestAnimationFrame(() => {
@@ -199,7 +219,6 @@ export default function CallQueueScreen() {
   const [requestedMode, setMode] = useState<'sale' | 'manage'>('sale');
   const [tab, setTab] = useState<CallQueueTab | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const mode = canManage ? requestedMode : 'sale';
   const requestedTab = tab === 'due' && !canWorkDue ? undefined : tab;
 
   // Dial & outcome state keyed to current customer (avoids useEffect setState)
@@ -228,6 +247,7 @@ export default function CallQueueScreen() {
   // Voice note recording with expo-audio -> Gemini 3.5 Flash-Lite
   const recorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const playback = useAudioPlayer(null);
+  const playbackStatus = useAudioPlayerStatus(playback);
   const [recordingTarget, setRecordingTarget] = useState('');
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceStarting, setVoiceStarting] = useState(false);
@@ -235,41 +255,61 @@ export default function CallQueueScreen() {
   const activeTargetRef = useRef('');
   const voiceAbortRef = useRef<AbortController|null>(null);
 
-  // Manager create campaign state
+  // Manager create campaign, reclaim & filter state
   const [campName, setCampName] = useState('');
   const [campRentalType, setCampRentalType] = useState<WinbackRentalType>('traditional');
   const [campMinDays, setCampMinDays] = useState('30');
   const [campPerStaff, setCampPerStaff] = useState('100');
+  const [campStoreId, setCampStoreId] = useState('');
   const [selectedStaffIds, setSelectedStaffIds] = useState<number[]>([]);
   const [preview, setPreview] = useState<WinbackPreviewResult | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
+  const [reclaimFrom, setReclaimFrom] = useState('');
+  const [reclaimTo, setReclaimTo] = useState('');
+  const [reclaimBusy, setReclaimBusy] = useState(false);
+  const [campaignBusyId, setCampaignBusyId] = useState<number | null>(null);
+  const [logStaffFilter, setLogStaffFilter] = useState('');
   const [managerError, setManagerError] = useState('');
   const [managerNotice, setManagerNotice] = useState('');
   const [dueOrder,setDueOrder]=useState('');
   const [dueStaff,setDueStaff]=useState('');
   const [assignBusy,setAssignBusy]=useState(false);
   const [playingId,setPlayingId]=useState<number|null>(null);
+  const activePlayingId = playbackStatus.didJustFinish ? null : playingId;
 
   const queueQuery = useQuery({
     queryKey: ['call-queue', api?.origin, session?.user.id, accessScope, selectedStore, requestedTab ?? 'auto'],
     queryFn: ({ signal }) => api!.callQueueWorkspace({ tab: requestedTab, store: selectedStore }, signal),
-    enabled: allowed && mode === 'sale',
-    retry: false,
-  });
-
-  const managerQuery = useQuery({
-    queryKey: ['call-queue-manager', api?.origin, session?.user.id, accessScope, selectedStore],
-    queryFn: ({ signal }) => api!.callManagerDashboard({ store: selectedStore }, signal),
-    enabled: allowed && mode === 'manage',
+    enabled: allowed && (!canManage || requestedMode === 'sale'),
     retry: false,
   });
 
   const denied = queueQuery.isError && [401,403].includes((queueQuery.error as {status?:number}).status||0);
   const cached = queueQuery.data;
   const data = !denied && (!requestedTab || cached?.tab===requestedTab) ? cached : undefined;
+  const effectiveCanManage = data?.can_manage ?? canManage;
+  const mode = effectiveCanManage ? requestedMode : 'sale';
+
+  const managerStore = session?.user.allStores ? selectedStore : String(session?.user.storeId ?? 'all');
+  const managerQuery = useQuery({
+    queryKey: ['call-queue-manager', api?.origin, session?.user.id, accessScope, managerStore, logStaffFilter],
+    queryFn: ({ signal }) =>
+      api!.callManagerDashboard(
+        { store: managerStore, staff_id: logStaffFilter ? Number(logStaffFilter) : undefined },
+        signal,
+      ),
+    enabled: allowed && mode === 'manage',
+    retry: false,
+  });
+
   const activeTab: CallQueueTab = data?.tab ?? requestedTab ?? 'winback';
-  const availableTabs = canWorkDue ? ['winback','due'] as const : ['winback'] as const;
+  const availableTabs: readonly CallQueueTab[] =
+    data?.available_tabs && data.available_tabs.length > 0
+      ? data.available_tabs
+      : canWorkDue
+        ? (['winback', 'due'] as const)
+        : (['winback'] as const);
   const title = mode === 'manage' ? 'Quản lý gọi khách hàng' : activeTab === 'due' ? 'Call đến hạn' : 'Chăm khách cũ';
 
   const currentItem: CallQueueItem | null = useMemo(() => {
@@ -338,7 +378,7 @@ export default function CallQueueScreen() {
   }, []);
 
   const reloadSale = useCallback(() => {
-    void queueQuery.refetch();
+    return queueQuery.refetch();
   }, [queueQuery]);
 
   async function handleDial(item: CallQueueItem) {
@@ -541,7 +581,15 @@ export default function CallQueueScreen() {
         const file=draft.recordingFile,extension=callRecordingExtension(file.name);
         if (!extension) throw new Error('Định dạng bản ghi chưa được hỗ trợ.');
         const body=new FormData();
-        body.append('audio',file.file||({uri:file.uri,name:file.name,type:CALL_RECORDING_TYPES[extension]} as unknown as Blob),file.file?file.name:undefined);
+        const nativePart = file.file
+          ? file.file
+          : ({
+              uri: file.uri,
+              name: file.name,
+              type: CALL_RECORDING_TYPES[extension],
+              bytes: async () => new Uint8Array(await new ExpoFile(normalizeNativeUri(file.uri)).arrayBuffer()),
+            } as unknown as Blob);
+        body.append('audio',nativePart,file.file?file.name:undefined);
         body.append('consent','confirmed');
         try {
           await api.uploadCallRecording(savedId,body);
@@ -612,7 +660,7 @@ export default function CallQueueScreen() {
 
   async function listenRecording(id:number) {
     if (!api) return;
-    if (playingId===id) {playback.pause();setPlayingId(null);return;}
+    if (activePlayingId===id) {playback.pause();setPlayingId(null);return;}
     playback.pause();setManagerError('');
     try {
       const {url}=await api.callRecording(id);
@@ -628,7 +676,7 @@ export default function CallQueueScreen() {
     setManagerError('');
     try {
       const res = await api.previewWinbackCandidates({
-        store_id: selectedStore !== 'all' ? Number(selectedStore) : null,
+        store_id: campStoreId ? Number(campStoreId) : null,
         rental_type: campRentalType,
         min_days_since_return: Number(campMinDays || 30),
       });
@@ -659,7 +707,7 @@ export default function CallQueueScreen() {
         name: campName.trim(),
         staff_ids: selectedStaffIds,
         per_staff_limit: Number(campPerStaff || 100),
-        store_id: selectedStore !== 'all' ? Number(selectedStore) : null,
+        store_id: campStoreId ? Number(campStoreId) : null,
         rental_type: campRentalType,
         min_days_since_return: Number(campMinDays || 30),
       });
@@ -677,6 +725,65 @@ export default function CallQueueScreen() {
     }
   }
 
+  async function handleReclaim() {
+    if (!api || reclaimBusy || !reclaimFrom) return;
+    setReclaimBusy(true);
+    setManagerError('');
+    setManagerNotice('');
+    try {
+      const res = await api.callManagerAction({
+        action: 'reassign',
+        from_staff_id: Number(reclaimFrom),
+        to_staff_id: reclaimTo ? Number(reclaimTo) : null,
+      });
+      haptics.success();
+      const moved = Number(res.moved || 0);
+      setManagerNotice(
+        reclaimTo
+          ? `Đã chuyển ${moved} khách chưa gọi sang nhân viên mới.`
+          : `Đã thu hồi ${moved} khách chưa gọi về nguồn chung.`,
+      );
+      setReclaimFrom('');
+      setReclaimTo('');
+      await managerQuery.refetch();
+      void cache.invalidateQueries({ queryKey: ['call-queue'] });
+    } catch (cause) {
+      haptics.error();
+      setManagerError((cause as Error).message || 'Không thu hồi/chuyển được khách.');
+    } finally {
+      setReclaimBusy(false);
+    }
+  }
+
+  async function handleCampaignStatus(campaignId: number, status: 'active' | 'paused' | 'archived') {
+    if (!api || campaignBusyId !== null) return;
+    setCampaignBusyId(campaignId);
+    setManagerError('');
+    setManagerNotice('');
+    try {
+      await api.callManagerAction({
+        action: 'update_campaign_status',
+        campaign_id: campaignId,
+        status,
+      });
+      haptics.success();
+      setManagerNotice('Đã cập nhật trạng thái đợt gọi.');
+      await managerQuery.refetch();
+      void cache.invalidateQueries({ queryKey: ['call-queue'] });
+    } catch (cause) {
+      haptics.error();
+      setManagerError((cause as Error).message || 'Không cập nhật được đợt gọi.');
+    } finally {
+      setCampaignBusyId(null);
+    }
+  }
+
+  const pullRefresh = usePullToRefresh(async () => {
+    if (dialBusy || saveBusy || recording || voiceBusy || voiceStarting) return;
+    if (mode === 'manage') await managerQuery.refetch();
+    else reloadSale();
+  });
+
   if (!allowed) {
     return (
       <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -687,22 +794,17 @@ export default function CallQueueScreen() {
   }
 
   const actionPending = dialBusy || saveBusy || recording || voiceBusy || voiceStarting;
+  const callDetailsLocked = actionPending || Boolean(draft?.savedLogId);
   const selectedDue=managerQuery.data?.due_assignments?.find(row=>String(row.id)===dueOrder);
   return (
     <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
       <Stack.Screen options={{ title }} />
-      <ScrollView
+      <KeyboardFormScrollView
         ref={scrollRef}
-        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
-            refreshing={mode === 'manage' ? managerQuery.isRefetching : queueQuery.isRefetching}
-            onRefresh={() => {
-              if (actionPending) return;
-              if (mode === 'manage') void managerQuery.refetch();
-              else reloadSale();
-            }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }
@@ -715,7 +817,7 @@ export default function CallQueueScreen() {
               <Text style={styles.heroSubtitle}>
                 {(data?.restricted_role || isRestrictedCallRole(session?.user))
                   ? 'Telesale bảo mật · Chỉ hiện khách được giao'
-                  : workspace.data?.stores.find((s) => String(s.id) === selectedStore)?.name || 'Toàn hệ thống'}
+                  : workspace.data?.stores.find((s) => String(s.id) === (mode === 'manage' ? managerStore : selectedStore))?.name || 'Toàn hệ thống'}
               </Text>
             </View>
           </View>
@@ -732,7 +834,7 @@ export default function CallQueueScreen() {
                 Màn hình sale
               </Text>
             </Pressable>
-            {canManage && (
+            {effectiveCanManage && (
               <Pressable
                 disabled={actionPending}
                 accessibilityRole="button"
@@ -847,8 +949,8 @@ export default function CallQueueScreen() {
                         </Text>
                         <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 19 }}>
                           {currentItem.target_kind === 'due'
-                            ? `${currentItem.contract_code}${currentItem.vehicle_plate ? ` · ${currentItem.vehicle_plate}` : ''}${currentItem.overdue_days > 0 ? ` · Quá hạn ${currentItem.overdue_days} ngày` : ' · Đến hạn'}\nCần đóng: ${formatMoneyVi(currentItem.due_amount)}`
-                            : `${currentItem.rental_type_label}${currentItem.last_rental_at ? ` · lần thuê gần nhất ${formatDateVi(currentItem.last_rental_at)}` : ''}${currentItem.store_name ? ` · ${currentItem.store_name}` : ''}`}
+                            ? `${currentItem.contract_code}${currentItem.vehicle_plate ? ` · Xe ${currentItem.vehicle_plate}` : ''}${currentItem.store_name ? ` · ${currentItem.store_name}` : ''}\nHạn: ${formatDateVi(currentItem.due_at)}${currentItem.overdue_days > 0 ? ` · Quá hạn ${currentItem.overdue_days} ngày` : ' · Sắp đến hạn'} · Cần đóng: ${formatMoneyVi(currentItem.due_amount)}${currentItem.late_fee != null && currentItem.late_fee > 0 ? ` · Phí trễ: ${formatMoneyVi(currentItem.late_fee)}` : ''}`
+                            : `${currentItem.rental_type_label}${currentItem.last_rental_at ? ` · Lần thuê gần nhất ${formatDateVi(currentItem.last_rental_at)}` : ''}${currentItem.store_name ? ` · ${currentItem.store_name}` : ''}${currentItem.campaign_name ? ` · Đợt: ${currentItem.campaign_name}` : ''}`}
                         </Text>
                       </View>
                       <View style={styles.statusPill}>
@@ -920,17 +1022,34 @@ export default function CallQueueScreen() {
                       </Pressable>
 
                       {currentItem.target_kind === 'due' && currentItem.order_id && (
-                        <Pressable
-                          onPress={() =>
-                            router.push({
-                              pathname: '/contract/[id]',
-                              params: { id: String(currentItem.order_id) },
-                            })
-                          }
-                          style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
-                        >
-                          <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Xem HĐ</Text>
-                        </Pressable>
+                        <>
+                          {session?.user.permissions.includes('contracts.read') && (
+                            <Pressable
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/record/[kind]/[id]',
+                                  params: { kind: 'contracts', id: String(currentItem.order_id) },
+                                })
+                              }
+                              style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+                            >
+                              <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Xem HĐ</Text>
+                            </Pressable>
+                          )}
+                          {session?.user.permissions.some((p) => p === 'contracts.draft' || p === 'finance.write') && (
+                            <Pressable
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/reminder-editor/[id]',
+                                  params: { id: String(currentItem.order_id) },
+                                })
+                              }
+                              style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.background }]}
+                            >
+                              <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>Gửi nhắc nợ / QR</Text>
+                            </Pressable>
+                          )}
+                        </>
                       )}
                     </View>
 
@@ -963,6 +1082,7 @@ export default function CallQueueScreen() {
                           return (
                             <Pressable
                               key={key}
+                              disabled={callDetailsLocked}
                               onPress={() => {
                                 haptics.selection();
                                 patchForm({
@@ -1003,6 +1123,7 @@ export default function CallQueueScreen() {
                             return (
                               <Pressable
                                 key={key}
+                                disabled={callDetailsLocked}
                                 onPress={() => patchForm({ handlingStatus: key as DueHandlingStatus })}
                                 style={[
                                   styles.outcomeChip,
@@ -1025,72 +1146,70 @@ export default function CallQueueScreen() {
                             );
                           })}
                         </View>
-                        <TextInput
+                        <DateField
+                          label="Ngày khách hẹn đóng tiền"
                           value={draft.promisedDate}
-                          onChangeText={(value) => patchForm({ promisedDate: value })}
-                          placeholder="Ngày hẹn thanh toán (YYYY-MM-DD, VD: 2026-12-05)"
-                          placeholderTextColor={theme.muted}
-                          style={[
-                            styles.input,
-                            { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-                          ]}
+                          onChange={(value) => patchForm({ promisedDate: value })}
+                          disabled={callDetailsLocked}
                         />
-                        <TextInput
+                        <FormField
+                          label="Tình trạng khách"
                           value={draft.customerCondition}
                           onChangeText={(value) => patchForm({ customerCondition: value })}
-                          placeholder="Tình trạng khách (tối đa 300 ký tự)"
-                          placeholderTextColor={theme.muted}
+                          placeholder="VD: Khách hẹn thứ 6 nhận lương chuyển khoản gia hạn"
                           maxLength={300}
-                          style={[
-                            styles.input,
-                            { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-                          ]}
+                          editable={!callDetailsLocked}
                         />
                       </View>
                     )}
 
-                    {/* Quick Callback Schedule Pills */}
-                    <View style={{ gap: 6 }}>
-                      <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>
+                    {/* Quick Callback Schedule Pills + Custom Picker */}
+                    <View style={{ gap: 8 }}>
+                      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>
                         Hẹn gọi lại{draft.nextCallAt ? `: ${dateTime(draft.nextCallAt)}` : ' (tùy chọn)'}
                       </Text>
                       <View style={styles.chipWrap}>
                         <Pressable
+                          disabled={callDetailsLocked}
                           onPress={() => patchForm({ nextCallAt: plusHoursIso(2) })}
-                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background, opacity: callDetailsLocked ? 0.5 : 1 }]}
                         >
                           <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '700' }}>+2 giờ</Text>
                         </Pressable>
                         <Pressable
+                          disabled={callDetailsLocked}
                           onPress={() => patchForm({ nextCallAt: tomorrowMorningIso() })}
-                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background }]}
+                          style={[styles.outcomeChip, { borderColor: theme.border, backgroundColor: theme.background, opacity: callDetailsLocked ? 0.5 : 1 }]}
                         >
                           <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '700' }}>9h ngày mai</Text>
                         </Pressable>
                         {draft.nextCallAt && (
                           <Pressable
+                            disabled={callDetailsLocked}
                             onPress={() => patchForm({ nextCallAt: null })}
-                            style={[styles.outcomeChip, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}
+                            style={[styles.outcomeChip, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', opacity: callDetailsLocked ? 0.5 : 1 }]}
                           >
                             <Text style={{ color: '#B91C1C', fontSize: 12.5, fontWeight: '700' }}>Xóa hẹn</Text>
                           </Pressable>
                         )}
                       </View>
+                      <RentalDateTime
+                        label="hẹn gọi lại"
+                        value={isoToVnLocal(draft.nextCallAt)}
+                        onChange={(val) => patchForm({ nextCallAt: vnLocalToIso(val) })}
+                        disabled={callDetailsLocked}
+                      />
                     </View>
 
                     {/* Note Input */}
-                    <TextInput
+                    <FormField
+                      label="Ghi chú cuộc gọi"
                       value={draft.note}
-                      editable={!draft.savedLogId && !saveBusy && !voiceBusy}
+                      editable={!callDetailsLocked}
                       onChangeText={(value) => patchForm({ note: value })}
                       multiline
                       maxLength={2000}
-                      placeholder="Ghi chú nội dung cuộc gọi (hoặc bấm Đọc AI điền form)…"
-                      placeholderTextColor={theme.muted}
-                      style={[
-                        styles.textarea,
-                        { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-                      ]}
+                      placeholder="Ghi ngắn nội dung trao đổi hoặc bấm Đọc AI điền form…"
                     />
 
                     {data.can_attach_recording && <View style={{gap:8}}>
@@ -1116,10 +1235,19 @@ export default function CallQueueScreen() {
 
                 {/* Upcoming Queue List (Top 30) */}
                 <View style={{ gap: 10 }}>
-                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>
-                    Cần gọi tiếp ({data.queue.length}
-                    {data.total_in_queue > data.queue.length ? ` / ${data.total_in_queue}` : ''})
-                  </Text>
+                  <View style={styles.rowBetween}>
+                    <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>
+                      Cần gọi tiếp ({data.queue.length}
+                      {data.total_in_queue > data.queue.length ? ` / ${data.total_in_queue}` : ''})
+                    </Text>
+                    {data.stats.callback_due > 0 && (
+                      <View style={[styles.statusPill, { backgroundColor: '#FEF3C7' }]}>
+                        <Text style={[styles.statusPillText, { color: '#92400E' }]}>
+                          {data.stats.callback_due} lịch hẹn tới giờ
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                   {data.queue.map((item) => (
                     <QueueItemRow
                       key={item.id}
@@ -1174,31 +1302,54 @@ export default function CallQueueScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <ShieldAlert size={18} color="#B45309" />
                       <Text style={{ color: '#92400E', fontWeight: '800', fontSize: 15 }}>
-                        Cảnh báo mở số bất thường ({managerQuery.data.audit_alerts.length})
+                        Cảnh báo mở số bất thường ({managerQuery.data.audit_alerts.length} tài khoản)
                       </Text>
                     </View>
                     {managerQuery.data.audit_alerts.map((alert) => (
                       <Text key={alert.staff_id} style={{ color: '#92400E', fontSize: 13.5 }}>
-                        • {alert.staff_name}: {alert.reason}
+                        • {alert.staff_name}: {alert.reason} (hôm nay đã mở {alert.dials_today} lượt)
                       </Text>
                     ))}
                   </Card>
                 )}
 
+                {/* 4-KPI Manager Summary Grid */}
+                <View style={styles.kpiGrid}>
+                  <View style={[styles.kpiCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                    <Text style={[styles.kpiValue, { color: theme.text }]}>{managerQuery.data.due_summary.total_due}</Text>
+                    <Text style={[styles.kpiLabel, { color: theme.muted }]}>HĐ đến hạn / quá hạn</Text>
+                  </View>
+                  <View style={[styles.kpiCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                    <Text style={[styles.kpiValue, { color: theme.text }]}>{managerQuery.data.due_summary.called_today}</Text>
+                    <Text style={[styles.kpiLabel, { color: theme.muted }]}>HĐ đến hạn đã gọi hôm nay</Text>
+                  </View>
+                  <View style={[styles.kpiCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                    <Text style={[styles.kpiValue, { color: '#15803D' }]}>{managerQuery.data.due_summary.promised}</Text>
+                    <Text style={[styles.kpiLabel, { color: theme.muted }]}>HĐ đã hẹn thanh toán</Text>
+                  </View>
+                  <View style={[styles.kpiCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                    <Text style={[styles.kpiValue, { color: theme.primary }]}>
+                      {managerQuery.data.campaigns.filter((c) => c.status === 'active').length}
+                    </Text>
+                    <Text style={[styles.kpiLabel, { color: theme.muted }]}>Đợt chăm khách cũ đang chạy</Text>
+                  </View>
+                </View>
+
                 <Card style={{ gap: 12 }}>
                   <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>
                     Tạo đợt Chăm khách cũ & Chia Sale
                   </Text>
-                  <TextInput
+                  <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
+                    Tự động loại khách đang thuê xe, khách Blacklist, nợ xấu và khách đang được sale khác gọi.
+                  </Text>
+                  <FormField
+                    label="Tên đợt gọi"
                     value={campName}
                     onChangeText={setCampName}
-                    placeholder="Tên đợt gọi (VD: Chăm khách cũ tháng 12)"
-                    placeholderTextColor={theme.muted}
-                    style={[
-                      styles.input,
-                      { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-                    ]}
+                    placeholder="VD: Chăm khách cũ truyền thống tháng 12"
+                    editable={!createBusy}
                   />
+                  <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '600' }}>Loại hợp đồng cũ</Text>
                   <View style={styles.chipWrap}>
                     {Object.entries(WINBACK_RENTAL_TYPES).map(([k, label]) => (
                       <Pressable
@@ -1226,51 +1377,93 @@ export default function CallQueueScreen() {
                   </View>
 
                   <View style={{ flexDirection: 'row', gap: 10 }}>
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <Text style={{ color: theme.muted, fontSize: 12.5, fontWeight: '700' }}>Trả xe tối thiểu (ngày)</Text>
-                      <TextInput
+                    <View style={{ flex: 1 }}>
+                      <FormField
+                        label="Đã trả xe tối thiểu (ngày)"
                         value={campMinDays}
-                        onChangeText={setCampMinDays}
+                        onChangeText={(v) => setCampMinDays(v.replace(/\D/g, ''))}
                         keyboardType="number-pad"
-                        style={[
-                          styles.input,
-                          { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-                        ]}
+                        editable={!createBusy}
                       />
                     </View>
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <Text style={{ color: theme.muted, fontSize: 12.5, fontWeight: '700' }}>Số khách / 1 sale</Text>
-                      <TextInput
+                    <View style={{ flex: 1 }}>
+                      <FormField
+                        label="Định mức khách / 1 sale"
                         value={campPerStaff}
-                        onChangeText={setCampPerStaff}
+                        onChangeText={(v) => setCampPerStaff(v.replace(/\D/g, ''))}
                         keyboardType="number-pad"
-                        style={[
-                          styles.input,
-                          { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-                        ]}
+                        editable={!createBusy}
                       />
                     </View>
                   </View>
+
+                  <View style={styles.chipWrap}>
+                    {[30, 90, 180, 365].map((days) => {
+                      const active = campMinDays === String(days);
+                      return (
+                        <Pressable
+                          key={days}
+                          onPress={() => setCampMinDays(String(days))}
+                          style={[
+                            styles.outcomeChip,
+                            {
+                              backgroundColor: active ? '#C8102E' : theme.background,
+                              borderColor: active ? '#C8102E' : theme.border,
+                            },
+                          ]}
+                        >
+                          <Text style={{ color: active ? '#FFFFFF' : theme.text, fontSize: 12.5, fontWeight: '700' }}>
+                            ≥ {days} ngày
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <ChoiceField
+                    label="Cơ sở lọc nguồn"
+                    value={campStoreId}
+                    searchable
+                    disabled={createBusy || previewBusy}
+                    choices={[
+                      { value: '', label: 'Tất cả cơ sở trong phạm vi' },
+                      ...(workspace.data?.stores || []).filter(s => session?.user.allStores || s.id === session?.user.storeId)
+                        .map((s) => ({ value: String(s.id), label: s.name })),
+                    ]}
+                    onChange={(v) => {
+                      setCampStoreId(v);
+                      setPreview(null);
+                    }}
+                  />
 
                   <Button
                     secondary
                     size="sm"
                     loading={previewBusy}
-                    label="Kiểm tra nguồn khách phù hợp"
+                    label="Kiểm tra số khách phù hợp"
                     onPress={() => void handlePreviewWinback()}
                   />
 
                   {preview && (
-                    <Text style={{ color: theme.text, fontSize: 13.5 }}>
-                      Có <Text style={{ fontWeight: '800' }}>{preview.eligible_count}</Text> khách cũ sạch sẵn sàng chia.
-                    </Text>
+                    <View style={{ gap: 6, backgroundColor: theme.background, padding: 10, borderRadius: 10 }}>
+                      <Text style={{ color: theme.text, fontSize: 13.5 }}>
+                        Có <Text style={{ fontWeight: '800' }}>{preview.eligible_count.toLocaleString('vi-VN')}</Text> khách cũ sạch sẵn sàng chia.
+                      </Text>
+                      {preview.sample.slice(0, 5).map((sample) => (
+                        <Text key={sample.customer_id} style={{ color: theme.muted, fontSize: 12.5 }}>
+                          • {sample.customer_name} · {sample.phone_masked}
+                          {sample.store_name ? ` · ${sample.store_name}` : ''}
+                          {sample.rental_type_label ? ` · ${sample.rental_type_label}` : ''}
+                        </Text>
+                      ))}
+                    </View>
                   )}
 
                   <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '700' }}>
-                    Chọn Sale nhận danh sách ({selectedStaffIds.length})
+                    Chọn nhân viên Sale nhận danh sách ({selectedStaffIds.length} đã chọn)
                   </Text>
                   <View style={styles.chipWrap}>
-                    {managerQuery.data.staff_options.slice(0, 24).map((s) => {
+                    {managerQuery.data.staff_options.map((s) => {
                       const picked = selectedStaffIds.includes(s.id);
                       return (
                         <Pressable
@@ -1290,7 +1483,7 @@ export default function CallQueueScreen() {
                         >
                           <Text style={{ color: picked ? '#FFFFFF' : theme.text, fontSize: 12.5, fontWeight: '700' }}>
                             {s.name}
-                            {s.access_role === 'telesale_queue' ? ' ★' : ''}
+                            {s.access_role === 'telesale_queue' ? ' ★ Telesale' : s.store_name ? ` · ${s.store_name}` : ''}
                           </Text>
                         </Pressable>
                       );
@@ -1304,8 +1497,151 @@ export default function CallQueueScreen() {
                   />
                 </Card>
 
+                {/* Reclaim / Reassign Card */}
+                <Card style={{ gap: 12 }}>
+                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>
+                    Thu hồi / Chuyển giao khách chưa gọi
+                  </Text>
+                  <ChoiceField
+                    label="Thu hồi từ sale"
+                    value={reclaimFrom}
+                    searchable
+                    disabled={reclaimBusy}
+                    choices={[
+                      { value: '', label: 'Chọn nhân viên…' },
+                      ...managerQuery.data.staff_stats.map((s) => ({
+                        value: String(s.staff_id),
+                        label: `${s.staff_name} (còn ${s.pending})`,
+                      })),
+                    ]}
+                    onChange={setReclaimFrom}
+                  />
+                  <ChoiceField
+                    label="Chuyển cho sale (trống = trả về nguồn)"
+                    value={reclaimTo}
+                    searchable
+                    disabled={reclaimBusy}
+                    choices={[
+                      { value: '', label: 'Trả về nguồn chung' },
+                      ...managerQuery.data.staff_options.map((s) => ({
+                        value: String(s.id),
+                        label: s.name,
+                      })),
+                    ]}
+                    onChange={setReclaimTo}
+                  />
+                  <Button
+                    secondary
+                    label={reclaimTo ? 'Chuyển giao ngay' : 'Thu hồi về nguồn'}
+                    disabled={reclaimBusy || !reclaimFrom}
+                    loading={reclaimBusy}
+                    onPress={() => void handleReclaim()}
+                  />
+                </Card>
+
+                {/* Campaign List + Pause / Resume / Archive */}
                 <Card style={{ gap: 10 }}>
-                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>Tiến độ theo Sale</Text>
+                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>Các đợt gọi đã tạo</Text>
+                  {managerQuery.data.campaigns.length === 0 ? (
+                    <Text style={{ color: theme.muted, fontSize: 14 }}>Chưa có đợt gọi chăm khách cũ nào.</Text>
+                  ) : (
+                    managerQuery.data.campaigns.map((camp) => {
+                      const busyCamp = campaignBusyId === camp.id;
+                      return (
+                        <View
+                          key={camp.id}
+                          style={{
+                            borderWidth: 1,
+                            borderColor: theme.border,
+                            borderRadius: 12,
+                            padding: 12,
+                            gap: 8,
+                          }}
+                        >
+                          <View style={styles.rowBetween}>
+                            <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800', flex: 1 }}>
+                              {camp.name}
+                            </Text>
+                            <View
+                              style={[
+                                styles.statusPill,
+                                {
+                                  backgroundColor:
+                                    camp.status === 'active'
+                                      ? '#DCFCE7'
+                                      : camp.status === 'paused'
+                                        ? '#FEF3C7'
+                                        : '#F1F5F9',
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.statusPillText,
+                                  {
+                                    color:
+                                      camp.status === 'active'
+                                        ? '#166534'
+                                        : camp.status === 'paused'
+                                          ? '#92400E'
+                                          : '#334155',
+                                  },
+                                ]}
+                              >
+                                {camp.status === 'active'
+                                  ? 'Đang chạy'
+                                  : camp.status === 'paused'
+                                    ? 'Tạm dừng'
+                                    : 'Đã đóng'}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text style={{ color: theme.muted, fontSize: 13 }}>
+                            Tổng {camp.total} · Còn {camp.pending} · Đã gọi {camp.called} · Đồng ý {camp.agreed} · Hẹn lại {camp.callback}
+                          </Text>
+                          {camp.status !== 'archived' && (
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                              {camp.status === 'active' ? (
+                                <Button
+                                  size="sm"
+                                  secondary
+                                  equalWidth
+                                  loading={busyCamp}
+                                  disabled={campaignBusyId !== null}
+                                  label="Tạm dừng"
+                                  onPress={() => void handleCampaignStatus(camp.id, 'paused')}
+                                />
+                              ) : camp.status === 'paused' ? (
+                                <Button
+                                  size="sm"
+                                  secondary
+                                  equalWidth
+                                  loading={busyCamp}
+                                  disabled={campaignBusyId !== null}
+                                  label="Mở lại"
+                                  onPress={() => void handleCampaignStatus(camp.id, 'active')}
+                                />
+                              ) : null}
+                              <Button
+                                size="sm"
+                                secondary
+                                danger
+                                equalWidth
+                                loading={busyCamp}
+                                disabled={campaignBusyId !== null}
+                                label="Đóng đợt"
+                                onPress={() => void handleCampaignStatus(camp.id, 'archived')}
+                              />
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })
+                  )}
+                </Card>
+
+                <Card style={{ gap: 10 }}>
+                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>Tiến độ theo từng Sale</Text>
                   {managerQuery.data.staff_stats.length === 0 ? (
                     <Text style={{ color: theme.muted, fontSize: 14 }}>Chưa có dữ liệu gọi khách.</Text>
                   ) : (
@@ -1320,13 +1656,27 @@ export default function CallQueueScreen() {
                         }}
                       >
                         <View style={styles.rowBetween}>
-                          <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800' }}>{s.staff_name}</Text>
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800' }}>{s.staff_name}</Text>
+                            <Text style={{ color: theme.muted, fontSize: 12.5 }}>
+                              {s.store_name || s.login_name}
+                            </Text>
+                          </View>
                           <Text style={{ color: '#15803D', fontSize: 13, fontWeight: '700' }}>
                             Đồng ý: {s.agreed}
                           </Text>
                         </View>
                         <Text style={{ color: theme.muted, fontSize: 13 }}>
-                          Giao {s.assigned} · Còn {s.pending} · Hôm nay gọi {s.called_today} · Mở số {s.dials_today}
+                          Giao {s.assigned} · Còn {s.pending} · Hôm nay gọi {s.called_today} · Tổng note {s.total_called} · Mở số {s.dials_today}
+                        </Text>
+                        <Text
+                          style={{
+                            color: s.unlogged_dials_recent >= 4 ? theme.danger : theme.muted,
+                            fontSize: 12.5,
+                            fontWeight: s.unlogged_dials_recent >= 4 ? '700' : '400',
+                          }}
+                        >
+                          Mở chưa note (30p): {s.unlogged_dials_recent}
                         </Text>
                       </View>
                     ))
@@ -1335,40 +1685,81 @@ export default function CallQueueScreen() {
 
                 <Card style={{ gap: 10 }}>
                   <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>Nhật ký cuộc gọi gần nhất</Text>
-                  {managerQuery.data.recent_logs.slice(0, 15).map((log) => (
-                    <View
-                      key={log.id}
-                      style={{
-                        paddingVertical: 8,
-                        borderBottomWidth: 1,
-                        borderBottomColor: theme.border,
-                        gap: 2,
-                      }}
-                    >
-                      <View style={styles.rowBetween}>
-                        <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
-                          {log.customer_name} · {log.phone_masked}
-                        </Text>
-                        <Text style={{ color: theme.muted, fontSize: 12 }}>{dateTime(log.dialed_at)}</Text>
+                  <ChoiceField
+                    label="Lọc nhật ký theo sale"
+                    value={logStaffFilter}
+                    searchable
+                    choices={[
+                      { value: '', label: 'Tất cả nhân viên' },
+                      ...managerQuery.data.staff_options.map((s) => ({
+                        value: String(s.id),
+                        label: s.name,
+                      })),
+                    ]}
+                    onChange={setLogStaffFilter}
+                  />
+                  {managerQuery.data.recent_logs.length === 0 ? (
+                    <Text style={{ color: theme.muted, fontSize: 14 }}>Chưa có cuộc gọi nào được ghi nhận.</Text>
+                  ) : (
+                    managerQuery.data.recent_logs.map((log) => (
+                      <View
+                        key={log.id}
+                        style={{
+                          paddingVertical: 10,
+                          borderBottomWidth: 1,
+                          borderBottomColor: theme.border,
+                          gap: 4,
+                        }}
+                      >
+                        <View style={styles.rowBetween}>
+                          <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14, flex: 1 }}>
+                            {log.customer_name} · {log.phone_masked}
+                          </Text>
+                          <Text style={{ color: theme.muted, fontSize: 12 }}>{dateTime(log.dialed_at)}</Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                          <View
+                            style={[
+                              styles.statusPill,
+                              { backgroundColor: log.target_kind === 'due' ? '#DBEAFE' : '#F1F5F9' },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.statusPillText,
+                                { color: log.target_kind === 'due' ? '#1E40AF' : '#334155' },
+                              ]}
+                            >
+                              {log.target_kind === 'due' ? `Đến hạn ${log.contract_code}` : 'Chăm khách cũ'}
+                            </Text>
+                          </View>
+                          <Text style={{ color: theme.muted, fontSize: 13 }}>
+                            {log.staff_name} · {log.outcome_status ? formatOutcomeLabel(log.outcome_status) : 'Chưa note'}
+                          </Text>
+                        </View>
+                        {!!log.ai_summary && (
+                          <Text style={{ color: '#1D4ED8', fontSize: 13 }}>AI: {log.ai_summary}</Text>
+                        )}
+                        {!!log.staff_note && (
+                          <Text style={{ color: theme.text, fontSize: 13 }}>{log.staff_note}</Text>
+                        )}
+                        {log.has_recording && (
+                          <Button
+                            size="sm"
+                            secondary
+                            label={activePlayingId === log.id ? 'Dừng nghe' : 'Nghe bản ghi'}
+                            onPress={() => void listenRecording(log.id)}
+                          />
+                        )}
                       </View>
-                      <Text style={{ color: theme.muted, fontSize: 13 }}>
-                        {log.staff_name} · {log.outcome_status ? formatOutcomeLabel(log.outcome_status) : 'Chưa note'}
-                      </Text>
-                      {!!log.ai_summary && (
-                        <Text style={{ color: '#1D4ED8', fontSize: 13 }}>AI: {log.ai_summary}</Text>
-                      )}
-                      {!!log.staff_note && (
-                        <Text style={{ color: theme.text, fontSize: 13 }}>{log.staff_note}</Text>
-                      )}
-                      {log.has_recording && <Button secondary label={playingId===log.id?'Dừng nghe':'Nghe bản ghi'} onPress={()=>void listenRecording(log.id)}/>}
-                    </View>
-                  ))}
+                    ))
+                  )}
                 </Card>
               </>
             ) : null}
           </>
         )}
-      </ScrollView>
+      </KeyboardFormScrollView>
     </SafeAreaView>
   );
 }

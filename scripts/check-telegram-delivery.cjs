@@ -65,7 +65,7 @@ async function main(){
     checks.push('Video has 180s, other media 120s and text 30s; body-read timeouts and malformed/partial success responses remain uncertain; confirmed API errors are distinguished; no POST automatically retries');
     assert.throws(()=>delivery.requireTelegramTime(Date.now()+1000,120000),delivery.TelegramContinuation);
     checks.push('Delivery stops at a safe checkpoint before its function time budget is exhausted');
-    const callbacks=[];let sends=0,gpsReads=0,historyReads=0,pushCalls=0,shiftReminderCalls=0,pushFailure=false;
+    const callbacks=[];let sends=0,reportSends=0,gpsReads=0,historyReads=0,pushCalls=0,shiftReminderCalls=0,pushFailure=false;
     const route={exports:{}};
     const source=ts.transpileModule(fs.readFileSync(path.join(root,'app/api/cron/integrations/route.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
     const dependencies={
@@ -79,20 +79,21 @@ async function main(){
       '@/lib/server/mobile-push':{dispatchMobilePush:async()=>{pushCalls++;if(pushFailure)throw Error('Synthetic push failure');return{checked:0,sent:0};}},
       '@/lib/server/mobile-notification-events':{dispatchShiftReminders:async()=>{shiftReminderCalls++;}},
       '@/lib/server/contract-notifications':{dispatchContractNotifications:async(...args)=>{assert(args[5]<=Date.now()+240000);sends++;return{sent:0};}},
+      '@/lib/server/report-telegram':{dispatchPendingReportTelegram:async(...args)=>{assert(args[3]<=Date.now()+240000);reportSends++;return{attempted:0};}},
       '@/lib/server/telegram-delivery':{TELEGRAM_DISPATCH_BUDGET_MS:240000},
     };
     new Function('require','module','exports',source)(name=>{assert(name in dependencies,'Unexpected dependency: '+name);return dependencies[name];},route,route.exports);
     assert.equal((await route.exports.POST(new Request('https://qa.invalid/api/cron/integrations',{method:'POST'}))).status,401);assert.equal(callbacks.length,0);
     const cron=await route.exports.POST(new Request('https://qa.invalid/api/cron/integrations',{method:'POST',headers:{Authorization:'Bearer qa-only'}}));
-    assert.equal(cron.status,200);assert.deepEqual((await cron.json()).telegram,{queued:true});assert.equal(gpsReads,0);assert.equal(sends,0);assert.equal(callbacks.length,1);
+    assert.equal(cron.status,200);assert.deepEqual((await cron.json()).telegram,{queued:true});assert.equal(gpsReads,0);assert.equal(sends,0);assert.equal(reportSends,0);assert.equal(callbacks.length,1);
     assert.equal(pushCalls,0);assert.equal(shiftReminderCalls,0);
-    await callbacks[0]();assert.equal(sends,1);assert.equal(historyReads,0);assert.equal(pushCalls,1);assert.equal(shiftReminderCalls,1);
+    await callbacks[0]();assert.equal(sends,1);assert.equal(reportSends,1);assert.equal(historyReads,0);assert.equal(pushCalls,1);assert.equal(shiftReminderCalls,1);
     pushFailure=true;
     const second=await route.exports.POST(new Request('https://qa.invalid/api/cron/integrations',{method:'POST',headers:{Authorization:'Bearer qa-only'}}));
     assert.equal(second.status,200);assert.equal(pushCalls,1);
     const originalError=console.error,errors=[];console.error=(...args)=>errors.push(args);
     try{await callbacks[1]();}finally{console.error=originalError;}
-    assert.equal(sends,2);assert.equal(historyReads,0);assert.equal(pushCalls,2);assert.deepEqual(errors,[['Mobile push dispatch failed.']]);
+    assert.equal(sends,2);assert.equal(reportSends,2);assert.equal(historyReads,0);assert.equal(pushCalls,2);assert.deepEqual(errors,[['Mobile push dispatch failed.']]);
     checks.push('Authenticated scheduler responds before Telegram upload work; a slow delivery no longer holds its 55s HTTP request open');
     checks.push('GPS/live history are absent from notification dispatch; independently leased push and Telegram start after the response and one failure does not block the other');
     const telegramRoute=fs.readFileSync(path.join(root,'app/api/auth/order/car-rental/[id]/telegram/route.ts'),'utf8');

@@ -9,11 +9,21 @@ export interface MobileVehicleGpsInfo {
   provider: string;
   externalDeviceId: string;
   lastSpeed: number | null;
+  lastIgnition?: boolean | null;
   lastLatitude: number | null;
   lastLongitude: number | null;
   syncReceivedAt: string | null;
   heartbeatAt: string | null;
   positionRecordedAt: string | null;
+}
+export interface MobileVehiclePendingTransfer {
+  id: number;
+  fromStoreId: number | null;
+  toStoreId: number | null;
+  fromStoreName: string;
+  toStoreName: string;
+  actorId: number | null;
+  receivable: boolean;
 }
 export interface MobileVehicleProfile {
   id: number; revision: string; values: MobileVehicleInput;
@@ -24,6 +34,7 @@ export interface MobileVehicleProfile {
   overdueDays?: number | null;
   hasDraftContract?: boolean;
   canDelete?: boolean;
+  pendingTransfer?: MobileVehiclePendingTransfer | null;
   gps?: MobileVehicleGpsInfo | null;
 }
 export interface MobileVehicleOptions {
@@ -60,6 +71,7 @@ export interface MobileTransferHistoryRow {
   from_store_id: number | null; to_store_id: number | null; from_store: string; to_store: string;
   action: "transfer" | "receive" | "reject" | "cancel"; label: string;
   at: string | null; actor: string; note: string; changes: MobileVehicleChange[];
+  telegram_event_id?: number;
 }
 export interface MobileTransferHistory {
   rows: MobileTransferHistoryRow[]; total: number; scopeCount: number; page: number; pages: number; size: number;
@@ -111,6 +123,7 @@ export function isTransferHistory(v: unknown): v is MobileTransferHistory {
     && v.rows.every(row => object(row) && integer(row.id, 1) && integer(row.vehicle_id, 1)
       && strings(row, ["vehicle_name", "license", "from_store", "to_store", "label", "actor", "note"])
       && nullableId(row.from_store_id) && nullableId(row.to_store_id) && ["transfer", "receive", "reject", "cancel"].includes(String(row.action))
+      && (row.telegram_event_id === undefined || integer(row.telegram_event_id, 1))
       && time(row.at) && isVehicleChanges(row.changes));
 }
 export const vehicleProfileOperations = (id: string) => [`vehicle.update:${id}`, `vehicle.status:${id}`, ...["transfer", "receive", "reject", "cancel"].map(action => `vehicle.${action}:${id}`)];

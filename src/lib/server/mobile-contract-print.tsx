@@ -23,20 +23,23 @@ import { requireMobileDraft, withMobileDraft } from './mobile-drafts';
 import { readMobileDraftStaff } from './mobile-draft-lookups';
 import { parseMobileDraft } from './mobile-draft-shape';
 import { mobileBody } from './mobile-writes';
+import { withMobileContractPrint } from './mobile-contract-edit';
 
 export async function previewMobileDraftPrint(user: SessionUser, request: NextRequest) {
-  requireMobileDraft(user);
+  const printId = request.nextUrl.searchParams.get('mode') === 'print' ? request.nextUrl.searchParams.get('id') : null;
+  if (request.nextUrl.searchParams.get('mode') === 'print' && !printId) throw new MobileError('Thiếu mã hợp đồng cần in.');
+  if (!printId) requireMobileDraft(user);
   const input = parseMobileDraft(await mobileBody(request, 524288));
   const draft: ContractDraft = input.draft;
   if (!user.scope_all && Number(draft.store_id) !== user.store_id) {
     throw new MobileError('Chọn cơ sở ghi nhận hợp đồng được phân công.', 403, 'FORBIDDEN');
   }
-  const staff = draft.staff_id ? (await readMobileDraftStaff(user)).rows
+  const staff = draft.staff_id && hasPermission(user, 'contracts.draft') ? (await readMobileDraftStaff(user)).rows
     .filter(person=>String(person.id)===draft.staff_id)
     .map(person=>({id:person.id,code:'',status:'active',name:person.name,position:person.position})) : [];
   const draftIdRaw = request.nextUrl.searchParams.get('id') || '';
   const draftId = /^[1-9]\d{0,14}$/.test(draftIdRaw) ? Number(draftIdRaw) : null;
-  const prepared = await withMobileDraft(user, '', async client => {
+  const prepare = async (client: import('pg').PoolClient) => {
     const ids = [draft.store_id, contractStaffStoreId(draft)].filter(value=>/^[1-9]\d{0,14}$/.test(value));
     const vehicleIds = draft.vehicles.map(vehicle=>vehicle.id).filter(value=>/^[1-9]\d{0,14}$/.test(value));
     const storesResult = await client.query('SELECT id,store_name,store_address,store_phone FROM himoto.store_directory() WHERE id=ANY($1::bigint[])',[ids]);
@@ -57,7 +60,8 @@ export async function previewMobileDraftPrint(user: SessionUser, request: NextRe
       finally { await client.query('RELEASE SAVEPOINT draft_print_qr'); }
     }
     return { document: buildContractDocument(draft,branch,staff[0]??{id:-1,code:'',status:'active',name:draft.staff_name.trim(),position:''}), qr };
-  });
+  };
+  const prepared = printId ? await withMobileContractPrint(user, printId, prepare) : await withMobileDraft(user, '', prepare);
   let image: string | undefined;
   if (prepared.qr?.configured && prepared.qr.qr_url) {
     try { image = await mobilePrintQrImage(prepared.qr.qr_url); } catch { image = undefined; }

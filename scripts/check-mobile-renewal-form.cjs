@@ -30,6 +30,21 @@ for(const patch of [{returnAt:'2026-02-30T08:00'},{returnAt:'2026-11-02T08:00'},
 assert.throws(()=>reviewRenewal({...data,available:false,blockedReason:'QA hold'},item,form,now),/QA hold/);
 assert.throws(()=>reviewRenewal(data,null,form,now));assert.throws(()=>reviewRenewal({...data,totalAmount:null},item,form,now));
 checks.push('Invalid/non-extending dates, malformed/overflowing money, missing vehicles, blocked contracts and oversized/missing text fail before reserving a write key');
+const ordinary=reviewRenewal(data,item,{...form,occurredAt:'2026-11-01T07:59'},now);
+assert.equal(ordinary.effective_at,'2026-11-01T07:59');assert(!('occurred_at' in ordinary));
+const {expected_version:ordinaryVersion,bill_revision:ordinaryBill,...ordinaryInput}=ordinary;
+const ordinaryRequest={...ordinaryInput,request_id:'00000000-0000-4000-8000-000000000002'};
+assert.equal(parseRenewalInput(ordinaryRequest).effective_at,ordinary.effective_at);
+assert.throws(()=>parseRenewalInput({...ordinaryRequest,occurred_at:ordinary.effective_at}));
+assert.throws(()=>reviewRenewal(data,item,{...form,occurredAt:'2026-11-01T08:06'},now));
+assert.equal(reviewRenewal(data,item,{...form,occurredAt:'2026-11-02T08:00'},now).effective_at,'2026-11-02T08:00');
+assert.throws(()=>reviewRenewal(data,item,{...form,occurredAt:'2026-11-02T08:01'},now));
+checks.push('An ordinary renewal may start at the scheduled due time, while an unrelated future time is rejected and the historical workflow remains separate');
+const extraBill={version:9,revision:'199',slot:'renewal-9-document-2-extra-3'};
+assert.equal(reviewRenewal(data,item,{...form,reviewedBill:extraBill},now).bill_slot,extraBill.slot);
+for(const slot of ['renewal-8-document-2','renewal-9-1','return-301-document-1'])
+  assert.throws(()=>reviewRenewal(data,item,{...form,reviewedBill:{...extraBill,slot}},now));
+checks.push('Supplemental renewal documents can prove collection for their own version; unrelated photos and prior versions cannot');
 const historical={...data,backfill:true},lateItem={...item,startedAt:'2026-10-01T08:00:00+07:00',completedAt:'2026-11-04T08:00:00+07:00'};
 const late={...form,collected:false,occurredAt:'2026-11-04T07:00'};
 const collectedLate=reviewRenewal(historical,lateItem,{...late,collected:true,paidAt:'2026-11-05T08:00'},Date.parse('2026-11-05T08:00+07:00'));

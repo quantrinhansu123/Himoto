@@ -4,7 +4,7 @@
 
 ## Cấu hình và triển khai
 
-Giữ `CLOUDFLY_S3_*` phía server đang dùng cho video. `PHOTO_STORAGE_PROVIDER=cloudfly` chọn kho ảnh; nếu chưa khai báo thì ảnh dùng cùng provider với `VIDEO_STORAGE_PROVIDER`. Giữ khóa Cloudinary trong thời gian chuyển lịch sử và cho nhánh chuyển định dạng video dự phòng. CloudFly Object Storage tự lưu tệp, không tự chuyển mã HEVC/MOV sang H.264; nhánh dự phòng này vẫn cần Cloudinary khi trình duyệt không xử lý được video.
+Giữ `CLOUDFLY_S3_*` phía server đang dùng cho video. `PHOTO_STORAGE_PROVIDER` đặt rõ kho ảnh. Khi chưa đặt biến này, ảnh ưu tiên CloudFly nếu đủ cấu hình S3; nếu thiếu cấu hình S3 thì dùng `VIDEO_STORAGE_PROVIDER` hoặc mặc định Cloudinary. Giữ khóa Cloudinary trong thời gian chuyển lịch sử và cho nhánh chuyển định dạng video dự phòng. CloudFly Object Storage tự lưu tệp, không tự chuyển mã HEVC/MOV sang H.264; nhánh dự phòng này vẫn cần Cloudinary khi trình duyệt không xử lý được video.
 
 Thứ tự triển khai:
 

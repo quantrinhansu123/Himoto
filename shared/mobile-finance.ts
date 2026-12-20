@@ -2,6 +2,10 @@ import type { MobileCollectionMethod, MobileWriteReceipt } from "./mobile-contra
 
 export const MOBILE_PAYMENT_PURPOSES = ["debt", "renewal", "deposit", "extra", "deposit_refund", "rental_refund"] as const;
 export type MobilePaymentPurpose = (typeof MOBILE_PAYMENT_PURPOSES)[number];
+export function defaultCashbookPaymentPurpose(remaining: number | null, depositHeld: number | null) {
+  if (remaining !== null && remaining > 0) return "debt";
+  return depositHeld !== null && depositHeld > 0 ? "deposit_refund" : "extra";
+}
 export const PAYMENT_PURPOSE_LABELS: Record<MobilePaymentPurpose, string> = {
   debt: "Thu công nợ còn thiếu", deposit: "Thu tiền cọc còn thiếu", extra: "Thêm phiếu thu (thu khác)",
   renewal: "Thu tiền gia hạn",
@@ -28,11 +32,12 @@ export interface MobileFinanceContext {
   depositPaid: number; depositRefunded: number; depositHeld: number; depositRemaining: number; rentalRefundable: number;
   holdActive: boolean; completedFromHold: boolean;
   purposes: MobilePaymentPurpose[];
-  accounts: { id: number; method: MobileCollectionMethod; label: string }[];
+  accounts: { id: number; method: MobileCollectionMethod; label: string; bankName?: string; accountNumber?: string; ownerName?: string }[];
   billing: null | {
     expectedTotal: number; periodCount: number; paidPeriods: number;
     dueAmount: number | null; remainingToOwn: number | null; nextDueAt: string | null;
   };
+  historySummary?: { incomeCount: number; expenseCount: number; incomeTotal: number; expenseTotal: number };
   history: {
     page: number; pages: number; total: number;
     rows: { id: number; direction: "in" | "out"; deposit: boolean; amount: number; paidAt: string;
@@ -58,12 +63,14 @@ export function isMobileFinanceContext(v: unknown): v is MobileFinanceContext {
       !["depositPaid", "depositRefunded", "depositHeld", "depositRemaining", "rentalRefundable"].every((key) => nonnegative(v[key])) ||
       !text(v.observedAt, 40) || !Number.isFinite(Date.parse(v.observedAt)) ||
       !Array.isArray(v.purposes) || !v.purposes.every((p) => MOBILE_PAYMENT_PURPOSES.includes(p)) || new Set(v.purposes).size !== v.purposes.length ||
-      !Array.isArray(v.accounts) || v.accounts.length > 10000 || !v.accounts.every((a) => object(a) && positive(a.id) && text(a.label) && ["cash", "transfer", "company_transfer"].includes(String(a.method))) ||
+      !Array.isArray(v.accounts) || v.accounts.length > 10000 || !v.accounts.every((a) => object(a) && positive(a.id) && text(a.label) && ['bankName', 'accountNumber', 'ownerName'].every(key => a[key] === undefined || text(a[key], 300)) && ["cash", "transfer", "company_transfer"].includes(String(a.method))) ||
       new Set(v.accounts.map((a) => `${a.method}:${a.id}`)).size !== v.accounts.length) return false;
   if(v.renewalItems!==undefined&&(!Array.isArray(v.renewalItems)||v.renewalItems.length>10000||!v.renewalItems.every(r=>object(r)&&positive(r.id)&&positive(r.vehicleId)&&text(r.name)&&text(r.license)&&validPaymentRevision(r.revision)&&(r.returnAt===null||text(r.returnAt,40)&&Number.isFinite(Date.parse(r.returnAt)))&&money(r.dailyPrice)&&money(r.renewalAmount))||new Set(v.renewalItems.map(r=>r.id)).size!==v.renewalItems.length))return false;
   const billing = v.billing;
   if (billing !== null && (!object(billing) || !nonnegative(billing.expectedTotal) || !positive(billing.periodCount) || !nonnegative(billing.paidPeriods) || billing.paidPeriods > billing.periodCount ||
       !money(billing.dueAmount) || !money(billing.remainingToOwn) || !(billing.nextDueAt === null || text(billing.nextDueAt, 40)))) return false;
+  const summary = v.historySummary;
+  if (summary !== undefined && (!object(summary) || ![summary.incomeCount, summary.expenseCount, summary.incomeTotal, summary.expenseTotal].every(nonnegative))) return false;
   const history = v.history;
   return object(history) && positive(history.page) && positive(history.pages) && history.page <= history.pages && nonnegative(history.total) &&
     Array.isArray(history.rows) && history.rows.length <= 25 && history.rows.every((r) => object(r) && positive(r.id) && ["in", "out"].includes(String(r.direction)) &&

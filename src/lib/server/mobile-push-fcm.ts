@@ -82,7 +82,7 @@ export async function federatedFcmToken(c: FcmFederation, subjectToken: () => Pr
 
 export type PushOutcome = 'sent' | 'invalid' | 'unknown' | 'failed';
 export const isExpoPushToken = (token: string) =>
-  /^ExponentPushToken\[[A-Za-z0-9_:-]{10,512}\]$/.test(token);
+  /^Expo(?:nent)?PushToken\[[A-Za-z0-9_:-]{10,512}\]$/.test(token);
 
 export function defaultChannelForKind(kind: MobilePushEventKind): 'himoto-urgent' | 'himoto-shift' | 'himoto-work' {
   if (kind === 'shift_schedule' || kind === 'shift_reminder') return 'himoto-shift';
@@ -133,7 +133,7 @@ function fallbackCopy(kind: MobilePushEventKind): { title: string; body: string 
 
 export function resolvePushContent(kind: MobilePushEventKind, payload?: RichPushPayload, maskBody = false) {
   const fallback = fallbackCopy(kind);
-  const title = (payload?.title || fallback.title).trim().slice(0, 120);
+  const title = (maskBody ? fallback.title : payload?.title || fallback.title).trim().slice(0, 120);
   const rawBody = (payload?.body || fallback.body).trim().slice(0, 320);
   const body = maskBody ? fallback.body : rawBody;
   const channelId = payload?.channelId || defaultChannelForKind(kind);
@@ -207,7 +207,7 @@ export async function sendMobilePush(
   let auth: string;
   try { auth = await federatedFcmToken(c); } catch { return 'failed'; }
   try {
-    const { title, body, channelId, ttlSeconds, highPriority, data } = resolvePushContent(kind, payload, false);
+    const { title, body, channelId, ttlSeconds, highPriority, data } = resolvePushContent(kind, payload, payload?.hideLockscreenDetail === true);
     const visibility = payload?.hideLockscreenDetail === true ? 'PRIVATE' : 'PUBLIC';
     const tag = payload?.notificationId ? `himoto-${kind}-${payload.notificationId}` : `himoto-${kind}`;
     const collapseKey = payload?.collapseKey || (payload?.notificationId ? undefined : `himoto-${kind}`);

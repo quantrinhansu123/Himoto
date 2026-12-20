@@ -14,7 +14,6 @@ import {
 import {
   Building2,
   FilePenLine,
-  FileText,
   Phone,
   ShieldBan,
   ShieldCheck,
@@ -32,11 +31,23 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { ConfirmEdit } from "@/components/editor-sheet";
+import { InlineRecordMedia } from "@/components/inline-record-media";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useSession } from "@/providers/session";
 import { dateTime, money, useTheme } from "@/theme";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { recordPreviewKey } from "@/lib/record-preview";
 import { ContractDetailView } from "@/components/contract-detail-view";
+
+function formatVnDate(value?: string | null) {
+  if (!value) return "";
+  const iso = String(value).slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, m, d] = iso.split("-");
+    return `${d}/${m}/${y}`;
+  }
+  return String(value);
+}
 
 function CustomerDetailScreen({
   id,
@@ -47,7 +58,7 @@ function CustomerDetailScreen({
   id: string;
   fallback: MobileRecord;
   isFallbackRefreshing: boolean;
-  onRefreshFallback: () => void;
+  onRefreshFallback: () => Promise<unknown>;
 }) {
   const { api, session } = useSession();
   const cache = useQueryClient();
@@ -58,7 +69,7 @@ function CustomerDetailScreen({
   const [blacklistConfirm, setBlacklistConfirm] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
 
-  const canWrite = Boolean(session?.user.permissions.includes("customers.write"));
+  const customerWriteAllowed = Boolean(session?.user.permissions.includes("customers.write"));
   const canDelete = Boolean(session?.user.permissions.includes("settings.write"));
   const canReadContracts = Boolean(session?.user.permissions.includes("contracts.read"));
 
@@ -66,19 +77,38 @@ function CustomerDetailScreen({
     queryKey: ["customer-detail", session?.user.id, id],
     queryFn: ({ signal }) => api!.customerDetail(id, signal),
     enabled: !!api,
-    staleTime: 15_000,
+    staleTime: 30_000,
     retry: false,
   });
 
   const contractsQuery = useQuery({
     queryKey: ["customer-contracts-inline", session?.user.id, id],
-    queryFn: ({ signal }) =>
-      api!.catalogue(
-        "contracts",
-        new URLSearchParams({ customer_id: id, status: "", store: "all", size: "50", page: "1" }).toString(),
-        signal,
-      ),
-    enabled: !!api && canReadContracts && tab === "contracts",
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ customer_id: id, status: "", store: "all", size: "50" });
+      let count = 0, amount = 0, paid = 0, debt = 0;
+      const seen = new Set<number>();
+      const readPage = (page: number) => {
+        params.set("page", String(page));
+        return api!.catalogue("contracts", params.toString(), signal);
+      };
+      const first = await readPage(1);
+      for (let page = 1; page <= first.pages; page++) {
+        const data = page === 1 ? first : await readPage(page);
+        if (data.page !== page || data.total !== first.total) throw Error('Danh sách hợp đồng đã thay đổi. Tải lại để đối chiếu số liệu.');
+        for (const row of data.rows) {
+          if (seen.has(row.id)) throw Error('Danh sách hợp đồng đã thay đổi. Tải lại để đối chiếu số liệu.');
+          seen.add(row.id);
+          if (row.status === 'draft') continue;
+          count++;
+          amount += row.totalAmount ?? 0;
+          paid += row.paidAmount ?? 0;
+          debt += Math.max(0, (row.totalAmount ?? 0) - (row.paidAmount ?? 0));
+        }
+      }
+      if (seen.size !== first.total) throw Error('Chưa đọc đủ danh sách hợp đồng. Tải lại để đối chiếu số liệu.');
+      return { rows: first.rows.filter(row => row.status !== 'draft'), count, amount, paid, debt };
+    },
+    enabled: !!api && canReadContracts && (tab === "contracts" || tab === "payments"),
     staleTime: 30_000,
     retry: false,
   });
@@ -92,6 +122,9 @@ function CustomerDetailScreen({
   });
 
   const detail = detailQuery.data;
+  const customerStoreId = detail?.store_id ?? fallback.storeId;
+  const canWrite = customerWriteAllowed && Boolean(session?.user.allStores || session?.user.allStoreOperations ||
+    session?.user.storeId === customerStoreId || session?.user.allowedStores?.some(store => store.id === customerStoreId));
   const displayName = detail?.name || fallback.name || "Khách hàng";
   const displayCode = detail?.code || fallback.code || `KH #${id}`;
   const displayStatus = detail?.status || fallback.status;
@@ -148,10 +181,10 @@ function CustomerDetailScreen({
     }
   }
 
-  const contracts = (contractsQuery.data?.rows || []).filter((c) => c.status !== "draft");
-  const totalContractAmount = contracts.reduce((sum, c) => sum + (c.totalAmount ?? 0), 0);
-  const totalContractPaid = contracts.reduce((sum, c) => sum + (c.paidAmount ?? 0), 0);
-  const totalContractDebt = contracts.reduce((sum, c) => sum + Math.max(0, (c.totalAmount ?? 0) - (c.paidAmount ?? 0)), 0);
+  const contracts = contractsQuery.data?.rows ?? [];
+  const totalContractAmount = contractsQuery.data?.amount ?? 0;
+  const totalContractPaid = contractsQuery.data?.paid ?? 0;
+  const totalContractDebt = contractsQuery.data?.debt ?? 0;
 
   const payments = paymentsQuery.data?.rows || [];
   const approvedIncome = payments
@@ -160,6 +193,15 @@ function CustomerDetailScreen({
   const approvedExpense = payments
     .filter((p) => p.status_code === "approved" && p.type === "expense")
     .reduce((sum, p) => sum + (p.amount ?? 0), 0);
+
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([
+      onRefreshFallback(),
+      detailQuery.refetch(),
+      ...(tab === "contracts" ? [contractsQuery.refetch()] : []),
+      ...(tab === "payments" ? [paymentsQuery.refetch()] : []),
+    ]);
+  });
 
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -175,13 +217,7 @@ function CustomerDetailScreen({
         }}
         refreshControl={
           <RefreshControl
-            refreshing={isFallbackRefreshing || detailQuery.isRefetching || contractsQuery.isRefetching || paymentsQuery.isRefetching}
-            onRefresh={() => {
-              onRefreshFallback();
-              void detailQuery.refetch();
-              if (tab === "contracts") void contractsQuery.refetch();
-              if (tab === "payments") void paymentsQuery.refetch();
-            }}
+            {...pullRefresh}
             tintColor={theme.primary}
           />
         }
@@ -283,11 +319,18 @@ function CustomerDetailScreen({
                 CCCD / Hộ chiếu & GPLX
               </Text>
               <KeyValueRow label="Số CCCD / Hộ chiếu" selectable strong value={detail?.id_card} />
-              <KeyValueRow label="Ngày cấp CCCD" value={detail?.id_card_issued_on} />
+              <KeyValueRow label="Ngày cấp CCCD" value={formatVnDate(detail?.id_card_issued_on)} />
               <KeyValueRow label="Nơi cấp CCCD" value={detail?.id_card_issued_by} />
               <KeyValueRow label="Số GPLX" selectable value={detail?.driver_license_number} />
-              <KeyValueRow label="Ngày cấp GPLX" value={detail?.driver_license_issued_on} />
+              <KeyValueRow label="Ngày cấp GPLX" value={formatVnDate(detail?.driver_license_issued_on)} />
             </Card>
+
+            <InlineRecordMedia
+              target={{ entity: "customers", id: Number(id), kind: "customer", referenceId: Number(id) }}
+              title="Ảnh CCCD / Hộ chiếu & GPLX"
+              description="Xem và bổ sung ảnh giấy tờ khách hàng trực tiếp tại đây."
+              readOnly={!canWrite}
+            />
 
             {detail && detail.relatives.length > 0 && (
               <Card style={{ gap: 8 }}>
@@ -313,23 +356,11 @@ function CustomerDetailScreen({
               </Card>
             )}
 
-            <Card style={{ gap: 9 }}>
-              <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "800" }}>
-                Giấy tờ & Quản lý
-              </Text>
-              <Button
-                size="sm"
-                secondary
-                label="Giấy tờ, CCCD & Ảnh khách hàng"
-                icon={<FileText size={15} color={theme.text} />}
-                onPress={() =>
-                  router.push({
-                    pathname: "/record-media/[entity]/[id]",
-                    params: { entity: "customers", id, kind: "customer", referenceId: id },
-                  })
-                }
-              />
-              {canDelete && (
+            {canDelete && (
+              <Card style={{ gap: 9 }}>
+                <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: "800" }}>
+                  Quản lý hồ sơ
+                </Text>
                 <Button
                   size="sm"
                   danger
@@ -338,8 +369,8 @@ function CustomerDetailScreen({
                   icon={<Trash2 size={15} color={theme.danger} />}
                   onPress={() => setDeleteConfirm(true)}
                 />
-              )}
-            </Card>
+              </Card>
+            )}
           </>
         )}
 
@@ -352,7 +383,7 @@ function CustomerDetailScreen({
             ) : (
               <>
                 <Card style={{ gap: 4 }}>
-                  <KeyValueRow label="Tổng số hợp đồng" strong value={contractsQuery.data.total.toLocaleString("vi-VN")} />
+                  <KeyValueRow label="Tổng số hợp đồng" strong value={(contractsQuery.data?.count ?? 0).toLocaleString("vi-VN")} />
                   <KeyValueRow label="Tổng tiền thuê" value={money(totalContractAmount)} />
                   <KeyValueRow label="Đã thanh toán" valueColor={theme.success} value={money(totalContractPaid)} />
                   <KeyValueRow label="Còn nợ" strong valueColor={totalContractDebt > 0 ? theme.danger : theme.text} value={money(totalContractDebt)} />
@@ -368,7 +399,7 @@ function CustomerDetailScreen({
                     >
                       <Card style={{ gap: 6 }}>
                         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                          <Text style={{ color: theme.primary, fontSize: 15, fontWeight: "800" }}>{item.code}</Text>
+                          <Text style={{ color: theme.primary, fontSize: 15, fontWeight: "800", flex: 1 }}>{item.code}</Text>
                           <StatusBadge status={item.status} label={contextualStatusLabel("contracts", item.status)} />
                         </View>
                         <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>
@@ -380,11 +411,11 @@ function CustomerDetailScreen({
                     </Pressable>
                   ))
                 )}
-                {contractsQuery.data.total > contracts.length && (
+                {contractsQuery.data.count > contracts.length && (
                   <Button
                     size="sm"
                     secondary
-                    label={`Xem đủ ${contractsQuery.data.total} hợp đồng trong danh sách`}
+                    label={`Xem đủ ${contractsQuery.data.count} hợp đồng trong danh sách`}
                     onPress={() =>
                       router.push({
                         pathname: "/(tabs)/contracts",
@@ -411,6 +442,14 @@ function CustomerDetailScreen({
                   <KeyValueRow label="Tổng thu đã duyệt" strong valueColor={theme.success} value={money(approvedIncome)} />
                   <KeyValueRow label="Tổng chi / hoàn đã duyệt" strong valueColor={theme.danger} value={money(approvedExpense)} />
                   <KeyValueRow label="Thực thu ròng" strong value={money(approvedIncome - approvedExpense)} />
+                  {canReadContracts && !contractsQuery.isPending && !contractsQuery.isError && (
+                    <KeyValueRow
+                      label="Còn nợ theo hợp đồng"
+                      strong
+                      valueColor={totalContractDebt > 0 ? theme.danger : theme.text}
+                      value={money(totalContractDebt)}
+                    />
+                  )}
                 </Card>
                 {payments.length === 0 ? (
                   <StateView title="Chưa có giao dịch thanh toán" />
@@ -483,7 +522,7 @@ function CustomerDetailScreen({
 }
 
 export default function RecordDetail() {
-  const params = useLocalSearchParams<{ kind: string; id: string }>();
+  const params = useLocalSearchParams<{ kind: string; id: string; action?: string }>();
   const { api, session } = useSession();
   const cache = useQueryClient();
   const theme = useTheme();
@@ -551,14 +590,13 @@ export default function RecordDetail() {
 
   if (params.kind === "contracts") {
     return (
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
-        <Stack.Screen options={{ title: `HĐ ${row.code}` }} />
+      <SafeAreaView edges={["top", "bottom", "left", "right"]} style={{ flex: 1, backgroundColor: theme.background }}>
+        <Stack.Screen options={{ headerShown: false }} />
         <ContractDetailView
           record={row}
+          confirmHideOnOpen={params.action === "hide"}
           isRefetching={query.isRefetching}
-          onRefresh={() => {
-            void query.refetch();
-          }}
+          onRefresh={() => query.refetch()}
         />
       </SafeAreaView>
     );
@@ -569,9 +607,7 @@ export default function RecordDetail() {
       id={params.id}
       fallback={row}
       isFallbackRefreshing={query.isRefetching}
-      onRefreshFallback={() => {
-        void query.refetch();
-      }}
+      onRefreshFallback={() => query.refetch()}
     />
   );
 }

@@ -15,10 +15,16 @@ export const SHIFT_SUMMARY_FIELDS = [
   ['income_deposit', 'Tổng thu cọc', true],
   ['income_renewal', 'Tổng thu gia hạn', true],
   ['income_rental', 'Tổng thu phí thuê', true],
+  ['income_outside', 'Thu ngoài của khách', true],
   ['expense_total', 'Tổng chi thực tế', true],
   ['deposit_refund', 'Tổng tiền cọc phải trả', true],
   ['early_refund', 'Tổng tiền hoàn lại do trả sớm', true],
   ['late_penalty', 'Tổng tiền phạt muộn', true],
+] as const;
+export const SHIFT_SUMMARY_GROUPS = [
+  { title: 'Hợp đồng', fields: SHIFT_SUMMARY_FIELDS.slice(0, 4) },
+  { title: 'Thu thực tế', fields: SHIFT_SUMMARY_FIELDS.slice(4, 9) },
+  { title: 'Chi và các khoản liên quan', fields: SHIFT_SUMMARY_FIELDS.slice(9) },
 ] as const;
 export type ShiftSummary = Record<typeof SHIFT_SUMMARY_FIELDS[number][0], number>;
 export const SHIFT_REPORT_TYPE_LABELS = { mid_shift: 'Giữa ca', end_shift: 'Cuối ca' } as const;
@@ -32,6 +38,7 @@ const draftFields = new Set<string>(['staff','external_vehicles',...SHIFT_DRAFT_
 export interface ShiftInput {
   report_type?: ShiftReportType;
   ownership_report?:OwnershipReport;
+  ownership_compact?:true;
   store_id: number; date: string; staff: string; vehicles: number; batteries: number;
   charged: number; transfers: number; cash: number; personal: number; company: number;
   rented_batteries?: number;
@@ -65,6 +72,7 @@ export function parseShiftInput(raw: unknown): ShiftInput {
   if (!raw || typeof raw !== 'object') throw new Error('Thông tin báo cáo không hợp lệ.');
   const b = raw as Record<string, unknown>;
   if (b.report_type !== undefined && b.report_type !== 'mid_shift' && b.report_type !== 'end_shift') throw new Error('Loại báo cáo không hợp lệ.');
+  if (b.ownership_compact !== undefined && (b.ownership_compact !== true || !b.ownership_report || b.report_type === 'mid_shift')) throw new Error('Mẫu báo cáo cuối ca thuê sở hữu không hợp lệ.');
   if (!Number.isSafeInteger(b.store_id) || Number(b.store_id) <= 0) throw new Error('Chọn PGD.');
   if (typeof b.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(b.date) || !Number.isFinite(Date.parse(b.date)) || new Date(b.date).toISOString().slice(0, 10) !== b.date) throw new Error('Ngày báo cáo không hợp lệ.');
   if (typeof b.staff !== 'string' || !b.staff.trim() || b.staff.length > 1000) throw new Error('Nhập nhân sự trực ca (tối đa 1.000 ký tự).');
@@ -94,10 +102,13 @@ export function parseShiftInput(raw: unknown): ShiftInput {
   if (b.summary !== undefined) {
     if (!b.summary || typeof b.summary !== 'object' || Array.isArray(b.summary)) throw new Error('Thống kê hợp đồng và thu chi không hợp lệ.');
     const values = b.summary as Record<string, unknown>;
+    const normalized: Record<string, number> = {};
     for (const [key, label, currency] of SHIFT_SUMMARY_FIELDS) {
-      if (!Number.isSafeInteger(values[key]) || Number(values[key]) < 0 || Number(values[key]) > (currency ? 1e12 : 100000)) throw new Error(`${label} phải là số nguyên không âm hợp lệ.`);
+      const value = key === 'income_outside' && values[key] === undefined ? 0 : values[key];
+      if (!Number.isSafeInteger(value) || Number(value) < 0 || Number(value) > (currency ? 1e12 : 100000)) throw new Error(`${label} phải là số nguyên không âm hợp lệ.`);
+      normalized[key] = Number(value);
     }
-    summary = Object.fromEntries(SHIFT_SUMMARY_FIELDS.map(([key]) => [key, values[key]])) as ShiftSummary;
+    summary = normalized as ShiftSummary;
   }
   return { store_id: Number(b.store_id), date: b.date, staff: b.staff.trim(), notes: b.notes.trim(), electricity_off: b.electricity_off,
     ...(missing.length?{draft_missing:[...new Set(missing)] as ShiftDraftField[]}:{}),
@@ -105,6 +116,7 @@ export function parseShiftInput(raw: unknown): ShiftInput {
     ...(Array.isArray(b.draft_external)?{draft_external:b.draft_external.map(row=>({plate:row.plate,reason:row.reason}))}:{}),
     ...(b.report_type !== undefined ? { report_type: b.report_type } : {}),
     ...(b.ownership_report!==undefined?{ownership_report:parseOwnershipReport(b.ownership_report)}:{}),
+    ...(b.ownership_compact===true?{ownership_compact:true}:{}),
     ...(typeof b.electrical_devices === 'string' ? { electrical_devices: b.electrical_devices.trim() } : {}),
     ...(b.rented_batteries !== undefined ? { rented_batteries: b.rented_batteries } : {}),
     ...(b.external_vehicles!==undefined?{external_vehicles:parseExternalVehicles(b.external_vehicles)}:{}),

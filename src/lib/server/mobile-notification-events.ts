@@ -5,16 +5,17 @@ import { ownerDatabase } from './himoto-database';
 import { createAndDispatchNotifications, type InboxNotificationDraft } from './mobile-notification-inbox';
 import { REGISTRATION_SHIFTS } from '../../../shared/mobile-shift-registration';
 import { dutyAddDays, dutyWeekStart } from '../../../shared/mobile-duty-roster';
-import { hasPermission, isAdminAccount, type PermissionAccount } from '@/lib/management/permissions';
+import { ACCESS_PERMISSIONS, ADMIN_PERMISSIONS, hasPermission, type PermissionAccount } from '@/lib/management/permissions';
 import { canApproveOwnershipContract, isOwnershipApprovalContract } from '@/lib/management/contract-approval';
 import { EFFECTIVE_RENTAL_TYPE_SQL, VEHICLE_ORDER_SQL } from './contract-classification';
+import { readPaymentContext } from './contract-payments';
+import { VEHICLE_TRANSFER_JOIN_SQL } from './vehicle-transfers';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
 function scheduleBackground(task: () => Promise<unknown>) {
-  const run = () => { void task().catch(() => {}); };
   try {
-    after(run);
+    after(() => task().then(() => undefined).catch(() => console.error('Mobile notification event dispatch failed.')));
   } catch {
     // Outside a Next.js request lifecycle (e.g. offline SQL tests), skip detached background queries.
   }
@@ -40,18 +41,34 @@ function shiftLabel(code: string | null | undefined): string {
 interface ActiveUserRow {
   id: number;
   store_id: number | null;
+  role: string | null;
+  role_id: number | string | null;
   access_role: string | null;
+  store_kind: string | null;
   scope_all: boolean | null;
   permissions: unknown;
 }
 
 function toPermissionAccount(row: ActiveUserRow): PermissionAccount & { id: number; store_id: number | null; scope_all: boolean } {
+  const isAdmin = row.access_role === 'admin' || (!row.access_role && (String(row.role || '').toLowerCase() === 'admin' || Number(row.role_id) === 1));
+  const ownershipManager = row.access_role === 'ownership_manager' || (row.access_role === 'branch_manager' && row.store_kind === 'lease_to_own');
+  const accessRole = ownershipManager ? 'ownership_manager' : row.access_role || (isAdmin ? 'admin' : 'staff');
+  const permissions = Array.isArray(row.permissions)
+    ? row.permissions.map(String)
+    : ownershipManager
+      ? [...ACCESS_PERMISSIONS]
+      : isAdmin
+        ? [...ADMIN_PERMISSIONS]
+        : [];
   return {
     id: Number(row.id),
+    role: row.role,
+    role_id: row.role_id,
     store_id: row.store_id == null ? null : Number(row.store_id),
-    scope_all: row.scope_all === true,
-    access_role: row.access_role || 'staff',
-    permissions: Array.isArray(row.permissions) ? row.permissions.map(String) : [],
+    scope_all: row.scope_all === true || isAdmin,
+    access_role: accessRole,
+    store_kind: row.store_kind,
+    permissions,
   };
 }
 
@@ -61,20 +78,29 @@ async function activeUsersInStoreOrGlobal(
   excludeUserId?: number,
   db: Queryable = ownerDatabase,
 ): Promise<number[]> {
+  if (storeId === null) return [];
   const res = await db.query(
-    `SELECT u.id, u.store_id, u.access_role, u.scope_all, u.permissions
+    `SELECT u.id,
+            COALESCE(a.store_id, u.store_id) AS store_id,
+            u.role,
+            u.role_id,
+            a.access_role,
+            a.scope_all,
+            a.permissions,
+            own.kind AS store_kind
      FROM himoto.users u
+     LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
+     LEFT JOIN himoto.stores own ON own.id = COALESCE(a.store_id, u.store_id)
      WHERE COALESCE(u.status, 'active') = 'active'
-       AND ($1::bigint IS NULL OR u.scope_all = true OR u.store_id = $1::bigint
-         OR EXISTS (SELECT 1 FROM himoto.management_user_store_grants g WHERE g.user_id = u.id AND g.store_id = $1::bigint))`,
+       AND u.deleted_at IS NULL
+       AND (a.user_id IS NULL OR a.enabled = true)
+       AND (
+         a.scope_all = true
+         OR (a.user_id IS NULL AND (lower(COALESCE(u.role, '')) = 'admin' OR u.role_id = 1))
+         OR COALESCE(a.store_id, u.store_id) = $1::bigint
+       )`,
     [storeId],
-  ).catch(async () => db.query(
-    `SELECT u.id, u.store_id, u.access_role, u.scope_all, u.permissions
-     FROM himoto.users u
-     WHERE COALESCE(u.status, 'active') = 'active'
-       AND ($1::bigint IS NULL OR u.scope_all = true OR u.store_id = $1::bigint)`,
-    [storeId],
-  ));
+  );
   const ids: number[] = [];
   for (const raw of res.rows as ActiveUserRow[]) {
     const acc = toPermissionAccount(raw);
@@ -98,7 +124,11 @@ export function notifyShiftRegistrationUpdated(params: {
       `SELECT p.user_id, s.store_name
        FROM himoto.staff_profiles p
        LEFT JOIN himoto.stores s ON s.id = $2::bigint
-       WHERE p.id = $1::bigint`,
+       JOIN himoto.users u ON u.id=p.user_id AND COALESCE(u.status,'active')='active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
+       WHERE p.id = $1::bigint AND p.status='active'
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [params.staffId, params.storeId],
     )).rows[0];
     const targetUserId = row?.user_id == null ? null : Number(row.user_id);
@@ -143,7 +173,11 @@ export function notifyDutyScheduleChanged(params: {
       `SELECT p.user_id, s.store_name
        FROM himoto.staff_profiles p
        LEFT JOIN himoto.stores s ON s.id = $2::bigint
-       WHERE p.id = $1::bigint`,
+       JOIN himoto.users u ON u.id=p.user_id AND COALESCE(u.status,'active')='active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
+       WHERE p.id = $1::bigint AND p.status='active'
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [params.staffId, params.storeId],
     )).rows[0];
     const targetUserId = row?.user_id == null ? null : Number(row.user_id);
@@ -192,10 +226,11 @@ export function notifyVehicleTransferCreated(params: {
               fs.store_name AS from_store_name,
               ts.store_name AS to_store_name
        FROM himoto.vehicles v
-       LEFT JOIN himoto.vehicle_location_events e ON e.id = $4::bigint
-       LEFT JOIN himoto.stores fs ON fs.id = COALESCE($2::bigint, e.from_store_id)
+       ${VEHICLE_TRANSFER_JOIN_SQL}
+       LEFT JOIN himoto.stores fs ON fs.id = COALESCE($2::bigint, pending_transfer.from_store_id)
        LEFT JOIN himoto.stores ts ON ts.id = $3::bigint
-       WHERE v.id = $1::bigint`,
+       WHERE v.id = $1::bigint AND v.deleted_at IS NULL AND v.store_id=$3::bigint
+         AND pending_transfer.id=$4::bigint AND pending_transfer.to_store_id=$3::bigint AND pending_transfer.receivable=1`,
       [params.vehicleId, params.fromStoreId ?? null, params.toStoreId, params.eventId],
     )).rows[0];
     if (!info) return;
@@ -216,7 +251,7 @@ export function notifyVehicleTransferCreated(params: {
       body: `${fromName} vừa chuyển xe ${plate} sang ${toName}. Bấm để xác nhận nhận xe.`,
       dedupeKey: `transfer:${params.vehicleId}:${params.eventId}`,
       targetScreen: 'transfer',
-      targetParams: { id: String(params.vehicleId) },
+      targetParams: { id: String(params.vehicleId), eventId: String(params.eventId) },
       priority: 'high',
     })));
   });
@@ -225,35 +260,26 @@ export function notifyVehicleTransferCreated(params: {
 /** 4. Vehicle returned with unrefunded deposit held -> notify Finance/Admin to process refund. */
 export function notifyReturnPendingDepositRefund(params: {
   orderId: number;
-  eventKey: string;
-  actorId: number;
+  itemId: number;
 }) {
   scheduleBackground(async () => {
     const row = (await ownerDatabase.query(
-      `SELECT o.id, o.store_id, s.store_name,
-              COALESCE(NULLIF(o.contract_number, ''), NULLIF(o.draft_reference, ''), '#' || o.id::text) AS code,
-              COALESCE((
-                SELECT sum(CASE WHEN t.type='in' AND t.name IN ('order:deposit','order:deposit_additional') THEN t.amount
-                                WHEN t.type='out' AND t.name IN ('order:deposit_refund','order:refund_deposit') THEN -t.amount
-                                ELSE 0 END)
-                FROM himoto.transactions t
-                WHERE t.order_id = o.id AND t.status = 'approved'
-              ), 0)::numeric AS deposit_held
+      `SELECT o.store_id, s.store_name
        FROM himoto.orders o
+       JOIN himoto.order_vehicle_details d ON d.order_id=o.id AND d.id=$2 AND d.completed_at IS NOT NULL AND d.deleted_at IS NULL
        LEFT JOIN himoto.stores s ON s.id = o.store_id
-       WHERE o.id = $1::bigint AND o.deleted_at IS NULL`,
-      [params.orderId],
+       WHERE o.id = $1::bigint AND o.order_status='completed' AND o.deleted_at IS NULL`,
+      [params.orderId, params.itemId],
     )).rows[0];
     if (!row) return;
-    const depositHeld = Number(row.deposit_held || 0);
-    if (depositHeld <= 0) return;
-    const code = String(row.code);
+    const context = await readPaymentContext(ownerDatabase, params.orderId, { page: 1, size: 0 });
+    if (context.status !== 'completed' || !context.all_returned || context.remaining !== 0 || context.deposit_held <= 0) return;
+    const code = context.code;
     const storeId = row.store_id == null ? null : Number(row.store_id);
     const storeName = String(row.store_name || 'Cơ sở');
     const recipients = await activeUsersInStoreOrGlobal(
       storeId,
-      acc => isAdminAccount(acc) || hasPermission(acc, 'finance.write'),
-      params.actorId,
+      acc => hasPermission(acc, 'contracts.read') && hasPermission(acc, 'contracts.return'),
     );
     if (!recipients.length) return;
     await createAndDispatchNotifications(recipients.map(userId => ({
@@ -261,10 +287,10 @@ export function notifyReturnPendingDepositRefund(params: {
       kind: 'deposit_refund',
       category: 'deposit_refund',
       title: `Chờ hoàn cọc · HĐ ${code}`,
-      body: `HĐ ${code} (${storeName}) đã trả xe, còn giữ cọc ${formatMoneyVi(depositHeld)} chờ kế toán hoàn.`,
-      dedupeKey: `dep-wait:${params.orderId}:${params.eventKey}`,
-      targetScreen: 'return_correction',
-      targetParams: { id: String(params.orderId) },
+      body: `HĐ ${code} (${storeName}) đã trả đủ xe, còn ${formatMoneyVi(context.deposit_held)} tiền cọc cần hoàn.`,
+      dedupeKey: `dep-wait:${params.orderId}:${params.itemId}`,
+      targetScreen: 'deposit_refund',
+      targetParams: { id: String(params.orderId), itemId: String(params.itemId) },
       priority: 'high',
     })));
   });
@@ -289,7 +315,7 @@ export function notifyDepositRefundCompleted(params: {
     const storeName = String(row.store_name || 'Cơ sở');
     const recipients = await activeUsersInStoreOrGlobal(
       storeId,
-      acc => hasPermission(acc, 'contracts.return') || hasPermission(acc, 'contracts.read'),
+      acc => hasPermission(acc, 'contracts.read') && hasPermission(acc, 'contracts.return'),
       params.actorId,
     );
     if (!recipients.length) return;
@@ -302,12 +328,12 @@ export function notifyDepositRefundCompleted(params: {
       dedupeKey: `dep-done:${params.orderId}:${params.requestId}`,
       targetScreen: 'deposit_refund',
       targetParams: { id: String(params.orderId), itemId: String(params.itemId) },
-      priority: 'high',
+      sendPush: false,
     })));
   });
 }
 
-/** 6. Ownership contract approved -> notify branch staff / creator. */
+/** Keep a completed approval in the creator's inbox. */
 export function notifyOwnershipApproved(params: {
   orderId: number;
   code: string;
@@ -324,14 +350,13 @@ export function notifyOwnershipApproved(params: {
     const storeId = row.store_id == null ? null : Number(row.store_id);
     const recipients = await activeUsersInStoreOrGlobal(
       storeId,
-      acc => hasPermission(acc, 'contracts.draft') || hasPermission(acc, 'contracts.finalize') || hasPermission(acc, 'contracts.read'),
+      acc => hasPermission(acc, 'contracts.read'),
       params.actorId,
     );
     const creator = row.created_by == null ? null : Number(row.created_by);
-    if (creator && creator !== params.actorId && !recipients.includes(creator)) recipients.push(creator);
-    if (!recipients.length) return;
-    await createAndDispatchNotifications(recipients.map(userId => ({
-      userId,
+    if (!creator || !recipients.includes(creator)) return;
+    await createAndDispatchNotifications([{
+      userId: creator,
       kind: 'approval_result',
       category: 'contract',
       title: `Đã duyệt HĐ sở hữu · ${params.code}`,
@@ -339,8 +364,8 @@ export function notifyOwnershipApproved(params: {
       dedupeKey: `approval-done:${params.orderId}`,
       targetScreen: 'contract',
       targetParams: { id: String(params.orderId) },
-      priority: 'high',
-    })));
+      sendPush: false,
+    }]);
   });
 }
 
@@ -356,17 +381,18 @@ export function notifyOwnershipApprovalNeededIfPending(params: {
               NULLIF(o.draft_payload #>> '{management_composer,approval,at}', '') AS approved_at
        FROM himoto.orders o
        LEFT JOIN himoto.stores s ON s.id = o.store_id
-       WHERE o.id = $1::bigint AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`,
+       WHERE o.id = $1::bigint AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}
+         AND o.order_status IN ('renting','overdue','wait_payment','reserved','pending','deposit_contract')`,
       [params.orderId],
     )).rows[0];
-    if (!row || row.approved_at || ['draft', 'cancelled'].includes(String(row.order_status))) return;
+    if (!row || row.approved_at) return;
     if (!isOwnershipApprovalContract(row)) return;
     const code = String(row.contract_number || row.draft_reference || `#${row.id}`);
     const storeId = row.store_id == null ? null : Number(row.store_id);
     const storeName = String(row.store_name || 'Cơ sở');
     const recipients = await activeUsersInStoreOrGlobal(
       storeId,
-      acc => canApproveOwnershipContract(acc),
+      acc => hasPermission(acc, 'contracts.read') && canApproveOwnershipContract(acc),
       params.actorId,
     );
     if (!recipients.length) return;
@@ -433,8 +459,8 @@ let lastReminderSweepAt = 0;
  * and every notification is deduplicated per user + date + reminder slot via dedupe_key).
  *
  * Confirmed schedule (Asia/Ho_Chi_Minh):
- * - 07:00–07:45: Daily shift summary for staff working today
- * - 25–40 min before shift start: Pre-shift clock-in reminder (if not yet clocked in today)
+ * - 07:00–07:45: In-app summary for assignments without a start time
+ * - 20–40 min before shift start: Pre-shift clock-in reminder
  * - 45–90 min after shift end: Post-shift clock-out reminder (if still open clock-in) & shift report reminder
  * - Thursday 18:00–19:00: Weekly shift registration reminder before Friday auto-lock (for staff with 0 next-week shifts)
  */
@@ -458,9 +484,12 @@ export async function dispatchShiftReminders(
       `SELECT r.staff_id, r.store_id, r.shift_code, p.user_id, s.store_name
        FROM himoto.staff_shift_registrations r
        JOIN himoto.staff_profiles p ON p.id = r.staff_id AND p.status = 'active' AND p.user_id IS NOT NULL
-       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active'
+       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
        LEFT JOIN himoto.stores s ON s.id = r.store_id
-       WHERE r.work_date = $1::date AND r.shift_code IS NOT NULL AND r.shift_code <> 'O'`,
+       WHERE r.work_date = $1::date AND r.shift_code IS NOT NULL AND r.shift_code <> 'O'
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [clock.date],
     )).rows;
     for (const r of regRows) {
@@ -478,8 +507,8 @@ export async function dispatchShiftReminders(
         source: 'registration',
       });
     }
-  } catch {
-    // Table may not exist in minimal test DBs.
+  } catch (error) {
+    if ((error as { code?: string })?.code !== '42P01') console.error('Shift registration reminder query failed:', (error as { code?: string })?.code || error);
   }
 
   try {
@@ -487,9 +516,12 @@ export async function dispatchShiftReminders(
       `SELECT d.staff_id, d.store_id, d.shift_name, d.starts_at, d.ends_at, p.user_id, s.store_name
        FROM himoto.store_duty_schedules d
        JOIN himoto.staff_profiles p ON p.id = d.staff_id AND p.status = 'active' AND p.user_id IS NOT NULL
-       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active'
+       JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active' AND u.deleted_at IS NULL
+       LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
        LEFT JOIN himoto.stores s ON s.id = d.store_id
-       WHERE d.deleted_at IS NULL AND d.duty_date = $1::date`,
+       WHERE d.deleted_at IS NULL AND d.duty_date = $1::date
+         AND (a.user_id IS NULL OR a.enabled = true)
+         AND a.access_role IS DISTINCT FROM 'telesale_queue'`,
       [clock.date],
     )).rows;
     for (const d of dutyRows) {
@@ -509,31 +541,32 @@ export async function dispatchShiftReminders(
         });
       }
     }
-  } catch {
-    // Table may not exist in minimal test DBs.
+  } catch (error) {
+    if ((error as { code?: string })?.code !== '42P01') console.error('Duty schedule reminder query failed:', (error as { code?: string })?.code || error);
   }
 
   const todayShifts = [...entries.values()];
   const staffIds = [...new Set(todayShifts.map(s => s.staffId))];
 
-  // Attendance status for today's working staff.
-  const attendanceByStaff = new Map<number, { hasAny: boolean; hasOpen: boolean }>();
+  const attendanceByStaff = new Map<number, { storeId: number; clockIn: number; open: boolean }[]>();
+  let attendanceLoaded = false;
   if (staffIds.length) {
     try {
       const attRows = (await db.query(
-        `SELECT staff_id, clock_out_at
-         FROM himoto.management_staff_attendance
-         WHERE staff_id = ANY($1::bigint[])
-           AND (clock_in_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = $2::date`,
+        `SELECT a.staff_id, COALESCE(a.store_id,p.store_id) AS store_id, a.clock_out_at,
+           to_char(a.clock_in_at AT TIME ZONE 'Asia/Ho_Chi_Minh','HH24:MI') AS clock_in
+         FROM himoto.management_staff_attendance a JOIN himoto.staff_profiles p ON p.id=a.staff_id
+         WHERE a.staff_id = ANY($1::bigint[])
+           AND (a.clock_in_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = $2::date`,
         [staffIds, clock.date],
       )).rows;
       for (const a of attRows) {
         const sid = Number(a.staff_id);
-        const cur = attendanceByStaff.get(sid) || { hasAny: false, hasOpen: false };
-        cur.hasAny = true;
-        if (!a.clock_out_at) cur.hasOpen = true;
+        const cur = attendanceByStaff.get(sid) || [];
+        cur.push({ storeId: Number(a.store_id), clockIn: parseHmMinutes(a.clock_in)!, open: !a.clock_out_at });
         attendanceByStaff.set(sid, cur);
       }
+      attendanceLoaded = true;
     } catch {
       // Optional table.
     }
@@ -541,21 +574,25 @@ export async function dispatchShiftReminders(
 
   // Shift reports already submitted today per store.
   const storesWithEndReport = new Set<number>();
+  let endReportsLoaded = false;
   if (todayShifts.length) {
     try {
       const repRows = (await db.query(
         `SELECT DISTINCT store_id
          FROM himoto.management_shift_reports
-         WHERE report_date = $1::date AND COALESCE(report_type, 'end_shift') = 'end_shift'`,
+         WHERE report_date = $1::date AND status = 'submitted'
+           AND COALESCE(payload->>'report_type', 'end_shift') = 'end_shift'`,
         [clock.date],
       )).rows;
       for (const r of repRows) storesWithEndReport.add(Number(r.store_id));
-    } catch {
-      // Optional table.
+      endReportsLoaded = true;
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code !== '42P01') console.error('End-of-shift report lookup failed:', code || 'UNKNOWN');
     }
   }
 
-  // A. 07:00–07:45 VN: Daily shift reminder (group per staffId if multiple slots).
+  // A. 07:00–07:45 VN -> in-app daily work schedule summary for all staff with shifts today.
   if (clock.minutes >= 7 * 60 && clock.minutes <= 7 * 60 + 45 && todayShifts.length) {
     const byStaff = new Map<number, TodayShiftEntry[]>();
     for (const s of todayShifts) {
@@ -577,18 +614,19 @@ export async function dispatchShiftReminders(
         dedupeKey: `shift-daily:${clock.date}:${staffId}`,
         targetScreen: 'attendance',
         targetParams: {},
-        priority: 'high',
+        sendPush: false,
       });
     }
   }
 
-  // B. 30 minutes before shift start (25..40 min window) -> remind clock-in if not yet clocked in.
+  const notifiedOpenPunches = new Set<string>();
   for (const s of todayShifts) {
     const startMin = parseHmMinutes(s.startHm);
-    if (startMin !== null) {
+    const endMin = parseHmMinutes(s.endHm);
+    const attendance = (attendanceByStaff.get(s.staffId) || []).filter(punch => punch.storeId === s.storeId);
+    if (attendanceLoaded && startMin !== null) {
       const diffBefore = startMin - clock.minutes;
-      const att = attendanceByStaff.get(s.staffId);
-      if (diffBefore >= 20 && diffBefore <= 40 && !att?.hasAny) {
+      if (diffBefore >= 20 && diffBefore <= 40 && !attendance.some(punch => punch.open)) {
         drafts.push({
           userId: s.userId,
           kind: 'shift_reminder',
@@ -599,39 +637,43 @@ export async function dispatchShiftReminders(
           targetScreen: 'attendance',
           targetParams: {},
           priority: 'high',
+          ttlSeconds: diffBefore * 60,
         });
       }
     }
 
     // C. 45 minutes after shift end (45..90 min window) -> remind clock-out if still open, or end-shift report if missing.
-    const endMin = parseHmMinutes(s.endHm);
-    if (endMin !== null) {
+    if (attendanceLoaded && endMin !== null) {
       const diffAfter = clock.minutes - endMin;
       if (diffAfter >= 45 && diffAfter <= 90) {
-        const att = attendanceByStaff.get(s.staffId);
-        if (att?.hasOpen) {
+        const openPunch = attendance.find(punch => punch.open && punch.clockIn < endMin);
+        const punchKey = openPunch ? `shift-out:${clock.date}:${s.staffId}:${s.storeId}:${openPunch.clockIn}` : '';
+        if (punchKey && !notifiedOpenPunches.has(punchKey)) {
+          notifiedOpenPunches.add(punchKey);
           drafts.push({
             userId: s.userId,
             kind: 'shift_reminder',
             category: 'shift',
             title: `Nhắc chấm công ra ca · ${s.storeName}`,
             body: `Đã quá giờ kết thúc ${s.shiftName} (${s.endHm}) nhưng bạn chưa chấm công ra ca.`,
-            dedupeKey: `shift-out:${clock.date}:${s.staffId}:${s.endHm}`,
+            dedupeKey: punchKey,
             targetScreen: 'attendance',
             targetParams: {},
             priority: 'high',
           });
-        } else if (att?.hasAny && !storesWithEndReport.has(s.storeId)) {
+        } else if (endReportsLoaded && !openPunch && attendance.some(p => p.clockIn <= endMin) && !storesWithEndReport.has(s.storeId)) {
+          const shiftTitle = /^ca\b/i.test(s.shiftName.trim()) ? s.shiftName.trim() : `Ca ${s.shiftName.trim()}`;
           drafts.push({
             userId: s.userId,
             kind: 'shift_reminder',
             category: 'shift',
             title: `Nhắc nộp báo cáo hết ca · ${s.storeName}`,
-            body: `Ca ${s.shiftName} (${s.endHm}) tại ${s.storeName} đã kết thúc nhưng chưa ghi nhận báo cáo hết ca hôm nay.`,
+            body: `${shiftTitle} (${s.endHm}) tại ${s.storeName} đã kết thúc nhưng chưa ghi nhận báo cáo hết ca hôm nay.`,
             dedupeKey: `shift-report:${clock.date}:${s.staffId}:${s.endHm}`,
             targetScreen: 'shift_report',
             targetParams: {},
             priority: 'normal',
+            sendPush: false,
           });
         }
       }
@@ -646,8 +688,11 @@ export async function dispatchShiftReminders(
       const unregistered = (await db.query(
         `SELECT p.id AS staff_id, p.user_id
          FROM himoto.staff_profiles p
-         JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active'
+         JOIN himoto.users u ON u.id = p.user_id AND COALESCE(u.status, 'active') = 'active' AND u.deleted_at IS NULL
+         LEFT JOIN himoto.management_account_access a ON a.user_id = u.id
          WHERE p.status = 'active' AND p.user_id IS NOT NULL AND p.store_id IS NOT NULL
+           AND (a.user_id IS NULL OR a.enabled = true)
+           AND a.access_role IS DISTINCT FROM 'telesale_queue'
            AND NOT EXISTS (
              SELECT 1 FROM himoto.staff_shift_registrations r
              WHERE r.staff_id = p.id
@@ -667,6 +712,7 @@ export async function dispatchShiftReminders(
           targetScreen: 'shift_registration',
           targetParams: { week: nextWeekStart },
           priority: 'normal',
+          sendPush: false,
         });
       }
     } catch {

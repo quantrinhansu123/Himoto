@@ -78,8 +78,11 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
   const composer=o.draft_payload?.management_composer||{};
   let renewalReceipts:{transaction_id:string;renewal_payload:RenewalNotice;status:string}[]=[];
   const versions=Array.isArray(composer.versions)?composer.versions:[];
-  const archived=new Set<number>(Array.isArray(composer.archived_renewal_versions)?composer.archived_renewal_versions.map((v:{version:number})=>Number(v.version)):[]);
-  const isArchived=(key:string,kind:ContractEventType,renewal?:RenewalNotice)=>kind==='renewal'&&archived.has(Number(renewal?.version??key.match(/^renewal:\d+:(\d+)$/)?.[1]));
+  const archivedVersions: {version:number;hidden_from_telegram?:boolean}[]=Array.isArray(composer.archived_renewal_versions)?composer.archived_renewal_versions:[];
+  const archived=new Set(archivedVersions.map(v=>Number(v.version)));
+  const hiddenFromTelegram=new Set(archivedVersions.filter(v=>v.hidden_from_telegram===true).map(v=>Number(v.version)));
+  const renewalVersion=(key:string,renewal?:RenewalNotice)=>Number(renewal?.version??key.match(/^renewal:\d+:(\d+)$/)?.[1]);
+  const isArchived=(key:string,kind:ContractEventType,renewal?:RenewalNotice)=>kind==='renewal'&&archived.has(renewalVersion(key,renewal));
   const events:Event[]=notices.filter(n=>n.delivery_mode==='auto'&&!isArchived(n.event_key,n.event_type,n.payload?.renewal)).map(n=>({key:n.event_key,kind:n.event_type,payload:n.payload,
     phases:n.photo_phases?.length?n.photo_phases:[...new Set((n.photo_slots||[]).map((slot:string)=>slot.replace(/-[1-6]$/,'')))]}));
   const add=(e:Event)=>{const old=events.find(old=>old.key===e.key);if(!old)events.push(e);else if(e.renewal)old.renewal=e.renewal;};
@@ -117,6 +120,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
   const result:ContractTelegramState={auto_enabled:false,next_renewal_version:await nextContractRenewalVersion(db,id,versions),events:[]};
   // Snapshot business facts for an existing transaction; refresh saved photos and verified payment/refund receipts.
   for(const event of events) {
+    if(event.kind==='renewal'&&hiddenFromTelegram.has(renewalVersion(event.key,event.renewal||event.payload?.renewal)))continue;
     if(!event.phases.length)event.phases=event.kind==='return'?event.key.split(':').at(-1)!.split('-').map(n=>`return-${n}`):[event.kind==='handover'?'handover':'rental'];
     if(eventKey&&event.key!==eventKey)continue;
     const related=notices.filter(n=>(n.root_event_key||n.event_key)===event.key);

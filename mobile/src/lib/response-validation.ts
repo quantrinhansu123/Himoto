@@ -86,6 +86,7 @@ export function isMobileUser(value: unknown): value is MobileUser {
       (value.allowedStores===undefined||!value.allStores&&Array.isArray(value.allowedStores)&&value.allowedStores.length<=100&&value.allowedStores.every(store=>object(store)&&integer(store.id,1)&&typeof store.name==='string')&&value.allowedStores.some(store=>store.id===value.storeId)) &&
     (value.allStoresRead === undefined || typeof value.allStoresRead === "boolean") &&
     (value.allContractsRead === undefined || typeof value.allContractsRead === "boolean") &&
+    (value.scopeAllRevenue === undefined || typeof value.scopeAllRevenue === "boolean") &&
     (value.has_hr_position === undefined || typeof value.has_hr_position === "boolean")
   );
 }

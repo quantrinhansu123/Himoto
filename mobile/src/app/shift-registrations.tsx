@@ -1,18 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { router, usePreventRemove } from 'expo-router';
-import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronRight, Lock, Search, SlidersHorizontal, Unlock, X } from 'lucide-react-native';
 import { REGISTRATION_SHIFTS, registrationDates, registrationMonthRange, registrationCredit, type RegistrationInput, type RegisteredStaff, type ShiftRegistration } from '../../../shared/mobile-shift-registration';
 import { dutyToday, dutyWeekStart, dutyAddDays } from '../../../shared/mobile-duty-roster';
 import { shiftCreditLabel } from '../../../shared/attendance-shifts';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
+import { isDefiniteClientRejection } from '@/lib/write-error';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
-import { Button, Card, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
+import { Button, Card, InfoBanner, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import { ChoiceField, FormField } from '@/components/form-fields';
-import { ConfirmEdit } from '@/components/editor-sheet';
+import { toast } from '@/components/toast';
 import { DateField } from '@/components/date-field';
 import { FilteredListExport } from '@/components/filtered-list-export';
 
@@ -23,33 +26,40 @@ const modeLabels: Record<'auto' | 'open' | 'locked', string> = {
   open: 'Mở thủ công',
   locked: 'Khóa thủ công',
 };
-function Board() {
+
+function Board({ initialDate, initialStaff }: { initialDate?: string; initialStaff?: string }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient(), running = useRef(false);
-  const [month, setMonth] = useState(() => dutyToday().slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(''), [day, setDay] = useState(dutyToday);
-  const [range,setRange]=useState(()=>registrationMonthRange(month)),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
-  const [pending, setPending] = useState<{ input: RegistrationInput; staff: RegisteredStaff } | null>(null), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState('');
+  const startDay = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : dutyToday();
+  const [month, setMonth] = useState(() => startDay.slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(() => canManageShiftRegistration(session!.user) ? initialStaff ?? '' : ''), [day, setDay] = useState(startDay);
+  const [range,setRange]=useState(()=>registrationMonthRange(startDay.slice(0, 7))),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
+  const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reason,setReason]=useState('');
+  const [lockWeekOverride, setLockWeekOverride] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [lockOpen, setLockOpen] = useState(false);
   const query = useQuery({ queryKey: ['shift-registrations', session!.user.id, range.from,range.to], queryFn: ({ signal }) => api!.registrationRange(range.from,range.to, signal), retry: false });
   usePreventRemove(busy, () => {});
   const dates = useMemo(() => registrationDates(range.from,range.to), [range.from, range.to]), data = query.data, selectedDay = dates.includes(day) ? day : dates[0];
+  const weekOptions = useMemo(() => [...new Set(dates.map(d => dutyWeekStart(d)))], [dates]);
   const canLock = canLockShiftRegistration({...session!.user,scope_all:session!.user.allStores});
   const writable = canManageShiftRegistration(session!.user), locked = busy || query.isFetching || query.isError || uncertain;
   const selectedWeek=dutyWeekStart(selectedDay);
-  const weekMode=data?.week_states?.find(s=>s.week===selectedWeek)?.mode ?? 'auto';
+  const lockWeek = weekOptions.includes(lockWeekOverride) ? lockWeekOverride : selectedWeek;
+  const weekMode=data?.week_states?.find(s=>s.week===lockWeek)?.mode ?? 'auto';
   const weekLocked=data?.locked_weeks?.includes(selectedWeek) ?? false;
   async function toggleWeek(mode:'auto'|'open'|'locked') {
     if (!canLock || !data || locked || running.current || !reason.trim() || weekMode === mode) return;
-    running.current=true; setBusy(true); setError('');
+    running.current=true; setBusy(true); setError(''); setNotice('');
     try {
-      await api!.setRegistrationWeekLock(selectedWeek,mode,reason);
+      await api!.setRegistrationWeekLock(lockWeek,mode,reason);
       setReason('');
       await query.refetch();
       void cache.invalidateQueries({queryKey:['self-shift-registration']});
+      setNotice(`Đã chuyển tuần ${lockWeek.split('-').reverse().join('/')} sang trạng thái ${modeLabels[mode]}.`);
     } catch (cause) {
-      setError(cause instanceof Error?cause.message:'Không đổi được trạng thái khóa tuần.');
-      setUncertain(true);
+      const definite = isDefiniteClientRejection(cause);
+      setError(cause instanceof Error ? cause.message : 'Không đổi được trạng thái khóa tuần.');
+      if (!definite) setUncertain(true);
     } finally { running.current=false; setBusy(false); }
   }
   const debouncedSearch = useDebouncedValue(search, 250);
@@ -73,12 +83,23 @@ function Board() {
   function moveMonth(delta: number) { const [year, value] = month.split('-').map(Number); const next = new Date(Date.UTC(year, value - 1 + delta, 1)).toISOString().slice(0, 7); if (next >= '2000-01' && next <= '2100-12') chooseMonth(next); }
   function applyRange(extend=false){try{registrationDates(from,to);const next=extend?{from:from<range.from?from:range.from,to:to>range.to?to:range.to}:{from,to};registrationDates(next.from,next.to);setRange(next);setFrom(next.from);setTo(next.to);setFilterError('');}catch(cause){setFilterError((cause as Error).message);}}
   async function reload() { if (running.current) return; const result = await query.refetch(); if (!result.isError) { setUncertain(false); setError(''); } }
-  async function save() {
-    if (!pending || running.current) return;
-    running.current = true; setBusy(true); setError(''); const plan = pending; setPending(null);
+  async function save(plan: { staff: RegisteredStaff; input: RegistrationInput }) {
+    if (running.current) return;
+    running.current = true; setBusy(true); setError(''); setNotice('');
     try {
       await api!.saveRegistration(plan.input); await query.refetch(); void cache.invalidateQueries({ queryKey: ['self-shift-registration'] });
-    } catch (cause) { setError((cause as Error).message + ' Làm mới bảng để đối chiếu trước khi đăng ký tiếp.'); setUncertain(true); }
+      const msg = `Đã lưu ca ${plan.input.shift_code || 'Chưa đăng ký'} cho ${plan.staff.name} (${plan.input.work_date.split('-').reverse().join('/')}).`;
+      setNotice(msg);
+      haptics.success();
+      toast.success(msg);
+    } catch (cause) {
+      if (!isDefiniteClientRejection(cause)) {
+        setError((cause as Error).message + ' Làm mới bảng để đối chiếu trước khi đăng ký tiếp.');
+        setUncertain(true);
+      } else {
+        setError((cause as Error).message);
+      }
+    }
     finally { running.current = false; setBusy(false); }
   }
   const currentMonthRange = registrationMonthRange(month);
@@ -100,7 +121,8 @@ function Board() {
         ? 'Chưa có cơ sở'
         : data?.stores.find(s => String(s.id) === store)?.name || 'Cơ sở đã chọn';
 
-  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><FlatList data={staff} keyExtractor={person => String(person.id)} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={5} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => void reload()} />}
+  const pullRefresh = usePullToRefresh(() => reload());
+  return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}><FlatList data={staff} keyExtractor={person => String(person.id)} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={5} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} colors={[theme.primary]} />}
     ListHeaderComponent={<View style={{ gap: 10 }}>
       {/* Compact Month Stepper Bar */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 11, padding: 6 }}>
@@ -145,8 +167,8 @@ function Board() {
           <ChevronLeft size={17} color={theme.text} />
         </Pressable>
         <View style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 6 }}>
+            <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700', flexShrink: 1 }}>
               {weekdayLabel(selectedDay)} · {selectedDay.split('-').reverse().join('/')}
             </Text>
             {data && (
@@ -168,22 +190,29 @@ function Board() {
         </Pressable>
       </View>
 
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Button size="sm" equalWidth secondary label="Đăng ký ca của tôi" disabled={busy} onPress={() => router.push('/self-shift-registration')} />
+        <Button size="sm" equalWidth secondary label="Xem lịch trực chung" disabled={busy} onPress={() => router.push('/duty-roster')} />
+      </View>
+
       {/* Search Bar + Filter Toggle + Lock Toggle */}
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 10, borderColor: theme.controlBorder, backgroundColor: theme.surface, paddingHorizontal: 11, minHeight: 44 }}>
-          <Search size={17} color={theme.muted} accessible={false} />
-          <TextInput
-            accessibilityLabel="Tìm nhân viên"
-            placeholder="Tìm nhân viên, chức vụ…"
-            placeholderTextColor={theme.muted}
-            value={search}
-            onChangeText={setSearch}
-            maxLength={120}
-            autoCorrect={false}
-            style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
-          />
-          {!!search && <Pressable onPress={() => setSearch('')} hitSlop={8}><X size={17} color={theme.muted} /></Pressable>}
-        </View>
+        {writable ? (
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 10, borderColor: theme.controlBorder, backgroundColor: theme.surface, paddingHorizontal: 11, minHeight: 44 }}>
+            <Search size={17} color={theme.muted} accessible={false} />
+            <TextInput
+              accessibilityLabel="Tìm nhân viên"
+              placeholder="Tìm nhân viên, chức vụ…"
+              placeholderTextColor={theme.muted}
+              value={search}
+              onChangeText={setSearch}
+              maxLength={120}
+              autoCorrect={false}
+              style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
+            />
+            {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => setSearch('')} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}><X size={17} color={theme.muted} /></Pressable>}
+          </View>
+        ) : <View style={{ flex: 1 }} />}
         {canLock && (
           <Pressable
             accessibilityRole="button"
@@ -209,7 +238,7 @@ function Board() {
       {filtersOpen && (
         <Card style={{ gap: 10, padding: 13 }}>
           <ChoiceField label="Chọn nhanh ngày đăng ký" value={selectedDay} choices={dates.map(value => ({ value, label: `${weekdayLabel(value)} · ${value.split('-').reverse().join('/')}` }))} disabled={busy} onChange={setDay} searchable />
-          <ChoiceField label="Cơ sở" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở' }, ...(data?.stores || []).map(s => ({ value: String(s.id), label: s.name })), { value: 'none', label: 'Chưa có cơ sở' }]} onChange={setStore} />
+          {writable && <ChoiceField label="Cơ sở" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở' }, ...(data?.stores || []).map(s => ({ value: String(s.id), label: s.name })), { value: 'none', label: 'Chưa có cơ sở' }]} onChange={setStore} />}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={setFrom} disabled={busy} /></View>
             <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={setTo} disabled={busy} /></View>
@@ -239,8 +268,17 @@ function Board() {
       {canLock && lockOpen && (
         <Card style={{ gap: 10, padding: 13 }}>
           <Text style={{ color: theme.text, fontWeight: '800', fontSize: 14.5 }}>
-            Khóa / mở tuần {selectedWeek.split('-').reverse().join('/')} · {modeLabels[weekMode]}
+            Khóa / mở tuần {lockWeek.split('-').reverse().join('/')} · {modeLabels[weekMode]}
           </Text>
+          {weekOptions.length > 1 && (
+            <ChoiceField
+              label="Chọn tuần cần khóa / mở"
+              value={lockWeek}
+              disabled={busy}
+              choices={weekOptions.map(w => ({ value: w, label: `Tuần ${w.split('-').reverse().join('/')} – ${dutyAddDays(w, 6).split('-').reverse().join('/')}` }))}
+              onChange={setLockWeekOverride}
+            />
+          )}
           <FormField label="Lý do mở/khóa thủ công hoặc trở lại tự động" value={reason} onChangeText={setReason} maxLength={2000} editable={!busy} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {(['open', 'locked', 'auto'] as const).map(targetMode => (
@@ -250,7 +288,13 @@ function Board() {
         </Card>
       )}
 
-      {!!error && <InlineError message={error} />}
+      {!!notice && <InfoBanner tone="success" message={notice} />}
+      {!!error && (
+        <View style={{ gap: 8 }}>
+          <InlineError message={error} />
+          {uncertain && <Button size="sm" secondary label="Tải lại để kiểm tra" loading={query.isFetching} disabled={busy} onPress={() => void reload()} />}
+        </View>
+      )}
     </View>}
     renderItem={({ item: person }) => {
       const row = byStaffDay.get(`${person.id}:${selectedDay}`);
@@ -262,7 +306,7 @@ function Board() {
           </View>
           <StatusBadge status={row?.shift_code ? 'active' : 'pending'} label={`${shiftCreditLabel(creditsByStaff.get(person.id) || 0)} công`} />
         </View>
-        <ChoiceField label={`Ca ngày ${selectedDay.split('-').reverse().join('/')}`} value={row?.shift_code || ''} searchable disabled={!writable || locked || !person.store_id || person.status !== 'active' } choices={shiftChoices} onChange={code => { if (code !== (row?.shift_code || '') && person.store_id) setPending({ staff: person, input: { staff_id: person.id, store_id: person.store_id, work_date: selectedDay, shift_code: code || null, revision: row?.revision || null } }); }} />
+        <ChoiceField label={`Ca ngày ${selectedDay.split('-').reverse().join('/')}`} value={row?.shift_code || ''} searchable disabled={!writable || locked || !person.store_id || person.status !== 'active'} choices={shiftChoices} onChange={code => { if (code !== (row?.shift_code || '') && person.store_id) void save({ staff: person, input: { staff_id: person.id, store_id: person.store_id, work_date: selectedDay, shift_code: code || null, revision: row?.revision || null } }); }} />
         {!person.store_id && <Text style={{ color: theme.muted, fontSize: 12.5 }}>Cần gán cơ sở trong hồ sơ nhân viên trước khi đăng ký.</Text>}
       </Card>;
     }}
@@ -284,7 +328,13 @@ function Board() {
         'Đây là chú thích quy định; hệ thống không tự duyệt công hoặc áp dụng giới hạn lương. Tổng công trên bảng chỉ tính ca đã lưu trong khoảng ngày đang hiển thị.',
       ].map(text=><Text key={text} style={{color:theme.muted,lineHeight:23}}>{text}</Text>)}
     </Card>}
-  />{pending && <ConfirmEdit title="Lưu đăng ký ca?" message={`${pending.staff.name} · ${pending.input.work_date.split('-').reverse().join('/')}\n${pending.input.shift_code || 'Chưa đăng ký'}`} confirmLabel="Lưu đăng ký ca" onCancel={() => setPending(null)} onConfirm={() => void save()} />}
-    </SafeAreaView>;
+  />
+  </KeyboardAvoidingView></SafeAreaView>;
 }
-export default function Route() { const { api, session } = useSession(); return !api || !session ? <StateView title="Không có quyền xem đăng ký ca" /> : <Board key={`${api.origin}:${session.token}:${session.user.permissions.join(',')}`} />; }
+export default function Route() {
+  const { api, session } = useSession();
+  const params = useLocalSearchParams<{ date?: string; staff?: string }>();
+  const dateParam = typeof params.date === 'string' ? params.date : undefined;
+  const staffParam = typeof params.staff === 'string' ? params.staff : undefined;
+  return !api || !session ? <StateView title="Không có quyền xem đăng ký ca" /> : <Board key={`${api.origin}:${session.token}:${session.user.permissions.join(',')}:${dateParam || ''}:${staffParam || ''}`} initialDate={dateParam} initialStaff={staffParam} />;
+}

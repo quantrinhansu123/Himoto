@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import type { SessionUser } from './management-session';
 import { attendanceStaff } from './attendance';
 import { DutyError, validDutyDate } from './duty-roster';
-import { lockRegistrationWeekTransaction, saveRegistration } from './shift-registration';
+import { lockedRegistrationWeeks, lockRegistrationWeekTransaction, saveRegistration } from './shift-registration';
 import { vietnamDate, weekStart } from '@/lib/management/duty-roster';
 import { REGISTRATION_SHIFTS, type ShiftChangeRequest, type ShiftChangeRequestList } from '@/lib/management/shift-registration';
 import { canApproveShiftChange, shiftChangeApprovalScope } from '@/lib/management/permissions';
@@ -44,6 +44,7 @@ export async function createShiftChangeRequest(db: Database, user: SessionUser, 
     if (!target?.store_id || !inScope(scope, Number(target.store_id))) throw new DutyError('Nhân viên không hoạt động hoặc ngoài phạm vi quản lý.', 403);
     staffId = Number(target.id); storeId = Number(target.store_id);
   }
+  if (!(await lockedRegistrationWeeks(db, v.work_date, v.work_date)).length) throw new DutyError('Tuần này đang mở. Đăng ký ca trực tiếp, không cần gửi yêu cầu.', 409);
 
   const current = (await db.query('SELECT shift_code FROM himoto.staff_shift_registrations WHERE staff_id=$1 AND work_date=$2::date', [staffId, v.work_date])).rows[0];
   const fromCode: string | null = current?.shift_code ?? null;

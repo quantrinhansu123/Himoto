@@ -18,15 +18,15 @@ async function main(){
   const values=Object.fromEntries(dto.AUDIT_FIELDS.map(([key])=>[key,0]));values.vehicles=10;values.daily_vehicles=1;values.monthly_vehicles=2;
   const snapshot=()=>({captured_at:'2026-11-03T12:00:00Z',date:'2026-11-03',fingerprint:createHash('sha256').update(String(snapshotVersion)).digest('hex'),values:{...values},assets_total:13,revenue:{rental:0,renewal:0,late:0,early:0,revenue:0},unclassified_count:0,transfers:[],inventory_note:'Synthetic inventory snapshot',accounts_note:'Synthetic account snapshot'});
   snap.readShiftSnapshot=async()=>{if(snapshotFails)throw Error('Synthetic analytics unavailable');return snapshot();};ownership.readOwnershipReport=async()=>({...dto.blankOwnershipReport(),app:Object.fromEntries(Object.keys(dto.blankOwnershipReport().app).map(k=>[k,123])),sources:['Fresh source QA']});
-  const query=async(text,params)=>{const r=await sql.query(text,params);return{rows:r.rows,rowCount:r.rows.length||r.affectedRows||0};};
+  const query=async(text,params)=>{const r=!params?.length&&text.includes(';')?(await sql.exec(text)).at(-1):await sql.query(text,params);return{rows:r.rows,rowCount:r.rows.length||r.affectedRows||0};};
   Object.defineProperty(db.himotoPool,'query',{configurable:true,value:query});Object.defineProperty(db.himotoPool,'connect',{configurable:true,value:async()=>{const a=dataAccess.getStore();assert.equal(a.id,7);assert.equal(a.store_id,23);assert.equal(a.scope_all,a.access_role==='admin');assert.equal(a.operation,'');return{query,release(){}};}});
   const req=(key,body)=>new NextRequest('https://qa.invalid/api/mobile/v1/shift-reports',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
   const base={store_id:23,date:'2026-11-03',staff:'QA Ca tối',vehicles:10,daily_vehicles:1,monthly_vehicles:2,other_vehicles:0,batteries:2,charged:1,rented_batteries:3,transfers:0,cash:0,personal:0,company:0,electricity_off:false,notes:'QA ONLY',summary:dto.emptyShiftSummary()};
   const save=(body,key=randomUUID(),user=actor)=>api.saveMobileShift(user,req(key,body));
   async function webSave(body,key=randomUUID()){return withMobileData(actor,'',async()=>{await query('BEGIN');try{const r=await domain.saveShiftReport({query},actor,body,key);await query('COMMIT');return r;}catch(e){await query('ROLLBACK');throw e;}});}
-  async function evidence(id,stage,revision,key=randomUUID(),method='PUT',file=randomUUID()){
-    const r=new NextRequest(`https://qa.invalid/api/mobile/v1/shift-reports/${id}/media/${file}`,{method,headers:{'Content-Type':'image/jpeg','x-shift-request-id':key,'x-report-revision':String(revision),'x-shift-stage':stage,'x-shift-category':'cash','x-file-name':'qa-cash.jpg'},...(method==='PUT'?{body:Buffer.from([255,216,255,224,0,0])}:{})});
-    return{response:await withMobileData(actor,'',()=>media.handleShiftMedia(r,{params:Promise.resolve({id:String(id),mediaId:file})},true)),key,file};
+  async function evidence(id,stage,revision,key=randomUUID(),method='PUT',file=randomUUID(),category='cash',user=actor,mobile=true){
+    const r=new NextRequest(`https://qa.invalid/api/mobile/v1/shift-reports/${id}/media/${file}`,{method,headers:{'Content-Type':'image/jpeg','x-shift-request-id':key,'x-report-revision':String(revision),'x-shift-stage':stage,'x-shift-category':category,'x-file-name':'qa-'+category+'.jpg'},...(method==='PUT'?{body:Buffer.from([255,216,255,224,0,0])}:{})});
+    return{response:await withMobileData(user,'',()=>media.handleShiftMedia(r,{params:Promise.resolve({id:String(id),mediaId:file})},mobile)),key,file};
   }
   try{
     await sql.exec(`CREATE SCHEMA himoto;CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text);CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text);
@@ -74,10 +74,45 @@ async function main(){
     await assert.rejects(api.saveMobileShiftAudit(actor,'1',req(randomUUID(),{...auditBody,revision:1})),e=>e.status===409);snapshotVersion--;
     const confirmed=await api.saveMobileShiftAudit(actor,'1',req(randomUUID(),{...auditBody,revision:1,status:'confirmed'}));assert.equal(confirmed.revision,'2');const confirmedReport=await api.readMobileShift(actor,'1');assert.equal(confirmedReport.audit.status,'confirmed');assert.equal(confirmedReport.payload.vehicles,base.vehicles);assert.equal((await evidence(1,'audit',4)).response.status,409);
     checks.push('Actual KTNB save domain checks report/audit revisions and refreshed snapshot fingerprint, replays original proof, locks confirmed audit/evidence, and preserves the original PGD payload; snapshot source itself is deterministic in this test');
-    const owner=dto.blankOwnershipReport();owner.values=Object.fromEntries(Object.keys(owner.values).map(k=>[k,0]));owner.values.book_income=200;const own=await save({payload:{...base,date:'2026-11-02',ownership_report:owner,electricity_off:true},status:'submitted'});assert.equal(own.deliveryKey,`shift:${own.receipt.id}`);const ownReport=await api.readMobileShift(actor,String(own.receipt.id));assert.equal(ownReport.payload.ownership_report.app.income_day,123);assert.equal(ownReport.payload.ownership_report.values.book_income,200);assert.equal((await query('SELECT * FROM himoto.management_report_deliveries')).rows.length,3);assert.equal((await query("SELECT jsonb_array_length(attachments) AS n FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0].n,1);
+    const owner=dto.blankOwnershipReport();owner.values=Object.fromEntries(Object.keys(owner.values).map(k=>[k,0]));owner.values.book_income=200;owner.values.thu_actual=163690000;owner.values.company_actual=35243000;const own=await save({payload:{...base,date:'2026-11-02',ownership_report:owner,electricity_off:true},status:'submitted'});assert.equal(own.deliveryKey,`shift:${own.receipt.id}`);const ownReport=await api.readMobileShift(actor,String(own.receipt.id));assert.equal(ownReport.payload.ownership_report.app.income_day,123);assert.equal(ownReport.payload.ownership_report.values.book_income,200);assert.equal((await query('SELECT * FROM himoto.management_report_deliveries')).rows.length,3);assert.equal((await query("SELECT jsonb_array_length(attachments) AS n FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0].n,1);
     assert.equal((await resolveMobileWrite(actor,createKey,req(createKey,{operation:'shift.create'}))).status,'committed');
-    const ownershipDelivery=(await query('SELECT text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[own.deliveryKey])).rows[0];
-    assert.match(ownershipDelivery.text,/^- Xe điều chuyển: 0$/m);
+    const ownershipDelivery=(await query('SELECT route,text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[own.deliveryKey])).rows[0];
+    assert.equal(ownershipDelivery.route,'ownership_renewal');
+    const {shiftTelegramText}=load(path.resolve('shared/shift-telegram-text'));
+    assert.equal(ownershipDelivery.text,shiftTelegramText(ownReport.payload,[]));
+    const expected = `Thuê sở hữu:
+BÁO CÁO KIỂM KÊ PGD THUÊ SỞ HỮU - NGÀY 2/11/2026
+1: Xe đang thuê : 0
+Đang cho thuê app : 123
+
+2: Xe điều chuyển:
+
+Không có xe điều chuyển
+
+3: TK Cá nhân:
+163,690,000
+TK Công ty mới :
+35,243,000
+
+Nhân sự kiểm kê: QA Ca tối`;
+    assert.equal(ownershipDelivery.text,expected);
+    const route={plate:'29A-000.00',from:'CS Thuê sở hữu',to:'Nguyễn Hoàng',status:'pending'};
+    const preview=shiftTelegramText(ownReport.payload,[route,
+      {...route,plate:'29A-000.01',from:'Trụ sở chính',to:'Thuê sở hữu',status:'received'},
+      {...route,plate:'CANCELLED QA',status:'cancelled'},
+      {...route,plate:'REJECTED QA',status:'rejected'}]);
+    assert.equal(preview,expected.replace('Không có xe điều chuyển','29A-000.00 TSH -> NH (Chờ nhận)\n29A-000.01 TSC -> TSH'));
+    const longTransfers=shiftTelegramText(ownReport.payload,Array(1000).fill(route));
+    assert(longTransfers.length<=3900);
+    assert.match(longTransfers,/… còn \d+ dòng/);
+    assert(longTransfers.endsWith('Nhân sự kiểm kê: QA Ca tối'));
+    const midShift=shiftTelegramText({...ownReport.payload,report_type:'mid_shift'},[route]);
+    assert.match(midShift,/^Em gửi a\/c báo cáo ngày /);
+    assert.doesNotMatch(midShift,/BÁO CÁO KIỂM KÊ|29A-000\.00/);
+    const ownShot=await api.readMobileShiftSnapshot(actor,String(own.receipt.id));
+    await api.saveMobileShiftAudit(actor,String(own.receipt.id),req(randomUUID(),{input:{...dto.emptyAuditInput(),book:{...values},actual:{...values}},revision:0,report_revision:ownReport.revision,status:'confirmed',fingerprint:ownShot.fingerprint}));
+    const ownAuditDelivery=(await query('SELECT route FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift-audit:${own.receipt.id}`])).rows[0];
+    assert.equal(ownAuditDelivery.route,'ownership_renewal');
     checks.push('Ownership submission refreshes app data while preserving manual values and atomically queues the same Telegram outbox as web; tests never deliver Telegram or mutate operational data');
     const exports=load(path.resolve('shared/mobile-shift-report-export')),files=load(path.resolve('shared/mobile-export')),format=load(path.resolve('shared/shift-audits'));
     const exported=exports.mobileShiftAuditExport(confirmedReport);assert(files.isMobileFileExport(exported));assert.equal(exported.content,format.auditReportText(confirmedReport.store_name,confirmedReport.payload.date,confirmedReport.audit,confirmedReport.payload));
@@ -229,7 +264,74 @@ async function main(){
     assert.match(midDelivery.text,/^Xe điều chuyển: 3$/m);
     assert.deepEqual(midDelivery.attachments.map(attachment=>attachment.slot),[`shift-pgd-${midPhoto.file}`]);
     checks.push('Mid-shift submission queues saved PGD evidence and end-shift submission queues one verified plate photo per captured vehicle, including old paired captures');
-    checks.push('Telegram includes the saved transfer count for mid-shift, end-shift and ownership reports, including zero');
+    checks.push('Standard Telegram reports retain the saved transfer count; ownership end-shift reports list active transfer routes');
+    const {blankEndShiftFields,serializeShiftDraft,shiftFormIssues}=load(path.resolve('shared/shift-report-fields'));
+    await query("UPDATE himoto.stores SET kind='lease_to_own' WHERE id=24");
+    const compactOwner=dto.blankOwnershipReport();
+    Object.assign(compactOwner.values,{running:137,thu_actual:163690000,company_actual:0});
+    const compactInput={...blankEndShiftFields(base),store_id:24,date:today,staff:'QA TSH',ownership_report:compactOwner,notes:''};
+    assert.deepEqual(shiftFormIssues(compactInput,false,true),[]);
+    const compact=serializeShiftDraft(compactInput,false,'QA TSH',true);
+    assert(compact.draft_missing.includes('batteries'));
+    const missingBank={...compact,ownership_report:{...compactOwner,values:{...compactOwner.values,company_actual:null}}};
+    assert.deepEqual(shiftFormIssues(missingBank,false,true).map(issue=>issue.id),['ownership-company_actual']);
+    await assert.rejects(save({payload:compact,status:'draft'}),e=>e.status===403);
+    await assert.rejects(save({payload:{...compact,store_id:23},status:'draft'}),e=>e.status===422);
+    assert.throws(()=>dto.parseShiftInput({...compact,report_type:'mid_shift'}),/Mẫu báo cáo cuối ca/);
+    const compactDraft=await save({payload:missingBank,status:'draft'},randomUUID(),adminActor);
+    const compactId=compactDraft.receipt.id;
+    let compactRevision=Number(compactDraft.receipt.revision);
+    const {OWNERSHIP_END_SHIFT_FIELDS}=load(path.resolve('shared/ownership-report'));
+    assert.deepEqual(OWNERSHIP_END_SHIFT_FIELDS.map(([key,,,slot])=>[key,slot]),
+      [['running',null],['thu_actual','personal'],['company_actual','company']]);
+    const attach=async(category,mobile,method='PUT',file=randomUUID())=>{
+      const result=await evidence(compactId,'pgd',compactRevision,randomUUID(),method,file,category,adminActor,mobile);
+      assert.equal(result.response.status,200);
+      const {data}=await result.response.json();
+      assert.equal(Number(data.revision),compactRevision+1);
+      compactRevision=Number(data.revision);
+      return result.file;
+    };
+    const personal=await attach('personal',true);
+    const firstCompany=await attach('company',false);
+    await attach('company',false,'DELETE',firstCompany);
+    const company=await attach('company',false);
+    const savedProof=await api.readMobileShift(adminActor,String(compactId));
+    assert.equal(savedProof.status,'draft');
+    assert.deepEqual(savedProof.media.map(m=>m.category).sort(),['company','personal']);
+    assert.equal(savedProof.media.find(m=>m.category==='personal').id,personal);
+    assert.equal(savedProof.media.find(m=>m.category==='company').id,company);
+    assert.equal((await evidence(compactId,'pgd',compactRevision,randomUUID(),'GET',company,'company',adminActor)).response.status,200);
+    async function closeCompact(payload){
+      return withMobileData(adminActor,'',async()=>{
+        await query('BEGIN');
+        try{
+          const done=await domain.saveShiftReport({query},adminActor,{payload,id:compactId,revision:compactRevision,status:'submitted'},randomUUID());
+          await query('COMMIT');return done;
+        }catch(error){await query('ROLLBACK');throw error;}
+      });
+    }
+    await assert.rejects(closeCompact(missingBank),e=>e.status===422&&/TK Công ty mới/.test(e.message));
+    assert.equal((await api.readMobileShift(adminActor,String(compactId))).status,'draft');
+    const compactSaved=await closeCompact(compact);
+    const compactReport=await api.readMobileShift(adminActor,String(compactSaved.id));
+    assert.equal(compactReport.status,'submitted');
+    assert.equal(compactReport.payload.electricity_off,false);
+    assert.equal(compactReport.payload.ownership_report.values.battery_sale_day,null);
+    assert.equal(compactReport.payload.ownership_report.values.company_actual,0);
+    assert.equal(compactReport.payload.ownership_report.app.running,123);
+    assert.equal(compactReport.stock_captures,undefined);
+    assert.deepEqual(compactReport.media.map(m=>m.id).sort(),[personal,company].sort());
+    assert.equal((await evidence(compactId,'pgd',compactReport.revision,randomUUID(),'DELETE',personal,'personal',adminActor)).response.status,409);
+    const compactDelivery=(await query('SELECT route,text,attachments FROM himoto.management_report_deliveries WHERE delivery_key=$1',[`shift:${compactId}`])).rows[0];
+    assert.equal(compactDelivery.route,'ownership_renewal');
+    assert.deepEqual(compactDelivery.attachments.map(a=>a.slot).sort(),[personal,company].map(id=>'shift-pgd-'+id).sort());
+    checks.push('TSH personal and company balance photos survive draft reload, web replacement and submission, lock on close and enter only the mocked report queue');
+    assert.equal(compactDelivery.text,shiftTelegramText(compactReport.payload,[]));
+    assert.match(compactDelivery.text,/Xe đang thuê : 137\nĐang cho thuê app : 123/);
+    assert.match(compactDelivery.text,/TK Công ty mới :\n0/);
+    assert.doesNotMatch(compactDelivery.text,/Pin|Hợp đồng và thu chi|Tiền mặt/);
+    checks.push('Compact TSH saves on mobile and closes on web with just the Telegram fields, keeps missing legacy values and checks store, permissions, report type and both bank amounts');
     const out=process.argv.indexOf('--fixture-output');if(out>=0){const file=path.resolve(process.argv[out+1]);assert(file.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(file));const seeded=await save({payload:{...base,date:'2026-11-01'},status:'draft'});const record=await api.readMobileShift(actor,String(seeded.receipt.id));const options=await api.readMobileShiftOptions(actor);options.canReview=false;fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({fixtureOnly:true,source:'Actual shared SQL report domain with deterministic analytics source; no operational data or messaging',options,record,auditReport:confirmedReport,exported,snapshot:snapshot(),stock:{record:{...record,payload:currentPayload},inventory:initialStock}},null,2));}
     console.log(JSON.stringify({passed:checks.length,checks,operationalWrites:0,realMessagesSent:0,snapshotSource:'Deterministic QA adapter; real analytics/RLS/multi-session acceptance remains separate'},null,2));
   }finally{snap.readShiftSnapshot=originalSnapshot;ownership.readOwnershipReport=originalOwnership;ocr.extractPhoto=originalOcr;sessions.userFromSession=originalSession;for(const[k,d]of Object.entries(descriptors)){if(d)Object.defineProperty(db.himotoPool,k,d);else delete db.himotoPool[k];}await sql.close();}

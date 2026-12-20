@@ -76,7 +76,7 @@ export function WeeklyShiftRegistrationDialog({ onClose, onSaved, onRequested }:
       </div>
       {loading && <p role="status">Đang tải đăng ký ca của bạn…</p>}
       <p className={styles.registrationNotice}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến hết ngày CN. Ngoài thời gian này, lịch tuần kế tiếp tự động khóa, nhân viên gửi yêu cầu xin nghỉ/ đổi ca để Trưởng phòng giao dịch check và phê duyệt.</p>
-      {requesting && <p role="status">Nhập lý do giải trình. Ca chỉ thay đổi sau khi trưởng phòng giao dịch hoặc HCNS duyệt yêu cầu.</p>}
+      {requesting && <p role="status">{data?.locked ? 'Tuần này đã khóa đăng ký trực tiếp. Chọn ca mới và gửi yêu cầu đổi ca kèm lý do; trưởng phòng giao dịch hoặc HCNS sẽ phê duyệt trước khi ca thay đổi.' : 'Nhập lý do giải trình. Ca chỉ thay đổi sau khi trưởng phòng giao dịch hoặc HCNS duyệt yêu cầu.'}</p>}
       {data && <><div className={styles.days}>{data.dates.map(date => {
         const past = date < data.today;
         return <div key={date} className={`${styles.day} ${past ? styles.past : ''} ${date === data.today ? styles.today : ''}`}>
@@ -89,7 +89,7 @@ export function WeeklyShiftRegistrationDialog({ onClose, onSaved, onRequested }:
       <p className="mg-reminder-help">Chỉ đăng ký ca của chính bạn tại cơ sở trong hồ sơ. Ngày đã qua không thể sửa. Ca đăng ký được hiển thị trên bảng tháng của quản lý, chưa thay thế lịch trực và công chấm thực tế.</p>
       {changed.length > 0 && <p className="mg-reminder-help">Có {changed.length} ngày thay đổi. Lưu hoặc bỏ thay đổi trước khi chuyển tuần. <button type="button" className="mg-button" disabled={saving} onClick={() => apply(data)}>Bỏ thay đổi</button></p>}</>}
     </div>
-    {error && <div className="mg-dialog-footer"><p className="mg-field-error" role="alert">{error}</p><button type="button" className="mg-button" disabled={saving} onClick={() => setReload(value => value + 1)}>Tải lại để kiểm tra</button></div>}
+    {error && <div className="mg-dialog-footer"><p className="mg-field-error" role="alert">{error}</p>{(uncertain || !data) && <button type="button" className="mg-button" disabled={saving} onClick={() => setReload(value => value + 1)}>Tải lại để kiểm tra</button>}</div>}
     <div className="mg-dialog-footer"><button type="button" className="mg-button" disabled={saving} onClick={onClose}>Đóng</button><button type="button" className="mg-button mg-button-primary" disabled={unavailable || !changed.length || (requesting && !reason.trim())} onClick={() => void save()}>{saving ? (requesting ? 'Đang gửi yêu cầu…' : 'Đang lưu đăng ký…') : requesting ? 'Gửi yêu cầu đổi ca' : 'Lưu đăng ký ca'}</button></div>
   </Dialog>;
 }

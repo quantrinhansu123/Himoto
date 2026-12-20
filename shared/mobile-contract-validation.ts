@@ -51,6 +51,9 @@ export function isMobileContractPreparation(
     ) &&
     new Set(v.accounts.map((row) => `${row.method}:${row.id}`)).size ===
       v.accounts.length &&
+    (v.expectedCharges === undefined || Array.isArray(v.expectedCharges) && v.expectedCharges.length <= 100 && v.expectedCharges.every(row =>
+      object(row) && text(row.name, 300) && typeof row.amount === 'string' && /^\d{1,13}$/.test(row.amount) &&
+      (row.method === undefined || ['cash', 'transfer', 'company_transfer'].includes(String(row.method))))) &&
     object(v.issues) &&
     contractFields(v.issues.rental) &&
     contractFields(v.issues.reservation)

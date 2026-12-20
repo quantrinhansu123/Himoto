@@ -171,6 +171,9 @@ export function mapApiRow(kind: ManagementKind, raw: ApiRow): ManagementRow {
     staff_id: number(raw.staff_id ?? raw.contract_responsible_user_id),
     staff_name: text(raw.staff_name), representative_name: text(raw.representative_name || raw.staff_name),
     customer_id: number(raw.customer_id), customer_name: text(raw.customer_name || customer.name),
+    linked_customer_name: text(raw.linked_customer_name), original_customer_name: text(raw.original_customer_name), signed_customer_name: text(raw.signed_customer_name),
+    linked_customer_driver_license_number: text(raw.linked_customer_driver_license_number),
+    linked_customer_driver_license_issued_on: text(raw.linked_customer_driver_license_issued_on),
     customer_status: raw.customer_status == null ? undefined : ['2', 'blacklist', 'bad_debt'].includes(text(raw.customer_status)) ? 'blacklist' : text(raw.customer_status),
     customer_phone: text(raw.customer_phone || customer.phone), customer_type:text(raw.customer_type || customer.customer_type),nationality:text(raw.nationality || customer.nationality),contact_channel:text(raw.contact_channel || customer.contact_channel),contact_detail:text(raw.contact_detail || customer.contact_detail),
     customer_id_card: text(raw.customer_id_card || customer.id_card),
@@ -185,7 +188,7 @@ export function mapApiRow(kind: ManagementKind, raw: ApiRow): ManagementRow {
     start_date: dateTimeInput(raw.start_date || raw.rent_at) || text(raw.start_date || raw.rent_at),
     end_date: dateTimeInput(raw.end_date || raw.return_at) || text(raw.end_date || raw.return_at),
     total_amount: number(raw.total_amount ?? raw.total), payment_closure_total:number(raw.payment_closure_total??object(object(saved.lifecycle).payment_closure).total), rental_sales_amount: number(raw.rental_sales_amount), deposit_amount: number(raw.deposit_amount),
-    paid_amount: number(raw.paid_amount), deposit_paid: number(raw.deposit_paid), deposit_refunded: number(raw.deposit_refunded), return_adjustment_amount: number(raw.return_adjustment_amount), unit_price: number(raw.unit_price), package_name: text(raw.package_name),
+    paid_amount: number(raw.paid_amount), deposit_paid: number(raw.deposit_paid), deposit_refunded: number(raw.deposit_refunded), deposit_offset: number(raw.deposit_offset), return_adjustment_amount: number(raw.return_adjustment_amount), unit_price: number(raw.unit_price), package_name: text(raw.package_name),
     collections_json:Array.isArray(raw.collections) ? JSON.stringify(raw.collections) : '',
     payment_method: text(raw.payment_method), deposit_payment_method: text(raw.deposit_payment_method),
     company_paid_amount: number(raw.company_paid_amount), company_payment_count: number(raw.company_payment_count),
@@ -211,7 +214,7 @@ export function mapApiRow(kind: ManagementKind, raw: ApiRow): ManagementRow {
     const customer = object(snapshot.customer);
     const vehicles = Array.isArray(snapshot.vehicles) ? snapshot.vehicles.map(object) : [];
     return { ...mapped, draft_json: snapshot.customer || vehicles.length ? JSON.stringify(snapshot) : mapped.draft_json, rental_type: text(saved.rental_type) || mapped.rental_type, notes: text(saved.notes) || mapped.notes,
-      staff_id: number(snapshot.staff_id) ?? mapped.staff_id, customer_id: number(snapshot.customer_id) ?? mapped.customer_id, customer_name: text(customer.name) || mapped.customer_name,
+      staff_id: number(snapshot.staff_id) ?? mapped.staff_id, customer_id: number(snapshot.customer_id) ?? mapped.customer_id, customer_name: text(object(object(saved.profile).customer).name) || text(customer.name) || mapped.customer_name,
       customer_phone: text(customer.phone) || mapped.customer_phone, customer_id_card: text(customer.id_card) || mapped.customer_id_card, vehicle_id: number(vehicles[0]?.id) ?? mapped.vehicle_id,
       vehicle_name: vehicles.map(vehicle => text(vehicle.name)).filter(Boolean).join(', ') || mapped.vehicle_name, license: vehicles.map(vehicle => text(vehicle.license)).filter(Boolean).join(', ') || mapped.license,
       // Draft money lives in the composer payload until finalize; keep it for draft list display (not doanh thu).

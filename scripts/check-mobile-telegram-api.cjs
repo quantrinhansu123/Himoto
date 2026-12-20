@@ -29,6 +29,28 @@ async function main(){
     writes=0;
   }
   assert.equal(reads,2);assert.equal(dispatches,4);assert.equal(retractions,1);
-  console.log(JSON.stringify({passed:3,checks:['GET is read-only and cannot schedule delivery even for pending state','Unauthorized/failed write schedules nothing','Explicit send/resume/retry or retract schedules only after committed service response and filters dispatcher to original contract or vehicle event'],realTelegramRequests:0,dispatcher:'mock only'},null,2));
+  const {readContractTelegram}=load(path.join(root,'lib/server/contract-telegram'));
+  const notices=[3,4].map(version=>({
+    id:String(version),event_key:`manual:9301:${version}`,root_event_key:`renewal:9301:${version}`,
+    event_type:'renewal',delivery_mode:'manual',status:'sent',message_ids:[version],
+    payload:{renewal:{version}},content_hash:'a'.repeat(64),retraction:{state:'done'},
+  }));
+  const archive=[{version:3},{version:4,hidden_from_telegram:true}];
+  const db={async query(sql){
+    if(sql.includes('FROM himoto.orders o LEFT JOIN himoto.stores'))return{rows:[{
+      store_id:1,order_status:'cancelled',draft_payload:{management_composer:{archived_renewal_versions:archive}},
+    }]};
+    if(sql.includes('WITH presence'))return{rows:[{version:'4'}]};
+    assert(sql.includes('FROM himoto.management_contract_notifications'));
+    return{rows:notices};
+  }};
+  for(const user of [{access_role:'admin'},{store_id:1,permissions:['contracts.read']}]){
+    const {state}=await readContractTelegram(db,9301,7,user);
+    assert.deepEqual(state.events.map(event=>[event.key,event.status]),[['renewal:9301:3','retracted']]);
+    assert.equal(state.next_renewal_version,5);
+    assert.deepEqual((await readContractTelegram(db,9301,7,user,'renewal:9301:4')).state.events,[]);
+  }
+  assert.equal(notices.length,2);
+  console.log(JSON.stringify({passed:4,checks:['GET is read-only and cannot schedule delivery even for pending state','Unauthorized/failed write schedules nothing','Explicit send/resume/retry or retract schedules only after committed service response and filters dispatcher to original contract or vehicle event','A hidden archived renewal is absent from list and direct reads, while other archived deliveries and renewal version numbering stay intact'],realTelegramRequests:0,dispatcher:'mock only'},null,2));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

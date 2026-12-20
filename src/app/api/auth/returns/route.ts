@@ -50,7 +50,7 @@ async function POSTHandler(request: NextRequest) {
     for(const [orderId,items] of byOrder){items.sort((a,b)=>a-b);await queueContractNotification(client,orderId,'return',`return:${orderId}:${items.join(',')}`,user.id,items.map(item=>`return-${item}`));}
     await client.query('COMMIT');
     for (const [orderId, items] of byOrder) {
-      notifyReturnPendingDepositRefund({ orderId, eventKey: `return:${orderId}:${items.join(',')}`, actorId: user.id });
+      notifyReturnPendingDepositRefund({ orderId, itemId: items[0] });
     }
     const data = body && typeof body === 'object' && 'items' in body ? results : results[0];
     return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'no-store' } });

@@ -4,7 +4,7 @@ Mediabunny 1.62.1 chạy trong Web Worker, chỉ được tải khi chọn video
 
 ## Luồng
 
-1. Video H.264/AAC có cạnh dài không quá 1920 px được đóng gói lại thành MP4 fast-start, giữ hướng quay và âm thanh, không mã hóa lại. Trường hợp cần chuyển mã dùng H.264/AAC, cạnh dài tối đa 1280 px, 30 fps. Chỉ xử lý một video mỗi lần.
+1. Video H.264/AAC có cạnh dài không quá 1920 px và bitrate trung bình của tệp không quá 2 Mbps được đóng gói lại thành MP4 fast-start, giữ hướng quay và âm thanh. Video bitrate cao dùng H.264/AAC với cạnh dài tối đa 1280 px, 30 fps và bitrate video mục tiêu 1,8 Mbps. Trình duyệt không có bộ mã hóa phù hợp vẫn đóng gói lại video H.264 tương thích. Chỉ xử lý một video mỗi lần.
 2. Web Worker không hỗ trợ codec, lỗi, mất track âm thanh/video hoặc chưa xong sau 45 giây sẽ được dừng; tệp gốc chuyển qua Cloudinary dự phòng. Không cắt ngắn video để vượt kiểm tra thời lượng. Giới hạn đầu vào/đầu ra vẫn là 45 MB; hợp đồng 60 giây, PGD/KTNB 180 giây.
 3. Bản MP4 xử lý được tải trực tiếp từ trình duyệt vào bucket Private bằng PUT có chữ ký, hạn 15 phút, khóa cố định theo người tải + UUID. Content-Length, SHA-256 metadata, ACL Private và If-None-Match được ký. Không truyền byte video qua request Vercel.
 4. Server tải lại object có điều kiện ETag, kiểm tra SHA-256, container MP4, H.264, âm thanh AAC nếu có, thời lượng và kích thước. Chỉ sau đó mới ghi xác nhận HMAC vào metadata và cấp biên nhận. Metadata do client tự khai không đủ để báo đã xác minh.

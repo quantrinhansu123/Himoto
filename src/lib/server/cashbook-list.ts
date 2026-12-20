@@ -11,7 +11,7 @@ import { excludeDemoStores, nonDemoStoreIdSql } from './demo-store';
 export const CASHBOOK_LIST_SQL = `SELECT t.id, t.created_at, t.type, t.user_id, u.name AS user_name, t.store_id, s.store_name,
   CASE WHEN t.type='out' THEN CASE
       WHEN t.name='order:rental_refund' THEN 'rental_refund_expense'
-      WHEN t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' OR t.name='battery:deposit_refund' THEN 'deposit_refund_expense'
+      WHEN t.name='order:deposit_refund' OR t.name='order:deposit_offset' OR t.name LIKE 'order:complete:%' OR t.name='battery:deposit_refund' THEN 'deposit_refund_expense'
       ELSE 'other_expense' END
     WHEN ${depositReceiptSql('t')} OR t.name='battery:deposit' THEN 'deposit_income'
     WHEN ${renewalReceiptSql()} OR t.name='battery:renewal' THEN 'renewal_income'
@@ -20,14 +20,16 @@ export const CASHBOOK_LIST_SQL = `SELECT t.id, t.created_at, t.type, t.user_id, 
     WHEN t.name='order:return_repair' THEN 'repair_income'
     WHEN t.name='order:extra' OR t.name='order:outside' THEN 'extra_income'
     ELSE 'other_income' END AS amount_category,
-  CASE WHEN t.name='order:rental_refund' THEN 'Hoàn tiền thuê trả sớm' WHEN t.name='order:return_late' THEN 'Thu phí trả muộn' WHEN t.name='order:return_repair' THEN 'Thu phí sửa chữa' WHEN t.name='battery:rental' THEN 'Thu tiền thuê pin' WHEN t.name='battery:renewal' THEN 'Thu gia hạn pin / sạc' WHEN t.name='battery:deposit' THEN 'Thu cọc thuê pin' WHEN ${renewalReceiptSql()} THEN 'Thu tiền gia hạn' WHEN t.name='order:payment' THEN 'Thanh toán hợp đồng' WHEN t.name='order:extra' THEN 'Phiếu thu thêm hợp đồng' WHEN t.name='order:outside' THEN 'Phí thu thêm (thu ngoài)' WHEN t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' THEN 'Trả cọc cho khách' WHEN t.name LIKE 'order:deposit%' THEN 'Thu tiền cọc' WHEN t.name LIKE 'order:rental_fees%' THEN 'Thu tiền thuê xe' ELSE t.name END AS reason,
+  CASE WHEN t.name='order:rental_refund' THEN 'Hoàn tiền thuê trả sớm' WHEN t.name='order:return_late' THEN 'Thu phí trả muộn' WHEN t.name='order:return_repair' THEN 'Thu phí sửa chữa' WHEN t.name='battery:rental' THEN 'Thu tiền thuê pin' WHEN t.name='battery:renewal' THEN 'Thu gia hạn pin / sạc' WHEN t.name='battery:deposit' THEN 'Thu cọc thuê pin' WHEN ${renewalReceiptSql()} THEN 'Thu tiền gia hạn' WHEN t.name='order:payment' THEN 'Thanh toán hợp đồng' WHEN t.name='order:extra' THEN 'Phiếu thu thêm hợp đồng' WHEN t.name='order:outside' THEN 'Phí thu thêm (thu ngoài)' WHEN t.name='order:deposit_offset' THEN 'Khấu trừ cọc (thanh toán phí trả xe)' WHEN t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' THEN 'Trả cọc cho khách' WHEN t.name LIKE 'order:deposit%' THEN 'Thu tiền cọc' WHEN t.name LIKE 'order:rental_fees%' THEN 'Thu tiền thuê xe' ELSE t.name END AS reason,
   COALESCE(t."desc", t.note) AS content, t.value AS amount, t.order_id,
   COALESCE(o.contract_number,o.draft_reference,bc.code,'#' || t.order_id::text) AS contract_code,
-  CASE WHEN t.payment_method=3 THEN 'Tiền mặt + Chuyển khoản'
+  CASE WHEN t.payment_method=4 THEN 'Trừ vào cọc'
+       WHEN t.payment_method=3 THEN 'Tiền mặt + Chuyển khoản'
        WHEN t.bank_id IS NOT NULL AND t.bank_owner_type='company' THEN 'CK tài khoản công ty'
        WHEN t.bank_id IS NOT NULL OR t.payment_method=2 THEN 'Chuyển khoản'
        WHEN t.cash_id IS NOT NULL OR t.payment_method=1 THEN 'Tiền mặt' END AS payment_method,
-  CASE WHEN t.cash_id IS NOT NULL THEN COALESCE(NULLIF(cb.name, ''), 'Két tiền mặt #' || t.cash_id::text)
+  CASE WHEN t.payment_method=4 THEN 'Khấu trừ tiền cọc'
+       WHEN t.cash_id IS NOT NULL THEN COALESCE(NULLIF(cb.name, ''), 'Két tiền mặt #' || t.cash_id::text)
        ELSE b.bank_name || ' · ' || b.owner_name || ' · ' || b.account_number END AS account
   FROM himoto.transactions t
   LEFT JOIN himoto.cash cb ON cb.id=t.cash_id

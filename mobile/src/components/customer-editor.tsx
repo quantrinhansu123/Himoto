@@ -3,16 +3,12 @@ import {
   useMemo,
   useRef,
   useState,
-  type PropsWithChildren,
 } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
-  ScrollView,
   Text,
   View,
   type ScrollViewInstance,
@@ -21,7 +17,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, router, usePreventRemove } from "expo-router";
 import { uuid } from "expo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react-native";
+import { Check } from "lucide-react-native";
 import type {
   MobileCustomerInput,
   MobileCustomerProfile,
@@ -39,20 +35,28 @@ import {
   type CustomerErrors,
 } from "@/lib/customer-form";
 import { pendingWrites } from "@/lib/pending-writes";
+import { releasePendingOnRejection } from "@/lib/write-error";
 import { ApiError } from "@/lib/api";
+import { haptics } from "@/lib/haptics";
 import { useTheme } from "@/theme";
 import { Button, Card, InlineError, StateView } from "./ui";
-import { ChoiceField, FormField } from "./form-fields";
+import { toast } from "./toast";
+import { CheckboxField, ChoiceField, FormField } from "./form-fields";
 import { DateField } from "./date-field";
+import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import type { MobileCustomerMatch, MobileCustomerMatches as MatchResult, MobileCustomerMatchQuery } from "../../../shared/mobile-customer-matches";
 import { CustomerMatches, CustomerMatchDetails } from "./customer-matches";
 import {useCustomerDocuments} from '@/hooks/use-customer-documents';
 import {CustomerDocumentFields} from './customer-document-fields';
 import {CustomerDocumentSave} from './customer-document-save';
+import {InlineRecordMedia} from './inline-record-media';
 import {mergeCustomerOcr} from '../../../shared/mobile-customer-ocr';
 
 type CreateCustomerFlow = {
   storeId: number | null;
+  idCard?: string;
+  foreign?: boolean;
+  startDraft?: boolean;
   onClose: () => void;
   onPick: (customer: MobileDraftCustomer) => void;
 };
@@ -114,83 +118,36 @@ export function CustomerEditor({ id }: { id: string | null }) {
   );
 }
 
-function Section({
-  title,
-  children,
-  open,
-  onToggle,
-}: PropsWithChildren<{
-  title: string;
-  open?: boolean;
-  onToggle?: () => void;
-}>) {
-  const theme = useTheme();
-  return (
-    <Card style={{ gap: 20, padding: 18 }}>
-      {onToggle ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={title}
-          accessibilityState={{ expanded: open }}
-          aria-expanded={open}
-          onPress={onToggle}
-          style={{
-            minHeight: 48,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          <Text
-            style={{
-              color: theme.text,
-              fontSize: 18,
-              fontWeight: "700",
-              flex: 1,
-            }}
-          >
-            {title}
-          </Text>
-          {open ? (
-            <ChevronUp color={theme.muted} size={21} />
-          ) : (
-            <ChevronDown color={theme.muted} size={21} />
-          )}
-        </Pressable>
-      ) : (
-        <Text
-          accessibilityRole="header"
-          style={{ color: theme.text, fontSize: 18, fontWeight: "700" }}
-        >
-          {title}
-        </Text>
-      )}
-      {(open !== false || !onToggle) && children}
-    </Card>
-  );
-}
-
 function CustomerForm({
   id,
   profile,
   createFlow,
   editFlow,
+  inline,
 }: {
   id: string | null;
   profile?: MobileCustomerProfile;
   createFlow?: CreateCustomerFlow;
   editFlow?: EditCustomerFlow;
+  inline?: boolean;
 }) {
   const theme = useTheme(),
     reducedMotion = useReducedMotion(),
     queryClient = useQueryClient();
   const { api, session } = useSession();
   const workspace = useWorkspace();
-  const [form, setForm] = useState(() =>
-    profile
-      ? customerInput(profile)
-      : emptyCustomer(createFlow?.storeId ?? session?.user.storeId ?? null),
-  );
+  const [form, setForm] = useState(() => {
+    if (profile) return customerInput(profile);
+    const base = emptyCustomer(
+      createFlow?.storeId ?? session?.user.storeId ?? null,
+      Boolean(createFlow?.startDraft),
+    );
+    return {
+      ...base,
+      ...(createFlow?.idCard ? { id_card: createFlow.idCard } : {}),
+      ...(createFlow?.foreign ? { customer_type: "foreign" as const } : {}),
+    };
+  });
   const [baseline, setBaseline] = useState(() => JSON.stringify(form));
   const formRef=useRef(form);formRef.current=form;
   const [revision, setRevision] = useState(profile?.revision);
@@ -200,8 +157,6 @@ function CustomerForm({
   const [busy, setBusy] = useState(false),
     [checking, setChecking] = useState(false),
     [saved, setSaved] = useState(false);
-  const [documents, setDocuments] = useState(id===null||!!profile?.id_card),
-    [relatives, setRelatives] = useState(!!profile?.relatives.length);
   const [receipt, setReceipt] = useState<MobileWriteReceipt | null>(null);
   const [matches, setMatches] = useState<MatchResult | null>(null);
   const [matchQuery, setMatchQuery] = useState<MobileCustomerMatchQuery | null>(null);
@@ -312,7 +267,7 @@ function CustomerForm({
     if (viewingMatch && !busy && !checking) { closeMatch(); return; }
     const flow = createFlow || editFlow;
     if (!flow) return;
-    if (dirty || busy || checking) setExitAction(() => flow.onClose);
+    if (busy || checking) setExitAction(() => flow.onClose);
     else flow.onClose();
   }
   async function lookupMatches(query: MobileCustomerMatchQuery = { id_card: form.id_card, phone: form.phone }) {
@@ -360,7 +315,7 @@ function CustomerForm({
         (next as unknown as Record<string,unknown>)[key]=customer.details[key as keyof typeof customer.details];
     }
     next.customer_type=customer.details.customer_type==='foreign'?'foreign':'vietnam';
-    next.status=customer.status==='draft'?'draft':customer.status==='bad_debt'?'blacklist':customer.status==='warning'?'warning':'active';
+    next.status=customer.status==='draft'?'draft':customer.status==='blacklist'||customer.status==='bad_debt'?'blacklist':customer.status==='warning'?'warning':'active';
     next.relatives=customer.relatives;formRef.current=next;setForm(next);
     setMatches(null);setViewingMatch(null);setError('');setDocumentStage({customer,complete,token:session.token});setShowDocumentSave(true);
     scroll.current?.scrollTo({y:0,animated:false});return true;
@@ -463,19 +418,14 @@ function CustomerForm({
     }
   }
   async function submit() {
-    if (!allowed || !api || !session || !scope || saving.current || checking || processingMatch.current || receipt||documentStage||photos.picking||photos.reading) return;
-    const invalid = customerErrors(form, id === null);
+    if (!allowed || !api || !session || !scope || saving.current || checking || processingMatch.current || receipt || documentStage || photos.picking) return;
+    if (photos.reading) photos.skip();
+    const effectiveForm = { ...form, store_id: effectiveStoreId };
+    const invalid = customerErrors(effectiveForm, id === null);
     setErrors(invalid);
     setError("");
     setErrorCode("");
     if (Object.keys(invalid).length) {
-      if (
-        invalid.id_card ||
-        invalid.id_card_issued_on ||
-        invalid.driver_license_issued_on
-      )
-        setDocuments(true);
-      if (invalid.relatives) setRelatives(true);
       scroll.current?.scrollTo({ y: 0, animated: !reducedMotion });
       AccessibilityInfo.announceForAccessibility(
         "Kiểm tra các mục được đánh dấu trong biểu mẫu.",
@@ -486,30 +436,41 @@ function CustomerForm({
     saving.current = true;
     setBusy(true);
     const submittedToken = session.token;
+    const cleanedRelatives = effectiveForm.relatives.filter(
+      (r) => r.name.trim() || r.relationship.trim() || r.phone.trim(),
+    );
+    const allowIncomplete = effectiveForm.status === "draft";
+    let reservedKey = "";
     try {
       const key = await pendingWrites.reserve(scope, operation, () =>
         uuid.v4().toLowerCase(),
       );
+      reservedKey = key;
       if (!alive.current || token.current !== submittedToken) return;
       const result = await api.saveCustomer(
         id,
         {
-          ...form,
-          allow_incomplete: form.status === "draft",
+          ...effectiveForm,
+          relatives: cleanedRelatives,
+          allow_incomplete: allowIncomplete,
           ...(id ? { revision } : {}),
         },
         key,
       );
-      if(photos.getPhotos().length){
-        if(!alive.current||token.current!==submittedToken)return;
-        setReceipt(result);void queryClient.invalidateQueries({queryKey:['catalogue']});
-        await afterDocuments(result,()=>openConfirmedReceipt(result));return;
+      if (photos.getPhotos().length) {
+        if (!alive.current || token.current !== submittedToken) return;
+        setReceipt(result);
+        void queryClient.invalidateQueries({ queryKey: ['catalogue'] });
+        await afterDocuments(result, () => openConfirmedReceipt(result));
+        return;
       }
       if (editFlow) {
         if (!alive.current || token.current !== submittedToken) return;
         setReceipt(result);
         await pendingWrites.complete(scope, operation, key);
         void queryClient.invalidateQueries({ queryKey: ["catalogue"] });
+        haptics.success();
+        toast.success("Đã cập nhật hồ sơ khách hàng.");
         await editFlow.onSaved(result);
         return;
       }
@@ -517,11 +478,15 @@ function CustomerForm({
         if (!alive.current || token.current !== submittedToken) return;
         setReceipt(result);
         void queryClient.invalidateQueries({ queryKey: ["catalogue"] });
+        haptics.success();
+        toast.success("Đã tạo hồ sơ khách hàng.");
         await selectSavedCustomer(result);
         return;
       }
       await pendingWrites.complete(scope, operation, key).catch(() => {}); // Receipt remains recoverable if secure cleanup fails.
       if (!alive.current || token.current !== submittedToken) return;
+      haptics.success();
+      toast.success(id ? "Đã lưu thay đổi khách hàng." : "Đã tạo hồ sơ khách hàng.");
       setSaved(true);
       disablePrevention();
       for (const queryKey of [
@@ -536,6 +501,7 @@ function CustomerForm({
         params: { kind: "customers", id: String(result.id) },
       });
     } catch (failure) {
+      if (reservedKey) void releasePendingOnRejection(scope, operation, reservedKey, failure);
       if (!alive.current || token.current !== submittedToken) return;
       setError((failure as Error).message);
       setErrorCode(failure instanceof ApiError ? failure.code : "STORAGE");
@@ -625,9 +591,56 @@ function CustomerForm({
   }
   const disabled = busy || checking || !!receipt || !!documentStage || !allowed;
   const stores = (workspace.data?.stores || []).filter(
-    (store) => session?.user.allStores || store.id === session?.user.storeId,
+    (store) => session?.user.allStores || (id !== null && session?.user.allStoreOperations) || store.id === session?.user.storeId || store.id === profile?.store_id,
   );
+  const effectiveStoreId = id === null
+    ? (stores.some((s) => s.id === form.store_id) ? form.store_id : (stores[0]?.id ?? 0))
+    : (form.store_id || 0);
   const foreign = form.customer_type === "foreign";
+  const incomplete = form.status === "draft";
+  const identityLabel = foreign ? "Hộ chiếu / Giấy tờ quốc tế" : id === null ? "CCCD / CMND" : "Giấy tờ định danh";
+  const identityField = (
+    <FormField
+      label={`${identityLabel}${id === null && !incomplete ? " *" : ""}`}
+      hint={id === null ? undefined : "Có thể bổ sung sau đối với hồ sơ chưa hoàn tất."}
+      value={form.id_card}
+      onChangeText={(value) => update("id_card", value)}
+      error={errors.id_card}
+      editable={!disabled}
+      maxLength={foreign ? 100 : 32}
+      autoCapitalize="characters"
+      keyboardType={foreign ? "default" : "number-pad"}
+    />
+  );
+  const relativeSlots = [0, 1].map(
+    (index) => form.relatives[index] ?? { name: "", relationship: "", phone: "" },
+  );
+  function updateRelative(
+    index: number,
+    key: "name" | "relationship" | "phone",
+    value: string,
+  ) {
+    const next = [0, 1].map((slotIndex) => {
+      const base = form.relatives[slotIndex] ?? {
+        name: "",
+        relationship: "",
+        phone: "",
+      };
+      return slotIndex === index ? { ...base, [key]: value } : base;
+    });
+    const trimmed = next.filter(
+      (item, itemIndex) =>
+        itemIndex === 0 ||
+        item.name.trim() ||
+        item.relationship.trim() ||
+        item.phone.trim(),
+    );
+    const nonEmpty = trimmed.some(
+      (item) =>
+        item.name.trim() || item.relationship.trim() || item.phone.trim(),
+    );
+    update("relatives", nonEmpty ? trimmed : []);
+  }
   const content = (
     <SafeAreaView
       edges={createFlow || editFlow ? ["top", "bottom", "left", "right"] : ["bottom", "left", "right"]}
@@ -637,409 +650,392 @@ function CustomerForm({
         options={{ title: id ? "Sửa khách hàng" : "Thêm khách hàng" }}
       />}
       {(createFlow || editFlow) && (
-        <View style={{ padding: 16, gap: 12, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: theme.border }}>
-          <Text accessibilityRole="header" style={{ flex: 1, color: theme.text, fontSize: 21, fontWeight: "700" }}>{editFlow ? "Sửa hồ sơ khách đã có" : "Thêm khách trong hợp đồng"}</Text>
-          <Button secondary label={editFlow ? "Quay lại hồ sơ trùng" : "Quay lại hợp đồng"} onPress={requestClose} />
+        <View style={{ padding: 14, gap: 12, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.surface }}>
+          <Text accessibilityRole="header" style={{ flex: 1, color: theme.text, fontSize: 19, fontWeight: "800" }}>
+            {editFlow ? "Sửa hồ sơ khách đã có" : "Thêm khách hàng tại chỗ"}
+          </Text>
+          <Button size="sm" secondary label="Đóng" onPress={requestClose} />
         </View>
       )}
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
-        <ScrollView
-          ref={scroll}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            padding: 18,
-            gap: 16,
-            maxWidth: 760,
-            width: "100%",
-            alignSelf: "center",
-          }}
-        >
-          <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 22 }}>
-            Nhập thông tin đang có và chọn trạng thái phù hợp. Hồ sơ chưa đủ
-            giấy tờ có thể lưu là Chưa hoàn tất.
-          </Text>
-          {!allowed && <InlineError message="Quyền chỉnh sửa hồ sơ đã thay đổi. Quay lại hợp đồng và kiểm tra quyền truy cập." />}
-          {!!Object.keys(errors).filter(
-            (key) => errors[key as keyof CustomerErrors],
-          ).length && (
-            <InlineError message="Kiểm tra các mục được đánh dấu bên dưới. Thông tin đang nhập vẫn được giữ lại." />
-          )}
-          {!!error && (
-            <View style={{ gap: 10 }}>
-              <InlineError message={error} />
+      <KeyboardFormScrollView
+        ref={scroll}
+        inModal={!!(createFlow || editFlow)}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          padding: 16,
+          gap: 14,
+          maxWidth: 760,
+          width: "100%",
+          alignSelf: "center",
+        }}
+        footer={
+          <View
+            style={{
+              padding: 14,
+              borderTopWidth: 1,
+              borderTopColor: theme.border,
+              backgroundColor: theme.surface,
+            }}
+          >
+            <View style={{ maxWidth: 724, width: "100%", alignSelf: "center", flexDirection: "row", gap: 10 }}>
               <Button
+                equalWidth
                 secondary
-                label="Kiểm tra lần lưu trước"
+                label="Hủy"
+                disabled={busy}
+                onPress={() => {
+                  if (createFlow || editFlow) requestClose();
+                  else router.back();
+                }}
+              />
+              <Button
+                equalWidth
+                icon={<Check size={16} color={theme.primaryText} />}
+                label={id ? "Lưu thay đổi" : "Lưu khách hàng"}
+                loading={busy}
+                disabled={!pendingChecked || checking || !!receipt || !!documentStage || photos.picking || !allowed}
+                onPress={() => {
+                  void submit();
+                }}
+              />
+            </View>
+          </View>
+        }
+      >
+        {incomplete && (
+          <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+            Hồ sơ tạm cho khách cọc, chưa thuê xe: chỉ cần họ tên. CCCD, số điện thoại, địa chỉ và người thân bổ sung khi giao xe và lập hợp đồng.
+          </Text>
+        )}
+        {!allowed && <InlineError message="Quyền chỉnh sửa hồ sơ đã thay đổi. Quay lại hợp đồng và kiểm tra quyền truy cập." />}
+        {!!Object.keys(errors).filter(
+          (key) => errors[key as keyof CustomerErrors],
+        ).length && (
+          <InlineError message="Kiểm tra các mục được đánh dấu bên dưới. Thông tin đang nhập vẫn được giữ lại." />
+        )}
+        {!!error && (
+          <View style={{ gap: 10 }}>
+            <InlineError message={error} />
+            <Button
+              size="sm"
+              secondary
+              label="Kiểm tra lần lưu trước"
+              loading={checking}
+              disabled={busy}
+              onPress={() => {
+                void checkPrevious();
+              }}
+            />
+            {!!id && errorCode === "CUSTOMER_CONFLICT" && (
+              <Button
+                size="sm"
+                secondary
+                label="Tải bản mới"
+                onPress={() => setReloadConfirm(true)}
+              />
+            )}
+            {id === null && errorCode === "CUSTOMER_EXISTS" && (
+              <Button
+                size="sm"
+                secondary
+                label="Tìm lại hồ sơ trùng"
                 loading={checking}
                 disabled={busy}
                 onPress={() => {
-                  void checkPrevious();
-                }}
-              />
-              {!!id && errorCode === "CUSTOMER_CONFLICT" && (
-                <Button
-                  secondary
-                  label="Tải bản mới"
-                  onPress={() => setReloadConfirm(true)}
-                />
-              )}
-              {id === null && errorCode === "CUSTOMER_EXISTS" && <Button secondary label="Tìm lại hồ sơ trùng" loading={checking} disabled={busy} onPress={() => { void lookupMatches(); }} />}
-            </View>
-          )}
-          {matches && id === null && !receipt && <CustomerMatches matches={matches} disabled={disabled} onView={(row) => { Keyboard.dismiss(); setError(""); setViewingMatch(row); }} onUse={(row) => { void selectExisting(row); }} />}
-          {documentStage&&<Card style={{gap:12,borderColor:theme.primary}}>
-            <Text accessibilityRole="header" style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Hoàn tất ảnh vào khách #{documentStage.customer.id}</Text>
-            <Text style={{color:theme.muted,fontSize:15,lineHeight:24}}>{documentStage.customer.details.name} · {documentStage.customer.storeName}. Hồ sơ đã được chọn; hoàn tất phần ảnh trước khi tiếp tục.</Text>
-            <Button label="Tiếp tục lưu ảnh khách hàng" onPress={()=>setShowDocumentSave(true)}/>
-          </Card>}
-          {!!receipt && (
-            <Card style={{ gap: 14, borderColor: theme.primary }}>
-              <Text
-                accessibilityRole="header"
-                style={{ color: theme.text, fontSize: 18, fontWeight: "700" }}
-              >
-                Lần lưu trước đã thành công
-              </Text>
-              <Text
-                style={{ color: theme.muted, fontSize: 14, lineHeight: 22 }}
-              >
-                {createFlow ? "Dùng đúng hồ sơ đã lưu để tiếp tục hợp đồng; không tạo lại khách hàng." : "Mở hồ sơ đã lưu để kiểm tra và bổ sung thông tin."}
-              </Text>
-              <Button
-                label={createFlow ? "Dùng khách hàng đã lưu" : "Xem hồ sơ đã lưu"}
-                loading={checking}
-                onPress={() => {
-                  void openReceipt();
-                }}
-              />
-              {id === null && !createFlow && !documentStage && (
-                <Button
-                  secondary
-                  label="Tạo hồ sơ mới"
-                  loading={checking}
-                  onPress={() => {
-                    void startAnother();
-                  }}
-                />
-              )}
-            </Card>
-          )}
-          <Section title="Giấy tờ" open={documents} onToggle={() => setDocuments(value=>!value)}>
-            <ChoiceField
-              label="Loại khách hàng"
-              value={form.customer_type}
-              disabled={disabled}
-              choices={[
-                { value: "vietnam", label: "Khách trong nước" },
-                { value: "foreign", label: "Khách nước ngoài" },
-              ]}
-              onChange={(value) =>
-                update(
-                  "customer_type",
-                  value as MobileCustomerInput["customer_type"],
-                )
-              }
-            />
-            <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign}/>
-            <FormField
-              label={foreign ? "Số hộ chiếu" : "Số CCCD/CMND"}
-              value={form.id_card}
-              onChangeText={(value) => update("id_card", value)}
-              error={errors.id_card}
-              editable={!disabled}
-              maxLength={foreign ? 100 : 12}
-              autoCapitalize="characters"
-              keyboardType={foreign ? "default" : "number-pad"}
-            />
-          </Section>
-          <Section title="Thông tin khách hàng">
-            <FormField
-              label="Họ và tên"
-              value={form.name}
-              onChangeText={(value) => update("name", value)}
-              error={errors.name}
-              editable={!disabled}
-              maxLength={200}
-              autoCapitalize="words"
-              autoComplete="name"
-            />
-            <FormField
-              label="Số điện thoại"
-              value={form.phone}
-              onChangeText={(value) => update("phone", value)}
-              error={errors.phone}
-              editable={!disabled}
-              maxLength={foreign ? 1000 : 30}
-              keyboardType="phone-pad"
-              autoComplete="tel"
-            />
-            <DateField
-              label="Ngày cấp giấy tờ"
-              value={form.id_card_issued_on}
-              onChange={(value) => update("id_card_issued_on", value)}
-              error={errors.id_card_issued_on}
-              disabled={disabled}
-            />
-            <FormField
-              label="Nơi cấp giấy tờ"
-              value={form.id_card_issued_by}
-              onChangeText={(value) => update("id_card_issued_by", value)}
-              editable={!disabled}
-              maxLength={255}
-            />
-            {foreign && (
-              <>
-                <FormField
-                  label="Quốc tịch"
-                  value={form.nationality}
-                  onChangeText={(value) => update("nationality", value)}
-                  editable={!disabled}
-                  maxLength={1000}
-                />
-                <FormField
-                  label="Kênh liên hệ"
-                  value={form.contact_channel}
-                  onChangeText={(value) => update("contact_channel", value)}
-                  editable={!disabled}
-                  placeholder="Ví dụ: WhatsApp, WeChat, email"
-                  maxLength={1000}
-                />
-                <FormField
-                  label="Thông tin liên hệ"
-                  value={form.contact_detail}
-                  onChangeText={(value) => update("contact_detail", value)}
-                  error={errors.contact_detail}
-                  editable={!disabled}
-                  autoCapitalize="none"
-                  maxLength={1000}
-                />
-              </>
-            )}
-            <FormField
-              label="Email"
-              value={form.email}
-              onChangeText={(value) => update("email", value)}
-              error={errors.email}
-              editable={!disabled}
-              maxLength={254}
-              autoCapitalize="none"
-              autoComplete="email"
-              keyboardType="email-address"
-            />
-            <FormField
-              label="Địa chỉ"
-              value={form.address}
-              onChangeText={(value) => update("address", value)}
-              error={errors.address}
-              editable={!disabled}
-              maxLength={2000}
-              multiline
-              autoComplete="street-address"
-            />
-          </Section>
-          <Section title="Giấy phép lái xe">
-            <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} license/>
-            <FormField
-              label="Số giấy phép lái xe"
-              value={form.driver_license_number}
-              onChangeText={(value) => update("driver_license_number", value)}
-              editable={!disabled}
-              maxLength={100}
-              autoCapitalize="characters"
-            />
-            <DateField
-              label="Ngày cấp giấy phép lái xe"
-              value={form.driver_license_issued_on}
-              onChange={(value) => update("driver_license_issued_on", value)}
-              error={errors.driver_license_issued_on}
-              disabled={disabled}
-            />
-          </Section>
-          <Section title="Quản lý hồ sơ">
-            <ChoiceField
-              label="Cơ sở quản lý"
-              value={String(form.store_id)}
-              choices={stores.map((store) => ({
-                value: String(store.id),
-                label: store.name,
-              }))}
-              searchable
-              disabled={disabled || workspace.isPending}
-              error={errors.store_id}
-              onChange={(value) => update("store_id", Number(value))}
-            />
-            {workspace.isError && (
-              <Button
-                secondary
-                label="Tải lại cơ sở"
-                onPress={() => {
-                  void workspace.refetch();
+                  void lookupMatches();
                 }}
               />
             )}
-            <ChoiceField
-              label="Trạng thái hồ sơ"
-              value={form.status}
-              choices={[...customerStatuses]}
-              disabled={disabled}
-              onChange={(value) =>
-                update("status", value as MobileCustomerInput["status"])
-              }
-            />
-            <FormField
-              label="Nội dung lưu ý"
-              value={form.warning_note}
-              onChangeText={(value) => update("warning_note", value)}
-              editable={!disabled}
-              maxLength={2000}
-              multiline
-            />
-          </Section>
-          <Section
-            title="Người thân"
-            open={relatives}
-            onToggle={() => setRelatives((value) => !value)}
-          >
-            {!!errors.relatives && <InlineError message={errors.relatives} />}
-            {form.relatives.map((relative, index) => (
-              <View
-                key={index}
-                style={{
-                  gap: 14,
-                  borderBottomColor: theme.border,
-                  borderBottomWidth: 1,
-                  paddingBottom: 16,
-                }}
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: theme.text,
-                      fontWeight: "600",
-                      fontSize: 15,
-                      flex: 1,
-                    }}
-                  >
-                    Người thân {index + 1}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Xóa người thân ${index + 1}`}
-                    disabled={disabled}
-                    onPress={() =>
-                      update(
-                        "relatives",
-                        form.relatives.filter(
-                          (_, position) => position !== index,
-                        ),
-                      )
-                    }
-                    style={{
-                      minHeight: 48,
-                      minWidth: 48,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Trash2 color={theme.danger} size={21} accessible={false} />
-                  </Pressable>
-                </View>
-                {(
-                  [
-                    ["name", "Họ tên"],
-                    ["relationship", "Quan hệ"],
-                    ["phone", "Điện thoại"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <FormField
-                    key={key}
-                    label={`${label} người thân ${index + 1}`}
-                    value={relative[key]}
-                    editable={!disabled}
-                    maxLength={key === "phone" ? 50 : 200}
-                    keyboardType={key === "phone" ? "phone-pad" : "default"}
-                    onChangeText={(value) =>
-                      update(
-                        "relatives",
-                        form.relatives.map((item, position) =>
-                          position === index ? { ...item, [key]: value } : item,
-                        ),
-                      )
-                    }
-                  />
-                ))}
-              </View>
-            ))}
-            {form.relatives.length < 2 && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Thêm người thân"
-                disabled={disabled}
-                onPress={() =>
-                  update("relatives", [
-                    ...form.relatives,
-                    { name: "", relationship: "", phone: "" },
-                  ])
-                }
-                style={{
-                  minHeight: 48,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                }}
-              >
-                <Plus color={theme.primary} size={22} accessible={false} />
-                <Text
-                  style={{
-                    color: theme.primary,
-                    fontSize: 16,
-                    fontWeight: "600",
-                  }}
-                >
-                  Thêm người thân
-                </Text>
-              </Pressable>
-            )}
-          </Section>
-        </ScrollView>
-        <View
-          style={{
-            padding: 16,
-            borderTopWidth: 1,
-            borderTopColor: theme.border,
-            backgroundColor: theme.surface,
-          }}
-        >
-          <View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
+          </View>
+        )}
+        {matches && id === null && !receipt && (
+          <CustomerMatches
+            matches={matches}
+            disabled={disabled}
+            onView={(row) => {
+              Keyboard.dismiss();
+              setError("");
+              setViewingMatch(row);
+            }}
+            onUse={(row) => {
+              void selectExisting(row);
+            }}
+          />
+        )}
+        {documentStage && (
+          <Card style={{ gap: 12, borderColor: theme.primary }}>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "700" }}>
+              Hoàn tất ảnh vào khách #{documentStage.customer.id}
+            </Text>
+            <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 21 }}>
+              {documentStage.customer.details.name} · {documentStage.customer.storeName}. Hồ sơ đã được chọn; hoàn tất phần ảnh trước khi tiếp tục.
+            </Text>
+            <Button label="Tiếp tục lưu ảnh khách hàng" onPress={() => setShowDocumentSave(true)} />
+          </Card>
+        )}
+        {!!receipt && (
+          <Card style={{ gap: 12, borderColor: theme.primary }}>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: "700" }}>
+              Lần lưu trước đã thành công
+            </Text>
+            <Text style={{ color: theme.muted, fontSize: 14, lineHeight: 21 }}>
+              {createFlow ? "Dùng đúng hồ sơ đã lưu để tiếp tục hợp đồng; không tạo lại khách hàng." : "Mở hồ sơ đã lưu để kiểm tra và bổ sung thông tin."}
+            </Text>
             <Button
-              label={id ? "Lưu thay đổi" : "Lưu khách hàng"}
-              loading={busy}
-              disabled={!pendingChecked || checking || !!receipt || !!documentStage || photos.picking || photos.reading || !allowed}
+              label={createFlow ? "Dùng khách hàng đã lưu" : "Xem hồ sơ đã lưu"}
+              loading={checking}
               onPress={() => {
-                void submit();
+                void openReceipt();
               }}
             />
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-      {(exitAction || reloadConfirm) && (
-        <Modal
-          transparent
-          animationType={reducedMotion ? "none" : "fade"}
-          onRequestClose={() => {
-            setExitAction(null);
-            setReloadConfirm(false);
-          }}
-        >
+            {id === null && !createFlow && !documentStage && (
+              <Button
+                secondary
+                label="Tạo hồ sơ mới"
+                loading={checking}
+                onPress={() => {
+                  void startAnother();
+                }}
+              />
+            )}
+          </Card>
+        )}
+
+        <Card style={{ gap: 12 }}>
+          <CheckboxField
+            label="Khách nước ngoài"
+            checked={foreign}
+            disabled={disabled}
+            onChange={(checked) => {
+              update("customer_type", checked ? "foreign" : "vietnam");
+              setErrors({});
+            }}
+          />
+          {foreign && (
+            <View style={{ gap: 12 }}>
+              <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
+                Nhập hộ chiếu / giấy tờ quốc tế. Có thể dùng số quốc tế, WhatsApp hoặc Facebook; không bắt buộc số điện thoại Việt Nam.
+              </Text>
+              <FormField
+                label="Quốc tịch"
+                value={form.nationality}
+                onChangeText={(value) => update("nationality", value)}
+                editable={!disabled}
+                maxLength={1000}
+              />
+              <FormField
+                label="Kênh liên hệ"
+                value={form.contact_channel}
+                onChangeText={(value) => update("contact_channel", value)}
+                editable={!disabled}
+                placeholder="WhatsApp, Facebook, email…"
+                maxLength={1000}
+              />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {["WhatsApp", "Facebook", "Email", "Điện thoại quốc tế"].map((channel) => (
+                  <Pressable
+                    key={channel}
+                    disabled={disabled}
+                    onPress={() => update("contact_channel", channel)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: form.contact_channel === channel ? theme.primary : theme.border,
+                      backgroundColor: form.contact_channel === channel ? theme.tint : theme.surface,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: form.contact_channel === channel ? theme.primary : theme.text,
+                        fontSize: 12.5,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {channel}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <FormField
+                label={`Số / tài khoản / liên kết liên hệ${!form.phone.trim() ? " *" : ""}`}
+                value={form.contact_detail}
+                onChangeText={(value) => update("contact_detail", value)}
+                error={errors.contact_detail}
+                editable={!disabled}
+                autoCapitalize="none"
+                maxLength={1000}
+              />
+            </View>
+          )}
+
+          {id === null && identityField}
+        </Card>
+
+        {id === null && (
+          <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} />
+        )}
+
+        <Card style={{ gap: 14 }}>
+          <FormField
+            label="Họ và tên *"
+            value={form.name}
+            onChangeText={(value) => update("name", value)}
+            error={errors.name}
+            editable={!disabled}
+            maxLength={200}
+            autoCapitalize="words"
+            autoComplete="name"
+          />
+          <FormField
+            label={foreign ? "Số điện thoại quốc tế (nếu có)" : `Số điện thoại${!incomplete ? " *" : ""}`}
+            value={form.phone}
+            onChangeText={(value) => update("phone", value)}
+            error={errors.phone}
+            editable={!disabled}
+            maxLength={foreign ? 1000 : 30}
+            keyboardType="phone-pad"
+            autoComplete="tel"
+          />
+          {id !== null && identityField}
+          <DateField
+            label={foreign ? "Ngày cấp giấy tờ" : "Ngày cấp CCCD / CMND"}
+            value={form.id_card_issued_on}
+            onChange={(value) => update("id_card_issued_on", value)}
+            error={errors.id_card_issued_on}
+            disabled={disabled}
+          />
+          <FormField
+            label={foreign ? "Nơi cấp giấy tờ" : "Nơi cấp CCCD / CMND"}
+            value={form.id_card_issued_by}
+            onChangeText={(value) => update("id_card_issued_by", value)}
+            editable={!disabled}
+            maxLength={255}
+          />
+          <FormField
+            label={`Nơi ở hiện tại${!foreign && !incomplete && id === null ? " *" : ""}`}
+            hint={id === null ? "Nhập nơi khách đang ở: số nhà, phường/xã, quận/huyện." : "Ghi số nhà, phường/xã, quận/huyện."}
+            value={form.address}
+            onChangeText={(value) => update("address", value)}
+            error={errors.address}
+            editable={!disabled}
+            maxLength={2000}
+            multiline
+            autoComplete="street-address"
+          />
+          <FormField
+            label="Số giấy phép lái xe"
+            value={form.driver_license_number}
+            onChangeText={(value) => update("driver_license_number", value)}
+            editable={!disabled}
+            maxLength={100}
+            autoCapitalize="characters"
+          />
+          <DateField
+            label="Ngày cấp GPLX"
+            value={form.driver_license_issued_on}
+            onChange={(value) => update("driver_license_issued_on", value)}
+            error={errors.driver_license_issued_on}
+            disabled={disabled}
+          />
+        </Card>
+
+        {id === null && (
+          <CustomerDocumentFields documents={photos} disabled={disabled} foreign={foreign} license />
+        )}
+
+        <Card style={{ gap: 14 }}>
+          <ChoiceField
+            label="Cơ sở nguồn khách *"
+            value={String(effectiveStoreId)}
+            choices={stores.map((store) => ({
+              value: String(store.id),
+              label: store.name,
+            }))}
+            searchable
+            disabled={disabled || workspace.isPending}
+            error={errors.store_id}
+            onChange={(value) => update("store_id", Number(value))}
+          />
+          {workspace.isError && (
+            <Button
+              size="sm"
+              secondary
+              label="Tải lại cơ sở"
+              onPress={() => {
+                void workspace.refetch();
+              }}
+            />
+          )}
+          <ChoiceField
+            label="Trạng thái hồ sơ *"
+            value={form.status}
+            choices={customerStatuses.filter((item) => item.value !== "draft" || Boolean(createFlow) || id === null || profile?.status === "draft")}
+            disabled={disabled}
+            onChange={(value) =>
+              update("status", value as MobileCustomerInput["status"])
+            }
+          />
+          <FormField
+            label="Ghi chú / cảnh báo"
+            value={form.warning_note}
+            onChangeText={(value) => update("warning_note", value)}
+            editable={!disabled}
+            maxLength={2000}
+            multiline
+          />
+        </Card>
+
+        <Card style={{ gap: 14 }}>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16.5, fontWeight: "700" }}>
+            Thông tin người thân
+          </Text>
+          {!!errors.relatives && <InlineError message={errors.relatives} />}
+          {relativeSlots.map((relative, index) => (
+            <View
+              key={index}
+              style={{
+                gap: 10,
+                paddingTop: index > 0 ? 12 : 0,
+                borderTopWidth: index > 0 ? 1 : 0,
+                borderTopColor: theme.border,
+              }}
+            >
+              <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: "700" }}>
+                Người thân {index + 1}
+              </Text>
+              {(
+                [
+                  ["name", "Họ tên"],
+                  ["relationship", "Quan hệ"],
+                  ["phone", "SĐT"],
+                ] as const
+              ).map(([key, label]) => (
+                <FormField
+                  key={key}
+                  label={label}
+                  value={relative[key]}
+                  editable={!disabled}
+                  maxLength={key === "phone" ? 50 : 200}
+                  keyboardType={key === "phone" ? "phone-pad" : "default"}
+                  onChangeText={(value) => updateRelative(index, key, value)}
+                />
+              ))}
+            </View>
+          ))}
+        </Card>
+        {id !== null && (
+          <InlineRecordMedia
+            target={{ entity: "customers", id: Number(id), kind: "customer", referenceId: Number(id) }}
+            title={foreign ? "Ảnh hộ chiếu / giấy tờ & GPLX đã lưu" : "Ảnh CCCD & GPLX đã lưu"}
+            description="Chụp bổ sung hoặc thay từng mặt giấy tờ ngay tại đây. Ảnh cũ trên máy chủ được giữ nguyên."
+            disabled={disabled}
+          />
+        )}
+      </KeyboardFormScrollView>
+      {(exitAction || reloadConfirm) && (() => {
+        const dialogBox = (
           <View
             style={{
               flex: 1,
@@ -1047,6 +1043,9 @@ function CustomerForm({
               alignItems: "center",
               justifyContent: "center",
               padding: 24,
+              ...(createFlow || editFlow
+                ? { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 50 }
+                : {}),
             }}
           >
             <Card style={{ gap: 16, maxWidth: 440, width: "100%" }}>
@@ -1094,28 +1093,44 @@ function CustomerForm({
               )}
             </Card>
           </View>
-        </Modal>
-      )}
+        );
+        return createFlow || editFlow ? dialogBox : (
+          <Modal
+            transparent
+            animationType={reducedMotion ? "none" : "fade"}
+            onRequestClose={() => {
+              setExitAction(null);
+              setReloadConfirm(false);
+            }}
+          >
+            {dialogBox}
+          </Modal>
+        );
+      })()}
     </SafeAreaView>
   );
   const body = !allowed ? <SafeAreaView style={{ flex: 1, backgroundColor: theme.background, padding: 20, gap: 20 }}>
     <InlineError message="Quyền truy cập hồ sơ đã thay đổi. Quay lại và kiểm tra quyền trước khi tiếp tục." />
-    <Button secondary label="Quay lại" onPress={() => { disablePrevention(); (createFlow || editFlow)?.onClose(); }} />
-  </SafeAreaView> : <>
-    {viewingMatch ? <CustomerMatchDetails match={viewingMatch} busy={busy || checking} error={error} onClose={closeMatch}
-      onUse={usedExisting ? undefined : () => { void selectExisting(viewingMatch); }}
-      onEdit={usedExisting ? undefined : () => { void selectExisting(viewingMatch, true); }} /> : content}
-    {editingMatch && <CustomerForm key={editingMatch.match.customer.id} id={String(editingMatch.match.customer.id)} profile={editingMatch.profile}
-      editFlow={{ onClose: () => setEditingMatch(null), onSaved: editedExisting }} />}
-    {documentStage&&showDocumentSave&&<CustomerDocumentSave key={documentStage.customer.id} customer={documentStage.customer} documents={photos}
-      onClose={()=>{scroll.current?.scrollTo({y:0,animated:false});setShowDocumentSave(false);}} onComplete={async()=>{
+    <Button secondary label="Quay lại" onPress={() => { disablePrevention(); if (createFlow || editFlow) (createFlow || editFlow)!.onClose(); else router.back(); }} />
+  </SafeAreaView> : documentStage && showDocumentSave ? (
+    <CustomerDocumentSave key={documentStage.customer.id} customer={documentStage.customer} documents={photos}
+      inline={Boolean(createFlow || editFlow)}
+      onClose={()=>setShowDocumentSave(false)} onComplete={async()=>{
         const stage=documentStage;
         if(token.current!==stage.token)throw Error('Phiên làm việc đã thay đổi. Giữ kết quả và kiểm tra lại đúng tài khoản.');
         photos.clear();await stage.complete();
         if(alive.current){setDocumentStage(null);setShowDocumentSave(false);}
-      }}/>}
-  </>;
-  return createFlow || editFlow ? (
+      }}/>
+  ) : editingMatch ? (
+    <CustomerForm key={editingMatch.match.customer.id} id={String(editingMatch.match.customer.id)} profile={editingMatch.profile}
+      inline={Boolean(createFlow || editFlow)}
+      editFlow={{ onClose: () => setEditingMatch(null), onSaved: editedExisting }} />
+  ) : viewingMatch ? (
+    <CustomerMatchDetails match={viewingMatch} busy={busy || checking} error={error} onClose={closeMatch}
+      onUse={usedExisting ? undefined : () => { void selectExisting(viewingMatch); }}
+      onEdit={usedExisting ? undefined : () => { void selectExisting(viewingMatch, true); }} />
+  ) : content;
+  return (createFlow || editFlow) && !inline ? (
     <Modal animationType={reducedMotion ? "none" : "slide"} onRequestClose={requestClose}>
       {body}
     </Modal>

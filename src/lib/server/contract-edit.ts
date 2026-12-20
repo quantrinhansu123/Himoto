@@ -122,6 +122,11 @@ export async function updateIssuedContract(db:Database,id:number,user:Permission
   if(!OWNERSHIP_CONTRACT_TYPES.has(input.rental_type))delete composer.installment_plan;
   if(composer.ownership_terms && (previous.unit_price!==draft.unit_price||previous.package_name!==draft.package_name)) {
     composer.ownership_terms={...composer.ownership_terms,daily_amount:draft.package_name==='Theo ngày'?Number(draft.unit_price):null};
+    delete composer.ownership_terms.line_daily_amounts;
+  }
+  if(previous.unit_price!==draft.unit_price||previous.package_name!==draft.package_name){
+    delete composer.renewal_daily_rates;
+    if(payload.overdue_daily_rate_review)delete payload.overdue_daily_rate_review;
   }
   const beforeRate=previous.unit_price ?? (lines.length===1&&lines[0].type==='day'
     ?payload.legacy_migration?lines[0].substitute_unit_price:lines[0].hiring_fee:null);

@@ -15,11 +15,11 @@ export function summarizeRentalRevenue(receipts:RevenueReceipt[]):RentalRevenueR
     if(!RENTAL_REVENUE_KEYS.includes(receipt.category as typeof RENTAL_REVENUE_KEYS[number]))continue;
     const kind=receipt.category as typeof RENTAL_REVENUE_KEYS[number];
     if(!value)continue;
-    const renewalStaff=kind==='renewal'&&/^(?:user:)?[1-9]\d*$/.test(receipt.staff_id||'');
+    const receiptStaff=(kind==='renewal'||kind==='late')&&/^(?:user:)?[1-9]\d*$/.test(receipt.staff_id||'');
     const renewalStore=kind==='renewal'&&receipt.staff_id==='store';
-    const company=kind==='late'||kind==='renewal'&&!renewalStaff&&!renewalStore;
+    const company=(kind==='late'||kind==='renewal')&&!receiptStaff&&!renewalStore;
     const name=company?'Công ty':String(receipt.staff_name||'').normalize('NFC').trim().replace(/\s+/g,' ');
-    const linked=renewalStaff||renewalStore||!company&&receipt.staff_id&&/^[1-9]\d*$/.test(receipt.staff_id),assigned=Boolean(company||linked||name),key=company?'company':linked?String(receipt.staff_id):name?`name:${name.toLocaleLowerCase('vi')}`:'unassigned';
+    const linked=receiptStaff||renewalStore||!company&&receipt.staff_id&&/^[1-9]\d*$/.test(receipt.staff_id),assigned=Boolean(company||linked||name),key=company?'company':linked?String(receipt.staff_id):name?`name:${name.toLocaleLowerCase('vi')}`:'unassigned';
     const person=staff.get(key)||{...emptyRentalRevenue(),key,name:assigned?name||`Nhân viên #${key}`:'Chưa phân công NVKD',events:0};
     const daily=days.get(receipt.day)||{...emptyRentalRevenue(),key:receipt.day,name:receipt.day,events:0};
     for(const target of [total,daily,person,...(assigned?[]:[unassigned])]){target[kind]+=value;target.revenue+=kind==='early'?-value:value;}

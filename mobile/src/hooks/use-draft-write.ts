@@ -4,6 +4,7 @@ import { uuid } from "expo";
 import { router, usePreventRemove } from "expo-router";
 import { useSession } from "@/providers/session";
 import { pendingWrites } from "@/lib/pending-writes";
+import { isDefiniteClientRejection } from "@/lib/write-error";
 import type {DraftWorkController} from '@/lib/draft-work-controller';
 import { ApiError } from "@/lib/api";
 import type {
@@ -130,11 +131,13 @@ export function useDraftWrite({
     setError("");
     setCode("");
     const token = session.token;
+    let reservedKey: string | null = null;
     try {
       const reservation=work?await work.reserveMetadata(input):null;
       const key=reservation?.key??await pendingWrites.reserve(scope,operation,()=>uuid.v4().toLowerCase());
       if(reservation&&!reservation.created)throw Error('Có yêu cầu chưa rõ kết quả. Kiểm tra lần lưu trước để giữ đúng bản nháp gốc.');
       if (!alive.current || token !== currentToken.current) return;
+      reservedKey = key;
       const result = await api.saveDraft(id, input, key);
       if (!alive.current || token !== currentToken.current) return;
       if(work){await work.observeMetadata(key,result);setReceipt(result);await work.settleMetadata(key,result);}
@@ -144,6 +147,10 @@ export function useDraftWrite({
       if (!alive.current || token !== currentToken.current) return;
       open(result);
     } catch (failure) {
+      if (reservedKey && isDefiniteClientRejection(failure)) {
+        if (work) await work.cancel(reservedKey).catch(() => {});
+        else await pendingWrites.complete(scope, operation, reservedKey).catch(() => {});
+      }
       if (!alive.current || token !== currentToken.current) return;
       setError((failure as Error).message);
       setCode(failure instanceof ApiError ? failure.code : "STORAGE");

@@ -14,14 +14,15 @@ export async function readMobileFleetInventory(user:SessionUser,query:URLSearchP
   if([...query].some(([key])=>!keys.includes(key)||query.getAll(key).length!==1))throw new MobileError('Bộ lọc kho xe không hợp lệ.');
   const search=(query.get('search')||'').trim(),store=query.get('store')||'',availability=query.get('availability')||'',page=query.get('page')||'1';
   if(search.length>100||store&&!/^[1-9]\d{0,14}$/.test(store)||!['','ready','blocked'].includes(availability)||!/^[1-9]\d{0,5}$/.test(page))throw new MobileError('Bộ lọc kho xe không hợp lệ.');
-  return withMobileData(user,'fleet_read',async()=>{
+  return withMobileData(user,user.branch_scoped?'':'fleet_read',async()=>{
     const plate=search.toUpperCase().replace(/[^A-Z0-9]/g,''),needle=normalize(search);
     // The authoritative inventory function already computes availability. Do not
     // fetch rental blockers, draft payloads or all vehicles into application RAM.
     // One statement keeps rows/counts/store choices on the same DB snapshot.
     const folded=`lower(translate(regexp_replace(normalize(concat_ws(' ',license,name,store_name,from_store_name,to_store_name),NFD) COLLATE "C",'[\u0300-\u036f]','','g'),'đĐ','dD'))`;
     const data=await himotoPool.query(`WITH inventory AS MATERIALIZED (
-      SELECT * FROM himoto.vehicle_inventory() WHERE store_id>0 AND status IS DISTINCT FROM 'sold' AND ${nonDemoStoreIdSql('store_id', store || null)}
+      SELECT stock.* FROM himoto.vehicle_inventory() stock WHERE stock.store_id>0 AND stock.status IS DISTINCT FROM 'sold'
+        AND (stock.store_id=$1::bigint OR ${nonDemoStoreIdSql('stock.store_id')})
     ), filtered AS MATERIALIZED (
       SELECT * FROM inventory WHERE ($1::bigint IS NULL OR store_id=$1)
       AND ($2::text='' OR available=($2='ready'))

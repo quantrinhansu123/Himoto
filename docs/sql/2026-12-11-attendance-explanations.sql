@@ -1,4 +1,4 @@
-Kiểm trBEGIN;
+BEGIN;
 SET LOCAL lock_timeout = '5s';
 -- Giải trình chấm công: nhân viên gửi (thiếu log / quên chấm công / chấm công ở cơ sở khác),
 -- trưởng phòng giao dịch của cơ sở liên quan hoặc HCNS duyệt.

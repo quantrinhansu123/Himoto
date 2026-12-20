@@ -20,7 +20,7 @@ export interface MobileRecoveryReceipt {
   financialFingerprint:string;itemCurrent:boolean;historyCurrent:boolean;moneyCurrent:boolean;contractCurrent:boolean;current:boolean;
 }
 export interface MobileRecoveryPreview {
-  id:number;code:string;storeId:number;revision:string;status:'bad_debt';ownership:boolean;hasInstallmentPlan:boolean;
+  id:number;code:string;storeId:number;revision:string;status:'bad_debt'|'completed';ownership:boolean;hasInstallmentPlan:boolean;
   item:MobileRecoveryItem;recoveredAt:string;note:string;badDebtAt:string|null;billingStoppedAt:string|null;
   before:MobileRecoveryAmounts;after:MobileRecoveryAmounts&{status:'bad_debt'|'completed';remainingItems:number};settled:boolean;
   snapshot:string;observedAt:string;
@@ -46,18 +46,18 @@ export function isMobileRecoveryItem(v:unknown):v is MobileRecoveryItem {
 export function isMobileRecoveryPreparation(v:unknown):v is MobileRecoveryPreparation {
   if(!object(v)||!positive(v.id)||!text(v.code)||!positive(v.storeId)||!revision(v.revision)||!text(v.status)||!gate(v)||
     ![v.ownership,v.hasInstallmentPlan,v.settled].every(x=>typeof x==='boolean')||!nullableTime(v.badDebtAt)||!nullableTime(v.billingStoppedAt)||
-    !count(v.remainingItems)||!isMobileRecoveryAmounts(v.amounts)||!time(v.observedAt)||v.available&&(v.status!=='bad_debt'||v.remainingItems===0||v.hasInstallmentPlan&&v.billingStoppedAt===null))return false;
+    !count(v.remainingItems)||!isMobileRecoveryAmounts(v.amounts)||!time(v.observedAt)||v.available&&((v.status!=='bad_debt'&&v.status!=='completed')||v.remainingItems===0||v.hasInstallmentPlan&&v.billingStoppedAt===null))return false;
   const p=v.items;
   return object(p)&&positive(p.page)&&positive(p.pages)&&p.page<=p.pages&&count(p.total)&&p.pages===Math.max(1,Math.ceil(p.total/25))&&Number(v.remainingItems)<=p.total&&
     Array.isArray(p.rows)&&p.rows.length===Math.max(0,Math.min(25,p.total-(p.page-1)*25))&&p.rows.every(row=>isMobileRecoveryItem(row)&&(!row.available||v.available))&&new Set(p.rows.map(row=>row.id)).size===p.rows.length;
 }
 export function isMobileRecoveryPreview(v:unknown):v is MobileRecoveryPreview {
-  if(!object(v)||!positive(v.id)||!text(v.code)||!positive(v.storeId)||!revision(v.revision)||v.status!=='bad_debt'||
+  if(!object(v)||!positive(v.id)||!text(v.code)||!positive(v.storeId)||!revision(v.revision)||(v.status!=='bad_debt'&&v.status!=='completed')||
     ![v.ownership,v.hasInstallmentPlan,v.settled].every(x=>typeof x==='boolean')||!isMobileRecoveryItem(v.item)||!v.item.available||!time(v.recoveredAt)||
     v.item.startsAt!==null&&Date.parse(v.recoveredAt)<Date.parse(v.item.startsAt)||!text(v.note)||v.note.length>1000||v.note!==v.note.trim()||
     !nullableTime(v.badDebtAt)||!nullableTime(v.billingStoppedAt)||v.hasInstallmentPlan&&v.billingStoppedAt===null||
     !isMobileRecoveryAmounts(v.before)||!object(v.after)||!isMobileRecoveryAmounts(v.after)||!count(v.after.remainingItems)||
-    v.after.status!==(v.after.remainingItems===0&&v.settled?'completed':'bad_debt')||!time(v.observedAt)||typeof v.snapshot!=='string'||!/^[a-f0-9]{64}$/.test(v.snapshot))return false;
+    v.after.status!==(v.status==='completed'||(v.after.remainingItems===0&&v.settled)?'completed':'bad_debt')||!time(v.observedAt)||typeof v.snapshot!=='string'||!/^[a-f0-9]{64}$/.test(v.snapshot))return false;
   const before=v.before,after=v.after;
   return (['totalAmount','rentalPaid','rentalRemaining','rentalOverpayment','depositHeld'] as const).every(key=>before[key]===after[key]);
 }

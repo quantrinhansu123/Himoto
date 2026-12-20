@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { ownerDatabase } from './himoto-database';
 import type { SessionUser } from './management-session';
+import { isAdminAccount } from '@/lib/management/permissions';
 import { MobileError } from './mobile-session';
 import { mobilePushConfigured, sendMobilePush, type RichPushPayload } from './mobile-push-fcm';
 import {
@@ -32,20 +33,25 @@ export interface InboxNotificationDraft {
   targetParams?: Record<string, string>;
   priority?: 'normal' | 'high';
   sendPush?: boolean;
+  ttlSeconds?: number;
 }
 
 type Queryable = Pick<PoolClient, 'query'>;
+// Pending queues (due, overdue, GPS alerts) and legacy group snapshots belong in
+// the dedicated "Việc cần xử lý ngay" strip, never duplicated/spammed in the inbox feed.
+const INBOX_KIND_SQL = "kind NOT IN ('due','overdue','gps_alert') AND category <> 'gps' AND COALESCE(dedupe_key, '') NOT LIKE 'group:%'";
 
 function isMissingRelation(error: unknown): boolean {
   const code = (error as { code?: string })?.code;
   return code === '42P01' || code === '42703';
 }
 
-export async function readUserUnreadCount(userId: number, db: Queryable = ownerDatabase): Promise<number> {
+export async function readUserUnreadCount(userId: number, db: Queryable = ownerDatabase, includeGps = true): Promise<number> {
   try {
     const res = await db.query(
-      'SELECT count(*)::int AS n FROM himoto.management_mobile_notifications WHERE user_id=$1 AND read_at IS NULL',
-      [userId],
+      `SELECT count(*)::int AS n FROM himoto.management_mobile_notifications
+       WHERE user_id=$1 AND read_at IS NULL AND ${INBOX_KIND_SQL} AND ($2::boolean OR category<>'gps')`,
+      [userId, includeGps],
     );
     return Number(res.rows[0]?.n || 0);
   } catch (error) {
@@ -101,19 +107,22 @@ export async function readMobileInbox(
   }
 
   try {
+    const includeGps = isAdminAccount(user);
     const [feed, unreadCount] = await Promise.all([
       db.query(
         `SELECT id, kind, category, title, body, target_screen, target_params, priority, read_at, created_at
          FROM himoto.management_mobile_notifications
          WHERE user_id = $1
+           AND ${INBOX_KIND_SQL}
+           AND ($5::boolean OR category <> 'gps')
            AND ($2::text = 'all' OR category = $2)
            AND ($3::bigint IS NULL OR id < $3)
            AND (NOT $4::boolean OR read_at IS NULL)
          ORDER BY id DESC
          LIMIT 31`,
-        [user.id, category, beforeRaw ? Number(beforeRaw) : null, unreadOnly],
+        [user.id, category, beforeRaw ? Number(beforeRaw) : null, unreadOnly, includeGps],
       ),
-      readUserUnreadCount(user.id, db),
+      readUserUnreadCount(user.id, db, includeGps),
     ]);
     const items = feed.rows.slice(0, 30).map(mapInboxRow);
     const page: MobileInboxPage = {
@@ -154,7 +163,7 @@ export async function markMobileNotificationsRead(
         [user.id, idsRaw.map(Number)],
       );
     }
-    const unreadCount = await readUserUnreadCount(user.id, db);
+    const unreadCount = await readUserUnreadCount(user.id, db, isAdminAccount(user));
     return { unreadCount };
   } catch (error) {
     if (isMissingRelation(error)) return { unreadCount: 0 };
@@ -176,7 +185,7 @@ export async function updateMobilePushPreferences(
     const updated = await db.query(
       `UPDATE himoto.management_mobile_push_devices
        SET preferences = $2::jsonb, updated_at = now()
-       WHERE session_id = $1
+       WHERE session_id = $1 AND enabled
        RETURNING enabled, preferences`,
       [sessionId, JSON.stringify(prefs)],
     );
@@ -209,6 +218,7 @@ export async function createAndDispatchNotifications(
 
   for (const draft of drafts) {
     if (!Number.isSafeInteger(draft.userId) || draft.userId <= 0) continue;
+    if (draft.kind === 'due' || draft.kind === 'overdue') continue;
     const category = draft.category ?? notificationCategoryForKind(draft.kind);
     const title = draft.title.trim().slice(0, 240);
     const body = draft.body.trim().slice(0, 1000);
@@ -277,7 +287,7 @@ export async function createAndDispatchNotifications(
     const cntRes = await db.query(
       `SELECT user_id, count(*)::int AS n
        FROM himoto.management_mobile_notifications
-       WHERE user_id = ANY($1::bigint[]) AND read_at IS NULL
+       WHERE user_id = ANY($1::bigint[]) AND read_at IS NULL AND ${INBOX_KIND_SQL}
        GROUP BY user_id`,
       [userIds],
     );
@@ -314,6 +324,7 @@ export async function createAndDispatchNotifications(
         targetScreen: item.draft.targetScreen ?? 'notifications',
         targetParams: item.draft.targetParams,
         priority: item.draft.priority,
+        ttlSeconds: item.draft.ttlSeconds,
         badge,
         hideLockscreenDetail: dev.preferences.hideLockscreenDetail,
         notificationId: item.id,

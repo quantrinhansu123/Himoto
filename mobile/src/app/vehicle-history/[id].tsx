@@ -6,6 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { VEHICLE_HISTORY_ACTIONS } from "../../../../shared/mobile-vehicles";
 import { useSession } from "@/providers/session";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, useTheme } from "@/theme";
 import { Button, Card, InlineError, KeyValueRow, PaginationBar, SkeletonList, StateView } from "@/components/ui";
 import { ChoiceField, FormField } from "@/components/form-fields";
@@ -16,9 +17,10 @@ function VehicleHistory({ id }: { id: string }) {
   const [page, setPage] = useState(1), [action, setAction] = useState(""), [input, setInput] = useState("");
   const search = useDebouncedValue(input), allowed = /^[1-9]\d{0,14}$/.test(id) && session!.user.permissions.includes("vehicles.read");
   const query = useQuery({ queryKey: ["vehicle-history", session!.user.id, id, page, action, search], queryFn: ({ signal }) => api!.vehicleHistory(id, new URLSearchParams({ page: String(page), action, search }).toString(), signal), enabled: allowed });
+  const pullRefresh = usePullToRefresh(() => query.refetch());
   if (!allowed) return <StateView title="Không mở được lịch sử xe" />;
   return <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: theme.background }}><FlatList data={query.data?.rows || []} keyExtractor={row => row.key} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, width: "100%", maxWidth: 760, alignSelf: "center" }} keyboardShouldPersistTaps="handled"
-    refreshControl={<RefreshControl refreshing={query.isRefetching} tintColor={theme.primary} onRefresh={() => { void query.refetch(); }} />}
+    refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
     ListHeaderComponent={<View style={{ gap: 12 }}>
       <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>Lịch sử xe #{id}</Text>
       <FormField label="Tìm trong lịch sử xe" value={input} onChangeText={value => { setInput(value); setPage(1); }} maxLength={120} />
@@ -26,27 +28,9 @@ function VehicleHistory({ id }: { id: string }) {
       {query.data && <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>{query.data.total} sự kiện · {query.data.sourceLimit}</Text>}
       {query.data && !!query.data.rows.length && (
         <FileExportButton
-          label={`Tải Excel lịch sử xe (${query.data.rows.length})`}
+          label={`Tải Excel lịch sử xe (${query.data.total})`}
           disabled={query.isFetching}
-          load={(signal) =>
-            api!.exportWorkbook(
-              {
-                filename: `himoto-lich-su-xe-${id}`,
-                headers: ["Thời điểm", "Sự kiện", "Biển số", "Cơ sở đi", "Cơ sở đến", "Vị trí", "Người thực hiện", "Ghi chú"],
-                rows: (query.data?.rows || []).map((r) => [
-                  r.at || "",
-                  r.label,
-                  r.license || "",
-                  r.responsible_store || "",
-                  r.beneficiary_store || "",
-                  r.location || "",
-                  r.actor || "",
-                  r.note || "",
-                ]),
-              },
-              signal,
-            )
-          }
+          load={signal => api!.exportVehicleHistory(id, new URLSearchParams({ export: "1", action: action, search: search }), signal)}
         />
       )}
       {query.isError && <InlineError message={query.error.message} />}

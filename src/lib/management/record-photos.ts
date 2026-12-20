@@ -23,6 +23,20 @@ export const isVideoSlot = (slot:string) => /-video-[1-3]$/.test(slot);
 export interface CloudUploadReceipt { public_id: string; version: number; signature: string; resource_type?: 'video' }
 const uploads = new WeakMap<File, { id: string; promise: Promise<CloudUploadReceipt> }>();
 let cachedCloudFlyPhotoProvider = false;
+const PHOTO_UPLOAD_LIMIT = 2;
+let activePhotoUploads = 0;
+const waitingPhotoUploads: (() => void)[] = [];
+
+async function withPhotoUploadSlot<T>(upload: () => Promise<T>): Promise<T> {
+  if (activePhotoUploads < PHOTO_UPLOAD_LIMIT) activePhotoUploads++;
+  else await new Promise<void>(resolve => waitingPhotoUploads.push(resolve));
+  try { return await upload(); }
+  finally {
+    const next = waitingPhotoUploads.shift();
+    if (next) next();
+    else activePhotoUploads--;
+  }
+}
 
 async function postCloudFlyImage(file: File, id: string): Promise<CloudUploadReceipt> {
   return withRequestDeadline(async signal=>{
@@ -39,8 +53,8 @@ export function uploadRecordPhoto(file: File, retry = false): Promise<CloudUploa
   const previous = uploads.get(file);
   if (previous && !retry) return previous.promise;
   const id = retry ? crypto.randomUUID() : previous?.id || crypto.randomUUID();
-  const promise = (async () => {
-    const video=file.type.startsWith('video/');
+  const video = file.type.startsWith('video/');
+  const upload = async () => {
     if (!video && cachedCloudFlyPhotoProvider && !retry) {
       return postCloudFlyImage(file, id);
     }
@@ -62,7 +76,8 @@ export function uploadRecordPhoto(file: File, retry = false): Promise<CloudUploa
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.public_id !== settings.params.public_id || !Number.isSafeInteger(result?.version) || typeof result?.signature !== 'string') throw new Error('Chưa tải được ảnh lên Cloudinary. Ảnh vẫn được giữ trong form để thử lại.');
     return { public_id: result.public_id, version: result.version, signature: result.signature, ...(video?{resource_type:'video' as const}:{}) };
-  })();
+  };
+  const promise = video ? upload() : withPhotoUploadSlot(upload);
   uploads.set(file, { id, promise }); void promise.catch(() => {});
   return promise;
 }
@@ -74,10 +89,12 @@ export function photoEndpoint(entity: PhotoEntity, id: number, slot?: string) {
   return `/api/auth/record-photos/${entity}/${id}${slot ? `/${encodeURIComponent(slot)}` : ''}`;
 }
 export async function copyCustomerPhotosToContract(id:number) {
-  const response=await fetch(photoEndpoint('contracts',id),{method:'POST',credentials:'same-origin'});
-  const body=await response.json();
-  if(!response.ok||body.status!=='success')throw new Error(body.message||'Không lấy được giấy tờ từ hồ sơ khách.');
-  return body.data as {copied:number};
+  return withRequestDeadline(async signal => {
+    const response = await fetch(photoEndpoint('contracts',id), { method:'POST', credentials:'same-origin', signal });
+    const body = await response.json();
+    if (!response.ok || body.status !== 'success') throw new Error(body.message || 'Không lấy được giấy tờ từ hồ sơ khách.');
+    return body.data as {copied:number};
+  }, 45_000, 'Chưa xác nhận đồng bộ giấy tờ khách. Giữ form và thử lưu lại.');
 }
 
 export async function deleteRecordPhoto(entity: PhotoEntity, id: number, slot: string) {
@@ -85,29 +102,39 @@ export async function deleteRecordPhoto(entity: PhotoEntity, id: number, slot: s
   const result = await response.json().catch(() => null);
   if (!response.ok || result?.status !== 'success') throw new Error(result?.message || 'Không xóa được ảnh. Giữ form và thử lại.');
 }
-export async function saveRecordPhotos(entity: PhotoEntity, id: number, photos: PendingPhotos) {
+export async function saveRecordPhotos(entity: PhotoEntity, id: number, photos: PendingPhotos, onAttached?: () => void) {
   const entries = Object.entries(photos);
-  for (const [slot, photo] of entries) {
+  const attach = async ([slot, photo]: [string, File]) => {
     let receipt: MediaUploadReceipt | undefined;
     if (uploads.has(photo) || photo.type.startsWith('video/')) {
       try { receipt = await uploadRecordMedia(photo); }
       catch { receipt = await uploadRecordMedia(photo, true); }
     }
-    const response = await fetch(photoEndpoint(entity, id, slot), { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': receipt ? 'application/json' : photo.type }, body: receipt ? JSON.stringify(receipt) : photo });
-    const result = await response.json().catch(() => null);
-    if (!response.ok || result?.status !== 'success') {
-      throw new Error(result?.message || 'Chưa lưu được ảnh. Giữ form và bấm lưu lại để thử lại.');
-    }
+    await withPhotoUploadSlot(() => withRequestDeadline(async signal => {
+      const response = await fetch(photoEndpoint(entity, id, slot), { method: 'PUT', credentials: 'same-origin', signal,
+        headers: { 'Content-Type': receipt ? 'application/json' : photo.type }, body: receipt ? JSON.stringify(receipt) : photo });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.status !== 'success') {
+        throw new Error(result?.message || 'Chưa lưu được tệp. Giữ form và bấm lưu lại để thử lại.');
+      }
+    }, 120_000, 'Chưa xác nhận tệp đã lưu. Tệp vẫn được giữ để thử lại.'));
+    onAttached?.();
+  };
+  for (let index = 0; index < entries.length; index += PHOTO_UPLOAD_LIMIT) {
+    const batch = await Promise.allSettled(entries.slice(index, index + PHOTO_UPLOAD_LIMIT).map(attach));
+    const failed = batch.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
   if (!entries.length) return;
   // Cloudinary upload alone does not attach a file to this record. Verify the
   // saved slots before the caller clears its files or reports success.
-  const response = await fetch(photoEndpoint(entity, id), { credentials: 'same-origin', cache: 'no-store' });
-  const result = await response.json().catch(() => null);
-  const saved: SavedPhoto[] = Array.isArray(result?.data) ? result.data : [];
-  if (!response.ok || result?.status !== 'success' || entries.some(([slot]) => !saved.some(photo => photo.slot === slot))) {
-    throw new Error('Chưa xác nhận đủ ảnh/video trong hồ sơ. Tệp vẫn giữ trong form; bấm Lưu ảnh / video để thử lại.');
-  }
+  const retry = 'Chưa xác nhận đủ ảnh/video trong hồ sơ. Tệp vẫn giữ trong form; bấm lưu để thử lại.';
+  await withRequestDeadline(async signal => {
+    const response = await fetch(photoEndpoint(entity, id), { credentials: 'same-origin', cache: 'no-store', signal });
+    const result = await response.json().catch(() => null);
+    const saved: SavedPhoto[] = Array.isArray(result?.data) ? result.data : [];
+    if (!response.ok || result?.status !== 'success' || entries.some(([slot]) => !saved.some(photo => photo.slot === slot))) throw new Error(retry);
+  }, 30_000, retry);
 }
 
 export async function prepareRecordVideo(file:File):Promise<File> {
@@ -135,7 +162,7 @@ export async function prepareRecordPhoto(file: File): Promise<File> {
   try {
     const image = new Image();
     image.src = url;
-    await image.decode().catch(() => { throw new Error('Không đọc được ảnh. Hãy chụp lại hoặc chọn ảnh JPEG/PNG.'); });
+    await withRequestDeadline(() => image.decode(), 20_000, 'Xử lý ảnh quá lâu. Hãy chụp lại hoặc chọn ảnh nhỏ hơn.').catch(() => { throw new Error('Không đọc được ảnh. Hãy chụp lại hoặc chọn ảnh JPEG/PNG.'); });
     const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -146,7 +173,11 @@ export async function prepareRecordPhoto(file: File): Promise<File> {
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     let blob: Blob | null = null;
     for (const quality of [0.85, 0.72, 0.58]) {
-      blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      blob = await withRequestDeadline(
+        () => new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality)),
+        20_000,
+        'Nén ảnh quá lâu trên thiết bị. Hãy chụp lại ảnh.',
+      );
       if (blob && blob.size <= MAX_PHOTO_BYTES) break;
     }
     if (!blob || blob.size > MAX_PHOTO_BYTES) throw new Error('Ảnh sau xử lý vẫn quá 2 MB. Hãy chụp gần hơn hoặc chọn ảnh nhỏ hơn.');

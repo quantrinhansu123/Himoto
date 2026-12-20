@@ -12,6 +12,21 @@ async function run(){
   for(const task of [()=>ocrDto.plateSelectionIndex(['301'],['301'],'303',true),()=>ocrDto.plateSelectionIndex([''],['302'],'303',true),()=>ocrDto.plateSelectionIndex([''],[''],'303',false)])assert.throws(task);
   assert.equal(ocrDto.plateSelectionIndex(['301'],['303'],'303',false),0);
   checks.push('Rental/plate/signed/supplemental slots bind exact order/vehicle; OCR preserves empty-line and concurrent-selection rules from web');
+  const groups = load(path.resolve(root, '../shared/contract-photos'));
+  for (const [slot, expected] of [
+    ['customer-id-front-extra-2', 'customer'], ['customer-driver-license', 'customer'], ['driver-license', 'customer'],
+    ['rental-1', 'vehicle'], ['handover-video-3', 'vehicle'], ['rental-16-extra-2', 'vehicle'],
+    ['rental-signed-2', 'document'], ['rental-document-1-extra-2', 'document'], ['handover-document-2', 'document'],
+  ]) {
+    const matched = [groups.isContractCustomerPhoto(slot), groups.isContractVehiclePhoto(slot), groups.isContractDocumentPhoto(slot)];
+    assert.deepEqual(matched, ['customer', 'vehicle', 'document'].map(group => group === expected), slot);
+  }
+  checks.push('Issued contract galleries classify customer documents, vehicle media and signed documents into distinct slots');
+  const rentalSlots = ['rental-1','rental-26','rental-1-extra-2','rental-document-2','rental-document-15','rental-signed-2','rental-video-3'];
+  const otherEvidence = ['customer-id-front','driver-license','handover-1','return-301-1','vehicle-swap-2-1','plate-303'];
+  assert.deepEqual([...otherEvidence,...rentalSlots].filter(groups.isRentalTransactionSlot),rentalSlots);
+  assert.equal(groups.nextSignedContractPhotoSlot(['rental-document-1','rental-signed-2','rental-video-3']),'rental-signed-3');
+  checks.push('Inline rental count includes saved numbered photos, bill, signed pages and rental videos while excluding ID, handover, return and swap evidence');
   const {orderContractPhotoUploads}=load(path.resolve(root,'../shared/mobile-contract-photo-order'));
   const selected=['rental-document-1','rental-signed-2','driver-license','handover-1','plate-304','driver-license-extra-2','customer-id-back-extra-2','plate-303','customer-id-front','rental-1'].map((slot,index)=>({slot,index,phase:'untrusted'}));
   const ordered=orderContractPhotoUploads(selected,101,['303','304']);
@@ -52,6 +67,8 @@ async function run(){
         CREATE TABLE himoto.customers(id bigint PRIMARY KEY,store_id bigint,name text);
         CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,name text,license text,type text,status text,store_id bigint,brand text,color text,year integer,deleted_at timestamptz);
         INSERT INTO himoto.vehicles VALUES(303,'QA first','50A-123.45','motorbike','ready',23,'QA','Red',2025,NULL),(304,'QA foreign stock','51B-678.90','motorbike','ready',24,'QA','Blue',2026,NULL),(505,'QA unrelated','59C-222.22','motorbike','ready',24,'QA','Green',2026,NULL);
+        ALTER TABLE himoto.vehicles ADD COLUMN daily_price numeric;
+        UPDATE himoto.vehicles SET brand='Đồng Nai',daily_price=150000 WHERE id=303;
         CREATE TABLE himoto.order_vehicle_details(id bigint PRIMARY KEY,order_id bigint,vehicle_id bigint,deleted_at timestamptz);INSERT INTO himoto.order_vehicle_details VALUES(301,101,303,NULL);
         CREATE TABLE himoto.management_contract_vehicle_swaps(id bigint PRIMARY KEY,order_id bigint,from_vehicle_id bigint,to_vehicle_id bigint);
         CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,updated_by bigint,updated_at timestamptz NOT NULL DEFAULT now(),
@@ -61,6 +78,7 @@ async function run(){
         CREATE FUNCTION himoto.vehicle_inventory() RETURNS TABLE(id bigint,name text,license text,type text,status text,store_id bigint,store_name text) LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,himoto AS $$SELECT v.id,v.name,v.license,v.type,v.status,v.store_id,s.store_name FROM himoto.vehicles v LEFT JOIN himoto.stores s ON s.id=v.store_id WHERE himoto.access_actor() IS NOT NULL$$;
         CREATE FUNCTION himoto.contract_vehicle_labels() RETURNS TABLE(id bigint,name text,license text) LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,himoto AS $$SELECT v.id,v.name,v.license FROM himoto.vehicles v WHERE EXISTS(SELECT 1 FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id WHERE d.vehicle_id=v.id AND himoto.access_store(o.store_id))$$;
         GRANT USAGE ON SCHEMA himoto TO himoto_scoped;GRANT SELECT,UPDATE ON himoto.orders TO himoto_scoped;GRANT SELECT ON himoto.vehicles,himoto.order_vehicle_details,himoto.management_contract_vehicle_swaps,himoto.customers TO himoto_scoped;
+        GRANT UPDATE ON himoto.order_vehicle_details TO himoto_scoped;
         GRANT SELECT,INSERT,UPDATE,DELETE ON himoto.management_record_photos TO himoto_scoped;
         ALTER TABLE himoto.orders ENABLE ROW LEVEL SECURITY;CREATE POLICY scoped ON himoto.orders TO himoto_scoped USING(himoto.access_store(store_id)) WITH CHECK(himoto.access_store(store_id));
         ALTER TABLE himoto.management_record_photos ENABLE ROW LEVEL SECURITY;
@@ -84,9 +102,36 @@ async function run(){
         await assert.rejects(()=>service.readMobileMediaSlotInfo(user,rawTarget({...plate,id:102,referenceId:304}),'plate-304',req),e=>e.status===404);
       }
       checks.push('Scoped SQL lists rental/plate/return without duplicate targets; cross-store draft stock works before issued lines; null/missing/scalar/object legacy drafts preserve issued vehicles without granting unrelated vehicle access; foreign orders stay inaccessible');
-      const save=(prepared,key=randomUUID())=>writer.uploadMobileRecordMedia(user,rawTarget(prepared.target),prepared.slot,new NextRequest('https://fixture.invalid/photo',{method:'PUT',headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':prepared.target.revision,'X-Reference-Revision':prepared.target.referenceRevision,'X-Media-Snapshot':prepared.target.snapshot,'X-Photo-Revision':prepared.photo?.revision||'0'},body:bytes}));
+      const save=(prepared,key=randomUUID(),actor=user)=>writer.uploadMobileRecordMedia(actor,rawTarget(prepared.target),prepared.slot,new NextRequest('https://fixture.invalid/photo',{method:'PUT',headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':prepared.target.revision,'X-Reference-Revision':prepared.target.referenceRevision,'X-Media-Snapshot':prepared.target.snapshot,'X-Photo-Revision':prepared.photo?.revision||'0'},body:bytes}));
       const getInfo=()=>service.readMobileMediaSlotInfo(user,rawTarget(rental),'rental-document-1',req);
       const prepared=await getInfo(),key=randomUUID(),proof=await save(prepared,key);assert(proof.current);assert.deepEqual(await save(prepared,key),{...proof,replayed:true});
+      const batchSlots=['rental-document-1','plate-303',...Array.from({length:20},(_,i)=>`rental-${i+1}`)];
+      const batch=await service.reviewMobileDraftPhotos(user,'101',batchSlots);
+      assert.deepEqual(batch.map(row=>row.review.slot),batchSlots);
+      assert.deepEqual(batch[0].receipt,{...proof,replayed:true});
+      assert.equal(batch[0].review.photo.revision,proof.photoRevision);
+      assert(batch.slice(1).every(row=>row.review.photo===null&&row.receipt===null));
+      const foreign=await service.reviewMobileDraftPhotos({...user,id:8},'101',batchSlots);
+      assert(foreign[0].review.photo&&foreign[0].receipt===null);
+      await assert.rejects(()=>service.reviewMobileDraftPhotos(user,'999',['rental-1']),e=>e.status===404);
+      await assert.rejects(()=>service.reviewMobileDraftPhotos(user,'101',['plate-505']),e=>e.status===404);
+      await assert.rejects(()=>service.reviewMobileDraftPhotos(user,'101',['rental-1','rental-1']),e=>e.status===400);
+      checks.push('One scoped 22-slot review includes only the actor-owned receipt of the current photo and rejects unrelated orders, plates or duplicate slots');
+      const {CONTRACT_CUSTOMER_NAME_SQL}=load(path.join(root,'lib/server/contract-customer-read'));
+      const snapshot=structuredClone(require('./fixtures/mobile-draft.json').draft);
+      snapshot.customer.name='Khach snapshot QA';
+      const {mapApiRow}=load(path.join(root,'lib/management/repository'));
+      const {createContractDraft}=load(path.join(root,'lib/management/contract-document'));
+      for(const corrected of ['', 'Khach correction QA']){
+        const payload={management_composer:{draft:snapshot,...(corrected?{profile:{customer:{...snapshot.customer,name:corrected}}}:{})}};
+        const result=await pg.query(`SELECT ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name FROM
+          (SELECT $1::jsonb AS draft_payload,'Khach old QA'::text AS customer_name) o, (SELECT 'Khach directory QA'::text AS name) c`,[JSON.stringify(payload)]);
+        const row={id:9411,code:'009411',status:'renting',customer_name:result.rows[0].customer_name};
+        const detail=createContractDraft({stores:[],staff:[],customers:[],contracts:[],vehicles:[]},'all',mapApiRow('contracts',{...row,draft_payload:payload}));
+        assert.equal(mapApiRow('contracts',row).customer_name,corrected||snapshot.customer.name);
+        assert.equal(detail.customer.name,corrected||snapshot.customer.name);
+      }
+      checks.push('Contract list projection and web detail agree on the saved customer name when the directory differs or a correction exists');
       assert((await service.readMobileRecordMedia(user,rawTarget(rental),req)).slots.some(s=>s.slot==='rental-signed-2'));
       const reconcile=key=>resolve.resolveMobileWrite(user,key,new NextRequest('https://fixture.invalid/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'media.contract:101'})}));
       assert.equal((await reconcile(key)).status,'committed');assert.equal((await writer.readMobileMediaReceipt({...user,id:8},key)).receipt,null);
@@ -97,8 +142,34 @@ async function run(){
       const before=await getInfo();await pg.query("UPDATE himoto.orders SET draft_payload=jsonb_set(draft_payload,'{management_composer,draft,vehicles}','[{\"id\":\"304\"}]') WHERE id=101");
       await assert.rejects(()=>save(before),e=>e.code==='MEDIA_REVIEW_REQUIRED');assert(!(await writer.readMobileMediaReceipt(user,key)).receipt.current);assert(!(await writer.readMobileMediaReceipt(user,lostKey)).receipt.current);
       checks.push('Authenticated/RLS contract photo rights match web without profile edit grants; upload/replay/actor isolation, rollback, lost commit, tombstones and later-parent changes preserve original proof');
+      const staff={...user,access_role:'branch_staff',permissions:['contracts.read','contracts.return']};
+      const manager={...staff,id:8,access_role:'branch_manager'};
+      const firstReturn={entity:'contracts',id:101,kind:'return',referenceId:301};
+      const secondReturn={...firstReturn,referenceId:305};
+      await pg.query('INSERT INTO himoto.order_vehicle_details VALUES(305,101,304,NULL)');
+      const firstReview=await service.readMobileMediaSlotInfo(staff,rawTarget(firstReturn),'return-301-1',req);
+      const secondReview=await service.readMobileMediaSlotInfo(manager,rawTarget(secondReturn),'return-305-1',req);
+      assert.equal(firstReview.photo,null);assert.equal(secondReview.photo,null);
+      await assert.rejects(()=>save(firstReview,randomUUID(),{...staff,role:'telesale_queue',access_role:'telesale_queue',permissions:[]}),e=>e.status===403);
+      await assert.rejects(()=>save(firstReview,randomUUID(),{...staff,store_id:24}),e=>e.status===404);
+      await assert.rejects(()=>save({...firstReview,slot:'return-305-1'},randomUUID(),manager),e=>e.status===403||e.status===400);
+      const returnKey=randomUUID();lose=true;
+      await assert.rejects(()=>save(firstReview,returnKey,staff),/QA lost commit/);
+      assert((await save(firstReview,returnKey,staff)).replayed);
+      assert((await save(secondReview,randomUUID(),manager)).current);
+      for(const [identity,actor,slot] of [[firstReturn,staff,'return-301-1'],[secondReturn,manager,'return-305-1']]){
+        const result=await service.readMobileRecordMedia(actor,rawTarget(identity),req);
+        assert.deepEqual(result.rows.map(photo=>photo.slot),[slot]);
+      }
+      assert.deepEqual((await pg.query("SELECT slot,updated_by FROM himoto.management_record_photos WHERE slot LIKE 'return-%' ORDER BY slot")).rows.map(row=>[row.slot,Number(row.updated_by)]),[['return-301-1',7],['return-305-1',8]]);
+      checks.push('Return photo writes and final gallery reads keep two rental lines separate for branch staff and branch manager, deny the missing grant and cross-line slot, and replay a lost commit only once');
       const lookups=load(path.join(root,'lib/server/mobile-draft-lookups')),draftActor={...user,permissions:['contracts.read','contracts.draft']};
       let match=await lookups.lookupMobileDraftPlate(draftActor,new URLSearchParams({license:'50A12345'}));assert.equal(match.match,'unique');assert.equal(match.vehicle.vehicle.id,'303');
+      assert.equal(match.vehicle.dailyPrice,150000);assert.equal(match.vehicle.monthlyPrice,null);
+      for(const search of ['dong nai','50A12345']){
+        const stock=await lookups.readMobileDraftInventory(draftActor,new URLSearchParams({search}));
+        assert.equal(stock.rows[0]?.vehicle.id,'303');assert.equal(stock.rows[0]?.dailyPrice,150000);assert.equal(stock.rows[0]?.monthlyPrice,null);
+      }
       const client=load(path.resolve(root,'../mobile/src/lib/api')).createApi('https://fixture.invalid','hm1_'+'a'.repeat(43)),savedFetch=global.fetch;
       try{
         global.fetch=async()=>Response.json({...match,license:'51B67890'});await assert.rejects(()=>client.plateLookup('50A12345'),e=>e.code==='INVALID_RESPONSE');

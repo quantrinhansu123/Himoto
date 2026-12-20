@@ -1,6 +1,8 @@
 import "server-only";
 import { contractWorkspace } from "../../../shared/mobile-contract-workspaces";
+import { OVERDUE_BUCKETS } from "@/lib/management/contract-overdue";
 import { isRemindableContract } from "@/lib/management/debt-reminders";
+import { contractRowMenu } from "@/lib/management/contract-row-menu";
 import {
   hasPermission,
   type AccessPermission,
@@ -50,7 +52,7 @@ function scope<T>(
   read: () => Promise<T>,
 ) {
   // Same fleet and cross-store read-only visibility policy as withAccessRequest.
-  return withMobileReadData(user, kind === "vehicles" && !user.branch_scoped ? "fleet_read" : "", read);
+  return withMobileReadData(user, kind === "vehicles" && !user.branch_scoped ? "fleet_read" : "", read, kind || undefined);
 }
 const text = (value: unknown) => (value == null ? "" : String(value));
 const number = (value: unknown): number | null =>
@@ -60,6 +62,7 @@ const number = (value: unknown): number | null =>
 export function mobileRecord(
   kind: CatalogueKind,
   row: ManagementRow,
+  user?: SessionUser,
 ): MobileRecord {
   // Explicit projection: never return draft payloads, identity documents, signed
   // URLs, GPS coordinates, revisions or arbitrary columns added to the web API.
@@ -70,6 +73,7 @@ export function mobileRecord(
     status: row.status,
     ...(kind === "contracts" ? {
       reminderEligible: isRemindableContract(row),
+      ...(user ? { contractMenu: contractRowMenu(row, user) } : {}),
       ...(text(row.approval_at) ? { approvedAt: text(row.approval_at) } : {}),
       ...(text(row.hold_until) ? { holdUntil: text(row.hold_until) } : {}),
     } : {}),
@@ -99,6 +103,7 @@ export function mobileRecord(
     odometer: kind === "vehicles" ? number(row.odometer) : null,
     ...(kind === "contracts" ? { monitoring: {
       rentalType: text(row.rental_type),
+      hasBillingPlan: Boolean(row.billing_plan_json),
       contractTypeName: text(row.contract_type_name),
       nextDueAt: text(row.billing_next_due_at),
       overdueAt: text(row.billing_overdue_at),
@@ -127,7 +132,7 @@ export function mobileTableParams(params: URLSearchParams, kind: CatalogueKind =
   const allowed = new Set([
     "page", "size", "search", "status", "store", "sort", "direction",
     ...(kind === "contracts" ? ["scope", "from", "to", "store_basis", "customer_id", "statistics", "rental_type", "ownership_term_months", "contract_type_id", "overdue_bucket", "overdue_days", "overdue_compare", "recent"] : []),
-    ...(kind === "vehicles" ? ["vehicle_type", "year", "warehouse_store_id", "beneficiary_store_id", "missing_contract"] : []),
+    ...(kind === "vehicles" ? ["vehicle_type", "year", "warehouse_store_id", "beneficiary_store_id", "missing_contract", "overdue_days", "overdue_compare"] : []),
   ]);
   for (const [key] of params)
     if (!allowed.has(key) || params.getAll(key).length !== 1) {
@@ -166,7 +171,7 @@ export function mobileTableParams(params: URLSearchParams, kind: CatalogueKind =
   }
   if (result.has("overdue_bucket")) {
     const bucket = result.get("overdue_bucket")!;
-    if (bucket && !/^(d1_3|d4_7|d8_15|d16_30|gt30)$/.test(bucket)) throw new MobileError("Nhóm quá hạn không hợp lệ.");
+    if (bucket && !OVERDUE_BUCKETS.some((item) => item.key === bucket)) throw new MobileError("Nhóm quá hạn không hợp lệ.");
     if (!bucket) result.delete("overdue_bucket");
   }
   if (result.has("overdue_days")) {
@@ -248,7 +253,7 @@ export async function readMobilePage(
 ): Promise<MobilePage> {
   assertPermission(user, kind);
   const query = mobileTableParams(params, kind);
-  if (!canMobileCrossStoreRead(user) && user.store_id && !query.has('store') && kind !== 'vehicles') {
+  if (!canMobileCrossStoreRead(user, kind) && user.store_id && !query.has('store') && kind !== 'vehicles') {
     query.set('store', String(user.store_id));
   }
   return scope(user, kind, async () => {
@@ -267,7 +272,7 @@ export async function readMobilePage(
       const thumbnailRevisions = new Map(thumbnails.rows.map(row => [Number(row.entity_id), String(row.revision)]));
       await client.query("COMMIT");
       return {
-        rows: data.rows.map((row) => ({ ...mobileRecord(kind, row), ...(kind === 'vehicles' ? { thumbnailRevision: thumbnailRevisions.get(row.id) ?? null } : {}) })),
+        rows: data.rows.map((row) => ({ ...mobileRecord(kind, row, user), ...(kind === 'vehicles' ? { thumbnailRevision: thumbnailRevisions.get(row.id) ?? null } : {}) })),
         total: data.total,
         ...(query.get("statistics_only") === "1" || kind !== "contracts" ? { tabCount: data.tabCount } : {}),
         page: data.page,
@@ -278,7 +283,15 @@ export async function readMobilePage(
           scope: contractWorkspace(query.get("scope") || "")!.key,
           ...(data.summary ? { summary: data.summary } : {}),
           ...(typeof data.dueCount === "number" ? { dueCount: data.dueCount } : {}),
-          ...(Array.isArray(data.overdueCounts) ? { overdueCounts: data.overdueCounts } : {}),
+          ...(data.overdueCounts && typeof data.overdueCounts === "object"
+            ? {
+                overdueCounts: Array.isArray(data.overdueCounts)
+                  ? data.overdueCounts
+                  : Object.entries(data.overdueCounts)
+                      .filter(([, count]) => typeof count === "number" && Number.isFinite(count))
+                      .map(([bucket, count]) => [bucket, Number(count)] as [string, number]),
+              }
+            : {}),
         } : {}),
         ...(kind === "vehicles" && typeof data.missingOpenContractCount === "number" ? { missingOpenContractCount: data.missingOpenContractCount } : {}),
       };
@@ -324,7 +337,7 @@ export async function readMobileRecord(
         404,
         "NOT_FOUND",
       );
-    return mobileRecord(kind, row);
+    return mobileRecord(kind, row, user);
   });
 }
 export async function readMobileWorkspace(

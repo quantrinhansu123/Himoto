@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -7,12 +7,13 @@ import {
   Text,
   View,
 } from "react-native";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronRight, Check } from "lucide-react-native";
 import type {
   MobileDraftCustomer,
   MobileDraftVehicle,
 } from "@himoto/mobile-contract";
+import { validDraftTime } from '@himoto/mobile-draft-validation';
 import { useSession } from "@/providers/session";
 import { money, useTheme } from "@/theme";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -23,6 +24,7 @@ import { ChoiceField, FormField } from "./form-fields";
 function PickRow({
   title,
   subtitle,
+  badge,
   label,
   onPress,
   selected = false,
@@ -30,6 +32,7 @@ function PickRow({
 }: {
   title: string;
   subtitle: string;
+  badge?: ReactNode;
   label: string;
   onPress: () => void;
   selected?: boolean;
@@ -65,6 +68,7 @@ function PickRow({
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
           {subtitle}
         </Text>
+        {!!badge && <View style={{ alignSelf: "flex-start" }}>{badge}</View>}
       </View>
       {selected ? (
         <Check size={21} color={theme.primary} accessible={false} />
@@ -353,6 +357,11 @@ export function DraftVehiclePicker({
   initialStore,
   selectedIds,
   lifecycleId,
+  composerId,
+  rentalWindow,
+  ownershipStoreIds,
+  historical = false,
+  monthly = false,
   onClose,
   onPick,
 }: {
@@ -360,36 +369,80 @@ export function DraftVehiclePicker({
   initialStore: string;
   selectedIds: string[];
   lifecycleId?: string;
+  composerId?: string;
+  rentalWindow?: { startsAt: string; endsAt: string; draftId?: number };
+  ownershipStoreIds?: number[];
+  historical?: boolean;
+  monthly?: boolean;
   onClose: () => void;
-  onPick: (row: MobileDraftVehicle, meta?: { dailyPrice?: number | null }) => void;
+  onPick: (
+    row: MobileDraftVehicle,
+    meta?: { dailyPrice?: number | null; monthlyPrice?: number | null; storeId?: number },
+  ) => void;
 }) {
   const theme = useTheme(),
     { api, session } = useSession();
   const [search, setSearch] = useState(""),
     [store, setStore] = useState(initialStore);
   const settled = useDebouncedValue(search);
+  // Match Web VehiclePicker: typing >= 2 chars searches across all stores so plates at other branches are found immediately.
+  const effectiveStore = settled.trim().length >= 2 ? "" : store;
   const query = useInfiniteQuery({
-    queryKey: ["draft-vehicle-picker", session?.user.id, lifecycleId, store, settled],
+    queryKey: [
+      "draft-vehicle-picker",
+      session?.user.id,
+      lifecycleId,
+      composerId,
+      effectiveStore,
+      settled,
+    ],
     initialPageParam: 1,
     enabled: !!api,
     gcTime: 0,
-    queryFn: ({ pageParam, signal }) =>
-      (lifecycleId ? (query: string, signal?: AbortSignal) => api!.lifecycleInventory(lifecycleId, query, signal) : api!.draftInventory)(
-        new URLSearchParams({
-          page: String(pageParam),
-          search: settled,
-          ...(store ? { store } : {}),
-        }).toString(),
-        signal,
-      ),
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({
+        page: String(pageParam),
+        search: settled,
+        ...(effectiveStore ? { store: effectiveStore } : {}),
+        ...(composerId ? { for_contract: composerId } : {}),
+      }).toString();
+      return lifecycleId ? api!.lifecycleInventory(lifecycleId, params, signal) : api!.draftInventory(params, signal);
+    },
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });
-  const rows = query.data?.pages.flatMap((page) => page.rows) || [];
+  const pages = query.data?.pages ?? [];
+  const checkWindow = !historical && rentalWindow && validDraftTime(rentalWindow.startsAt) &&
+    validDraftTime(rentalWindow.endsAt) && rentalWindow.endsAt > rentalWindow.startsAt ? rentalWindow : null;
+  const availability = useQueries({
+    queries: api && checkWindow ? pages.filter(page => page.rows.length > 0).map(page => {
+      const input = { ...checkWindow, vehicleIds: page.rows.map(row => Number(row.vehicle.id)) };
+      return {
+        queryKey: ["draft-vehicle-picker-availability", session?.user.id, composerId, input],
+        queryFn: ({ signal }: { signal: AbortSignal }) => api.draftAvailability(input, signal, composerId),
+        gcTime: 0,
+        retry: false,
+      };
+    }) : [],
+  });
+  const blocked = new Set(availability.flatMap(result => result.data?.vehicles.filter(row => row.hasHardBlocker).map(row => row.id) ?? []));
+  const needle = settled.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const ownershipSet = ownershipStoreIds?.length ? new Set(ownershipStoreIds) : null;
+  const rows = pages.flatMap(page => page.rows).sort((a, b) => {
+    if (needle) {
+      const aExact = a.vehicle.license.toLowerCase().replace(/[^a-z0-9]/g, "") === needle ? 0 : 1;
+      const bExact = b.vehicle.license.toLowerCase().replace(/[^a-z0-9]/g, "") === needle ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+    }
+    const aReady = a.status === "ready" ? 0 : 1;
+    const bReady = b.status === "ready" ? 0 : 1;
+    return aReady - bReady;
+  });
   return (
     <EditorSheet title="Chọn xe" onClose={onClose}>
       <View style={{ padding: 18, gap: 14 }}>
         <FormField
           label="Tìm tên xe hoặc biển số"
+          placeholder="Gõ biển số để tìm trên toàn hệ thống…"
           value={search}
           onChangeText={setSearch}
           maxLength={120}
@@ -411,8 +464,13 @@ export function DraftVehiclePicker({
           ]}
         />
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
-          {lifecycleId ? 'Chọn xe đang rảnh cho lượt thuê lại. Kho và lịch được kiểm tra lại khi xác nhận bàn giao.' : 'Chọn xe cho bản nháp. Kiểm tra lịch thuê sau khi chọn và nhập ngày giờ nhận/trả.'}
+          {lifecycleId ? 'Chọn xe đang rảnh cho lượt thuê lại. Kho và lịch được kiểm tra lại khi xác nhận bàn giao.' : 'Chọn xe cho bản nháp (ưu tiên xe Lưu kho). Gõ từ 2 ký tự để tìm biển số toàn hệ thống.'}
         </Text>
+        {availability.some(result => result.isError) && (
+          <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
+            Chưa kiểm tra được lịch thuê. Hệ thống sẽ kiểm tra lại khi lưu hoặc xác nhận.
+          </Text>
+        )}
         {query.isRefetchError && <InlineError message={query.error.message} />}
       </View>
       {query.isPending ? (
@@ -439,21 +497,50 @@ export function DraftVehiclePicker({
             )
               void query.fetchNextPage();
           }}
-          renderItem={({ item }) => (
-            <View>
+          renderItem={({ item }) => {
+            const rentalConflict = blocked.has(Number(item.vehicle.id));
+            const notInOwnershipStock = Boolean(
+              ownershipSet && !historical && !ownershipSet.has(item.storeId),
+            );
+            const inTransitBlocked = !historical && item.status === "in_transit";
+            const priceLabel =
+              monthly && item.monthlyPrice != null
+                ? `Giá tháng: ${money(item.monthlyPrice)}`
+                : item.dailyPrice != null
+                  ? `Giá ngày: ${money(item.dailyPrice)}`
+                  : "";
+            return (
               <PickRow
                 title={`${item.vehicle.license} · ${item.vehicle.name}`}
-                subtitle={[item.storeName, item.dailyPrice != null ? `Giá ngày: ${money(item.dailyPrice)}` : ""].filter(Boolean).join(" · ")}
+                subtitle={[
+                  item.vehicle.brand,
+                  item.storeName,
+                  priceLabel,
+                  notInOwnershipStock ? "Chưa vào kho Thuê sở hữu" : "",
+                  inTransitBlocked ? "Xe đang luân chuyển kho — không thể giao" : "",
+                  rentalConflict ? "Trùng lịch thuê" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                badge={<StatusBadge status={item.status} />}
                 label={`Chọn xe ${item.vehicle.license}`}
                 selected={selectedIds.includes(item.vehicle.id)}
-                disabled={selectedIds.includes(item.vehicle.id) || !!lifecycleId && item.status !== 'ready'}
-                onPress={() => onPick(item.vehicle, { dailyPrice: item.dailyPrice })}
+                disabled={
+                  selectedIds.includes(item.vehicle.id) ||
+                  notInOwnershipStock ||
+                  inTransitBlocked || rentalConflict ||
+                  (!!lifecycleId && item.status !== "ready")
+                }
+                onPress={() =>
+                  onPick(item.vehicle, {
+                    dailyPrice: item.dailyPrice,
+                    monthlyPrice: item.monthlyPrice,
+                    storeId: item.storeId,
+                  })
+                }
               />
-              <View style={{ paddingHorizontal: 18, paddingBottom: 10 }}>
-                <StatusBadge status={item.status} />
-              </View>
-            </View>
-          )}
+            );
+          }}
           ListEmptyComponent={
             <StateView
               title="Chưa tìm thấy xe"

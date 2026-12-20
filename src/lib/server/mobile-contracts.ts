@@ -172,7 +172,7 @@ async function validation(
   });
   const dataset: ManagementDataset = {
     stores: stores.rows.map((s) => row(Number(s.id))),
-    vehicles: vehicles.rows.map((v) => row(Number(v.id))),
+    vehicles: vehicles.rows.map((v) => ({ ...row(Number(v.id)), status: String(v.status || '') })),
     customers: [],
     contracts: [],
     staff: [],
@@ -261,6 +261,7 @@ export async function readMobileContractPreparation(
       issues,
       expectedRentalMethod: d.payment_method,
       expectedDepositMethod: d.deposit_payment_method,
+      expectedCharges: (d.extra_charges || []).filter(row => row.name.trim() && /^[1-9]\d{0,12}$/.test(row.amount)),
       extraChargesTotal: (d.extra_charges || []).reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
     };
   });

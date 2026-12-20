@@ -6,7 +6,7 @@ const payments=load(path.join(root,'lib/server/contract-payments'));
 const {bulkDelete}=load(path.join(root,'lib/server/bulk-delete'));
 async function main(){
   const checks=[];
-  const summary=summarizeRentalRevenue(['rental','renewal','late','early'].map((category,i)=>({day:'2026-10-21',category,amount:[1000,500,60,200][i],staff_id:i===3?null:'7',staff_name:i===3?null:'QA'})));
+  const summary=summarizeRentalRevenue(['rental','renewal','late','early'].map((category,i)=>({day:'2026-10-21',category,amount:[1000,500,60,200][i],staff_id:i<2?'7':null,staff_name:i<2?'QA':null})));
   assert.equal(summary.total.revenue,1360);assert.equal(summary.company_fees,0);assert.equal(summary.unassigned.revenue,-200);assert.equal(summary.staff.reduce((n,r)=>n+r.revenue,0),summary.total.revenue);
   assert(validRentalRevenue(summary));assert(!validRentalRevenue({...summary,total:{...summary.total,revenue:0}}));assert(!validRentalRevenue({...summary,staff:[]}));
   assert.throws(()=>summarizeRentalRevenue([{day:'2026-10-21',category:'rental',amount:null}]));
@@ -26,6 +26,15 @@ async function main(){
   assert.deepEqual(company.staff.map(row=>[row.key,row.name,row.revenue]),[['company','Công ty',500],['8','Nhân viên gia hạn',300]]);
   assert.equal(company.unassigned.revenue,0);assert.equal(company.total.renewal,800);assert(validRentalRevenue(company));
   checks.push('Identified renewal staff receive their renewal revenue while old unattributed renewals stay with the company');
+  const lateFees=summarizeRentalRevenue([
+    {day:'2026-10-21',category:'rental',amount:500000,staff_id:'7',staff_name:'Nhân viên làm hợp đồng'},
+    {day:'2026-10-21',category:'late',amount:160000,staff_id:'8',staff_name:'Nhân viên thu phí'},
+    {day:'2026-10-21',category:'late',amount:40000,staff_id:'user:9',staff_name:'Tài khoản thu phí'},
+    {day:'2026-10-21',category:'late',amount:10000,staff_id:null,staff_name:null},
+  ]);
+  assert(validRentalRevenue(lateFees));
+  assert.deepEqual(lateFees.staff.map(row=>[row.key,row.late,row.revenue]),[['7',0,500000],['8',160000,160000],['user:9',40000,40000],['company',10000,10000]]);
+  checks.push('Late fees attributed to a staff profile or account accrue to the collector; unattributed late fees stay with the company');
   if(process.argv.includes('--live-temp')){
     require('@next/env').loadEnvConfig(process.cwd(),false,{info(){},error(){}});
     const {ownerDatabase}=load(path.join(root,'lib/server/himoto-database')),c=await ownerDatabase.connect();

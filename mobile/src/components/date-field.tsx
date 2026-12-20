@@ -4,7 +4,7 @@ import DateTimePicker, {
   DateTimePickerAndroid,
 } from "@react-native-community/datetimepicker";
 import { CalendarDays, X } from "lucide-react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "./ui";
 import { dateLabel, dateValue, type DateFieldProps } from "./date-field.types";
 import { useTheme } from "@/theme";
@@ -16,6 +16,8 @@ export function DateField({
   onChange,
   disabled,
   error,
+  hideLabel,
+  showClear = !hideLabel,
 }: DateFieldProps) {
   const theme = useTheme(),
     reducedMotion = useReducedMotion();
@@ -40,9 +42,7 @@ export function DateField({
   }
   return (
     <View style={{ gap: 5 }}>
-      <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>
-        {label}
-      </Text>
+      {!hideLabel && <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>{label}</Text>}
       <View style={{ flexDirection: "row", gap: 6 }}>
         <Pressable
           accessibilityRole="button"
@@ -66,7 +66,6 @@ export function DateField({
         >
           <CalendarDays size={18} color={theme.muted} accessible={false} />
           <Text
-            numberOfLines={1}
             style={{
               color: value ? theme.text : theme.muted,
               fontSize: 14.5,
@@ -76,14 +75,14 @@ export function DateField({
             {dateLabel(value)}
           </Text>
         </Pressable>
-        {!!value && (
+        {showClear && !!value && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Xóa ${label.toLowerCase()}`}
             disabled={disabled}
             onPress={() => onChange("")}
             style={{
-              minWidth: 42,
+              minWidth: hideLabel ? 30 : 42,
               minHeight: 46,
               alignItems: "center",
               justifyContent: "center",
@@ -107,6 +106,7 @@ export function DateField({
           animationType={reducedMotion ? "none" : "fade"}
           onRequestClose={() => setOpen(false)}
         >
+          <SafeAreaProvider>
           <View
             style={{
               flex: 1,
@@ -150,6 +150,7 @@ export function DateField({
               <Button secondary label="Hủy" onPress={() => setOpen(false)} />
             </SafeAreaView>
           </View>
+          </SafeAreaProvider>
         </Modal>
       )}
     </View>

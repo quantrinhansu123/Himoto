@@ -37,6 +37,7 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
   const [count, setCount] = useState('1');
   const [durationSource,setDurationSource]=useState<'count'|'date'>('count');
   const [rateInput, setRateInput] = useState('');
+  const [saveDailyRate, setSaveDailyRate] = useState(true);
   const [returnAt, setReturnAt] = useState('');
   const [amount, setAmount] = useState('');
   const [paidAt, setPaidAt] = useState(() => vietnamRentalTime(new Date()));
@@ -114,6 +115,7 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
   const maxCount = unit === 'day' ? 365 : 720;
   const unitCount = /^\d+$/.test(count) ? Number(count) : 0;
   const rate = /^\d{1,9}$/.test(rateInput) ? Number(rateInput) : 0;
+  const dailyRateChanged = Boolean(selected && unit === 'day' && rate > 0 && rate !== selected.daily_price);
   const accounts = paymentContext ? paymentAccounts(paymentContext, method) : [];
   const effectiveAccount = accountId || (accounts.length === 1 ? paymentAccountKey(accounts[0]) : '');
   const effectiveAccountId = Number((effectiveAccount.includes(':') ? effectiveAccount.split(':')[1] : effectiveAccount) || 0);
@@ -192,6 +194,7 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
         ...(outsideFee > 0 ? { outside_amount: String(outsideFee), outside_name: outsideName.trim() } : {}),
         occurred_at:occurredAt,
         ...(expectedFee !== null ? { expected_amount: String(expectedFee + otherFee) } : {}),
+        ...(dailyRateChanged && saveDailyRate ? { daily_rate: String(rate) } : {}),
         ...(collecting ? {receipt:{method,account_id:effectiveAccountId,paid_at:paidAt}} : {}),
       });
       let remaining = result.total_amount !== null && paid !== null ? Math.max(result.total_amount - paid, 0) : null;
@@ -274,6 +277,7 @@ export function ContractRenewalDialog({ orderId, contractCode, unitPrice, backfi
             <label>{unit === 'day' ? 'Số ngày gia hạn' : 'Số giờ gia hạn'}<input type="number" min={1} max={maxCount} value={count} onChange={event => {setDurationSource('count');setCount(event.target.value);}} /></label>
             <label>{unit === 'day' ? 'Đơn giá / ngày (VNĐ)' : 'Đơn giá / giờ (VNĐ)'}<input inputMode="numeric" value={groupAmount(rateInput)} placeholder={unit === 'day' ? 'Nhập đơn giá/ngày' : 'Nhập đơn giá/giờ'}
               onChange={event => { const raw = event.target.value.replaceAll('.', ''); if (/^\d{0,9}$/.test(raw)) { setRateInput(raw); setAmountTouched(false); } }} /></label>
+            {dailyRateChanged && <label className="mg-field-wide mg-checkbox"><input type="checkbox" checked={saveDailyRate} onChange={event => setSaveDailyRate(event.target.checked)} />Lưu {formatMoney(rate)}/ngày làm đơn giá mặc định cho các lần gia hạn sau (và tính phí quá hạn)</label>}
             <label className="mg-field-wide">Ngày trả mới (24h)<DateTime24Controls id="renewal-return-at" label="Ngày trả mới" value={returnAt} onChange={changeReturnAt} error={Boolean(returnAt) && !validReturn} />
               <small>Cộng số {unit === 'day' ? 'ngày' : 'giờ'} gia hạn từ hẹn trả hiện tại{Number.isFinite(baseMs) ? `: ${formatDateTime(renewalBase)}` : ''}. Có thể sửa tay ngày trả và số tiền.</small></label>
             <label className="mg-field-wide">Chi phí gia hạn (VNĐ)<input inputMode="numeric" value={groupAmount(amount)} placeholder="Nhập chi phí gia hạn" aria-describedby={underchargeWarning?'renewal-fee-warning':undefined}

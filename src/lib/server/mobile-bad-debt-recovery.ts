@@ -55,7 +55,8 @@ async function readRecoveryOrder(db:Database,id:number) {
   if(!resolution)throw recoveryConflict('Chưa đọc được số dư nợ gốc.');
   const count=(await db.query('SELECT count(*)::int AS total,count(*) FILTER(WHERE completed_at IS NULL)::int AS remaining '+
     'FROM himoto.order_vehicle_details WHERE order_id=$1 AND deleted_at IS NULL',[id])).rows[0];
-  let reason=order.order_status!=='bad_debt'?'Chỉ thu hồi riêng ở hợp đồng Nợ xấu.':Number(count.remaining)===0?'Tất cả xe đã ghi nhận trả hoặc thu hồi.':null;
+  const closedBadDebt = order.order_status === 'completed' && Boolean(order.draft_payload?.management_composer?.lifecycle?.payment_closure);
+  let reason=order.order_status!=='bad_debt'&&!closedBadDebt?'Chỉ thu hồi riêng ở hợp đồng Nợ xấu.':Number(count.remaining)===0?'Tất cả xe đã ghi nhận trả hoặc thu hồi.':null;
   let stopped:string|null=null;
   try{const planned=badDebtRecoveryPlan(order.draft_payload);stopped=planned.frozenStop?iso(planned.frozenStop+':00+07:00'):null;}
   catch(error){if(error instanceof ContractReturnError)reason=reason??error.message;else throw error;}
@@ -100,10 +101,11 @@ export async function readRecoveryPreview(db:Database,id:number,input:MobileReco
   if(item.startsAt&&Date.parse(recoveredAt)<Date.parse(item.startsAt))throw recoveryConflict('Ngày thu hồi không được trước ngày bắt đầu thuê.');
   // The shared physical writer closes debt only for a verified settlement actor.
   const settled=ctx.resolution.settled&&canSettleContract(dataAccess.getStore());
-  const after:MobileRecoveryPreview['after']={...ctx.amounts,remainingItems:ctx.remaining-1,status:ctx.remaining===1&&settled?'completed':'bad_debt'};
+  const currentStatus:'bad_debt'|'completed'=ctx.order.order_status==='completed'?'completed':'bad_debt';
+  const after:MobileRecoveryPreview['after']={...ctx.amounts,remainingItems:ctx.remaining-1,status:currentStatus==='completed'||(ctx.remaining===1&&settled)?'completed':'bad_debt'};
   const ledger=(await db.query("SELECT md5(COALESCE(string_agg(id::text||':'||xmin::text,',' ORDER BY id),'')) AS stamp FROM himoto.transactions WHERE order_id=$1",[id])).rows[0].stamp;
   const snapshot=createHash('sha256').update(JSON.stringify({id,input,payload:ctx.order.draft_payload,item,ledger,before:ctx.amounts,after})).digest('hex');
-  const result:MobileRecoveryPreview={id,code:text(ctx.order.code),storeId:Number(ctx.order.store_id),revision:ctx.order.revision,status:'bad_debt',
+  const result:MobileRecoveryPreview={id,code:text(ctx.order.code),storeId:Number(ctx.order.store_id),revision:ctx.order.revision,status:currentStatus,
     ownership:ctx.ownership,hasInstallmentPlan:ctx.hasInstallmentPlan,item,recoveredAt,note:input.note,badDebtAt:ctx.badDebtAt,billingStoppedAt:ctx.stopped,
     before:ctx.amounts,after,settled,snapshot,observedAt:new Date().toISOString()};
   if(!isMobileRecoveryPreview(result))throw recoveryConflict('Kết quả rà soát thu hồi cần đối chiếu.');return result;

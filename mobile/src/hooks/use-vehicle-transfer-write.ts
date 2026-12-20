@@ -4,8 +4,11 @@ import {router,usePreventRemove} from 'expo-router';
 import {useQueryClient} from '@tanstack/react-query';
 import type {MobileVehicleTransferAction,MobileVehicleTransferRecordInput} from '../../../shared/mobile-vehicle-transfers';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {lookupTransferPending,type TransferPending} from '@/lib/vehicle-transfer-form';
+import {haptics} from '@/lib/haptics';
 import {useSession} from '@/providers/session';
+import {toast} from '@/components/toast';
 import {vehicleProfileOperations} from '../../../shared/mobile-vehicles';
 
 export function useVehicleTransferWrite(id:string,dirty:boolean) {
@@ -30,18 +33,40 @@ export function useVehicleTransferWrite(id:string,dirty:boolean) {
     catch(cause){if(alive.current)setError((cause as Error).message);}
     finally{running.current=false;if(alive.current)setChecking(false);}
   },[scope,id]);
-  function openReceipt(action:MobileVehicleTransferAction){disablePrevention();router.replace({pathname:'/vehicle-transfer/[id]',params:{id,action}});}
+  function openReceipt(action:MobileVehicleTransferAction,receiptKey?:string){disablePrevention();router.replace({pathname:'/vehicle-transfer/[id]',params:{id,action,...(receiptKey ? { receiptKey } : {})}});}
   async function submit(input:MobileVehicleTransferRecordInput){
     if(!api||!scope||!checked||pending.length||running.current)return;
     running.current=true;setBusy(true);setError('');setNotice('');
+    const operation='vehicle.'+input.action+':'+id;
+    let reservedKey:string|null=null;
     try{
-      const reserved=await pendingWrites.reserveExclusive(scope,'vehicle.'+input.action+':'+id,vehicleProfileOperations(id),()=>uuid.v4().toLowerCase());
+      const reserved=await pendingWrites.reserveExclusive(scope,operation,vehicleProfileOperations(id),()=>uuid.v4().toLowerCase());
       if(!alive.current)return;
       if(!reserved.created){setPending(await lookupTransferPending(scope,id));if(/^vehicle\.(update|status):/.test(reserved.operation))setError('Xe còn yêu cầu sửa hồ sơ hoặc đổi trạng thái chưa rõ kết quả. Vào Tài khoản để đối chiếu trước khi điều chuyển.');return;}
+      reservedKey=reserved.key;
       setPending([{action:input.action,key:reserved.key}]);
-      await api.recordVehicleTransfer(id,input,reserved.key);
-      if(alive.current)openReceipt(input.action);
-    }catch(cause){if(alive.current)setError((cause as Error).message);}
+      const receipt=await api.recordVehicleTransfer(id,input,reserved.key);
+      await pendingWrites.complete(scope,operation,reserved.key).catch(()=>{});
+      for(const queryKey of [['notifications'],['vehicle-transfer-preparation'],['transfer-destinations'],['record'],['catalogue'],['vehicle']])void cache.invalidateQueries({queryKey});
+      if(alive.current){
+        setPending([]);
+        disablePrevention();
+        haptics.success();
+        const eventId=receipt.events.at(-1)?.id;
+        if((input.action==='transfer'&&receipt.review.effect==='awaiting_receipt'||input.action==='receive')&&eventId){
+          toast.success(input.action==='receive'?'Đã xác nhận nhận xe — kiểm tra Telegram.':'Đã ghi điều chuyển xe — kiểm tra Telegram.');
+          router.replace({pathname:'/transfer-telegram/[id]/[eventId]',params:{id,eventId:String(eventId)}});
+        }else{
+          toast.success(input.action==='cancel'?'Đã hủy điều chuyển xe.':input.action==='reject'?'Đã từ chối nhận xe.':'Đã cập nhật điều chuyển xe.');
+          router.dismissTo({pathname:'/vehicle/[id]',params:{id}});
+        }
+      }
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){
+        if(alive.current)setPending([]);
+      }
+      if(alive.current)setError((cause as Error).message);
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve(entry:TransferPending):Promise<boolean>{

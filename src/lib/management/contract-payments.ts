@@ -1,6 +1,8 @@
 import type { PaymentMethod } from '../../../shared/payment-methods';
 import type { ContractSettlementInput } from '../../../shared/mobile-contract-operations';
 export { PAYMENT_METHODS, paymentMethodLabel, vietnamPaymentTime, type PaymentMethod } from '../../../shared/payment-methods';
+export type ReturnReceiptMethod = PaymentMethod | 'deposit_offset';
+export const DEPOSIT_OFFSET_LABEL = 'Trừ vào cọc';
 export type { ContractSettlementInput, ContractSettlementMode } from '../../../shared/mobile-contract-operations';
 export const PAYABLE_STATUSES = ['renting', 'overdue', 'wait_payment', 'bad_debt', 'deposit_contract','completed','reserved'];
 export const RENEWABLE_STATUSES = ['renting', 'overdue', 'bad_debt'];
@@ -38,19 +40,20 @@ export interface ContractPayment {
 export interface RenewalLine { item_id: number; item_revision: string; return_at: string; amount: string }
 export interface RenewalItem {
   id: number; vehicle_id: number; name: string; license: string; revision: string;
-  return_at: string | null; renewal_amount: number | null; daily_price: number | null;
+  rent_at?: string | null; return_at: string | null; renewal_amount: number | null; daily_price: number | null;
 }
 export interface PaymentContext {
   id: number; code: string; status: string; store_id: number; revision: string;
   hold_active?:boolean;completed_from_hold?:boolean;
   total_amount: number | null; paid_amount: number | null; remaining: number | null;
-  deposit_paid: number; deposit_refunded: number; deposit_held: number;
+  deposit_paid: number; deposit_refunded: number; deposit_offset?: number; deposit_held: number;
   deposit_remaining?:number;
   rental_refundable?:number;
   company_paid_amount: number; company_payment_count: number;
   accounts: PaymentAccount[]; history: ContractPayment[];
   renewals?: {version:number; before_return_at:string|null; return_at:string; amount:number; fee_editable:boolean}[];
   items: RenewalItem[]; end_date: string | null;
+  history_summary?: { incomeCount: number; expenseCount: number; incomeTotal: number; expenseTotal: number };
   history_page?: number; history_pages?: number; history_total?: number;
   billing?: import('./contract-billing').InstallmentBalance;
   billing_base_total?: number | null;

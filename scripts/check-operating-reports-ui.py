@@ -8,7 +8,7 @@ from lib.contract_type_fixtures import mock_contract_type_read
 
 p=argparse.ArgumentParser();p.add_argument('--url',default='http://127.0.0.1:3021');p.add_argument('--cookies',default='.backups/shift-gps-20261024');p.add_argument('--output',default='.backups/shift-gps-20261024/ui');a=p.parse_args()
 out=Path(a.output);out.mkdir(parents=True,exist_ok=True);checks=[];errors=[];expect.set_options(timeout=30000)
-keys='running stock term_24 term_18 term_12 term_6 term_other term_unknown reserved bad_debt returned_month bought_month new_day new_month income_day deposit_day refund_day rental_day revenue_month battery_revenue_month battery_income_day battery_rental_day battery_deposit_day battery_refund_day battery_sale_day charger_sale_day thu_actual company_actual cash_actual book_income'.split()
+keys='running stock term_24 term_18 term_12 term_6 term_other term_unknown reserved bad_debt returned_month bought_month new_day new_month income_day deposit_day refund_day rental_day outside_day revenue_month battery_revenue_month battery_income_day battery_rental_day battery_deposit_day battery_refund_day battery_sale_day charger_sale_day thu_actual company_actual cash_actual book_income'.split()
 manual='reserved bought_month battery_revenue_month battery_sale_day charger_sale_day thu_actual company_actual cash_actual book_income'.split()
 base={key:None if key in manual else 0 for key in keys};base.update(running=10,stock=12,term_24=4,term_12=6,income_day=19438000,rental_day=19438000,revenue_month=345064565)
 stamp=datetime.now(timezone.utc).isoformat();date=datetime.now(timezone.utc).astimezone().date().isoformat()

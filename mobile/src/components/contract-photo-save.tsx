@@ -1,163 +1,420 @@
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {AccessibilityInfo,Modal,ScrollView,Text,View,type ScrollViewInstance} from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
-import {uuid} from 'expo';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Modal, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { uuid } from 'expo';
 
-import type {MobileMediaReceipt,MobileMediaSlotInfo} from '../../../shared/mobile-record-media';
-import type {MobileDraftVehicle} from '@himoto/mobile-contract';
-import {pendingContractPhotoLabel} from '@/lib/contract-photo-label';
-import type {useContractPhotos} from '@/hooks/use-contract-photos';
-import {useSession} from '@/providers/session';
-import {pendingWrites} from '@/lib/pending-writes';
-import {useReducedMotion} from '@/hooks/use-reduced-motion';
-import {useTheme} from '@/theme';
-import {Button,Card,InlineError} from './ui';
-import {BillPhoto} from './bill-photo';
-import {ConfirmEdit} from './editor-sheet';
-import {mediaMutationOperations} from '../../../shared/mobile-media-delete';
-import {CustomerPhotoCopy} from './customer-photo-copy';
-import {orderContractPhotoUploads} from '../../../shared/mobile-contract-photo-order';
+import type { MobileDraftVehicle } from '@himoto/mobile-contract';
+import { videoOperation, type MobileVideoCloudReceipt } from '../../../shared/mobile-video';
+import type { MobileVideoBrowserReceipt } from '../../../shared/mobile-video-upload';
+import { mediaMutationOperations } from '../../../shared/mobile-media-delete';
+import { DRAFT_PHOTO_REVIEW_LIMIT, type MobileMediaReceipt, type MobileMediaSlotInfo } from '../../../shared/mobile-record-media';
+import { pendingContractPhotoLabel } from '@/lib/contract-photo-label';
+import type { useContractPhotos } from '@/hooks/use-contract-photos';
+import { useSession } from '@/providers/session';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { uploadSignedRecordVideo } from '@/lib/record-video';
+import { isDirectVideoCandidate, putDirectRecordVideo } from '@/lib/direct-record-video';
+import { ApiError } from '@/lib/api';
+import { haptics } from '@/lib/haptics';
+import { useTheme } from '@/theme';
+import { Button, Card, InlineError } from './ui';
+import { BillPhoto, PhotoGrid, PhotoGridCell } from './bill-photo';
+import { toast } from './toast';
+import { CustomerPhotoCopy } from './customer-photo-copy';
+import { ConfirmEdit } from './editor-sheet';
+import { pendingWrites } from '@/lib/pending-writes';
+import { orderContractPhotoUploads } from '../../../shared/mobile-contract-photo-order';
 
-export function ContractPhotoSave({contractId,revision,copyAfter,documents,vehicles,onClose,onComplete}:{contractId:number;revision:string;copyAfter:boolean;documents:ReturnType<typeof useContractPhotos>;vehicles:MobileDraftVehicle[];onClose:()=>void;onComplete:()=>Promise<void>}){
-  const {api,session}=useSession(),theme=useTheme(),reduced=useReducedMotion();
-  const scroll=useRef<ScrollViewInstance>(null),alive=useRef(true),running=useRef(false);
-  const token=useRef(session?.token);
-  const docs=useRef(documents);
-  useEffect(()=>{token.current=session?.token;docs.current=documents;},[session?.token,documents]);
-  const scope=useMemo(()=>api&&session?{origin:api.origin,userId:session.user.id,storeId:session.user.allStores?null:session.user.storeId,allStores:session.user.allStores}:null,[api,session]);
-  const target=useMemo(()=>(slot:string)=>{const plate=/^plate-([1-9]\d*)(?:-extra-\d+)?$/.exec(slot);return{entity:'contracts' as const,id:contractId,kind:plate?'plate' as const:'rental' as const,referenceId:plate?Number(plate[1]):contractId};},[contractId]);
-  const operation=`media.contract:${contractId}`;
-  const [infos,setInfos]=useState<Record<string,MobileMediaSlotInfo>>({}),[ready,setReady]=useState<Record<string,boolean>>({});
-  const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[key,setKey]=useState<string|null>(null);
-  const [receipt,setReceipt]=useState<MobileMediaReceipt|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  const [confirm,setConfirm]=useState<'save'|'discard'|null>(null),[reviewVersion,setReviewVersion]=useState(0);
-  const [copying,setCopying]=useState(false),copyCanClose=useRef(false);
-  const attempt=useRef<{key:string;photoId:string}|null>(null);
-  const current=useCallback((at:string|undefined)=>alive.current&&token.current===at,[]);
-  const photoPlan=useMemo(()=>{try{return{rows:orderContractPhotoUploads(documents.photos,contractId,vehicles.map(v=>v.id)),error:''};}catch(cause){return{rows:[],error:(cause as Error).message};}},[documents.photos,contractId,vehicles]);
-  const remaining=photoPlan.rows;
-  const fail=useCallback((cause:unknown)=>{const message=(cause as Error).message;setError(message);scroll.current?.scrollTo({y:0,animated:!reduced});AccessibilityInfo.announceForAccessibility(message);},[reduced]);
-  const load=useCallback(async()=>{
-    if(!api||!scope||running.current)return;
-    const at=token.current;running.current=true;setBusy(true);setLoaded(false);setError('');
-    try{
-      const pending=docs.current.work?.pending('photo')??await pendingWrites.lookup(scope,operation);if(!current(at))return;
-      if(pending&&docs.current.work&&!docs.current.work.owns(pending))throw Error('Còn yêu cầu ảnh của thao tác khác. Vào Tài khoản để đối chiếu trước khi tiếp tục bản này.');
-      setKey(pending);
-      if(pending){
-        const found=await api.mediaReceipt(pending);if(!current(at))return;
-        if(found.receipt){if(found.receipt.id!==contractId||found.receipt.actorId!==scope.userId)throw Error('Phiếu ảnh không khớp hồ sơ hoặc người lưu. Giữ mã để đối chiếu.');setReceipt(found.receipt);}
-      }else{
-        const next:Record<string,MobileMediaSlotInfo>={};
-        const errors:string[]=[];
-        for(const row of orderContractPhotoUploads(docs.current.photos,contractId,vehicles.map(v=>v.id))){
-          try{next[row.id]=await api.mediaSlotInfo(target(row.slot),row.slot);}catch(cause){errors.push(`${pendingContractPhotoLabel(row.slot,vehicles)}: ${(cause as Error).message}`);}if(!current(at))return;
+/**
+ * Auto-uploads all contract photos & videos immediately (matching Web ContractComposer),
+ * keeps the original write receipts and continues directly
+ * to the next step without blocking behind a giant slideshow or extra ConfirmEdit popup.
+ * Only pauses with a compact 3-column thumbnail grid of remaining files if an error occurs.
+ */
+export function ContractPhotoSave({
+  contractId,
+  revision,
+  copyAfter,
+  documents,
+  vehicles,
+  onClose,
+  onComplete,
+}: {
+  contractId: number;
+  revision?: string;
+  copyAfter: boolean;
+  documents: ReturnType<typeof useContractPhotos>;
+  vehicles: MobileDraftVehicle[];
+  onClose: () => void;
+  onComplete: () => Promise<void>;
+}) {
+  const { api, session } = useSession();
+  const theme = useTheme();
+  const reduced = useReducedMotion();
+  const alive = useRef(true);
+  const running = useRef(false);
+  const started = useRef(false);
+  const token = useRef(session?.token);
+  const docs = useRef(documents);
+  const completeRef = useRef(onComplete);
+  const attempt = useRef<{ key: string; photoId: string } | null>(null);
+  const videoAttempt = useRef<{ key: string; videoId: string } | null>(null);
+  const copyCanClose = useRef(false);
+  const approvedReplacement = useRef<{ photoId: string; revision: string } | null>(null);
+  useEffect(() => {
+    token.current = session?.token;
+    docs.current = documents;
+    completeRef.current = onComplete;
+  }, [session?.token, documents, onComplete]);
+
+  const target = useMemo(
+    () => (slot: string) => {
+      const plate = /^plate-([1-9]\d*)(?:-extra-\d+)?$/.exec(slot);
+      return {
+        entity: 'contracts' as const,
+        id: contractId,
+        kind: plate ? ('plate' as const) : ('rental' as const),
+        referenceId: plate ? Number(plate[1]) : contractId,
+      };
+    },
+    [contractId],
+  );
+
+  const photoPlan = useMemo(() => {
+    try {
+      return {
+        rows: orderContractPhotoUploads(
+          documents.photos,
+          contractId,
+          vehicles.map((v) => v.id),
+        ),
+        error: '',
+      };
+    } catch (cause) {
+      return { rows: [], error: (cause as Error).message };
+    }
+  }, [documents.photos, contractId, vehicles]);
+
+  const remaining = photoPlan.rows;
+  const remainingVideos = documents.videos.filter((v) => v.savedTo !== contractId);
+
+  const [busy, setBusy] = useState(true);
+  const [progress, setProgress] = useState('Đang lưu ảnh & video vào hợp đồng…');
+  const [error, setError] = useState('');
+  const [copying, setCopying] = useState(false);
+  const [replacement, setReplacement] = useState<{ photoId: string; revision: string; label: string } | null>(null);
+
+  async function runUpload() {
+    if (!api || !session || running.current) return;
+    if (photoPlan.error) {
+      setBusy(false);
+      setError(photoPlan.error);
+      return;
+    }
+    const at = token.current;
+    const current = () => alive.current && token.current === at;
+    const scope = { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores };
+    const operation = `media.contract:${contractId}`;
+    const conflicts = mediaMutationOperations('contracts', contractId);
+    const work = docs.current.work;
+    running.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const acceptPhoto = async (proof: MobileMediaReceipt, key: string) => {
+        if (proof.requestId !== key || proof.id !== contractId || proof.actorId !== scope.userId)
+          throw Error('Phiếu ảnh không khớp hồ sơ hoặc người lưu.');
+        if (!proof.photoCurrent) throw Error('Ảnh đã lưu đã thay đổi. Mở hồ sơ gốc để đối chiếu ảnh hiện tại.');
+        const photoId = work ? await work.settlePhoto(key, proof) : attempt.current?.photoId;
+        if (!work) await pendingWrites.complete(scope, operation, key);
+        if (current() && photoId) docs.current.markSaved(photoId, contractId);
+        attempt.current = null;
+      };
+      const pendingKey = work?.pending('photo') ?? await pendingWrites.lookup(scope, operation);
+      if (!current()) return;
+      if (pendingKey) {
+        if (work ? !work.owns(pendingKey) : attempt.current?.key !== pendingKey)
+          throw Error('Có lượt lưu ảnh đang chờ đối chiếu. Mở Tài khoản để kiểm tra.');
+        let found = (await api.mediaReceipt(pendingKey)).receipt;
+        if (!current()) return;
+        if (!found) {
+          const resolution = await api.resolveWrite(pendingKey, operation);
+          if (!current()) return;
+          if (resolution.status === 'committed') {
+            found = (await api.mediaReceipt(pendingKey)).receipt;
+            if (!found) throw Error('Chưa đọc được phiếu của ảnh đã lưu. Thử lại để đối chiếu.');
+          } else {
+            if (work) await work.cancel(pendingKey);
+            else await pendingWrites.complete(scope, operation, pendingKey);
+            attempt.current = null;
+          }
         }
-        setReady({});setReviewVersion(v=>v+1);setInfos(next);setLoaded(true);if(errors.length)setError(errors.join('\n'));
+        if (!current()) return;
+        if (found) await acceptPhoto(found, pendingKey);
       }
-    }catch(cause){if(current(at))fail(cause);}
-    finally{running.current=false;if(alive.current)setBusy(false);}
-  },[api,scope,operation,target,contractId,vehicles,fail,current]);
-  useEffect(()=>{alive.current=true;void Promise.resolve().then(()=>{if(alive.current)void load();});return()=>{alive.current=false;};},[load]);
-  async function acknowledge(proof:MobileMediaReceipt,pending:string){
-    const at=token.current;
-    if(!scope)throw Error('Chưa có phiên để đối chiếu ảnh.');
-    if(proof.requestId!==pending||proof.id!==contractId||proof.actorId!==scope.userId)throw Error('Phiếu ảnh không khớp hồ sơ hoặc người lưu.');
-    const photoId=docs.current.work?await docs.current.work.settlePhoto(pending,proof):null;
-    if(!docs.current.work)await pendingWrites.complete(scope,operation,pending);
-    if(!current(at))return;
-    if(photoId)docs.current.markSaved(photoId,contractId);
-    else if(attempt.current?.key===pending)docs.current.markSaved(attempt.current.photoId,contractId);
-    attempt.current=null;setKey(null);setReceipt(null);setLoaded(false);
-  }
-  async function resolve(){
-    if(!api||!scope||!key||running.current)return;
-    const at=token.current,pending=key;running.current=true;setBusy(true);setError('');
-    try{
-      const result=await api.resolveWrite(pending,operation);if(!current(at))return;
-      if(result.status==='committed'){
-        const found=await api.mediaReceipt(pending);if(!current(at))return;
-        if(!found.receipt)throw Error('Ảnh đã lưu nhưng chưa tải được phiếu. Giữ mã và thử lại.');
-        setReceipt(found.receipt);setNotice('Đã tìm thấy ảnh đã lưu. Xem và xác nhận phiếu trước khi tiếp tục.');
-      }else{
-        if(docs.current.work)await docs.current.work.cancel(pending);else await pendingWrites.complete(scope,operation,pending);if(!current(at))return;
-        attempt.current=null;setKey(null);setReceipt(null);setLoaded(false);setNotice('Ảnh chưa được lưu; mã cũ đã khóa. Ảnh đang chọn được giữ để rà soát và lưu lại.');
+      const pendingPhotos = orderContractPhotoUploads(
+        docs.current.getPhotos(),
+        contractId,
+        vehicles.map((v) => v.id),
+      );
+      const pendingVideos = docs.current.getVideos().filter((v) => v.savedTo !== contractId);
+      const totalFiles = pendingPhotos.length + pendingVideos.length;
+      let doneCount = 0;
+
+      for (let offset = 0; offset < pendingPhotos.length; offset += DRAFT_PHOTO_REVIEW_LIMIT) {
+        const batch = pendingPhotos.slice(offset, offset + DRAFT_PHOTO_REVIEW_LIMIT);
+        let reviews: { review: MobileMediaSlotInfo; receipt: MobileMediaReceipt | null }[];
+        try {
+          reviews = await api.draftPhotoReview(contractId, batch.map(row => row.slot));
+        } catch (cause) {
+          if (!(cause instanceof ApiError && (cause.status === 404 || cause.status === 405))) throw cause;
+          reviews = [];
+          for (const row of batch) {
+            if (!current()) return;
+            reviews.push({ review: await api.mediaSlotInfo(target(row.slot), row.slot), receipt: null });
+          }
+        }
+        for (const [index, row] of batch.entries()) {
+          if (!current()) return;
+          setProgress(`Đang lưu ảnh ${++doneCount}/${totalFiles}…`);
+          const { review: info, receipt } = reviews[index];
+          if (info.target.canWrite === false) throw Error('Tài khoản hiện tại không có quyền gắn ảnh vào cơ sở của hợp đồng này.');
+          const local = work?.getHead()?.work.photos.find(photo => photo.id === row.id);
+          if (work && local && receipt?.current && receipt.sha256 === local.sha256 && receipt.bytes === local.bytes) {
+            await work.recoverPhoto(row.id, info, receipt);
+            if (current()) docs.current.markSaved(row.id, contractId);
+            continue;
+          }
+          if (info.photo && (approvedReplacement.current?.photoId !== row.id || approvedReplacement.current.revision !== info.photo.revision)) {
+            setReplacement({ photoId: row.id, revision: info.photo.revision, label: info.label });
+            return;
+          }
+          const bytes = await row.photo.bytes();
+          if (!current()) return;
+          const reserved = work ? await work.reservePhoto(row.id, info)
+            : await pendingWrites.reserveExclusive(scope, operation, conflicts, () => uuid.v4().toLowerCase());
+          if (!current()) return;
+          if (!reserved.created) throw Error('Có lượt lưu ảnh đang chờ đối chiếu. Thử lại để đọc phiếu.');
+          attempt.current = { key: reserved.key, photoId: row.id };
+          const proof = await api.uploadRecordMedia(info.target, info.slot, info.photo?.revision ?? null, bytes, reserved.key);
+          if (!current()) return;
+          await acceptPhoto(proof, reserved.key);
+          approvedReplacement.current = null;
+        }
       }
-    }catch(cause){if(current(at))fail(cause);}
-    finally{running.current=false;if(alive.current)setBusy(false);}
-  }
-  async function acceptReceipt(){
-    if(!receipt||!key||running.current)return;
-    const at=token.current;running.current=true;setBusy(true);setError('');
-    try{await acknowledge(receipt,key);if(current(at))setNotice('Đã đối chiếu ảnh gốc. Tải lại phần ảnh còn lại để tiếp tục.');}
-    catch(cause){if(current(at))fail(cause);}
-    finally{running.current=false;if(alive.current)setBusy(false);}
-  }
-  async function save(){
-    if(!api||!scope||!loaded||key||running.current)return;
-    const at=token.current;running.current=true;setBusy(true);setError('');setConfirm(null);
-    try{
-      let skipped=0;
-      for(const row of orderContractPhotoUploads(docs.current.photos,contractId,vehicles.map(v=>v.id))){
-        const info=infos[row.id];if(!info||info.target.canWrite===false||!ready[row.id]||info.photo&&(!info.photo.readable||!ready['old:'+row.id])){skipped++;continue;}
-        const reserved=docs.current.work?await docs.current.work.reservePhoto(row.id,info):await pendingWrites.reserveExclusive(scope,operation,mediaMutationOperations('contracts',contractId),()=>uuid.v4().toLowerCase());if(!current(at))return;
-        if(reserved.operation!==operation)throw Error('Còn thao tác ảnh trên hợp đồng này. Vào Tài khoản để đối chiếu trước khi lưu ảnh.');
-        setKey(reserved.key);
-        if(!reserved.created)throw Error('Có yêu cầu ảnh khác trên hồ sơ. Đối chiếu mã cũ trước khi gửi.');
-        attempt.current={key:reserved.key,photoId:row.id};
-        const bytes=await row.photo.bytes();if(!current(at))return;
-        if(bytes.byteLength!==row.photo.size||bytes.byteLength>2*1024*1024)throw Error('Tệp ảnh đã thay đổi. Giữ mã để đối chiếu.');
-        const proof=await api.uploadRecordMedia(info.target,info.slot,info.photo?.revision??null,bytes,reserved.key);if(!current(at))return;
-        await acknowledge(proof,reserved.key);if(!current(at))return;
+
+      for (const item of pendingVideos) {
+        if (!alive.current || token.current !== at) return;
+        doneCount += 1;
+        setProgress(`Đang lưu video ${doneCount}/${totalFiles}…`);
+        const vidTarget = {
+          entity: 'contracts' as const,
+          id: contractId,
+          kind: 'rental' as const,
+          referenceId: contractId,
+        };
+        const info = await api.mediaSlotInfo(vidTarget, item.slot);
+        if (!alive.current || token.current !== at) return;
+        if (info.target.canWrite === false) {
+          throw Error('Tài khoản hiện tại không có quyền gắn video vào hợp đồng này.');
+        }
+        const vidOperation = videoOperation(contractId);
+        const pendingVideo = await pendingWrites.lookup(scope, vidOperation);
+        if (!current()) return;
+        if (pendingVideo) {
+          if (videoAttempt.current?.key !== pendingVideo || videoAttempt.current.videoId !== item.id)
+            throw Error('Có lượt lưu video đang chờ đối chiếu. Mở Tài khoản để kiểm tra.');
+          let found = (await api.videoReceipt(pendingVideo)).receipt;
+          if (!current()) return;
+          if (!found) {
+            const result = await api.resolveWrite(pendingVideo, vidOperation);
+            if (result.status === 'committed') {
+              found = (await api.videoReceipt(pendingVideo)).receipt;
+              if (!found) throw Error('Chưa đọc được phiếu của video đã lưu.');
+            }
+          }
+          if (!current()) return;
+          if (found) {
+            if (found.actorId !== scope.userId || found.id !== contractId || found.slot !== item.slot)
+              throw Error('Phiếu video không khớp hợp đồng.');
+            await docs.current.markVideoSaved(item.id, contractId);
+          }
+          await pendingWrites.complete(scope, vidOperation, pendingVideo);
+          videoAttempt.current = null;
+          if (found) continue;
+        }
+        if (info.photo) throw Error('Ô video đã có tệp. Kiểm tra video đã lưu trước khi tiếp tục.');
+        const reserved = await pendingWrites.reserveExclusive(scope, vidOperation, conflicts, () => uuid.v4().toLowerCase());
+        if (!current()) return;
+        if (!reserved.created) throw Error('Có lượt video đang chờ đối chiếu.');
+        const key = reserved.key;
+        videoAttempt.current = { key, videoId: item.id };
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 240_000);
+        try {
+          const config = await api.videoUploadConfig(info, key, controller.signal);
+          if (!alive.current || token.current !== at) return;
+          let cloud: MobileVideoCloudReceipt | MobileVideoBrowserReceipt | undefined;
+          if (config.direct && (await isDirectVideoCandidate(item.video))) {
+            const sha256 = await item.video.sha256();
+            if (!alive.current || token.current !== at) return;
+            const direct = await api.signDirectVideo(
+              info,
+              key,
+              session.user.id,
+              item.video.size,
+              sha256,
+              controller.signal,
+            );
+            if (!alive.current || token.current !== at) return;
+            if ('receipt' in direct) {
+              cloud = direct.receipt;
+            } else {
+              await putDirectRecordVideo(
+                item.video,
+                direct,
+                session.user.id,
+                key,
+                sha256,
+                controller.signal,
+              );
+              if (!alive.current || token.current !== at) return;
+              try {
+                cloud = (await api.verifyDirectVideo(info, key, direct.ticket, controller.signal)).receipt;
+              } catch (verifyCause) {
+                if (!(verifyCause instanceof ApiError && verifyCause.code === 'VIDEO_CONVERSION_REQUIRED')) {
+                  throw verifyCause;
+                }
+              }
+            }
+          }
+          if (!cloud) {
+            const signed = await api.signRecordVideo(info, key);
+            if (!alive.current || token.current !== at) return;
+            cloud = await uploadSignedRecordVideo(item.video, signed, session.user.id, key, controller.signal);
+          }
+          if (!alive.current || token.current !== at) return;
+          await api.saveRecordVideo(info, cloud, key);
+          if (!alive.current || token.current !== at) return;
+          await docs.current.markVideoSaved(item.id, contractId);
+          await pendingWrites.complete(scope, vidOperation, key);
+          videoAttempt.current = null;
+        } finally {
+          clearTimeout(timeout);
+        }
       }
-      if(skipped){setLoaded(false);setNotice(`Đã lưu các ảnh sẵn sàng. Còn ${skipped} ảnh cần tải lại hoặc kiểm tra; thông tin hợp đồng đã được giữ.`);}else await finishPhotos();
-    }catch(cause){if(current(at))fail(cause);}
-    finally{running.current=false;if(alive.current)setBusy(false);}
-  }
-  async function finishPhotos(){if(copyAfter)setCopying(true);else await onComplete();}
-  function close(){if(copying){if(copyCanClose.current)onClose();return;}if(busy||key||running.current){setNotice('Đối chiếu yêu cầu ảnh đang gửi trước khi quay lại. Ảnh và thông tin đang nhập được giữ.');scroll.current?.scrollTo({y:0,animated:!reduced});}else onClose();}
-  const canSave=loaded&&!photoPlan.error&&(!remaining.length||remaining.some(row=>infos[row.id]&&infos[row.id].target.canWrite!==false&&ready[row.id]&&(!infos[row.id].photo||infos[row.id].photo!.readable&&ready['old:'+row.id])));
-  return <Modal animationType={reduced?'none':'slide'} onRequestClose={close} accessibilityViewIsModal>
-    {copying?<CustomerPhotoCopy id={contractId} work={documents.work} expectedRevision={revision} autoStart onComplete={onComplete} onClose={onClose} onCloseAvailabilityChange={allowed=>{copyCanClose.current=allowed;}}/>:<SafeAreaView style={{flex:1,backgroundColor:theme.background}}>
-      <ScrollView ref={scroll} contentContainerStyle={{padding:18,gap:16,maxWidth:760,width:'100%',alignSelf:'center'}}>
-        <Text accessibilityRole="header" style={{color:theme.text,fontSize:23,fontWeight:'800'}}>Hoàn tất ảnh hợp đồng</Text>
-        <Card style={{gap:10}}><Text style={{color:theme.text,fontSize:19,fontWeight:'700'}}>{'Bản nháp'} · #{contractId}</Text>
-          <Text style={{color:theme.muted,fontSize:15,lineHeight:23}}>Ảnh được gắn vào hợp đồng đã lưu theo ID bên trên</Text>
-          <Text style={{color:theme.muted,fontSize:15,lineHeight:23}}>Lưu lần lượt: giấy tờ khách, biển số, GPLX, rồi ảnh lập hợp đồng và giao xe.</Text>
-          <Text style={{color:theme.muted,fontSize:15,lineHeight:23}}>Bản nháp đã lưu. Rà soát và hoàn tất ảnh trên đúng hợp đồng này; không tạo thêm bản nháp.</Text></Card>
-        {!!photoPlan.error&&<InlineError message={photoPlan.error}/>}
-        {!!error&&error!==photoPlan.error&&<InlineError message={error}/>}{!!notice&&<Text accessibilityLiveRegion="polite" style={{color:theme.muted,fontSize:15,lineHeight:23}}>{notice}</Text>}
-        {loaded&&remaining.some(row=>infos[row.id]?.target.canWrite===false)&&<InlineError message="Hồ sơ này chỉ được xem theo quyền hiện tại; chưa được gắn ảnh vào cơ sở khác. Có thể quay lại để giữ ảnh hoặc chọn bỏ ảnh chưa lưu và dùng hồ sơ đã có."/>}
-        {key?<Card style={{gap:12}}>
-          <Text style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Ảnh đang chờ đối chiếu</Text>
-          {receipt&&<><Text style={{color:theme.text,fontSize:16}}>{receipt.label} · hợp đồng #{receipt.id}</Text>
-            <Text style={{color:theme.muted,fontSize:15}}>{receipt.target.label}</Text>
-            {receipt.current?<BillPhoto context="hợp đồng" source={api!.recordMediaImageSource(receipt.target,{slot:receipt.slot,label:receipt.label,revision:receipt.photoRevision,mimeType:'image/jpeg',bytes:receipt.bytes,updatedAt:receipt.recordedAt,kind:'image',readable:true,blockedReason:null})} label="Ảnh hợp đồng đã lưu" onReady={value=>setReady(old=>({...old,receipt:value}))}/>:<Text style={{color:theme.muted,fontSize:15}}>Ảnh hoặc hồ sơ đã đổi sau lần lưu này. Phiếu gốc được giữ để đối chiếu.</Text>}
-            <Button label="Đã kiểm tra phiếu ảnh" disabled={busy||receipt.current&&!ready.receipt} onPress={()=>{void acceptReceipt();}}/></>}
-          <Button secondary label="Đối chiếu ảnh với máy chủ" loading={busy} onPress={()=>{void resolve();}}/>
-        </Card>:<>
-          {(photoPlan.error?documents.photos:[...documents.photos.filter(row=>row.savedTo===contractId),...remaining]).map(row=><Card key={row.id} style={{gap:12}}>
-            <Text style={{color:theme.text,fontSize:17,fontWeight:'700'}}>{pendingContractPhotoLabel(row.slot,vehicles)}{row.savedTo===contractId?' · Đã lưu':''}</Text>
-            {infos[row.id]?.photo&&<><Text style={{color:theme.muted,fontSize:15}}>Ảnh mới sẽ thay ảnh hiện có ở mục này.</Text>
-              {infos[row.id].photo!.readable?<BillPhoto context="hợp đồng" key={`old:${reviewVersion}:${row.id}`} source={api!.recordMediaImageSource(infos[row.id].target,infos[row.id].photo!)} label={`Ảnh cũ · ${pendingContractPhotoLabel(row.slot,vehicles)}`} onReady={value=>setReady(old=>({...old,['old:'+row.id]:value}))}/>:<InlineError message="Chưa xem được ảnh cũ. Tải lại để kiểm tra trước khi thay."/>}</>}
-            <BillPhoto context="hợp đồng" key={`new:${reviewVersion}:${row.id}`} source={{uri:row.photo.uri}} label={`Ảnh sẽ gắn · ${pendingContractPhotoLabel(row.slot,vehicles)}`} onReady={value=>setReady(old=>({...old,[row.id]:value}))}/>
-          </Card>)}
-          <Button secondary label="Tải lại ô ảnh, giữ ảnh đang chọn" disabled={busy} loading={busy} onPress={()=>{void load();}}/>
-          <Button secondary label="Bỏ ảnh đang chọn và tiếp tục với hồ sơ" disabled={busy} onPress={()=>setConfirm('discard')}/>
-        </>}
-      </ScrollView>
-      <View style={{padding:16,gap:10,borderTopWidth:1,borderTopColor:theme.border,backgroundColor:theme.surface}}>
-        {!key&&<Button label={remaining.length?'Lưu ảnh vào đúng hồ sơ':'Tiếp tục với hồ sơ đã lưu'} loading={busy} disabled={busy||!canSave} onPress={()=>{if(remaining.length)setConfirm('save');else void save();}}/>}
-        <Button secondary label="Quay lại bản nháp đã lưu" disabled={busy||!!key} onPress={close}/>
-      </View>
-      {confirm&&<ConfirmEdit title={confirm==='save'?'Lưu ảnh vào hồ sơ này?':'Tiếp tục và bỏ ảnh chưa lưu?'}
-        message={confirm==='save'?`Các ảnh đang chọn sẽ gắn vào bản nháp #${contractId}. Ảnh mới thay đúng mục đã rà soát; thông tin hợp đồng đang nhập được giữ.`:'Ảnh đã lưu vẫn ở hồ sơ. Phần ảnh chưa lưu sẽ không được tải lên; ảnh gốc trên thiết bị được giữ.'}
-        confirmLabel={confirm==='save'?'Xác nhận lưu ảnh':'Bỏ ảnh chưa lưu và tiếp tục'} onCancel={()=>setConfirm(null)}
-        onConfirm={()=>{
-          if(confirm==='save')void save();
-          else{setConfirm(null);void docs.current.clear().then(()=>finishPhotos()).catch(fail);}
-        }}/>
+
+      if (!alive.current || token.current !== at) return;
+      if (totalFiles > 0) {
+        haptics.success();
+        toast.success(`Đã lưu ${totalFiles} tệp vào hợp đồng #${contractId}.`);
       }
-    </SafeAreaView>}
+      if (copyAfter && !work?.getHead()?.work.attempts.some(row => row.kind === 'copy' && row.state === 'committed' && row.acknowledged))
+        setCopying(true);
+      else await completeRef.current();
+    } catch (cause) {
+      if (alive.current && token.current === at) {
+        setError((cause as Error).message || 'Chưa tải hết ảnh/video. Bấm thử lại hoặc tiếp tục với hồ sơ.');
+      }
+    } finally {
+      running.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+
+  const runUploadRef = useRef(runUpload);
+  useEffect(() => {
+    runUploadRef.current = runUpload;
+  });
+
+  useEffect(() => {
+    alive.current = true;
+    if (!started.current) {
+      started.current = true;
+      void runUploadRef.current();
+    }
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const hasRemaining = remaining.length > 0 || remainingVideos.length > 0;
+
+  if (copying) return <Modal animationType={reduced ? 'none' : 'fade'} accessibilityViewIsModal onRequestClose={() => { if (copyCanClose.current) onClose(); }}>
+    <CustomerPhotoCopy id={contractId} expectedRevision={revision} work={documents.work} autoStart
+      onComplete={() => completeRef.current()} onClose={onClose} onCloseAvailabilityChange={allowed => { copyCanClose.current = allowed; }}/>
   </Modal>;
+
+  return (
+    <Modal animationType={reduced ? 'none' : 'fade'} onRequestClose={() => { if (!busy) onClose(); }} accessibilityViewIsModal>
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
+        <ScrollView contentContainerStyle={{ padding: 18, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+          <Card style={{ gap: 10 }}>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>
+              {busy ? `Đang lưu tệp · Hợp đồng #${contractId}` : error || hasRemaining ? `Cần đối chiếu hồ sơ · #${contractId}` : `Đã lưu tệp · #${contractId}`}
+            </Text>
+            {busy && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 }}>
+                <ActivityIndicator size="small" color={theme.primary} />
+                <Text style={{ color: theme.primary, fontSize: 14, fontWeight: '700' }}>{progress}</Text>
+              </View>
+            )}
+            {!!error && <InlineError message={error} />}
+          </Card>
+
+          {!busy && remaining.length > 0 && (
+            <Card style={{ gap: 10 }}>
+              <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>
+                Còn {remaining.length} ảnh chưa tải lên
+              </Text>
+              <PhotoGrid>
+                {remaining.map((row, idx) => (
+                  <PhotoGridCell key={row.id}>
+                    <BillPhoto
+                      compact
+                      context="hợp đồng"
+                      source={{ uri: row.photo.uri }}
+                      label={pendingContractPhotoLabel(row.slot, vehicles)}
+                      caption={`Ảnh ${idx + 1}`}
+                    />
+                  </PhotoGridCell>
+                ))}
+              </PhotoGrid>
+            </Card>
+          )}
+
+          {!busy && remainingVideos.length > 0 && (
+            <Card style={{ gap: 6 }}>
+              <Text style={{ color: theme.text, fontSize: 14, fontWeight: '700' }}>
+                Còn {remainingVideos.length} video chưa tải lên
+              </Text>
+              {remainingVideos.map((item) => (
+                <Text key={item.id} style={{ color: theme.muted, fontSize: 13 }}>
+                  • {item.video.name} ({(item.video.size / (1024 * 1024)).toFixed(1)} MB)
+                </Text>
+              ))}
+            </Card>
+          )}
+
+          {!busy && (
+            <View style={{ gap: 10 }}>
+              <Button
+                label={hasRemaining ? 'Đối chiếu và tải phần còn thiếu' : 'Tiếp tục với hợp đồng'}
+                onPress={() => { void runUpload(); }}
+              />
+              <Button secondary label="Quay lại bản nháp" onPress={onClose} />
+            </View>
+          )}
+        </ScrollView>
+      </SafeAreaView>
+      {!!replacement && <ConfirmEdit title="Thay ảnh đã lưu?"
+        message={`Ô "${replacement.label}" đã có ảnh. Xác nhận nếu muốn dùng ảnh vừa chọn cho ô này.`}
+        confirmLabel="Thay ảnh" onCancel={() => setReplacement(null)}
+        onConfirm={() => {
+          approvedReplacement.current = replacement;
+          setReplacement(null);
+          void runUpload();
+        }}/>}
+    </Modal>
+  );
 }

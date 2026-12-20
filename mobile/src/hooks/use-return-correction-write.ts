@@ -5,7 +5,10 @@ import { router } from 'expo-router';
 import type { MobileReturnCorrectionInput, MobileReturnCorrectionResult } from '../../../shared/mobile-return-corrections';
 import { contractReturnOperations, lookupContractReturnPending } from '@/lib/contract-return-pending';
 import { useSession } from '@/providers/session';
+import { haptics } from '@/lib/haptics';
 import { pendingWrites } from '@/lib/pending-writes';
+import { releasePendingOnRejection } from '@/lib/write-error';
+import { toast } from '@/components/toast';
 
 export function useReturnCorrectionWrite(id: string, page: number) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `return.correct:${id}`;
@@ -28,19 +31,34 @@ export function useReturnCorrectionWrite(id: string, page: number) {
       return { key: null, result: null, options };
     } });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
+  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history'], ['contract-photos-tab'], ['telegram']]) void cache.invalidateQueries({ queryKey }); }
   async function save(input: MobileReturnCorrectionInput) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.options) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
+    let reservedKey: string | null = null;
     try {
       const reserved = await pendingWrites.reserveExclusive(scope, operation, contractReturnOperations(id), () => uuid.v4().toLowerCase());
       if (!active(version)) return;
       if (reserved.operation !== operation) throw Error('Còn thao tác trả / đổi / thu hồi xe chưa rõ kết quả. Vào Tài khoản để đối chiếu mã gốc.');
       setPending(reserved.key);
       if (!reserved.created) { const found = await api.returnCorrectionResult(reserved.key); if (found.result && found.result.operation !== operation) throw Error('Kết quả sửa không khớp hợp đồng gốc. Giữ mã để đối chiếu.'); if (active(version)) setReceipt(found.result); return; }
+      reservedKey = reserved.key;
       const found = await api.saveReturnCorrection(id, input, reserved.key);
-      if (active(version)) { setReceipt(found); invalidate(); }
-    } catch (cause) { if (active(version)) setError((cause as Error).message); }
+      await pendingWrites.complete(scope, operation, reserved.key).catch(() => {});
+      if (active(version)) {
+        setPending(null);
+        setReceipt(found);
+        invalidate();
+        haptics.success();
+        toast.success('Đã lưu thay đổi quyết toán lượt trả xe.');
+        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+      }
+    } catch (cause) {
+      if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {
+        if (active(version)) setPending(null);
+      }
+      if (active(version)) setError((cause as Error).message);
+    }
     finally { running.current = false; if (active(version)) setBusy(false); }
   }
   async function resolve() {

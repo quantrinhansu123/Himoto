@@ -207,7 +207,7 @@ export function BatteryContractForm({ row, storeId, prefill, sourceLabel, onClos
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (busy.current) return;
     const print = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'print';
-    if (form.ends_at && Date.parse(`${form.ends_at}+07:00`) <= Date.parse(`${form.starts_at}+07:00`)) { setError('Thời điểm kết thúc phải sau thời điểm bắt đầu.'); return; }
+    if (form.ends_at && Date.parse(`${form.ends_at}:00+07:00`) <= Date.parse(`${form.starts_at}:00+07:00`)) { setError('Thời điểm kết thúc phải sau thời điểm bắt đầu.'); return; }
     for (const purpose of ['paid','deposit'] as const) {
       const amount = purpose === 'paid' ? form.paid_amount : form.deposit_amount;
       const baseline = purpose === 'paid' ? row?.legacy_paid_amount : row?.legacy_deposit_amount;

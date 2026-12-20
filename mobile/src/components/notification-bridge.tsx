@@ -75,12 +75,13 @@ export function NotificationBridge() {
           const targetScreen = typeof raw.targetScreen === 'string' ? raw.targetScreen : undefined;
           const targetParams = parseNotificationTargetParams(raw.targetParams);
           const kind = typeof raw.kind === 'string' ? raw.kind : undefined;
-          openNotificationTarget(targetScreen, targetParams, kind);
+          openNotificationTarget(targetScreen, targetParams, kind, notifId > 0 && Number.isSafeInteger(notifId) ? notifId : undefined);
         }
       };
 
       const a = n.addNotificationReceivedListener(refresh);
       const b = n.addNotificationResponseReceivedListener(event => {
+        void n.clearLastNotificationResponseAsync().catch(() => {});
         handleData(event.notification.request.content.data as Record<string, unknown> | undefined);
       });
       cleanup.push(() => a.remove(), () => b.remove());
@@ -97,9 +98,13 @@ export function NotificationBridge() {
       const register = async () => {
         const status = await api.pushStatus();
         if (disposed) return;
-        await ensureAndroidNotificationChannels(n, status.preferences?.hideLockscreenDetail === true).catch(() => {});
-        if (status.enabled) await enableNativePush(api, false);
-        await syncBadge();
+        const privateDetails = status.preferences?.hideLockscreenDetail === true;
+        try {
+          if (status.enabled) await enableNativePush(api, false, privateDetails);
+          else await ensureAndroidNotificationChannels(n, privateDetails);
+        } finally {
+          if (!disposed) await syncBadge();
+        }
       };
 
       const c = n.addPushTokenListener(token => {

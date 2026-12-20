@@ -38,12 +38,12 @@ function Media({setup}:{setup:Setup}){
   const [photoStage,setPhotoStage]=useState(false),[copyStage,setCopyStage]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const alive=useRef(true);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
-  const documents=useContractPhotos({work,initialPhotos:setup.photos,getVehicleIds:()=>head.work.input.draft.vehicles.map(vehicle=>vehicle.id),onVehicle:()=>{throw Error('Hồ sơ đã lưu; mở màn soạn hợp đồng để sửa xe.');}});
+  const documents=useContractPhotos({work,initialPhotos:setup.photos,initialVideos:setup.videos,getVehicleIds:()=>head.work.input.draft.vehicles.map(vehicle=>vehicle.id),onVehicle:()=>{throw Error('Hồ sơ đã lưu; mở màn soạn hợp đồng để sửa xe.');}});
   async function complete(){await work.finish();if(alive.current)router.dismissTo('/(tabs)/account');}
   async function proceed(){
     setError('');setBusy(true);
     try{
-      if(documents.getPhotos().some(photo=>photo.savedTo!==id)){setPhotoStage(true);return;}
+      if(documents.getPhotos().some(photo=>photo.savedTo!==id)||documents.getVideos().some(video=>video.savedTo!==id)){setPhotoStage(true);return;}
       if(head.work.input.draft.customer_id&&!work.getHead()?.work.attempts.some(row=>row.kind==='copy'&&row.state==='committed'&&row.acknowledged)){setCopyStage(true);return;}
       await complete();
     }catch(cause){if(alive.current)setError((cause as Error).message);}finally{if(alive.current)setBusy(false);}

@@ -44,7 +44,7 @@ import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { roles, useTheme } from "@/theme";
 import { canManageAccounts } from "../../../shared/mobile-managed-accounts";
-import { canWorkCallQueue, isAdminAccount, isRestrictedCallRole } from "../../../shared/access-permissions";
+import { canWorkCallQueue, hasMobileRevenueAccess, isAdminAccount, isRestrictedCallRole } from "../../../shared/access-permissions";
 import { Brand } from "./ui";
 
 interface DrawerItem {
@@ -97,7 +97,7 @@ export function ManagementDrawer({
           { id: "call-queue", label: "Gọi khách hàng", route: "/call-queue", icon: PhoneCall, permission: "calls.work" },
           { id: "attendance", label: "Chấm công", route: "/attendance", icon: AlarmClock, permission: null },
           { id: "attendance-history", label: "Lịch sử chấm công", route: "/attendance-history", icon: History, permission: null },
-          { id: "dashboard", label: "Dashboard · Tổng quan", route: "/dashboard", icon: LayoutDashboard, permission: "revenue.read" },
+          { id: "dashboard", label: "Tổng quan", route: "/dashboard", icon: LayoutDashboard, permission: "revenue.read" },
           { id: "notifications", label: "Thông báo công việc", route: "/notifications", icon: Bell, permission: null },
         ],
       },
@@ -127,6 +127,7 @@ export function ManagementDrawer({
         title: "KẾ TOÁN",
         items: [
           { id: "cashbook", label: "Sổ quỹ / Sổ két", route: "/cashbook", icon: Wallet, permission: "finance.read" },
+          { id: "payment-events", label: "Tiền về qua SePay", route: "/payment-events", icon: Wallet, permission: "contracts.read" },
           { id: "staff-sales", label: "Báo cáo doanh thu", route: "/staff-sales", icon: ReceiptText, permission: "revenue.read" },
           { id: "debt-reminders", label: "Gửi nhắc nợ", route: "/debt-reminders", icon: MessageCircle, permission: "contracts.read" },
           { id: "collection-report", label: "Báo cáo nợ chậm", route: "/collection-report", icon: AlertTriangle, permission: "contracts.read" },
@@ -174,6 +175,8 @@ export function ManagementDrawer({
       );
     }
     if (item.id === "integrations" || item.id === "client-errors") return isAdminAccount(session?.user);
+    if (item.id === "dashboard" || item.id === "staff-sales") return hasMobileRevenueAccess(session?.user);
+    if (item.id === "contract-types") return permissions.includes("contracts.read") && permissions.includes("settings.write");
     if (item.id === "call-queue") return canWorkCallQueue(session?.user);
     if (item.id === "staff" || item.id === "shift-registrations" || item.id === "duty-roster") {
       return session?.user.has_hr_position === true && permissions.includes("hr.read");
@@ -331,7 +334,7 @@ export function ManagementDrawer({
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={{ flex: 1, gap: 2 }}>
               <Brand small />
-              <Text style={[styles.brandSubtitle, { color: theme.muted }]}>
+              <Text maxFontSizeMultiplier={1.6} style={[styles.brandSubtitle, { color: theme.muted }]}>
                 HỆ THỐNG QUẢN LÝ
               </Text>
             </View>
@@ -352,39 +355,37 @@ export function ManagementDrawer({
             </Pressable>
           </View>
 
-          <View
-            style={[
-              styles.userBar,
-              { backgroundColor: theme.background, borderColor: theme.border },
-            ]}
-          >
-            <View
-              style={[styles.userAvatar, { backgroundColor: theme.primary }]}
-            >
-              <Text style={styles.userAvatarText}>
-                {(session?.user?.name || "H").charAt(0).toUpperCase()}
-              </Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text
-                numberOfLines={1}
-                style={[styles.userName, { color: theme.text }]}
-              >
-                {session?.user?.name || "Nhân viên"}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[styles.userRole, { color: theme.muted }]}
-              >
-                {userRoleLabel} · {currentStore}
-              </Text>
-            </View>
-          </View>
-
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollList}
           >
+            <View
+              style={[
+                styles.userBar,
+                { backgroundColor: theme.background, borderColor: theme.border },
+              ]}
+            >
+              <View
+                style={[styles.userAvatar, { backgroundColor: theme.primary }]}
+              >
+                <Text maxFontSizeMultiplier={1.4} style={styles.userAvatarText}>
+                  {(session?.user?.name || "H").charAt(0).toUpperCase()}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.userName, { color: theme.text }]}
+                >
+                  {session?.user?.name || "Nhân viên"}
+                </Text>
+                <Text
+                  style={[styles.userRole, { color: theme.muted }]}
+                >
+                  {userRoleLabel} · {currentStore}
+                </Text>
+              </View>
+            </View>
+
             {sections.map((section) => {
               const visibleItems = section.items.filter(hasAccess);
               if (visibleItems.length === 0) return null;
@@ -503,7 +504,7 @@ export function ManagementDrawer({
               ]}
             >
               <KeyRound size={16} color={theme.muted} />
-              <Text style={[styles.footerButtonText, { color: theme.text }]}>
+              <Text maxFontSizeMultiplier={2} style={[styles.footerButtonText, { color: theme.text }]}>
                 Đổi mật khẩu
               </Text>
             </Pressable>
@@ -515,7 +516,7 @@ export function ManagementDrawer({
               ]}
             >
               <LogOut size={16} color={theme.danger} />
-              <Text style={[styles.footerButtonText, { color: theme.danger }]}>
+              <Text maxFontSizeMultiplier={2} style={[styles.footerButtonText, { color: theme.danger }]}>
                 Đăng xuất
               </Text>
             </Pressable>
@@ -566,7 +567,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   userBar: {
-    marginHorizontal: 12,
+    marginHorizontal: 2,
     marginTop: 10,
     marginBottom: 8,
     padding: 10,
@@ -629,11 +630,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   footerButton: {
+    flexShrink: 1,
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
     paddingVertical: 6,
     paddingHorizontal: 6,
   },
-  footerButtonText: { fontSize: 13.5, fontWeight: "600" },
+  footerButtonText: { flexShrink: 1, fontSize: 13.5, fontWeight: "600" },
 });

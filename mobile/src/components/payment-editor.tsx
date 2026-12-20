@@ -16,6 +16,7 @@ import { validateBackfillPayment } from "../../../shared/mobile-backfill";
 import { validDraftTime } from "@himoto/mobile-draft-validation";
 import {
   PAYMENT_PURPOSE_LABELS,
+  defaultCashbookPaymentPurpose,
   paymentImpact,
   type MobileFinanceContext,
   type MobilePaymentInput,
@@ -28,9 +29,13 @@ import {
 } from "@/lib/payment-renewal-form";
 import { PaymentRenewalFields } from "./payment-renewal-fields";
 import { useSession } from "@/providers/session";
+import { haptics } from "@/lib/haptics";
+import { toast } from "./toast";
 import { usePaymentWrite } from "@/hooks/use-payment-write";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
-import { money, useTheme } from "@/theme";
+import { formatMoneyDigits } from "@/lib/write-error";
+import { dateTime, money, useTheme } from "@/theme";
 import {
   Button,
   Card,
@@ -41,10 +46,14 @@ import {
   StateView,
   StatusBadge,
 } from "./ui";
-import { ChoiceField, FormField } from "./form-fields";
+import { CheckboxField, ChoiceField, FormField } from "./form-fields";
 import { KeyboardFormScrollView } from "./keyboard-form-scroll-view";
 import { RentalDateTime } from "./rental-date-time";
 import { ConfirmEdit } from "./editor-sheet";
+import { BillPhoto } from "./bill-photo";
+import { isContractDocumentPhoto } from '../../../shared/contract-photos';
+import { transferQr } from '../../../shared/transfer-qr';
+import { InlineRecordMedia } from "./inline-record-media";
 
 const paymentNow = () =>
   new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
@@ -83,13 +92,17 @@ export function PaymentEditor({
   id,
   backfill = false,
   initialPurpose,
+  fromCashbook = false,
   fromSwap = false,
+  fromContractMenu = false,
   swapId,
 }: {
   id: string;
   backfill?: boolean;
   initialPurpose?: MobilePaymentPurpose;
+  fromCashbook?: boolean;
   fromSwap?: boolean;
+  fromContractMenu?: boolean;
   swapId?:number;
 }) {
   const { session } = useSession();
@@ -106,11 +119,13 @@ export function PaymentEditor({
     );
   return (
     <PaymentForm
-      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}:${swapId??''}`}
+      key={`${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(",")}:${id}:${backfill}:${initialPurpose ?? ""}:${fromCashbook}:${fromContractMenu}:${swapId??''}`}
       id={id}
       backfill={backfill}
       initialPurpose={initialPurpose}
+      fromCashbook={fromCashbook}
       fromSwap={fromSwap}
+      fromContractMenu={fromContractMenu}
       swapId={swapId}
     />
   );
@@ -120,13 +135,17 @@ function PaymentForm({
   id,
   backfill,
   initialPurpose,
+  fromCashbook,
   fromSwap,
+  fromContractMenu,
   swapId,
 }: {
   id: string;
   backfill: boolean;
   initialPurpose?: MobilePaymentPurpose;
+  fromCashbook: boolean;
   fromSwap: boolean;
+  fromContractMenu: boolean;
   swapId?:number;
 }) {
   const theme = useTheme(),
@@ -136,9 +155,7 @@ function PaymentForm({
   );
   const [amount, setAmount] = useState("");
   const [amountTouched, setAmountTouched] = useState(false);
-  const [method, setMethod] = useState<MobileCollectionMethod>(
-    backfill ? "cash" : "transfer",
-  );
+  const [method, setMethod] = useState<MobileCollectionMethod>("cash");
   const [account, setAccount] = useState("");
   const [initialTime] = useState(() => (backfill ? "" : paymentNow()));
   const [paidAt, setPaidAt] = useState(initialTime);
@@ -158,7 +175,7 @@ function PaymentForm({
   const dirty =
     (amountTouched && !!amount) ||
     purpose !== (initialPurpose ?? null) ||
-    method !== (backfill ? "cash" : "transfer") ||
+    method !== "cash" ||
     !!account ||
     paidAt !== initialTime ||
     note !== null ||
@@ -195,12 +212,21 @@ function PaymentForm({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  const pull = usePullToRefresh(async () => {
+    setLocalError("");
+    await query.refetch();
+  });
 
   const data = query.data;
+  const availablePurposes = (data?.purposes ?? []).filter(
+    (p) => !backfill || p !== "renewal",
+  );
+  const preferred = purpose ?? (fromCashbook && data
+    ? defaultCashbookPaymentPurpose(data.rentalRemaining, data.depositHeld) : null);
   const selected: MobilePaymentPurpose =
-    purpose && (!data || data.purposes.includes(purpose))
-      ? purpose
-      : data?.purposes[0] ?? "debt";
+    preferred && (!data || availablePurposes.includes(preferred))
+      ? preferred
+      : availablePurposes[0] ?? "debt";
   const isRefund = isRefundPurpose(selected);
   const effectiveAmount = amountTouched
     ? amount
@@ -240,21 +266,91 @@ function PaymentForm({
     !!action.key ||
     !action.checked ||
     !!action.receipt;
+  const defaultNoteForPurpose = (p: MobilePaymentPurpose, code: string) => {
+    if (p === "debt") return `Thanh toán cho hợp đồng ${code}`;
+    if (p === "deposit") return `Thu cọc hợp đồng_${code}`;
+    if (p === "renewal") return `Gia hạn hợp đồng_${code}`;
+    if (p === "deposit_refund") return `Hoàn cọc hợp đồng_${code}`;
+    if (p === "rental_refund") return `Hoàn tiền thuê hợp đồng_${code}`;
+    return `${PAYMENT_PURPOSE_LABELS[p]} · ${code}`;
+  };
   const effectiveNote =
-    note ??
-    (backfill
-      ? ""
-      : data
-        ? `${PAYMENT_PURPOSE_LABELS[selected]} · ${data.code}`
-        : "");
+    note ?? (backfill ? "" : data ? defaultNoteForPurpose(selected, data.code) : "");
   const available = data?.accounts.filter((row) => row.method === method) ?? [];
   const effectiveAccount =
     account || (available.length === 1 ? `${method}:${available[0].id}` : "");
+  const chosenAccountId = effectiveAccount.includes(":") ? effectiveAccount.split(":")[1] : "";
+  const showInlineQr =
+    !isRefund &&
+    !backfill &&
+    (method === "transfer" || method === "company_transfer") &&
+    Boolean(data && chosenAccountId);
+  const [debtQrRequested, setDebtQrRequested] = useState(false);
+  const [debtPaidBaseline, setDebtPaidBaseline] = useState<number | null>(null);
+  const debtQrEnabled = showInlineQr && selected === "debt" && debtQrRequested;
+  const qrQuery = useQuery({
+    queryKey: ["payment-inline-qr", api?.origin, session?.user.id, id, chosenAccountId],
+    queryFn: ({ signal }) =>
+      api!.contractQr(id, new URLSearchParams(chosenAccountId ? { account_id: chosenAccountId } : {}), signal),
+    enabled: Boolean(api && debtQrEnabled && !action.receipt && !action.key),
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: debtQrEnabled && !action.receipt && !action.key ? 5000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const debtOverpay =
+    selected === "debt" &&
+    data?.rentalRemaining != null &&
+    /^[1-9]\d{0,12}$/.test(effectiveAmount) &&
+    Number(effectiveAmount) > data.rentalRemaining;
 
+  const credited = debtPaidBaseline !== null &&
+    Math.max(data?.rentalPaid ?? 0, qrQuery.data?.paid ?? 0) > debtPaidBaseline;
+  const qrAccount = available.find(row => String(row.id) === chosenAccountId);
+  let qrUrl: string | undefined;
+  let qrMemo: string | undefined;
+  let qrError: string | undefined;
+  if (showInlineQr && data) {
+    try {
+      if (selected === "debt") {
+        const qr = qrQuery.data;
+        if (debtQrEnabled && !credited && !qrQuery.isError && qr?.qrUrl &&
+            /^[1-9]\d{0,12}$/.test(effectiveAmount) && Number(effectiveAmount) <= qr.amount) {
+          const url = new URL(qr.qrUrl);
+          url.searchParams.set("amount", effectiveAmount);
+          qrUrl = url.toString();
+          qrMemo = qr.memo;
+        }
+      } else if (qrAccount && (selected === "renewal" || effectiveAmount)) {
+        let amount = effectiveAmount;
+        if (selected === "renewal") {
+          try {
+            const total = paymentRenewalTotal(paymentRenewalLines(data, picks, renewalDays));
+            amount = total > 0 ? String(total) : "";
+          } catch {
+            amount = "";
+          }
+        }
+        if (amount) {
+          const qr = transferQr({
+            bank_name: qrAccount.bankName,
+            account_number: qrAccount.accountNumber?.replace(/\s/g, ""),
+            owner_name: qrAccount.ownerName,
+          }, { amount, note: defaultNoteForPurpose(selected, data.code) }, data.code);
+          qrUrl = qr.url;
+          qrMemo = qr.content;
+        }
+      }
+    } catch (cause) {
+      qrError = (cause as Error).message;
+    }
+  }
+  const debtQrActive = debtQrEnabled && !qrQuery.isError && qrQuery.data?.configured !== false && Boolean(qrUrl || qrQuery.isFetching);
+  const debtWriteBlocked = selected === "debt" && (credited || debtQrActive);
   function review(at: number) {
     Keyboard.dismiss();
     setLocalError("");
-    if (!data || locked || query.isFetching || query.isError) return;
+    if (!data || locked || query.isFetching || query.isError || debtWriteBlocked) return;
     try {
       if (backfill) validateBackfillPayment(paidAt, backfillConfirmed, at);
       if (!data.canWrite || !data.purposes.includes(selected))
@@ -295,10 +391,11 @@ function PaymentForm({
         );
       if (effectiveNote.trim().length > 2000)
         throw Error("Nội dung thu/chi tối đa 2.000 ký tự.");
+      if (debtOverpay) throw Error('Số tiền vượt công nợ. Chọn khoản thu khác cho phần phát sinh.');
       const impact = paymentImpact(data, selected, Number(recordedAmount));
       if (impact.totalAfter !== null && impact.totalAfter > 9_999_999_999_999)
         throw Error("Tổng hợp đồng sau thu vượt giới hạn lưu trữ.");
-      setConfirm({
+      const input: MobilePaymentInput = {
         revision: data.revision,
         expected_total: data.totalAmount,
         expected_remaining: data.rentalRemaining,
@@ -311,11 +408,23 @@ function PaymentForm({
         ...(swapId===undefined?{}:{vehicle_swap_id:swapId}),
         ...(lines ? { items: lines } : {}),
         ...(impact.overpayment ? { acknowledge_overpayment: true } : {}),
-      });
+      };
+      if (input.purpose === 'debt' && debtWriteBlocked) return;
+      setSavedPurpose(input.purpose);
+      void action.submit(input);
     } catch (cause) {
       setLocalError((cause as Error).message);
     }
   }
+
+  const autoCompletedRef = useRef(false);
+  useEffect(() => {
+    if (!action.receipt || autoCompletedRef.current) return;
+    autoCompletedRef.current = true;
+    haptics.success();
+    toast.success("Đã ghi nhận phiếu thu/chi.");
+    void action.openReceipt();
+  }, [action]);
 
   if (action.receipt) {
     const showPostSaveVat =
@@ -485,13 +594,46 @@ function PaymentForm({
         }}
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching}
+            refreshing={pull.refreshing}
             tintColor={theme.primary}
-            onRefresh={() => {
-              setLocalError("");
-              void query.refetch();
-            }}
+            onRefresh={pull.onRefresh}
           />
+        }
+        footer={
+          <View
+            style={{
+              padding: 14,
+              borderTopWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.surface,
+            }}
+          >
+            <View style={{ maxWidth: 724, width: "100%", alignSelf: "center", gap: 8 }}>
+              {fromContractMenu && <Button size="sm" secondary label="Đóng cửa sổ" disabled={action.busy} onPress={() => router.back()} />}
+              {action.key ? (
+                <Button
+                  label={
+                    action.busy ? "Đang ghi thu/chi" : "Đối chiếu yêu cầu thu/chi"
+                  }
+                  loading={action.busy || action.checking}
+                  disabled={action.busy || action.checking}
+                  onPress={() => setResolving(true)}
+                />
+              ) : (
+                <Button
+                  label={submitLabel}
+                  disabled={
+                    locked ||
+                    query.isError ||
+                    query.isFetching ||
+                    availablePurposes.length === 0 || debtOverpay || debtWriteBlocked ||
+                    (backfill && !backfillConfirmed)
+                  }
+                  onPress={() => review(Date.now())}
+                />
+              )}
+            </View>
+          </View>
         }
       >
         <View
@@ -526,9 +668,23 @@ function PaymentForm({
 
         <Card style={{ gap: 6, padding: 14 }}>
           <KeyValueRow
-            label="Tiền thuê hợp đồng"
+            label={data.billing ? "Tiền thuê và phí đã đến hạn" : "Tiền thuê hợp đồng"}
             value={money(data.totalAmount)}
           />
+          {data.billing && (
+            <>
+              <KeyValueRow
+                label="Kỳ đóng tiền sở hữu"
+                value={`${data.billing.paidPeriods}/${data.billing.periodCount} kỳ · Tổng dự kiến ${money(data.billing.expectedTotal)}`}
+              />
+              {data.billing.nextDueAt && (
+                <KeyValueRow
+                  label="Kỳ đóng tiếp theo"
+                  value={data.billing.nextDueAt.replace("T", " ")}
+                />
+              )}
+            </>
+          )}
           <KeyValueRow
             label="Đã thu tiền thuê"
             value={money(data.rentalPaid)}
@@ -555,7 +711,7 @@ function PaymentForm({
             value={money(data.depositHeld)}
             strong
           />
-          {data.depositRemaining > 0 && (
+          {!fromContractMenu && data.depositRemaining > 0 && (
             <KeyValueRow
               label="Cọc còn thiếu"
               value={money(data.depositRemaining)}
@@ -570,7 +726,7 @@ function PaymentForm({
             />
           )}
           <View style={{ gap: 8, paddingTop: 6 }}>
-            <View style={{ flexDirection: "row", gap: 8 }}>
+            {!fromContractMenu && <View style={{ flexDirection: "row", gap: 8 }}>
               <Button
                 size="sm"
                 secondary
@@ -591,8 +747,12 @@ function PaymentForm({
                   router.push({ pathname: "/contract-telegram/[id]", params: { id } })
                 }
               />
-            </View>
-            {session?.user.permissions.includes("contracts.settle") && (
+            </View>}
+            {!backfill &&
+              swapId === undefined &&
+              (!fromContractMenu || (initialPurpose === "debt" && session?.user.allStoreOperations)) &&
+              session?.user.permissions.includes("contracts.settle") &&
+              (session.user.allStores || data.storeId === session.user.storeId) && (
               <Button
                 size="sm"
                 secondary
@@ -625,25 +785,30 @@ function PaymentForm({
           <InlineError message="Chưa cập nhật được số liệu. Nội dung đang nhập vẫn được giữ; tải lại trước khi xác nhận." />
         )}
 
-        {data.purposes.length > 0 ? (
+        {availablePurposes.length > 0 ? (
           <Card style={{ gap: 14 }}>
-            <ChoiceField
-              label="Nghiệp vụ thu/chi"
-              value={selected}
-              disabled={locked}
-              choices={data.purposes.map((value) => ({
-                value,
-                label: PAYMENT_PURPOSE_LABELS[value],
-              }))}
-              onChange={(value) => {
-                setPurpose(value as MobilePaymentPurpose);
-                setAmount("");
-                setAmountTouched(false);
-                setRenewalPicks(null);
-                setRenewalDays("1");
-                setLocalError("");
-              }}
-            />
+            {(swapId === undefined || availablePurposes.length > 1) && (
+              <ChoiceField
+                label={fromContractMenu ? "Nghiệp vụ" : "Nghiệp vụ thu/chi"}
+                value={selected}
+                disabled={locked}
+                choices={availablePurposes.map((value) => ({
+                  value,
+                  label: PAYMENT_PURPOSE_LABELS[value],
+                }))}
+                onChange={(value) => {
+                  setPurpose(value as MobilePaymentPurpose);
+                  setAmount("");
+                  setAmountTouched(false);
+                  setNote(null);
+                  setRenewalPicks(null);
+                  setRenewalDays("1");
+                  setDebtQrRequested(false);
+                  setDebtPaidBaseline(null);
+                  setLocalError("");
+                }}
+              />
+            )}
             {selected === "extra" && (
               <InfoBanner
                 tone="warning"
@@ -673,20 +838,45 @@ function PaymentForm({
                     ? "Số tiền thực chi / hoàn (VND)"
                     : "Số tiền thực thu (VND)"
                 }
-                value={effectiveAmount}
+                value={formatMoneyDigits(effectiveAmount)}
                 onChangeText={(value) => {
-                  setAmount(value);
+                  setAmount(value.replace(/\D/g, ""));
                   setAmountTouched(true);
                   setLocalError("");
                 }}
                 editable={!locked}
                 keyboardType="number-pad"
-                maxLength={20}
+                maxLength={17}
                 hint={
                   /^[1-9]\d{0,12}$/.test(effectiveAmount)
                     ? `Số tiền: ${money(Number(effectiveAmount))}`
                     : "Nhập số tiền nguyên bằng VND."
                 }
+              />
+            )}
+            {debtOverpay && (
+              <InfoBanner
+                tone="warning"
+                title={`Số tiền vượt công nợ hiện tại (${money(data?.rentalRemaining ?? 0)})`}
+                message="Nếu đây là khoản phí phát sinh thêm (không thuộc công nợ cũ), hãy chuyển nghiệp vụ sang «Thu thêm» để cộng vào tổng hợp đồng."
+              />
+            )}
+            <RentalDateTime
+              label="thực thu/chi"
+              value={paidAt}
+              disabled={locked}
+              onChange={(value) => {
+                setPaidAt(value);
+                setLocalError("");
+              }}
+            />
+            {backfill && (
+              <CheckboxField
+                label="Xác nhận tiền đã thực thu hoặc thực chi"
+                hint="Chỉ tích xác nhận khi giao dịch thu/chi lịch sử này đã thực tế phát sinh."
+                checked={backfillConfirmed}
+                disabled={locked}
+                onChange={setBackfillConfirmed}
               />
             )}
             <ChoiceField
@@ -697,6 +887,8 @@ function PaymentForm({
               onChange={(value) => {
                 setMethod(value as MobileCollectionMethod);
                 setAccount("");
+                setDebtQrRequested(false);
+                setDebtPaidBaseline(null);
                 setLocalError("");
               }}
             />
@@ -717,6 +909,8 @@ function PaymentForm({
               }))}
               onChange={(value) => {
                 setAccount(value);
+                setDebtQrRequested(false);
+                setDebtPaidBaseline(null);
                 setLocalError("");
               }}
               searchable
@@ -727,33 +921,62 @@ function PaymentForm({
                 message="Chưa có tài khoản hoạt động phù hợp với hình thức và cơ sở này."
               />
             )}
-            {backfill && (
-              <ChoiceField
-                label="Xác nhận giao dịch thu chi lịch sử"
-                value={backfillConfirmed ? "yes" : "no"}
-                choices={[
-                  {
-                    value: "no",
-                    label: "Chưa xác nhận khoản tiền đã phát sinh",
-                  },
-                  {
-                    value: "yes",
-                    label: "Xác nhận tiền đã thực thu hoặc thực chi",
-                  },
-                ]}
-                disabled={locked}
-                onChange={(value) => setBackfillConfirmed(value === "yes")}
+            {showInlineQr && selected === "debt" && !debtQrRequested && (
+              <Button secondary label="Tạo mã QR đối soát SePay" disabled={locked || debtOverpay}
+                onPress={() => {
+                  setDebtPaidBaseline(data.rentalPaid);
+                  setDebtQrRequested(true);
+                }}
               />
             )}
-            <RentalDateTime
-              label="thực thu/chi"
-              value={paidAt}
-              disabled={locked}
-              onChange={(value) => {
-                setPaidAt(value);
-                setLocalError("");
-              }}
-            />
+            {debtQrEnabled && qrQuery.isError && <InlineError message={(qrQuery.error as Error).message} />}
+            {debtQrEnabled && qrQuery.data && !qrQuery.data.configured && (
+              <InfoBanner message={qrQuery.data.configurationMessage || 'Tài khoản nhận chưa có cấu hình QR.'} />
+            )}
+            {selected === "debt" && credited && <InfoBanner tone="success" message="Hệ thống đã cập nhật khoản tiền thuê. Mở Thu / Chi để đối chiếu khoản vừa nhận." />}
+            {selected === "debt" && !credited && debtQrActive &&
+              <InfoBanner message="SePay tự ghi khoản thu khi tiền về. Kiểm tra trạng thái ở đây hoặc trong Thu / Chi." />}
+            {qrError && <InlineError message={qrError} />}
+            {qrUrl && (
+              <View style={{ gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.background }}>
+                <Text style={{ color: theme.text, fontSize: 14, fontWeight: "800" }}>
+                  {debtQrEnabled ? 'Mã QR chuyển khoản & đối soát SePay' : 'Mã QR chuyển khoản'}
+                </Text>
+                <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18 }}>
+                  {qrAccount?.label}{"\n"}Nội dung CK: {qrMemo}
+                </Text>
+                <BillPhoto
+                  context="thanh toán"
+                  key={qrUrl}
+                  source={{ uri: qrUrl }}
+                  label="Mã QR chuyển khoản"
+                />
+              </View>
+            )}
+            {debtQrEnabled && !credited && (
+              <View style={{ gap: 8 }}>
+                <Button
+                  size="sm"
+                  secondary
+                  label="Kiểm tra tiền về SePay ngay"
+                  loading={qrQuery.isFetching}
+                  onPress={() => {
+                    void qrQuery.refetch();
+                    void query.refetch();
+                  }}
+                />
+                <Button
+                  size="sm"
+                  secondary
+                  label="Đóng mã QR để ghi nhận thủ công"
+                  disabled={locked}
+                  onPress={() => {
+                    setDebtQrRequested(false);
+                    setDebtPaidBaseline(null);
+                  }}
+                />
+              </View>
+            )}
             <FormField
               label="Nội dung thu/chi"
               value={effectiveNote}
@@ -770,42 +993,47 @@ function PaymentForm({
             </Text>
           </Card>
         )}
+        {!isRefund && (
+          <InlineRecordMedia
+            target={{ entity: "contracts", id: Number(id), kind: "rental", referenceId: Number(id) }}
+            title="Ảnh hợp đồng đã ký & bill chuyển khoản"
+            slotFilter={(s) => isContractDocumentPhoto(s.slot)}
+            allowVideo={false}
+            defaultCollapsed
+            disabled={locked}
+          />
+        )}
+        {fromContractMenu && <Card style={{ gap: 10 }}>
+          <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 16, fontWeight: "700" }}>
+            Lịch sử phiếu Thu / Chi ({data.history.total})
+          </Text>
+          {data.history.rows.length === 0 && <Text style={{ color: theme.muted }}>Chưa có phiếu Thu / Chi được duyệt.</Text>}
+          {(["in", "out"] as const).map(direction => {
+            const rows = data.history.rows.filter(row => row.direction === direction);
+            const count = direction === "in" ? data.historySummary?.incomeCount : data.historySummary?.expenseCount;
+            const sum = direction === "in" ? data.historySummary?.incomeTotal : data.historySummary?.expenseTotal;
+            return <View key={direction} style={{ gap: 8 }}>
+              <Text style={{ color: theme.text, fontWeight: "700" }}>{direction === "in" ? "Phiếu Thu" : "Phiếu Chi"} ({count ?? rows.length}){sum === undefined ? "" : ` · Đã duyệt: ${money(sum)}`}</Text>
+              {rows.map(row => <View key={row.id} style={{ gap: 3 }}>
+                <Text style={{ color: theme.text, fontWeight: "700" }}>#{row.id} · {direction === "out" ? "−" : ""}{money(row.amount)}</Text>
+                {row.status === "cancelled" && <Text style={{ color: theme.danger }}>Đã hủy · Không tính vào tổng đã duyệt</Text>}
+                <Text style={{ color: theme.muted }}>{dateTime(row.paidAt)} · {row.method}</Text>
+                <Text style={{ color: theme.muted }}>{row.account || "Chưa xác định tài khoản"} · {row.actor || "—"}</Text>
+                {!!row.note && <Text style={{ color: theme.text }}>{row.note}</Text>}
+              </View>)}
+            </View>;
+          })}
+          {data.history.pages > 1 && <Button size="sm" secondary label="Xem toàn bộ lịch sử thu / chi" disabled={locked}
+            onPress={() => router.push({ pathname: "/finance/[id]", params: { id } })} />}
+          {data.history.rows.some(row => row.direction === "in" && row.status === "approved" && !row.renewalVersion) &&
+            <Button size="sm" secondary label="Sửa khoản đã thu" disabled={locked}
+              onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "receipts", id } })} />}
+          <Button size="sm" secondary label="Làm mới" disabled={locked} onPress={() => { void query.refetch(); }} />
+          <Button size="sm" secondary label="Mở Sổ quỹ / Sổ két" disabled={locked} onPress={() => router.push("/cashbook")} />
+        </Card>}
       </KeyboardFormScrollView>
 
-      <View
-        style={{
-          padding: 14,
-          borderTopWidth: 1,
-          borderColor: theme.border,
-          backgroundColor: theme.surface,
-        }}
-      >
-        <View style={{ maxWidth: 724, width: "100%", alignSelf: "center" }}>
-          {action.key ? (
-            <Button
-              label={
-                action.busy ? "Đang ghi thu/chi" : "Đối chiếu yêu cầu thu/chi"
-              }
-              loading={action.busy || action.checking}
-              disabled={action.busy || action.checking}
-              onPress={() => setResolving(true)}
-            />
-          ) : (
-            <Button
-              label={submitLabel}
-              disabled={
-                locked ||
-                query.isError ||
-                query.isFetching ||
-                data.purposes.length === 0
-              }
-              onPress={() => review(Date.now())}
-            />
-          )}
-        </View>
-      </View>
-
-      {confirm && (
+      {confirm && !(confirm.purpose === 'debt' && debtWriteBlocked) && (
         <ConfirmEdit
           title="Xác nhận khoản đã thu/chi?"
           message={`${PAYMENT_PURPOSE_LABELS[confirm.purpose]}: ${money(Number(confirm.amount))}. ${methods.find((row) => row.value === confirm.method)?.label} · ${confirmAccount?.label || ""}. Thực hiện lúc ${confirm.paid_at.replace("T", " ")}. Nội dung: ${confirm.note}.${confirm.items?.length ? ` Gia hạn ${confirm.items.length} xe: ${confirm.items.map((line) => { const item = data.renewalItems?.find((r) => r.id === line.item_id); return `${item?.license || line.item_id}: ${line.return_at.replace("T", " ")} · ${money(Number(line.amount))}`; }).join("; ")}.` : ""}${impact?.overpayment ? ` Số thu vượt còn thiếu: ${money(Number(confirm.amount) - (data.rentalRemaining ?? 0))}.` : ""}${impact && impact.totalIncrease > 0 ? ` Tổng hợp đồng tăng ${money(impact.totalIncrease)}, thành ${money(impact.totalAfter)}.` : impact?.overpayment ? " Hợp đồng đã đủ tiền; vẫn ghi thêm khoản thực nhận, không tăng tổng hợp đồng." : ""} Chỉ xác nhận khi tiền đã thực nhận hoặc thực chi đúng như trên.`}
@@ -814,6 +1042,7 @@ function PaymentForm({
           onConfirm={() => {
             const input = confirm;
             setConfirm(null);
+            if (input.purpose === 'debt' && debtWriteBlocked) return;
             setSavedPurpose(input.purpose);
             void action.submit(input);
           }}

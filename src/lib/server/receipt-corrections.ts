@@ -9,7 +9,7 @@ import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {depositReceiptSql} from './contract-deposits';
 import {ContractPaymentError,readPaymentContext} from './contract-payments';
 type DB=Pick<PoolClient,'query'>;
-const eligible=`t.status='approved' AND t.type IN ('in','addon') AND (${depositReceiptSql()} OR t.name IN ('order:rental_fees','order:payment')) AND NOT EXISTS(SELECT 1 FROM himoto.management_contract_payments p WHERE p.transaction_id=t.id AND p.renewal_payload IS NOT NULL)`;
+const eligible=`t.status='approved' AND t.type IN ('in','addon') AND t.payment_method IS DISTINCT FROM 4 AND (${depositReceiptSql()} OR t.name IN ('order:rental_fees','order:payment')) AND NOT EXISTS(SELECT 1 FROM himoto.management_contract_payments p WHERE p.transaction_id=t.id AND p.renewal_payload IS NOT NULL)`;
 const money=(v:unknown)=>typeof v==='string'&&/^(0|[1-9]\d{0,12})$/.test(v);
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const revisionPattern = /^\d{1,20}$/;
@@ -102,7 +102,7 @@ export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAc
   }
   after.push(r);
  }
- if(deposit>Number(input.deposit_amount)||deposit<context.deposit_refunded)throw new ContractPaymentError('Cọc đã thu không được vượt cọc hợp đồng hoặc thấp hơn cọc đã hoàn.',409);
+ if(deposit>Number(input.deposit_amount)||deposit<context.deposit_refunded+(context.deposit_offset??0))throw new ContractPaymentError('Cọc đã thu không được vượt cọc hợp đồng hoặc thấp hơn cọc đã hoàn / đã khấu trừ.',409);
  if(!Number.isSafeInteger(Number(o.pid)+delta)||Number(o.pid)+delta<0||Number(o.pid)+delta>9999999999999)throw new ContractPaymentError('Tổng tiền đã thu không hợp lệ.',409);
  if(!before.length&&Number(input.deposit_amount)===Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0))throw new ContractPaymentError('Tiền cọc và khoản thu chưa thay đổi.');
  payload.management_composer={...composer,draft:{...composer.draft,deposit_amount:input.deposit_amount},receipt_corrections:[...history,{request_id:input.request_id,hash,at:new Date().toISOString(),actor_id:user.id,reason:input.reason,before_deposit:Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0),after_deposit:Number(input.deposit_amount),before,after,inserted_transaction_ids:inserted}]};
@@ -164,8 +164,8 @@ export async function reclassifyReceipt(db: DB, id: number, user: PermissionAcco
   before.remaining === null || !Number.isSafeInteger(agreedDeposit) || deposit > totalReceived) {
   throw new ContractPaymentError('Số tiền gốc chưa khớp. Cần đối chiếu trước khi đổi loại phiếu.', 409);
  }
- if (deposit > agreedDeposit || deposit < before.deposit_refunded) {
-  throw new ContractPaymentError('Cọc đã thu không được vượt cọc hợp đồng hoặc thấp hơn cọc đã hoàn.', 409);
+ if (deposit > agreedDeposit || deposit < before.deposit_refunded + (before.deposit_offset ?? 0)) {
+  throw new ContractPaymentError('Cọc đã thu không được vượt cọc hợp đồng hoặc thấp hơn cọc đã hoàn / đã khấu trừ.', 409);
  }
 
  const name = toDeposit ? 'order:deposit' : 'order:rental_fees';

@@ -1,4 +1,4 @@
-import { FlatList, Text, View } from "react-native";
+import { FlatList, RefreshControl, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import {
   Wallet,
 } from "lucide-react-native";
 import { useSession } from "@/providers/session";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { dateTime, money, useTheme } from "@/theme";
 import {
   Button,
@@ -68,6 +69,7 @@ function FinanceContent({ id }: { id: string }) {
         ? last.history.page + 1
         : undefined,
   });
+  const pull = usePullToRefresh(query.refetch);
 
   if (query.isPending)
     return (
@@ -117,8 +119,8 @@ function FinanceContent({ id }: { id: string }) {
   const approvedOutRows = rows.filter(
     (r) => r.status !== "cancelled" && r.direction === "out",
   );
-  const approvedInTotal = approvedInRows.reduce((sum, r) => sum + r.amount, 0);
-  const approvedOutTotal = approvedOutRows.reduce((sum, r) => sum + r.amount, 0);
+  const approvedInTotal = data.historySummary?.incomeTotal ?? approvedInRows.reduce((sum, r) => sum + r.amount, 0);
+  const approvedOutTotal = data.historySummary?.expenseTotal ?? approvedOutRows.reduce((sum, r) => sum + r.amount, 0);
   const perms = session?.user.permissions ?? [];
   const canSettle = perms.includes("contracts.settle");
   const canCorrectReceipts =
@@ -144,10 +146,7 @@ function FinanceContent({ id }: { id: string }) {
           width: "100%",
           alignSelf: "center",
         }}
-        refreshing={query.isRefetching && !query.isFetchingNextPage}
-        onRefresh={() => {
-          if (!query.isFetching) void query.refetch();
-        }}
+        refreshControl={<RefreshControl {...pull} tintColor={theme.primary} colors={[theme.primary]} />}
         ListHeaderComponent={
           <View style={{ gap: 12 }}>
             <View
@@ -395,7 +394,7 @@ function FinanceContent({ id }: { id: string }) {
             <View style={{ flexDirection: "row", gap: 10 }}>
               <Card style={{ flex: 1, gap: 3, padding: 12 }}>
                 <Text style={{ color: theme.muted, fontSize: 12 }}>
-                  Tổng thu đã duyệt ({approvedInRows.length} phiếu)
+                  Tổng thu đã duyệt ({data.historySummary?.incomeCount ?? approvedInRows.length} phiếu)
                 </Text>
                 <Text
                   style={{
@@ -409,7 +408,7 @@ function FinanceContent({ id }: { id: string }) {
               </Card>
               <Card style={{ flex: 1, gap: 3, padding: 12 }}>
                 <Text style={{ color: theme.muted, fontSize: 12 }}>
-                  Tổng chi đã duyệt ({approvedOutRows.length} phiếu)
+                  Tổng chi đã duyệt ({data.historySummary?.expenseCount ?? approvedOutRows.length} phiếu)
                 </Text>
                 <Text
                   style={{

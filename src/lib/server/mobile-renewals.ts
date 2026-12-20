@@ -39,7 +39,7 @@ export async function mobileRenewalItems(client:PoolClient,id:number,context:Pay
       .filter(item=>backfill||!item.completed_at||context.status==="bad_debt")
       .map(item=>({id:item.item_id,vehicleId:item.vehicle_id,name:item.vehicle_name,license:item.license,revision:item.item_revision,returnAt:item.scheduled_return_at,dailyPrice:item.daily_price,renewalAmount:backfill?null:(activeById.get(item.item_id)?.renewal_amount??item.daily_price??null),startedAt:item.scheduled_start_at,completedAt:item.completed_at}));
   }
-  return context.items.map(item=>({id:item.id,vehicleId:item.vehicle_id,name:item.name,license:item.license,revision:item.revision,returnAt:item.return_at,dailyPrice:item.daily_price,renewalAmount:item.renewal_amount}));
+  return context.items.map(item=>({id:item.id,vehicleId:item.vehicle_id,name:item.name,license:item.license,revision:item.revision,returnAt:item.return_at,startedAt:item.rent_at??null,dailyPrice:item.daily_price,renewalAmount:item.renewal_amount}));
 }
 
 export async function readMobileRenewalPreparation(user: SessionUser, value: string, request: NextRequest): Promise<MobileRenewalPreparation> {
@@ -70,6 +70,8 @@ export async function readMobileRenewalPreparation(user: SessionUser, value: str
         WHERE entity_type='contracts' AND entity_id=$1 AND
           (slot=$2 OR slot LIKE $3 OR regexp_replace(slot,'-extra-[1-9][0-9]{0,14}$','')=$2) LIMIT 1`, [id, slot, `renewal-${nextVersion}-document-%`]);
       const availableItems=await mobileRenewalItems(client,id,context,backfill);
+      const draftRate = Number(composer?.draft?.unit_price ?? composer?.pricing?.unit_price);
+      const unitPrice = Number.isSafeInteger(draftRate) && draftRate > 0 && draftRate <= 9999999999999 ? draftRate : null;
       const closed=Boolean(composer?.lifecycle?.bad_debt_closure||composer?.lifecycle?.payment_closure);
       const blockedReason = mobileRenewalBlockedReason(context, !!composer?.installment_plan,backfill,availableItems.length,closed);
       const term = searchText((params.get("search") ?? "").trim());
@@ -78,7 +80,8 @@ export async function readMobileRenewalPreparation(user: SessionUser, value: str
       const result: MobileRenewalPreparation = {
         id: context.id, code: context.code, status: context.status, storeId: context.store_id, revision: context.revision,
         available: blockedReason === null, blockedReason, nextVersion,...(backfill?{backfill:true as const}:{}),
-        totalAmount: context.total_amount, rentalPaid: context.paid_amount, rentalRemaining: context.remaining,
+        totalAmount: context.total_amount, unitPrice, rentalPaid: context.paid_amount, rentalRemaining: context.remaining,
+        depositPaid: context.deposit_paid, depositHeld: context.deposit_held,
         items: { page, pages, total: items.length, rows: items.slice((page-1)*25, page*25) },
         accounts: (["cash", "transfer", "company_transfer"] as const).flatMap(method => paymentAccounts(context, method).map(account => ({id:account.id,method,label:account.label}))),
         evidence: {requiredForCollection:true,slot,present:!!evidence.rowCount}, revenueSource, observedAt:new Date().toISOString(),

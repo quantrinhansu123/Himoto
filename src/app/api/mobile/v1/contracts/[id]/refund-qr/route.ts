@@ -13,12 +13,14 @@ export const runtime='nodejs';
 export const maxDuration=60;
 export async function POST(request:NextRequest,{params}:{params:Promise<{id:string}>}){
   try{const{user}=await requireMobileSession(request),{id}=await params;
-    if(!/^[1-9]\d{0,14}$/.test(id)||request.nextUrl.search)throw new MobileError('Hợp đồng không hợp lệ.');
+    const decodeOnly=request.nextUrl.search==='?decode=1';
+    if(!/^[1-9]\d{0,14}$/.test(id)||request.nextUrl.search&&!decodeOnly)throw new MobileError('Hợp đồng không hợp lệ.');
     if(!hasPermission(user,'contracts.read')||!hasPermission(user,'contracts.return'))throw new MobileError('Không có quyền đọc QR hoàn cọc.',403,'FORBIDDEN');
     await withMobileData(user,'',async()=>{if(!(await himotoPool.query('SELECT id FROM himoto.orders WHERE id=$1 AND deleted_at IS NULL',[Number(id)])).rowCount)throw new MobileError('Hợp đồng ngoài phạm vi tài khoản.',404,'NOT_FOUND');});
     limitPhotoOcr(user.id);const image=await readPhotoBody(request);
     const decoded=await sharp(image.data,{limitInputPixels:20000000}).rotate().resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
     const qr=jsQR(new Uint8ClampedArray(decoded.data),decoded.info.width,decoded.info.height,{inversionAttempts:'attemptBoth'}),fields=qr?parseRefundQr(qr.data):undefined;
+    if(decodeOnly)return mobileJson({fields:fields??{},warnings:[]});
     let ai:Awaited<ReturnType<typeof extractPhoto>>|undefined;const warnings:string[]=[];
     try{ai=await extractPhoto('refund_qr',image.mimeType,image.data,request.signal);}catch{warnings.push('Chưa đọc được chữ trên ảnh. Kiểm tra và nhập thêm tên người nhận nếu cần.');}
     return mobileJson({fields:combineRefundRecipient(fields,ai?.fields??{}),warnings});

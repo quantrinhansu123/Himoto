@@ -5,6 +5,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import type {MobileVehicleStatusInput} from '../../../shared/mobile-vehicle-status';
 import {vehicleProfileOperations} from '../../../shared/mobile-vehicles';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import {useSession} from '@/providers/session';
 
 export function useVehicleStatusWrite(id:string,dirty:boolean) {
@@ -36,14 +37,28 @@ export function useVehicleStatusWrite(id:string,dirty:boolean) {
   async function submit(input:MobileVehicleStatusInput&{review_snapshot:string}) {
     if(!api||!scope||!checked||pending.length||running.current)return;
     running.current=true;setBusy(true);setError('');
+    let reservedKey:string|null=null;
     try{
       const saved=await pendingWrites.reserveExclusive(scope,operation,vehicleProfileOperations(id),()=>uuid.v4().toLowerCase());
       if(!alive.current)return;
       setPending([{operation:saved.operation,key:saved.key}]);
       if(!saved.created)return;
-      await api.recordVehicleStatus(id,input,saved.key);
-      if(alive.current){for(const queryKey of [['record'],['catalogue'],['vehicle-profile'],['vehicle-history'],['vehicle-status-preparation'],['fleet-inventory']])void cache.invalidateQueries({queryKey});open(saved.key);}
-    }catch(cause){if(alive.current)setError((cause as Error).message);}
+      reservedKey=saved.key;
+      const result=await api.recordVehicleStatus(id,input,saved.key);
+      await pendingWrites.complete(scope,operation,saved.key).catch(()=>{});
+      if(alive.current){
+        setPending([]);
+        for(const queryKey of [['record'],['catalogue'],['vehicle-profile'],['vehicle-history'],['vehicle-status-preparation'],['fleet-inventory']])void cache.invalidateQueries({queryKey});
+        disablePrevention();
+        if(result?.draft?.id)router.replace({pathname:'/draft/[id]',params:{id:String(result.draft.id)}});
+        else router.replace({pathname:'/vehicle/[id]',params:{id}});
+      }
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){
+        if(alive.current)setPending([]);
+      }
+      if(alive.current)setError((cause as Error).message);
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   return{checked,checking,busy,pending,error,exit,check,submit,open,account,dismissExit:()=>setExit(null),

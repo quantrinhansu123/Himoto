@@ -1,12 +1,12 @@
-import type {MobileCollectionMethod,MobileWriteReceipt} from './mobile-contract';
-import {isMobileReturnSettlementPreview,type MobileReturnSettlementInput,type MobileReturnSettlementPreview} from './mobile-return-settlement';
+import type {MobileWriteReceipt} from './mobile-contract';
+import {isMobileReturnSettlementPreview,type MobileReturnReceiptMethod,type MobileReturnSettlementInput,type MobileReturnSettlementPreview} from './mobile-return-settlement';
 
 export interface MobileReturnRecordInput extends MobileReturnSettlementInput {settlement_snapshot:string}
 export interface MobileReturnReceipt extends MobileWriteReceipt {
   requestId:string;review:MobileReturnSettlementPreview;recordedAt:string;
   returnedItems:{id:number;vehicleId:number;revision:string;returnedAt:string}[];
   transactions:{id:number;requestId:string;revision:string;paymentRevision:string;kind:MobileReturnSettlementPreview['payments'][number]['kind'];
-    amount:number;method:MobileCollectionMethod;accountId:number;paidAt:string}[];
+    amount:number;method:MobileReturnReceiptMethod;accountId:number;paidAt:string}[];
   itemsCurrent:boolean;paymentsCurrent:boolean;contractCurrent:boolean;current:boolean;
 }
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);

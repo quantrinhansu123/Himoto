@@ -1,5 +1,7 @@
 /** Public mobile API v1. This module must have no server or framework dependencies. */
 import type { MobileContractMonitoring, MobileContractScope } from "./mobile-contract-workspaces";
+import type { ContractRentalPeriod } from "./contract-rental-periods";
+import type { MobileHistoryCashflow } from './mobile-contract-history';
 export type CatalogueKind = "vehicles" | "contracts" | "customers";
 export interface MobileUser {
   id: number;
@@ -12,6 +14,8 @@ export interface MobileUser {
   allowedStores?: {id:number;name:string}[];
   allStoresRead?: boolean;
   allContractsRead?: boolean;
+  allStoreOperations?: boolean;
+  scopeAllRevenue?: boolean;
   has_hr_position?: boolean;
 }
 export interface MobileSession {
@@ -25,6 +29,13 @@ export interface MobileSession {
 export interface MobileStore {
   id: number;
   name: string;
+}
+export interface ContractRowMenuItem {
+  key: 'view' | 'telegram' | 'print' | 'qr' | 'reminder' | 'payment' | 'handover' | 'continue-reservation'
+    | 'return' | 'mark-bad-debt' | 'close-bad-debt' | 'renew' | 'vehicle' | 'battery'
+    | 'ownership-terms' | 'approve' | 'approve-draft' | 'edit' | 'rental-terms' | 'delete';
+  label: string;
+  blockedReason?: string;
 }
 export interface MobileRecord {
   id: number;
@@ -51,6 +62,7 @@ export interface MobileRecord {
   customerNote?: string;
   monitoring?: MobileContractMonitoring;
   reminderEligible?: boolean;
+  contractMenu?: ContractRowMenuItem[];
   /** Safe display metadata projected to match Web ManagementMobileList cards (no PII/coordinates). */
   approvedAt?: string;
   holdUntil?: string;
@@ -161,6 +173,10 @@ export interface MobileContractIssueInput {
   acknowledge_reservation_overlap?: true;
 }
 export interface MobileContractDetail {
+  rentalPeriods?: ContractRentalPeriod[];
+  platePhotos?: { vehicleId: string; label: string }[];
+  canEditRentalTerms?: boolean;
+  costCashflow?: MobileHistoryCashflow[];
   id: number;
   code: string;
   status: string;
@@ -171,6 +187,7 @@ export interface MobileContractDetail {
   rentalType: string;
   contractTypeName: string;
   ownershipTermMonths: string;
+  ownershipDailyAmount?: number | null;
   signedOn: string;
   createdOn: string;
   customerSource: string;
@@ -183,7 +200,9 @@ export interface MobileContractDetail {
   startDate: string;
   endDate: string;
   totalAmount: number | null;
+  rentalFee?: number | null;
   paidAmount: number | null;
+  returnAdjustmentAmount?: number | null;
   depositAmount: number | null;
   depositPaid: number | null;
   depositRefunded: number | null;
@@ -196,6 +215,9 @@ export interface MobileContractDetail {
   hasBillingPlan: boolean;
   billingNextDueAt: string;
   billingDueAmount: number | null;
+  billingExpectedTotal?: number | null;
+  billingPaidPeriods?: number | null;
+  billingPeriodCount?: number | null;
   billingOverdueAt: string;
   holdUntil: string;
   heldAt: string;
@@ -206,6 +228,7 @@ export interface MobileContractDetail {
   paymentMismatch: boolean;
   receiptsPaid: number | null;
   receipts: {
+    receiptCount?: number;
     received: number;
     spent: number;
     rentalReceived: number;
@@ -224,6 +247,10 @@ export interface MobileContractDetail {
     phone: string;
     email: string;
     address: string;
+    customerType?: string;
+    nationality?: string;
+    contactChannel?: string;
+    contactDetail?: string;
     idCard: string;
     idCardIssuedOn: string;
     idCardIssuedBy: string;
@@ -249,6 +276,7 @@ export interface MobileContractDetail {
     rentAt: string;
     returnAt: string;
     completedAt: string;
+    swappedAt?: string;
   }[];
 }
 export interface MobileContractPreparation {
@@ -278,6 +306,7 @@ export interface MobileContractPreparation {
   expectedRentalMethod?: string;
   expectedDepositMethod?: string;
   extraChargesTotal?: number;
+  expectedCharges?: NonNullable<MobileContractDraft['extra_charges']>;
 }
 
 export interface MobileDraftRelative {
@@ -410,6 +439,7 @@ export interface MobileDraftCustomer {
   id: number;
   storeId: number | null;
   storeName: string;
+  firstRentalStoreName?: string;
   status: string;
   details: MobileDraftCustomerDetails;
   relatives: [MobileDraftRelative, MobileDraftRelative];

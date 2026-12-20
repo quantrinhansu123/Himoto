@@ -13,7 +13,7 @@ import {contractVehicleLabelSource} from './contract-vehicle-reads';
 import {parsePhotoTarget,requireContractPhotoSlot,RecordPhotoError,validatePhotoBytes} from './record-photos';
 import {MobileError} from './mobile-session';
 import {contractRenewalMediaVersions} from './contract-renewal-version';
-import {isMobileMediaIdentity,isMobileMediaSlot,isMediaRevision,isMobileRecordMedia,isMobileMediaSlotInfo,isMobileMediaTargets,mediaSlotPattern,
+import {DRAFT_PHOTO_REVIEW_LIMIT,isMobileMediaIdentity,isMobileMediaSlot,isMediaRevision,isMobileRecordMedia,isMobileMediaSlotInfo,isMobileMediaTargets,isMobileMediaReceipt,matchesMobileMediaTarget,mediaSlotPattern,
   type MobileMediaIdentity,type MobileMediaTarget,type MobileMediaPhoto,type MobileMediaSlot,type MobileRecordMedia,type MobileMediaSlotInfo,type MobileMediaTargets} from '../../../shared/mobile-record-media';
 
 type Database=Pick<PoolClient,'query'>;
@@ -227,6 +227,48 @@ export function mapMediaPhoto(target:MobileMediaIdentity,row:Record<string,unkno
 const photoSql='SELECT slot,xmin::text AS revision,mime_type,updated_at,COALESCE(storage_bytes,octet_length(data)) AS byte_count,'+
   '(data IS NOT NULL) AS has_data,(cloudinary_public_id IS NOT NULL AND cloudinary_cloud_name IS NOT NULL) AS has_cloud,(object_bucket IS NOT NULL AND object_key IS NOT NULL AND object_etag IS NOT NULL) AS has_object '+
   'FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2';
+export async function reviewMobileDraftPhotos(user:SessionUser,id:string,slots:unknown) {
+  const rental=parseMobileMediaTarget({entity:'contracts',id,kind:'rental',referenceId:id});
+  if(!Array.isArray(slots)||!slots.length||slots.length>DRAFT_PHOTO_REVIEW_LIMIT||new Set(slots).size!==slots.length)
+    throw new MobileError('Danh sách ô ảnh không hợp lệ.',400,'INVALID_MEDIA_TARGET');
+  const targets=slots.map((slot:unknown)=>{
+    if(typeof slot!=='string'||/-video-[1-3]$/.test(slot))throw new MobileError('Chỉ đối chiếu ô ảnh hợp đồng.',400,'INVALID_MEDIA_TARGET');
+    const plate=/^plate-([1-9]\d{0,14})(?:-extra-\d+)?$/.exec(slot);
+    const target:MobileMediaIdentity=plate?{...rental,kind:'plate',referenceId:Number(plate[1])}:rental;
+    requireMobileMediaWrite(user,target,slot);
+    parsePhotoTarget('contracts',id,slot);
+    return {slot,target};
+  });
+  return withMobileMedia(user,rental,async db=>{
+    const prepared=new Map<number,MobileMediaTarget>();
+    const base=await readMediaTarget(db,rental);
+    const photos=new Map((await db.query(photoSql+' AND slot=ANY($3::text[])',['contracts',rental.id,slots])).rows.map(row=>[String(row.slot),row]));
+    const receipts=new Map<string,unknown>((await db.query(
+      `SELECT DISTINCT ON (m.proof->>'slot') m.proof->>'slot' AS slot,m.proof
+        FROM himoto.management_mobile_record_media m
+        JOIN himoto.management_mobile_requests r USING (user_id,request_id)
+        JOIN himoto.management_record_photos p ON p.entity_type=m.entity_type AND p.entity_id=m.entity_id
+          AND p.slot=m.proof->>'slot' AND p.xmin::text=m.proof->>'photoRevision'
+        WHERE m.user_id=$1 AND m.entity_type='contracts' AND m.entity_id=$2
+          AND p.slot=ANY($3::text[]) AND r.operation=$4 AND r.resource_id=$2
+          AND r.resource_revision=m.proof->>'revision' AND m.request_id::text=m.proof->>'requestId'
+        ORDER BY m.proof->>'slot', r.created_at DESC`,[user.id,rental.id,slots,`media.contract:${rental.id}`])).rows.map(row=>[String(row.slot),row.proof]));
+    const observedAt=new Date().toISOString();
+    const result=[];
+    for(const {slot,target} of targets){
+      let snapshot=target.kind==='rental'?base:prepared.get(target.referenceId);
+      if(!snapshot){snapshot=await readMediaTarget(db,target);prepared.set(target.referenceId,snapshot);}
+      const row=photos.get(slot),proof=receipts.get(slot),photo=row?mapMediaPhoto(target,row):null;
+      const review={target:snapshot,slot,label:mediaPhotoLabel(target,slot),photo,nextSlot:null,observedAt};
+      if(!isMobileMediaSlotInfo(review))throw new MobileError('Ô ảnh cần đối chiếu lại.',409,'MEDIA_REVIEW_REQUIRED');
+      const receipt=isMobileMediaReceipt(proof)&&proof.actorId===user.id&&matchesMobileMediaTarget(proof.target,target)
+        &&proof.target.snapshot===snapshot.snapshot&&photo?.readable&&photo.revision===proof.photoRevision&&photo.bytes===proof.bytes
+        ?{...proof,replayed:true}:null;
+      result.push({review,receipt});
+    }
+    return result;
+  });
+}
 export async function readMobileRecordMedia(user:SessionUser,raw:Params,request:NextRequest):Promise<MobileRecordMedia> {
   const target=parseMobileMediaTarget(raw);requireMedia(user,target);
   const p=request.nextUrl.searchParams,page=p.get('page')??'1';

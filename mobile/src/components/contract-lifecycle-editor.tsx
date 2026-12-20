@@ -14,7 +14,8 @@ import { useSession } from '@/providers/session';
 import { dateTime, money, useTheme } from '@/theme';
 import { contextualStatusLabel } from '@/lib/catalogue-config';
 import { Button, Card, InlineError, KeyValueRow, StateView, StatusBadge } from './ui';
-import { ChoiceField, FormField } from './form-fields';
+import { CheckboxField, FormField } from './form-fields';
+import { addRentalMonths } from '../../../shared/rental-calendar';
 import { RentalDateTime } from './rental-date-time';
 import { ConfirmEdit } from './editor-sheet';
 import { DraftVehiclePicker } from './draft-pickers';
@@ -29,7 +30,7 @@ const descriptions: Record<MobileLifecycleAction, string> = {
   resume: 'Tiếp tục chính hợp đồng này. Chọn đủ xe đang rảnh và đối chiếu lịch còn lại. Giữ nợ/cọc/lịch sử cũ; dời các kỳ chưa phát sinh theo thời gian bảo lưu.',
   complete_hold: 'Hoàn thành và dừng theo dõi khoản không thu hồi. Phần còn thiếu được ghi là tổn thất công nợ, không tạo phiếu thu/chi và không cộng vào doanh thu thực thu. Tiền đã thu/hoàn và cọc giữ theo lịch sử.',
 };
-export function ContractLifecycleEditor({ id, initialAction }: { id: string; initialAction?: 'close_bad_debt' | 'mark_bad_debt' }) {
+export function ContractLifecycleEditor({ id, initialAction }: { id: string; initialAction?: MobileLifecycleAction }) {
   const write = useContractLifecycleWrite(id), theme = useTheme(), { session } = useSession(), scroll = useRef<ScrollViewInstance>(null);
   const [dirty, setDirty] = useState(false), [exit, setExit] = useState<(() => void) | null>(null), [confirm, setConfirm] = useState<MobileLifecycleInput | null>(null), [reload, setReload] = useState(false), [formVersion, setFormVersion] = useState(0), [eventCount, setEventCount] = useState(50);
   const disablePrevention = usePreventRemove(write.busy || dirty && !write.proof, ({ repeat }) => setExit(() => repeat));
@@ -58,7 +59,7 @@ export function ContractLifecycleEditor({ id, initialAction }: { id: string; ini
         {context && <>
           <Card style={{ gap: 10 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800' }}>{context.code}</Text>
+              <Text selectable style={{ ...text, fontSize: 20, fontWeight: '800', flex: 1 }}>{context.code}</Text>
               <StatusBadge status={context.status === 'renting' && context.overdue ? 'overdue' : context.status} label={contextualStatusLabel('contracts', context.status === 'renting' && context.overdue ? 'overdue' : context.status)} />
             </View>
             <View style={{ gap: 2 }}>
@@ -74,12 +75,12 @@ export function ContractLifecycleEditor({ id, initialAction }: { id: string; ini
             {context.status === 'reserved' && <Text style={{ ...text, color: context.holdExpired ? theme.danger : theme.muted }}>{context.holdExpired ? 'Hết hạn bảo lưu. Chờ xác nhận tiếp tục thuê hoặc hoàn thành.' : 'Dừng phát sinh kỳ mới; nợ và cọc trước bảo lưu được giữ.'}</Text>}
           </Card>
           {context.items.map(i => <Card key={i.id} style={{ gap: 4 }}><KeyValueRow label={`${i.license || i.name} · lượt #${i.id}`} value={i.reconciled ? 'Đã gỡ giữ xe' : i.completedAt ? `Đã trả: ${dateTime(i.completedAt)}` : `Hẹn trả: ${dateTime(i.endsAt || '')}`} emphasize={!i.completedAt && !i.reconciled} /></Card>)}
-          {!write.entry && context.actions.length > 0 && <LifecycleActionForm key={formVersion} id={id} context={context} initialAction={initialAction} disabled={disabled} onDirty={() => setDirty(true)} onReview={setConfirm} />}
+          {!write.entry && context.actions.length > 0 && <LifecycleActionForm key={formVersion} id={id} context={context} initialAction={initialAction} disabled={disabled} onDirty={() => setDirty(true)} onReview={input => { void write.save(input); }} />}
           {(context.status === 'bad_debt' || Boolean(context.badDebtClosedAt)) && !context.allReturned && session?.user.permissions.includes('contracts.return') && <Button secondary label="Thu hồi xe nợ xấu" disabled={write.busy} onPress={() => router.push({ pathname: '/recovery-editor/[id]', params: { id } })} />}
           {context.status === 'bad_debt' && !context.allReturned && session?.user.permissions.includes('contracts.settle') && <Button label="Đóng hợp đồng nợ xấu (kể cả xe còn ở khách)" disabled={write.busy} onPress={() => router.push({ pathname: '/contract-operation/[action]/[id]', params: { action: 'payment_settlement', id, mode: 'close_unpaid' } })} />}
           {session?.user.permissions.some(p => p === 'finance.read' || p === 'finance.write') && <Button secondary label="Thu / chi và xử lý cọc" disabled={write.busy} onPress={() => router.push({ pathname: '/finance/[id]', params: { id } })} />}
           <Button secondary label="Gửi Telegram hợp đồng" disabled={write.busy} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
-          {!write.entry && <Button secondary label="Làm mới tình trạng hợp đồng" disabled={write.busy || write.query.isFetching} onPress={() => setReload(true)} />}
+          {!write.entry && <Button secondary label="Làm mới tình trạng hợp đồng" disabled={write.busy || write.query.isFetching} onPress={() => { void write.query.refetch().then(result => { if (result.data?.context) { setDirty(false); setFormVersion(v => v + 1); } }); }} />}
           <Text accessibilityRole="header" style={{ ...text, fontSize: 18, fontWeight: '700' }}>Lịch sử trạng thái</Text>
           {context.events.length ? context.events.slice(-eventCount).reverse().map((e, i) => <Card key={`${e.recordedAt}:${i}`} style={{ gap: 6 }}>
             <Text style={{ ...text, fontWeight: '700' }}>{e.label} · {e.actorName || `#${e.actorId}`}</Text>
@@ -99,9 +100,11 @@ export function ContractLifecycleEditor({ id, initialAction }: { id: string; ini
     {exit && <ConfirmEdit title={write.busy ? 'Đang ghi nhận tình trạng' : 'Rời màn tình trạng hợp đồng?'} message={write.busy ? 'Chờ máy chủ xác nhận trước khi rời.' : 'Nội dung chưa gửi sẽ mất. Mã đã gửi được giữ để đối chiếu trong Tài khoản.'} confirmLabel="Rời màn tình trạng" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) exit(); }} />}
   </SafeAreaView>;
 }
-function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, onReview }: { id: string; context: MobileLifecycleContext; initialAction?: 'close_bad_debt' | 'mark_bad_debt'; disabled: boolean; onDirty: () => void; onReview: (input: MobileLifecycleInput) => void }) {
+function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, onReview }: { id: string; context: MobileLifecycleContext; initialAction?: MobileLifecycleAction; disabled: boolean; onDirty: () => void; onReview: (input: MobileLifecycleInput) => void }) {
   const { api, session } = useSession(), theme = useTheme();
-  const [action, setAction] = useState<MobileLifecycleAction | ''>(() => initialAction && context.actions.some(item => item.action === initialAction) ? initialAction : ''), [at, setAt] = useState(now), [holdUntil, setHoldUntil] = useState(''), [resumeEnd, setResumeEnd] = useState(context.suggestedResumeEnd || ''), [note, setNote] = useState(''), [confirmed, setConfirmed] = useState(false), [vehicles, setVehicles] = useState<MobileDraftVehicle[]>([]), [picker, setPicker] = useState(false), [error, setError] = useState('');
+  const [action, setAction] = useState<MobileLifecycleAction | ''>(() => initialAction && context.actions.some(item => item.action === initialAction) ? initialAction : '');
+  const [holdUntil, setHoldUntil] = useState(() => initialAction === 'update_hold' ? context.holdUntil || '' : '');
+  const [at, setAt] = useState(now), [resumeEnd, setResumeEnd] = useState(context.suggestedResumeEnd || ''), [note, setNote] = useState(''), [confirmed, setConfirmed] = useState(false), [vehicles, setVehicles] = useState<MobileDraftVehicle[]>([]), [picker, setPicker] = useState(false), [error, setError] = useState('');
   const previewInput = useDebouncedValue(JSON.stringify({ at, ...(resumeEnd ? { resume_end: resumeEnd } : {}) }));
   const preview = useQuery({ queryKey: ['lifecycle-preview', api?.origin, session?.user.id, id, context.revision, previewInput], queryFn: ({ signal }) => api!.lifecyclePreview(id, JSON.parse(previewInput), signal), enabled: !!api && action === 'resume' && validDraftTime(at) && (!resumeEnd || validDraftTime(resumeEnd)), retry: false, staleTime: 0, gcTime: 0 });
   const inventory = useQuery({ queryKey: ['lifecycle-inventory', api?.origin, session?.user.id, id, context.revision], queryFn: ({ signal }) => api!.lifecycleInventory(id, 'page=1', signal), enabled: !!api && action === 'resume', retry: false, staleTime: 0, gcTime: 0 });
@@ -115,10 +118,14 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
       return;
     }
     changed(() => {
+      const currentNow = now();
       setAction(next);
-      setAt(now());
+      setAt(currentNow);
+      setNote('');
+      setVehicles([]);
       setConfirmed(false);
       setHoldUntil(next === 'update_hold' ? context.holdUntil || '' : '');
+      setResumeEnd(next === 'resume' ? (context.suggestedResumeEnd || addRentalMonths(currentNow, 1) || '') : '');
     });
   }
   const currentPreview = preview.data?.at === at && (!resumeEnd || preview.data?.end === resumeEnd) && preview.data?.revision === context.revision;
@@ -128,11 +135,13 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
     if (action === 'resume' && (vehicles.length !== context.resumeVehicleCount || !currentPreview || preview.isFetching || preview.isError || inventory.isError)) { setError('Chọn đủ xe và kiểm tra lịch thuê lại trước khi xác nhận.'); return; }
     onReview({ action: action as MobileLifecycleAction, revision: context.revision, at, note: note.trim(), confirmed: true, ...(['hold', 'update_hold'].includes(action) ? { hold_until: holdUntil } : {}), ...(action === 'resume' ? { vehicle_ids: vehicles.map(v => Number(v.id)), resume_end: preview.data!.end } : {}) });
   }
+  const canCloseUnpaid = context.status === 'bad_debt' && !context.allReturned && Boolean(session?.user.permissions.includes('contracts.settle'));
+  const visibleActions = context.actions.filter(a => !(canCloseUnpaid && a.action === 'close_bad_debt' && !a.enabled));
   return <Card style={{ gap: 16 }}>
     <View style={{ gap: 10 }}>
       <Text accessibilityRole="header" style={{ ...text, fontSize: 17, fontWeight: '800' }}>Thao tác tình trạng hợp đồng</Text>
       <View style={{ gap: 10 }}>
-        {context.actions.map(a => {
+        {visibleActions.map(a => {
           const isSelected = action === a.action;
           const isMarkBadDebt = a.action === 'mark_bad_debt';
           const isPrimaryAction = a.action === 'close_bad_debt' || a.action === 'resume';
@@ -164,9 +173,12 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
         <CollapsibleList title="Danh sách xe thuê lại" count={vehicles.length} summary={`Đã chọn ${vehicles.length} xe`}>
           {vehicles.map(v => <View key={v.id} style={{ gap: 8 }}><Text style={text}>#{v.id} · {v.license} · {v.name}</Text><Button secondary danger label={`Bỏ xe thuê lại ${v.license}`} disabled={disabled} onPress={() => changed(() => setVehicles(rows => rows.filter(r => r.id !== v.id)))} /></View>)}
         </CollapsibleList>
-        <Button secondary label="Chọn xe đang rảnh để thuê lại" disabled={disabled || inventory.isPending || inventory.isError || vehicles.length >= context.resumeVehicleCount} onPress={() => setPicker(true)} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Button size="sm" secondary label="Chọn xe đang rảnh để thuê lại" disabled={disabled || inventory.isPending || inventory.isError || vehicles.length >= context.resumeVehicleCount} onPress={() => setPicker(true)} />
+          <Button size="sm" secondary label="Tải lại kho xe" loading={inventory.isFetching} disabled={disabled} onPress={() => void inventory.refetch()} />
+        </View>
         {inventory.isPending && <Text style={muted}>Đang tải kho xe…</Text>}
-        {inventory.isError && <><InlineError message={inventory.error.message} /><Button secondary label="Tải lại kho xe" disabled={disabled} onPress={() => void inventory.refetch()} /></>}
+        {inventory.isError && <InlineError message={inventory.error.message} />}
         {preview.isFetching && <Text style={muted}>Đang tính lịch còn lại…</Text>}
         {preview.isError && <><InlineError message={preview.error.message} /><Button secondary label="Tính lại lịch thuê" disabled={disabled} onPress={() => void preview.refetch()} /></>}
         {currentPreview && preview.data && <>
@@ -178,10 +190,10 @@ function LifecycleActionForm({ id, context, initialAction, disabled, onDirty, on
         </>}
       </>}
       <FormField label="Lý do / nội dung đối chiếu trạng thái" value={note} multiline maxLength={1000} editable={!disabled} onChangeText={v => changed(() => setNote(v))} hint="Không bắt buộc; ghi nội dung thực tế để giữ trong lịch sử." />
-      <ChoiceField label="Xác nhận đã đối chiếu thực tế" value={confirmed ? 'yes' : 'no'} disabled={disabled} choices={[{ value: 'no', label: 'Chưa xác nhận' }, { value: 'yes', label: action === 'complete_hold' ? 'Đã đối chiếu tổn thất công nợ và đồng ý hoàn thành' : action === 'close_bad_debt' ? 'Đã nhận đủ xe; khoản chưa thanh toán tiếp tục theo dõi và thu hồi' : 'Đã đối chiếu tình trạng xe, tiền và lịch thuê' }]} onChange={v => changed(() => setConfirmed(v === 'yes'))} />
+      <CheckboxField label={action === 'complete_hold' ? 'Đã đối chiếu tổn thất công nợ và đồng ý hoàn thành' : action === 'close_bad_debt' ? 'Đã nhận đủ xe; khoản chưa thanh toán tiếp tục theo dõi và thu hồi' : 'Đã đối chiếu tình trạng xe, tiền và lịch thuê'} checked={confirmed} disabled={disabled} onChange={v => changed(() => setConfirmed(v))} />
       {!!error && <InlineError message={error} />}
       <Button danger={selectedAction.action === 'mark_bad_debt'} label={selectedAction.action === 'mark_bad_debt' ? 'Xác nhận chuyển sang Nợ xấu' : 'Kiểm tra thao tác tình trạng'} disabled={disabled || !selectedAction.enabled} onPress={review} />
     </View>}
-    {picker && inventory.data && <DraftVehiclePicker lifecycleId={id} stores={inventory.data.stores} initialStore="" selectedIds={vehicles.map(v => v.id)} onClose={() => setPicker(false)} onPick={v => { changed(() => { setVehicles(rows => rows.some(r => r.id === v.id) ? rows : [...rows, v]); }); setPicker(false); }} />}
+    {picker && inventory.data && <DraftVehiclePicker lifecycleId={id} stores={inventory.data.stores} initialStore="" monthly={context.ownership} rentalWindow={validDraftTime(at) && validDraftTime(resumeEnd) && resumeEnd > at ? { startsAt: at, endsAt: resumeEnd } : undefined} selectedIds={vehicles.map(v => v.id)} onClose={() => setPicker(false)} onPick={v => { changed(() => { setVehicles(rows => rows.some(r => r.id === v.id) ? rows : [...rows, v]); }); setPicker(false); }} />}
   </Card>;
 }

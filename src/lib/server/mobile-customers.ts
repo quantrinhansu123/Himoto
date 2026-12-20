@@ -297,7 +297,7 @@ export async function readMobileCustomerDetail(
         c.store_id,COALESCE(s.store_name,'') AS store_name,c.status,c.warning,c.driver_license_number,
         c.driver_license_issued_on::text AS driver_license_issued_on,c.id_card_issued_on::text AS id_card_issued_on,
         c.id_card_issued_by,c.relatives,c.xmin::text AS revision,
-        (SELECT count(*)::int FROM himoto.orders o WHERE o.customer_id=c.id AND o.deleted_at IS NULL) AS contract_count
+        (SELECT count(*)::int FROM himoto.orders o WHERE o.customer_id=c.id AND o.deleted_at IS NULL AND o.order_status <> 'draft') AS contract_count
        FROM himoto.customers c
        LEFT JOIN himoto.store_directory() s ON s.id=c.store_id
        WHERE c.id=$1`,

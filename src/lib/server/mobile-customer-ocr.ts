@@ -9,7 +9,7 @@ import {PhotoOcrError,limitPhotoOcr,extractPhoto} from './photo-ocr';
 import {CUSTOMER_OCR_KINDS,isOcrRequestId,isMobileCustomerOcr,type CustomerOcrKind,type MobileCustomerOcr} from '../../../shared/mobile-customer-ocr';
 
 export async function readMobileCustomerOcr(user:SessionUser,request:NextRequest):Promise<MobileCustomerOcr> {
-  if(!hasPermission(user,'customers.write'))
+  if(!hasPermission(user,'customers.write') && !hasPermission(user,'contracts.draft'))
     throw new MobileError('Tài khoản không có quyền đọc giấy tờ để nhập hồ sơ.',403,'FORBIDDEN');
   const kind=request.headers.get('x-photo-kind'),requestId=request.headers.get('x-ocr-request'),expectedIdentity=request.headers.get('x-expected-identity')||'';
   if(request.nextUrl.search||request.headers.has('idempotency-key')||!CUSTOMER_OCR_KINDS.includes(kind as CustomerOcrKind)||

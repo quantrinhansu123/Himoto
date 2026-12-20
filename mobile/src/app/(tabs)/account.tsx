@@ -1,12 +1,13 @@
 import { router } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, RefreshControl, ScrollView, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   BookOpen,
   CloudOff,
   KeyRound,
   LogOut,
+  Menu,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react-native";
@@ -24,20 +25,76 @@ import {
 import { DraftWorkList } from "@/components/draft-work-list";
 import { BiometricSettings } from "@/components/biometric-settings";
 import { PendingWriteRecovery } from "@/components/pending-write-recovery";
+import { ManagementDrawer } from "@/components/management-drawer";
 import { useSession } from "@/providers/session";
 import { useWorkspace } from "@/hooks/use-workspace";
+import { useTextLayout } from "@/hooks/use-text-layout";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { readHapticsEnabled, setHapticsEnabled } from "@/lib/haptics";
 import { dateTime, roles, useTheme } from "@/theme";
+
+function HapticSetting() {
+  const theme = useTheme();
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void readHapticsEnabled().then(value => { if (active) setEnabled(value); });
+    return () => { active = false; };
+  }, []);
+
+  async function toggle(value: boolean) {
+    if (saving || enabled === null) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await setHapticsEnabled(value);
+      setEnabled(value);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ color: theme.text, fontSize: 15, fontWeight: "600" }}>Rung khi thao tác</Text>
+          <Text style={{ color: theme.muted, fontSize: 13 }}>Phản hồi khi chạm và khi lưu thành công trên máy này.</Text>
+        </View>
+        <Switch
+          accessibilityLabel="Rung khi thao tác"
+          value={enabled === true}
+          disabled={saving || enabled === null}
+          trackColor={{ true: theme.primary }}
+          thumbColor={Platform.OS === "android" ? "#FFFFFF" : undefined}
+          onValueChange={toggle}
+        />
+      </View>
+      {failed && <InlineError message="Chưa lưu được tùy chọn rung. Vui lòng thử lại." />}
+    </Card>
+  );
+}
 
 export default function Account() {
   const theme = useTheme();
-  const { api, session, logout } = useSession();
+  const { textWidth } = useTextLayout();
+  const stacked = textWidth < 320;
+  const { api, session, logout, restore } = useSession();
   const workspace = useWorkspace();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
   const updateState = Updates.useUpdates();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const pullRefresh = usePullToRefresh(async () => {
+    await Promise.allSettled([workspace.refetch(), restore(true)]);
+  });
   useEffect(() => {
     const host = globalThis as { __himotoTabPressListeners?: Map<string, Set<() => void>> };
     if (!host.__himotoTabPressListeners) host.__himotoTabPressListeners = new Map();
@@ -119,6 +176,7 @@ export default function Account() {
     >
       <ScrollView
         ref={scrollRef}
+        refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
         contentContainerStyle={{
           padding: 16,
           paddingBottom: 36,
@@ -130,17 +188,39 @@ export default function Account() {
       >
         <View
           style={{
-            flexDirection: "row",
+            flexDirection: stacked ? "column" : "row",
             justifyContent: "space-between",
-            alignItems: "center",
+            alignItems: stacked ? "flex-start" : "center",
+            gap: 10,
           }}
         >
-          <Text
-            accessibilityRole="header"
-            style={{ color: theme.text, fontSize: 22, fontWeight: "800" }}
-          >
-            Tài khoản
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: stacked ? 0 : 1 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Mở danh mục quản lý"
+              onPress={() => setDrawerOpen(true)}
+              style={({ pressed }) => ({
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.surface,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.65 : 1,
+              })}
+            >
+              <Menu size={20} color={theme.text} accessible={false} />
+            </Pressable>
+            <Text
+              accessibilityRole="header"
+              maxFontSizeMultiplier={1.8}
+              style={{ color: theme.text, fontSize: 22, fontWeight: "800", flexShrink: 1 }}
+            >
+              Tài khoản
+            </Text>
+          </View>
           <Text style={{ color: theme.muted, fontSize: 12.5, fontWeight: "600" }}>
             Himoto {versionText}
           </Text>
@@ -148,7 +228,7 @@ export default function Account() {
 
         {/* Enterprise Profile Hero Card */}
         <Card style={{ gap: 12, padding: 16 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 13 }}>
+          <View style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: 13 }}>
             <View
               style={{
                 width: 52,
@@ -160,6 +240,9 @@ export default function Account() {
               }}
             >
               <Text
+                maxFontSizeMultiplier={1.25}
+                numberOfLines={1}
+                adjustsFontSizeToFit
                 style={{
                   color: theme.primaryText,
                   fontSize: 18,
@@ -169,16 +252,14 @@ export default function Account() {
                 {initials || "HM"}
               </Text>
             </View>
-            <View style={{ flex: 1, gap: 3 }}>
+            <View style={{ flex: stacked ? 0 : 1, gap: 3, maxWidth: "100%" }}>
               <Text
-                numberOfLines={1}
                 style={{ color: theme.text, fontSize: 18, fontWeight: "800" }}
               >
                 {session?.user.name}
               </Text>
               <Text
                 selectable
-                numberOfLines={1}
                 style={{ color: theme.muted, fontSize: 13 }}
               >
                 {session?.user.email}
@@ -227,7 +308,7 @@ export default function Account() {
           />
           <ListActionRow
             title="Hướng dẫn và hỏi đáp"
-            subtitle="Quy trình thao tác, sổ tay 17 chương & FAQ"
+            subtitle="Quy trình thao tác, sổ tay 18 chương & FAQ"
             icon={<BookOpen size={18} color={theme.success} accessible={false} />}
             iconBg={theme.successBackground}
             onPress={() => router.push("/guide")}
@@ -265,6 +346,7 @@ export default function Account() {
           />
         )}
 
+        {Platform.OS !== "web" && <HapticSetting />}
         <BiometricSettings />
         {api && session && (
           <DraftWorkList
@@ -311,6 +393,7 @@ export default function Account() {
           }}
         />
       </ScrollView>
+      <ManagementDrawer visible={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </SafeAreaView>
   );
 }

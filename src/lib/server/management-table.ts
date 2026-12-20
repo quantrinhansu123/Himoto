@@ -1,4 +1,4 @@
-import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL } from './contract-customer-read';
+import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL, CONTRACT_DRIVER_CUSTOMER_SQL, savedContractCustomerNameSql } from './contract-customer-read';
 import 'server-only';
 import type { PoolClient } from 'pg';
 import { MANAGEMENT_CONFIG } from '@/lib/management/config';
@@ -114,7 +114,16 @@ function contractPageStatusClause(status:string) {
 function overdueDetailsSql(sql:string) {
   return `SELECT listing.*, (SELECT COALESCE(json_agg(json_build_object(
     'return_at',d.return_at,'daily_price',${dailyPriceSql()},'vehicle_type',v.type,'price_type',d.type,
-    'reviewed_late_daily_price',o.draft_payload::jsonb #>> ARRAY['overdue_daily_rate_review',d.id::text,'amount'],
+    'has_explicit_daily_price',(
+      (o.draft_payload::jsonb #> '{management_composer,ownership_terms}' ? 'daily_amount')
+      OR (o.draft_payload::jsonb #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
+    ),
+    'reviewed_late_daily_price',CASE
+      WHEN (o.draft_payload::jsonb #> '{management_composer,ownership_terms}' ? 'daily_amount')
+        OR (o.draft_payload::jsonb #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
+        THEN NULL
+      ELSE o.draft_payload::jsonb #>> ARRAY['overdue_daily_rate_review',d.id::text,'amount']
+    END,
     'substitute_unit_price',d.substitute_unit_price,'handler_price',d.handler_price ) ORDER BY d.id),'[]'::json)
     FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id
     LEFT JOIN ${contractVehicleLabelSource()} v ON v.id=d.vehicle_id
@@ -203,12 +212,14 @@ function likeNeedle(search:string) {
 const foldedSql=(value:string)=>`lower(translate(regexp_replace(normalize(COALESCE(${value},''),NFD) COLLATE "C",'[\u0300-\u036f]','','g'),'đĐ','dD'))`;
 export function contractSearchSql(search:string) {
   if(!search.trim())return {sql:'',value:undefined as string|undefined};
-  if(usesScopedDatabase())return{sql:' AND o.id IN(SELECT matched.id FROM himoto.contract_search_order_ids($3) matched)',value:likeNeedle(search)};
+  if(usesScopedDatabase())return{sql:` AND (o.id IN(SELECT matched.id FROM himoto.contract_search_order_ids($3) matched)
+    OR ${foldedSql(savedContractCustomerNameSql())} LIKE ${foldedSql('$3')})`,value:likeNeedle(search)};
   // Collect matching IDs before applying the contract scope;
   // each branch retains its ordinary RLS visibility and contains no user SQL.
   return {sql:` AND o.id IN (
     SELECT matched.id FROM himoto.orders matched WHERE matched.contract_number ILIKE $3 OR matched.draft_reference ILIKE $3
-      OR ${foldedSql('matched.customer_name')} LIKE ${foldedSql('$3')} OR COALESCE(matched.customer_phone,'') ILIKE $3
+      OR ${foldedSql('matched.customer_name')} LIKE ${foldedSql('$3')} OR ${foldedSql(savedContractCustomerNameSql('matched'))} LIKE ${foldedSql('$3')}
+      OR COALESCE(matched.customer_phone,'') ILIKE $3
       OR COALESCE(matched.customer_idnumber,'') ILIKE $3
     UNION SELECT linked_order.id FROM himoto.orders linked_order JOIN himoto.customers linked_customer ON linked_customer.id=linked_order.customer_id
       WHERE ${foldedSql('linked_customer.name')} LIKE ${foldedSql('$3')} OR COALESCE(linked_customer.phone,'') ILIKE $3 OR COALESCE(linked_customer.id_card,'') ILIKE $3
@@ -281,15 +292,19 @@ function contractHydrateSql() {
     ${BAD_DEBT_CUTOFF_SQL} AS bad_debt_at, ${PAYMENT_CLOSURE_TOTAL_SQL} AS payment_closure_total,${BAD_DEBT_CLOSED_AT_SQL} AS bad_debt_closed_at,
     CASE WHEN o.order_status='renting' AND COALESCE(o.return_at,ov.end_date) < now() THEN 'overdue' ELSE o.order_status END AS status,
     o.customer_id, c.status AS customer_status,
-    ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name, ${CONTRACT_CUSTOMER_PHONE_SQL} AS customer_phone,
+    ${CONTRACT_CUSTOMER_NAME_SQL} AS customer_name, ${CONTRACT_CUSTOMER_PHONE_SQL} AS customer_phone, ${CONTRACT_DRIVER_CUSTOMER_SQL},
     o.store_id, s.store_name, s.kind AS store_kind,
     COALESCE(o.rent_at,ov.start_date) AS start_date, COALESCE(o.return_at,ov.end_date) AS end_date,
     CASE WHEN o.order_status='draft'
       AND o.draft_payload #>> '{management_composer,draft,total_amount}' ~ '^[0-9]{1,13}$'
       THEN o.draft_payload #>> '{management_composer,draft,total_amount}' ELSE o.total END AS total_amount,
-    ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded,
+    ${rentalPaidSql()} AS paid_amount, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset,
     CASE WHEN o.first_deposit_amount IS NULL AND o.additional_deposit_amount IS NULL THEN NULL
       ELSE COALESCE(o.first_deposit_amount,0)+COALESCE(o.additional_deposit_amount,0) END AS deposit_amount,
+    CASE WHEN NULLIF(o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount','') ~ '^[1-9]\\d{0,12}$'
+      THEN (o.draft_payload->'management_composer'->'ownership_terms'->>'daily_amount')::numeric
+      WHEN NULLIF(o.draft_payload->'management_composer'->'draft'->>'unit_price','') ~ '^-?\\d+(\\.\\d+)?$'
+      THEN (o.draft_payload->'management_composer'->'draft'->>'unit_price')::numeric ELSE NULL END AS unit_price,
     COALESCE(staff.full_name, saved_staff.full_name, fallback_staff.full_name) AS staff_name,
     ${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type,
     o.draft_payload #>> '{management_composer,draft,contract_type_id}' AS contract_type_id,
@@ -312,10 +327,12 @@ function contractHydrateSql() {
     LEFT JOIN (SELECT DISTINCT ON (user_id) user_id,full_name FROM himoto.staff_account_attribution ORDER BY user_id,id) fallback_staff
       ON fallback_staff.user_id=o.contract_responsible_user_id
     LEFT JOIN LATERAL (
-      SELECT json_agg(json_build_object('id', v.id, 'name', v.name, 'license', v.license,
+      SELECT json_agg(json_build_object('id', d.vehicle_id, 'line_id', d.id, 'name', v.name, 'license', v.license,
         'brand', v.brand, 'type', v.type, 'year', v.year, 'color', v.color,
         'owner_store_id',v.store_id,'owner_store_name',owner_store.store_name,
-        'warehouse_store_id',warehouse.store_id,'warehouse_store_name',warehouse.store_name,'completed_at',d.completed_at) ORDER BY d.id) AS vehicles,
+        'warehouse_store_id',warehouse.store_id,'warehouse_store_name',warehouse.store_name,'completed_at',d.completed_at,
+        'driver_name',d.driver_name,'driver_license_number',d.driver_license_number,'driver_license_issued_on',d.driver_license_issued_on,
+        'borrow_hats',d.borrow_hats,'borrow_raincoats',d.borrow_raincoats,'rent_at',d.rent_at,'return_at',d.return_at) ORDER BY d.id) AS vehicles,
         min(d.rent_at) AS start_date, max(d.return_at) AS end_date
       FROM himoto.order_vehicle_details d LEFT JOIN himoto.vehicles v ON v.id = d.vehicle_id
       LEFT JOIN himoto.stores owner_store ON owner_store.id=v.store_id

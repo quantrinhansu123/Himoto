@@ -49,7 +49,7 @@ export async function withMobileSwap<T>(user:SessionUser,write:boolean,task:(db:
   });
 }
 export async function readSwapOrder(db:Database,id:number) {
-  const row=(await db.query('SELECT o.id,o.store_id,o.order_status,o.xmin::text AS revision,o.draft_payload,'+
+  const row=(await db.query('SELECT o.id,o.store_id,o.order_status,o.xmin::text AS revision,o.draft_payload,(SELECT s.store_name FROM himoto.stores s WHERE s.id=o.store_id) AS store_name,'+
     "COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text) AS code,"+EFFECTIVE_RENTAL_TYPE_SQL+' AS rental_type '+
     'FROM himoto.orders o WHERE o.id=$1 AND o.deleted_at IS NULL AND '+VEHICLE_ORDER_SQL,[id])).rows[0];
   if(!row)throw new MobileError('Không tìm thấy hợp đồng.',404,'NOT_FOUND');
@@ -87,20 +87,23 @@ export async function readMobileSwapPreparation(user:SessionUser,value:string,re
     if(!Number.isSafeInteger(total)||total>1000000||Number(page)>pages)throw new MobileError('Trang xe không còn tồn tại. Tải lại danh sách.',400,'INVALID_QUERY');
     const reason=order.reason??(Number(count.active)===0?'Không còn xe đang thuê để đổi.':null);
     const rows=(await db.query(lineSql()+' ORDER BY (d.completed_at IS NULL) DESC,d.id LIMIT 25 OFFSET $2',[id,(Number(page)-1)*25])).rows;
-    const result:MobileSwapPreparation={id,code:text(order.row.code),storeId:Number(order.row.store_id),status:order.row.order_status,revision:order.row.revision,ownership:order.ownership,
+    const result:MobileSwapPreparation={id,code:text(order.row.code),storeId:Number(order.row.store_id),storeName:text(order.row.store_name),status:order.row.order_status,revision:order.row.revision,ownership:order.ownership,
       available:reason===null,blockedReason:reason,items:{page:Number(page),pages,total,rows:rows.map(row=>mapLine(row,order.row,reason))},observedAt:new Date().toISOString()};
     if(!isMobileSwapPreparation(result))throw swapConflict('Dữ liệu đổi xe cần đối chiếu.');return result;
   });
 }
 const ownershipStore="CASE WHEN NULLIF(s.kind,'') IS NOT NULL THEN s.kind='lease_to_own' ELSE "+
   "lower(translate(regexp_replace(normalize(COALESCE(s.store_name,''),NFD) COLLATE \"C\",'[\\u0300-\\u036f]','','g'),'đĐ','dD')) LIKE '%thue so huu%' END";
-const candidateSql='SELECT v.id,v.name,v.license,v.brand,v.type,v.color,v.year,v.xmin::text AS revision,stock.store_id,stock.store_name '+
+const foldSql = (value:string) => `lower(translate(regexp_replace(normalize(COALESCE(${value},''),NFD) COLLATE "C",'[\u0300-\u036f]','','g'),'đĐ','dD'))`;
+const searchText = (value:string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();
+const plateKey = `regexp_replace(lower(COALESCE(v.license,'')),'[^a-z0-9]','','g')`;
+const candidateSql="SELECT v.id,v.name,v.license,v.brand,v.type,v.color,v.year,v.xmin::text AS revision,stock.store_id,stock.store_name,to_jsonb(v)->>'daily_price' AS daily_price "+
   'FROM himoto.vehicles v JOIN himoto.vehicle_inventory() stock ON stock.id=v.id LEFT JOIN himoto.stores s ON s.id=stock.store_id '+
   "WHERE v.deleted_at IS NULL AND v.status='ready' AND stock.available AND stock.store_id>0 AND v.id<>$1 AND "+
   '(CASE WHEN $2::boolean THEN ('+ownershipStore+') ELSE stock.store_id=$3::bigint END)';
 export function mapSwapVehicle(row:Record<string,unknown>):MobileSwapVehicle {
   return{id:Number(row.id),revision:String(row.revision),name:text(row.name),license:text(row.license),brand:text(row.brand),type:text(row.type),
-    color:text(row.color),year:text(row.year),storeId:Number(row.store_id),storeName:text(row.store_name)};
+    color:text(row.color),year:text(row.year),dailyPrice:row.daily_price==null?null:Number(row.daily_price),storeId:Number(row.store_id),storeName:text(row.store_name)};
 }
 async function withDraftHolds(db:Database,vehicles:MobileSwapVehicle[]) {
   const holds=await readDraftVehicleRentals(db,vehicles.map(row=>row.id));
@@ -131,12 +134,15 @@ export async function readMobileSwapCandidates(user:SessionUser,value:string,req
   if([...params.keys()].some(k=>!allowed.includes(k)||params.getAll(k).length!==1)||!/^[1-9]\d{0,4}$/.test(page)||Number(page)>10000||search.length>120||
     typeof revision!=='string'||!/^[1-9]\d{0,19}$/.test(revision)||typeof itemRevision!=='string'||!/^[1-9]\d{0,19}$/.test(itemRevision))
     throw new MobileError('Lựa chọn xe thay thế chưa hợp lệ.',400,'INVALID_QUERY');
-  const itemId=mobileFinanceId(itemValue),needle='%'+search.replace(/[\\%_]/g,'\\$&')+'%';
+  const itemId=mobileFinanceId(itemValue), term=searchText(search), plate=term.replace(/[^a-z0-9]/g,'');
+  const needle='%'+term.replace(/[\\%_]/g,'\\$&')+'%';
   return withMobileSwap(user,false,async db=>{
     const context=await readSwapLine(db,id,itemId);
     if(context.row.revision!==revision||context.item.revision!==itemRevision)throw swapConflict('Hợp đồng hoặc dòng xe đã thay đổi. Tải lại trước khi chọn xe mới.');
-    const rows=(await db.query(candidateSql+" AND ($4='' OR v.license ILIKE $5 ESCAPE '\\' OR v.name ILIKE $5 ESCAPE '\\') ORDER BY stock.store_name,v.license,v.id LIMIT 26 OFFSET $6",
-      [context.item.vehicleId,context.ownership,context.row.store_id,search,needle,(Number(page)-1)*25])).rows;
+    const rows=(await db.query(candidateSql+` AND ($4='' OR ${foldSql("concat_ws(' ',v.name,v.license,v.brand,stock.store_name)")} LIKE $5 ESCAPE '\\'
+      OR ($6<>'' AND ${plateKey} LIKE '%'||$6||'%'))
+      ORDER BY ($6<>'' AND ${plateKey}=$6) DESC,v.name,v.license,v.id LIMIT 26 OFFSET $7`,
+      [context.item.vehicleId,context.ownership,context.row.store_id,term,needle,plate,(Number(page)-1)*25])).rows;
     const result:MobileSwapCandidates={id,revision,itemId,itemRevision,ownership:context.ownership,page:Number(page),search,hasMore:rows.length>25,
       rows:await withDraftHolds(db,rows.slice(0,25).map(mapSwapVehicle)),observedAt:new Date().toISOString()};
     if(!isMobileSwapCandidates(result))throw swapConflict('Danh sách xe thay thế cần đối chiếu.');return result;

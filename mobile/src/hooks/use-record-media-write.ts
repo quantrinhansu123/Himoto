@@ -5,8 +5,11 @@ import {useQueryClient} from '@tanstack/react-query';
 import {mediaOperation,type MobileMediaEntity,type MobileMediaSlotInfo} from '../../../shared/mobile-record-media';
 import {mediaMutationOperations} from '../../../shared/mobile-media-delete';
 import {useSession} from '@/providers/session';
+import {haptics} from '@/lib/haptics';
 import {pendingWrites} from '@/lib/pending-writes';
+import {releasePendingOnRejection} from '@/lib/write-error';
 import type {RecordMediaPhoto} from '@/lib/record-media-photo';
+import {toast} from '@/components/toast';
 
 export function useRecordMediaWrite(entity:MobileMediaEntity,id:string,dirty:boolean) {
   const {api,session}=useSession(),cache=useQueryClient();
@@ -42,6 +45,7 @@ export function useRecordMediaWrite(entity:MobileMediaEntity,id:string,dirty:boo
   async function submit(info:MobileMediaSlotInfo,photo:RecordMediaPhoto) {
     if(!api||!scope||!checked||running.current||key)return;
     running.current=true;setBusy(true);setError('');setNotice('');const at=token.current;
+    let reservedKey:string|null=null;
     try{
       const before=await pendingWrites.lookup(scope,operation);if(!current(at))return;
       if(before){setKey(before);throw Error('Có yêu cầu ảnh khác trên hồ sơ này. Đối chiếu mã cũ trước khi gửi.');}
@@ -49,12 +53,26 @@ export function useRecordMediaWrite(entity:MobileMediaEntity,id:string,dirty:boo
       if(reserved.operation!==operation)throw Error('Còn thao tác ảnh trên hồ sơ này. Vào Tài khoản để đối chiếu trước khi lưu ảnh.');
       const pending=reserved.key;setKey(pending);
       if(!reserved.created)throw Error('Có yêu cầu lưu ảnh trên hồ sơ này. Đối chiếu mã cũ trước khi gửi.');
+      reservedKey=pending;
       const bytes=await photo.bytes();if(!current(at))return;
       if(bytes.byteLength!==photo.size||bytes.byteLength>2*1024*1024)throw Error('Ảnh chuẩn bị đã thay đổi. Đối chiếu mã rồi chọn lại ảnh.');
       const receipt=await api.uploadRecordMedia(info.target,info.slot,info.photo?.revision??null,bytes,pending);if(!current(at))return;
       if(receipt.actorId!==session!.user.id)throw Error('Phiếu không khớp người lưu. Giữ mã để đối chiếu.');
-      void cache.invalidateQueries({queryKey:['record-media']});openReceipt();
-    }catch(cause){if(current(at))setError((cause as Error).message);}
+      await pendingWrites.complete(scope,operation,pending).catch(()=>{});
+      if(current(at)){
+        setKey(null);
+        haptics.success();
+        toast.success('Đã lưu ảnh vào hồ sơ.');
+        void cache.invalidateQueries({queryKey:['record-media']});
+        void cache.invalidateQueries({queryKey:['telegram']});
+        setLeaving(true);
+        disable();
+        router.back();
+      }
+    }catch(cause){
+      if(reservedKey&&await releasePendingOnRejection(scope,operation,reservedKey,cause)){if(current(at))setKey(null);}
+      if(current(at))setError((cause as Error).message);
+    }
     finally{running.current=false;if(alive.current)setBusy(false);}
   }
   async function resolve():Promise<boolean> {

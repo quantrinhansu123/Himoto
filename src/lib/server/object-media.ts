@@ -4,6 +4,7 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import sharp from 'sharp';
 import type { PoolClient } from 'pg';
+import { readCloudflyObjectConfig } from './cloudfly-object-config';
 import { cloudflyVideoClient, cloudflyVideoSettings } from './cloudfly-videos';
 import { ownerDatabase } from './himoto-database';
 import { RecordPhotoError, validatePhotoBytes } from './record-photos';
@@ -19,7 +20,8 @@ const LEGACY_KEY = /^himoto\/legacy\/(cloudinary|postgres)\/[a-f0-9]{64}\.(jpg|p
 const PREVIEW_KEY = /^himoto\/previews\/[a-f0-9]{64}\.jpg$/;
 const maximum = (mime: string) => mime === 'video/mp4' ? 45 * 1024 * 1024 : 2 * 1024 * 1024;
 export function cloudflyPhotosEnabled() {
-  const provider = process.env.PHOTO_STORAGE_PROVIDER || process.env.VIDEO_STORAGE_PROVIDER || 'cloudinary';
+  const provider = process.env.PHOTO_STORAGE_PROVIDER
+    || (readCloudflyObjectConfig() ? 'cloudfly' : process.env.VIDEO_STORAGE_PROVIDER || 'cloudinary');
   if (!['cloudinary', 'cloudfly'].includes(provider)) throw new RecordPhotoError('Cấu hình nơi lưu ảnh chưa hợp lệ.', 503);
   return provider === 'cloudfly';
 }
