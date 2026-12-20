@@ -15,7 +15,10 @@ export function ShiftStockProofs({reportId,captures,onRemove}:{
   reportId:number; captures:ShiftStockCapture[]; onRemove?:(item:ShiftStockCapture)=>void;
 }) {
   if (!captures.length) return null;
-  return <ul className="shift-inventory-stock">{captures.map(entry=><li key={entry.vehicle.id}>
+  return <ul className="shift-inventory-stock">{captures.map(entry=>{
+    const plateUrl=`/api/auth/shift-reports/${reportId}/media/${entry.plate_photo_id}`;
+    return <li key={entry.vehicle.id}>
+    <div className="shift-stock-proof-info">
     <div><strong>{entry.vehicle.license}</strong> · {entry.vehicle.name}</div>
     <small>
       {entry.actor_name} · {new Date(entry.captured_at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}
@@ -28,11 +31,14 @@ export function ShiftStockProofs({reportId,captures,onRemove}:{
       </div>
     )}
     <div className="shift-stock-actions">
-      <a href={`/api/auth/shift-reports/${reportId}/media/${entry.plate_photo_id}`} target="_blank" rel="noreferrer">Ảnh biển số</a>
       {entry.vehicle_photo_id&&<a href={`/api/auth/shift-reports/${reportId}/media/${entry.vehicle_photo_id}`} target="_blank" rel="noreferrer">Ảnh toàn xe</a>}
       {onRemove&&<button type="button" className="mg-button" onClick={()=>onRemove(entry)} aria-label={`Bỏ ảnh kiểm kê xe ${entry.vehicle.license}`}>Bỏ ảnh kiểm kê</button>}
     </div>
-  </li>)}</ul>;
+    </div>
+    <a className="shift-stock-proof-photo" href={plateUrl} target="_blank" rel="noreferrer" aria-label={`Mở ảnh biển số ${entry.vehicle.license}`}>
+      <img src={plateUrl} alt={`Ảnh biển số ${entry.vehicle.license}`} loading="lazy" decoding="async"/>
+    </a>
+  </li>;})}</ul>;
 }
 
 function PhotoPreview({photo,label}:{photo:StockCameraPhoto;label:string}) {

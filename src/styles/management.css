@@ -1069,8 +1069,17 @@
 .mg-identity-vehicle strong { max-width: 210px; }
 .mg-vehicle-thumb { width:48px; height:38px; flex:0 0 48px; overflow:hidden; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--mg-border,#e3e7eb); border-radius:6px; background:var(--mg-slate-50,#f8fafc); }
 .mg-vehicle-thumb img { width:100%; height:100%; object-fit:cover; }
-.mg-vehicle-thumb-mobile { position:absolute; right:12px; top:10px; width:56px; height:44px; }
-.mg-mobile-card-main:has(.mg-vehicle-thumb-mobile) { position:relative; padding-right:76px; }
+.mg-mobile-record-card.mg-mobile-vehicle-card { border-radius:4px; }
+.mg-mobile-vehicle-card .mg-mobile-card-main { position:relative; gap:4px; }
+.mg-mobile-vehicle-card .mg-mobile-card-main:has(.mg-mobile-vehicle-photo img) { padding-left:88px; min-height:92px; }
+.mg-mobile-vehicle-heading { display:block; min-width:0; }
+.mg-mobile-vehicle-identity { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.mg-mobile-vehicle-identity strong { color:var(--mg-slate-800); font-size:17px; line-height:1.2; }
+.mg-mobile-vehicle-identity > span,.mg-mobile-vehicle-branches { color:var(--mg-slate-600); font-size:12px; }
+.mg-mobile-vehicle-photo { position:absolute; left:10px; top:10px; width:68px; height:72px; border-radius:4px; }
+.mg-mobile-vehicle-photo:not(:has(img)) { position:absolute; width:1px; height:1px; border:0; }
+.mg-mobile-vehicle-branches { display:flex; flex-wrap:wrap; gap:2px 10px; }
+.mg-mobile-vehicle-card .mg-gps-evidence { border-top:1px solid var(--mg-line); padding-top:6px; }
 .mg-vehicle-related-contracts { margin:16px 0; padding:14px; border:1px solid var(--mg-border,#e3e7eb); border-radius:9px; }
 .mg-vehicle-related-contracts h3 { margin:0 0 10px; font-size:14px; }
 .mg-vehicle-related-contracts ul { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
@@ -3877,6 +3886,13 @@
 .mg-transfer-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; font-size: 13px; }
 .mg-transfer-pagination > div { display: flex; gap: 8px; }
 .mg-vehicle-flow-actions { display: flex; gap: 8px; }
+.mg-vehicle-stock-summary { display:flex; align-items:stretch; gap:8px; margin-top:12px; }
+.mg-vehicle-stock-summary > .mg-record-total { margin-top:0; }
+.mg-vehicle-stock-summary > .mg-button { justify-content:center; text-align:center; }
+@media(max-width:767px) {
+  .mg-vehicle-stock-summary > .mg-record-total { width:auto; min-width:0; gap:6px; padding:8px; }
+  .mg-vehicle-stock-summary > .mg-button { flex:1; min-width:0; white-space:normal; }
+}
 .mg-return-completed-actions { display: grid; gap: 12px; margin-top: 24px; }
 .mg-return-completed-actions h3 { margin: 0; }
 .mg-return-completed-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--mg-line); border-radius: 10px; }
@@ -4438,8 +4454,11 @@
 .shift-inventory-comparison p { margin:0 0 6px; }
 .shift-inventory-comparison p>strong { font-size:22px; font-variant-numeric:tabular-nums; }
 .shift-inventory-comparison small { color:var(--mg-muted); font-size:12px; }
-.shift-inventory-stock { margin:0; padding:12px 16px; border-top:1px solid var(--mg-line); }
-.shift-inventory-stock li + li { margin-top:12px; }
+.shift-inventory-stock { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:10px; list-style:none; margin:0; padding:12px 0; border-top:1px solid var(--mg-line); }
+.shift-inventory-stock > li { display:grid; grid-template-columns:minmax(0,1fr) clamp(84px,28%,116px); gap:10px; align-items:center; border:1px solid var(--mg-line); border-radius:8px; padding:10px; }
+.shift-stock-proof-info { min-width:0; overflow-wrap:anywhere; }
+.shift-stock-proof-photo { display:block; aspect-ratio:4 / 3; background:var(--mg-slate-50); border-radius:6px; overflow:hidden; }
+.shift-stock-proof-photo img { display:block; width:100%; height:100%; object-fit:contain; }
 .shift-inventory-stock small { color:var(--mg-muted); }
 .shift-stock-panel { display:grid; gap:12px; justify-items:start; padding:12px 0; }
 .shift-stock-panel > p { margin:0; }
@@ -4719,7 +4738,7 @@
   .mg-page-vehicles .mg-page-heading > div:first-child { display: contents; }
   .mg-page-vehicles .mg-page-heading .mg-eyebrow,
   .mg-page-vehicles .mg-page-heading h1 { grid-column: 1 / -1; margin-bottom: 0; }
-  .mg-page-vehicles .mg-record-total { grid-column: 1; grid-row: 3; margin-top: 2px; padding: 9px 14px; min-width: 0; }
+  .mg-page-vehicles .mg-vehicle-stock-summary { grid-column: 1 / -1; }
   .mg-page-vehicles .mg-page-heading > .mg-controls-inline { display: block; grid-column: 2; grid-row: 3; min-width: 0; }
   .mg-page-vehicles .mg-heading-actions { flex: 1 1 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 10px 8px; width: 100%; padding-top: 2px; }
   .mg-page-vehicles .mg-heading-actions > .mg-data-actions { display: block; grid-column: 1 / -1; min-width: 0; }

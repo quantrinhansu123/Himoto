@@ -105,7 +105,8 @@ type Delivery = {delivery_key:string;route:string;store_id:string|number;created
   message_id:string|number|null;media_ids:number[];text_sent:boolean;status:string;retracted_at:Date|null};
 async function retractDelivery(db: Database, row: Delivery, manual: boolean, send: typeof fetch) {
   if (row.retracted_at) return;
-  const ids=[...(row.media_ids||[]),...(row.message_id ? [Number(row.message_id)] : [])];
+  const priorTextIds=(row.delivery_target as (DeliveryTarget & {prior_text_ids?:number[]})|null)?.prior_text_ids??[];
+  const ids=[...(row.media_ids||[]),...priorTextIds,...(row.message_id ? [Number(row.message_id)] : [])];
   if (!manual && (row.status==='sent' || row.text_sent) && !row.message_id) {
     return bad('Tin cũ thiếu mã tin nhắn. Cần thu hồi thủ công trong nhóm.');
   }

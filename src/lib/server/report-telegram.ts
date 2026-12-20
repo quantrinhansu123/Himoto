@@ -142,7 +142,10 @@ export async function deliverReportTelegram(
         return telegramCall(token,'sendMessage',{chat_id:target.chat_id,...(target.thread_id?{message_thread_id:Number(target.thread_id)}:{}),text:row.text,entities},send);
       });
       if(!textIds)return;
-      await db.query("UPDATE himoto.management_report_deliveries SET status='sent',message_id=$2,text_sent=true,error_code=NULL,updated_at=now() WHERE delivery_key=$1",[key,textIds[0]]);attempted=false;
+      await db.query(`UPDATE himoto.management_report_deliveries SET status='sent',
+        delivery_target=CASE WHEN message_id IS NULL THEN delivery_target ELSE
+          jsonb_set(delivery_target,'{prior_text_ids}',COALESCE(delivery_target->'prior_text_ids','[]'::jsonb)||jsonb_build_array(message_id)) END,
+        message_id=$2,text_sent=true,error_code=NULL,updated_at=now() WHERE delivery_key=$1`,[key,textIds[0]]);attempted=false;
     }else await db.query("UPDATE himoto.management_report_deliveries SET status='sent',error_code=NULL,updated_at=now() WHERE delivery_key=$1",[key]);
   }catch(error){
     if(error instanceof TelegramContinuation&&!attempted){

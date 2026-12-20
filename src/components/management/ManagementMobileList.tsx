@@ -108,18 +108,28 @@ export function ManagementMobileList({ config, columns=config.columns.filter(col
           const value = optionLabel(config, key, formatValue(row[key], column?.format));
           return { key, label: column?.label || (key === 'customer_phone' ? 'Số điện thoại' : 'Biển số'), value };
         });
-        return <li key={row.id} className={`mg-mobile-record-card${receive?' mg-mobile-card-receive':''}${showOverdue?' mg-mobile-card-overdue':''}${selectedIds?.has(row.id) ? ' is-selected' : ''}`}>
+        return <li key={row.id} className={`mg-mobile-record-card${config.kind==="vehicles"?" mg-mobile-vehicle-card":""}${receive?' mg-mobile-card-receive':''}${showOverdue?' mg-mobile-card-overdue':''}${selectedIds?.has(row.id) ? ' is-selected' : ''}`}>
           {selectable && <label className="mg-mobile-card-select"><input type="checkbox" aria-label={`Chọn ${label}`} checked={Boolean(selectedIds?.has(row.id))}
             onChange={event => onSelectionChange?.([row.id], event.target.checked)} /></label>}
           <button type="button" className="mg-mobile-card-main" aria-label={`Xem chi tiết ${title}`} onClick={() => onView(row)}>
-            <strong className="mg-mobile-card-title">{title}</strong>
+            {config.kind !== "vehicles" && <strong className="mg-mobile-card-title">{title}</strong>}
             {config.kind !== 'vehicles' && <span className="mg-mobile-card-summary">{summary.slice(0, 2).map(item => <span key={item.key} title={`${item.label}: ${item.value}`}>{item.value}</span>)}</span>}
              {config.kind==='vehicles'&&<>
-               <VehicleThumbnail id={row.id} revision={row.vehicle_revision} photoRevision={row.photo_revision} className="mg-vehicle-thumb-mobile" />
-              <span className="mg-plate-cell"><span>{row.license||'—'}</span><VehicleOwnerBranch row={row}/></span>
-              {visible('year')&&<span className="mg-mobile-card-extra">Năm sản xuất: {row.year||'—'}</span>}
-              {(()=>{const holder=vehicleHolderLabel(row.status,row.holder_name);return holder&&holder!=='—'&&holder!=='Chưa xác định khách'?(holder==='Lưu kho'?<span className="mg-status mg-status-green"><span/>Lưu kho</span>:<><span className="mg-mobile-card-extra" style={{whiteSpace:'normal'}}>{holder}</span><ContractBranches row={{...row,store_name:row.beneficiary_store_name}}/></>):null;})()}
-              <span className="mg-mobile-card-extra" style={{whiteSpace:'normal'}}>Kho quản lý: {row.store_name||'—'}</span>
+              <span className="mg-mobile-vehicle-heading">
+                <span className="mg-mobile-vehicle-identity">
+                  <strong>{row.license||'Chưa có biển số'}</strong>
+                  <span>{title}{visible('year')&&row.year ? ` · ${row.year}` : ''}</span>
+                </span>
+                {row.photo_revision!=='none'&&row.photo_revision!==''&&
+                  <VehicleThumbnail id={row.id} revision={row.vehicle_revision} photoRevision={row.photo_revision} className="mg-mobile-vehicle-photo"/>}
+              </span>
+              <span className="mg-mobile-vehicle-branches">
+                <span>Kho quản lý: {row.store_name||'—'}</span>
+                {String(row.owner_store_name||'').trim()===String(row.store_name||'').trim()&&row.owner_store_name
+                  ? <span>Xe thuộc kho này</span>
+                  : <VehicleOwnerBranch row={row}/>}
+              </span>
+              {(()=>{const holder=vehicleHolderLabel(row.status,row.holder_name);return holder&&holder!=='—'&&holder!=='Chưa xác định khách'&&holder!=='Lưu kho'?<><span className="mg-mobile-card-extra">{holder}</span><ContractBranches row={{...row,store_name:row.beneficiary_store_name}}/></>:null;})()}
             </>}
             {config.kind === 'contracts' && row.billing_overdue_at && Number(row.billing_due_amount) > 0 && <span className="mg-mobile-card-billing">
               <span>Hẹn đóng: {formatValue(row.billing_overdue_at, 'date')} {String(row.billing_overdue_at).slice(11, 16)}</span>

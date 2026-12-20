@@ -4,13 +4,22 @@ import { ShiftRequestError } from "./shift-report-requests";
 export function shiftTelegramKey(id:string,stage='pgd'){if(!/^[1-9]\d{0,14}$/.test(id)||!['pgd','audit'].includes(stage))throw new ShiftRequestError('Báo cáo / phần minh chứng không hợp lệ.');return`${stage==='audit'?'shift-audit':'shift'}:${id}`;}
 export async function readShiftTelegram(client:Pick<PoolClient,"query">,id:string,stage='pgd'){
   return(await client.query(`SELECT CASE WHEN status='sending' AND updated_at<now()-interval '3 minutes' THEN 'unknown' ELSE status END AS status,
-    message_id,error_code,jsonb_array_length(attachments) AS attachment_count,jsonb_array_length(media_ids) AS media_count,
+    message_id,text,error_code,jsonb_array_length(attachments) AS attachment_count,jsonb_array_length(media_ids) AS media_count,
     suppressed_at IS NOT NULL AS suppressed,
     (status='pending' AND suppressed_at IS NULL AND (error_code IS DISTINCT FROM 'DELIVERY_RATE_LIMIT' OR updated_at<=now()-interval '30 seconds')) AS resume_ready
     FROM himoto.management_report_deliveries WHERE delivery_key=$1`,[shiftTelegramKey(id,stage)])).rows[0]||null;
 }
-export async function retryShiftTelegram(client:Pick<PoolClient,"query">,id:string,stage='pgd',confirmUnknown=false){
+export async function retryShiftTelegram(client:Pick<PoolClient,"query">,id:string,stage='pgd',confirmUnknown=false,resend=false){
   const key=shiftTelegramKey(id,stage);
+  if(resend){
+    const queued=await client.query(`UPDATE himoto.management_report_deliveries
+      SET status='pending',text_sent=false,error_code=NULL,updated_at=now()
+      WHERE delivery_key=$1 AND status='sent' AND suppressed_at IS NULL
+        AND jsonb_array_length(COALESCE(delivery_target->'prior_text_ids','[]'::jsonb)) + jsonb_array_length(media_ids) < 99
+      RETURNING delivery_key`,[key]);
+    if(queued.rows.length)return {status:'pending',deliveryKey:key};
+    throw new ShiftRequestError('Không thể gửi lại tin nhắn. Hãy kiểm tra trạng thái hoặc thu hồi báo cáo trước.',409);
+  }
   if(confirmUnknown){
     const resumed=await client.query(`UPDATE himoto.management_report_deliveries
       SET status='pending',error_code=NULL,updated_at=now()

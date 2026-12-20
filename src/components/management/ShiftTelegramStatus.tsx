@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {shiftApi} from '@/lib/management/shift-report-client';
-type State={status:string;message_id:number|null;error_code:string|null;attachment_count?:number;media_count?:number;suppressed?:boolean}|null;
+type State={status:string;text?:string;message_id:number|null;error_code:string|null;attachment_count?:number;media_count?:number;suppressed?:boolean}|null;
 const labels:Record<string,string>={pending:'Chờ gửi',sending:'Đang gửi',sent:'Đã gửi',failed:'Gửi thất bại',unknown:'Chưa rõ kết quả gửi',awaiting_config:'Chưa cấu hình nhóm / bot'};
 export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:boolean;stage?:'pgd'|'audit'}){
   const [state,setState]=useState<State>(null),[error,setError]=useState(''),[version,setVersion]=useState(0),[busy,setBusy]=useState(false);
@@ -36,10 +36,13 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
   }
   async function retry(){
     const unknown=state?.status==='unknown';
+    const resend=state?.status==='sent';
+    if(resend&&!window.confirm('Gửi lại nội dung báo cáo vào nhóm Telegram? Các ảnh và video đã gửi sẽ được giữ nguyên.'))return;
     if(unknown&&!window.confirm('Hãy kiểm tra nhóm Telegram trước. Gửi lại có thể tạo tin hoặc ảnh trùng nếu lần trước đã đến nhóm. Bạn muốn tiếp tục?'))return;
     setBusy(true);
     setError('');
-    try{await shiftApi(unknown ? url + (stage === "audit" ? "&" : "?") + "confirm_unknown=1" : url,{method:"POST"});refresh();}
+    const action=unknown?'confirm_unknown=1':resend?'resend=1':'';
+    try{await shiftApi(action ? url + (stage==='audit'?'&':'?') + action : url,{method:'POST'});refresh();}
     catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -57,8 +60,12 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
       {state?.status==='unknown'&&<p>Kiểm tra nhóm trước khi gửi thêm; hệ thống giữ nguyên báo cáo và không tự gửi lại tin chưa rõ kết quả.</p>}
       {checking?state&&<p>Đang kiểm tra trạng thái…</p>:lastChecked&&!error&&<p>Đã kiểm tra lúc {lastChecked}.</p>}
     </div>
+    {state?.text&&<details>
+      <summary>Nội dung Telegram</summary>
+      <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{state.text}</p>
+    </details>}
     <div className="shift-actions">
-      {canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config','unknown'].includes(state.status)&&
+      {canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config','unknown','sent'].includes(state.status)&&
         <button type="button" className="mg-button mg-button-primary" disabled={busy||checking} onClick={()=>void retry()}>
           {busy?'Đang yêu cầu gửi…':'Gửi lại Telegram'}
         </button>}
