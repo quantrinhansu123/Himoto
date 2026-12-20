@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { AlarmClock, CalendarPlus, FilePlus2, RefreshCw, RotateCcw, History, BatteryCharging } from 'lucide-react';
 import { useManagement } from './ManagementProvider';
 import { useCallback,useEffect,useState } from 'react';
-import { ReloadButton, useReloadAction } from './ReloadButton';
+import { useReloadAction } from './ReloadButton';
 import { useRouter } from 'next/navigation';
 import { mapApiRow } from '@/lib/management/repository';
 const actions = [
@@ -26,7 +26,7 @@ export function OperationsPage() {
       if(!Array.isArray(result.data?.stores))throw Error('Thống kê không hợp lệ.');return result.data.stores;
     }).then(data=>{if(!controller.signal.aborted)setStats(data);}).catch(cause=>{if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được thống kê.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[resources.contracts,retry]);
   const scoped=stats.filter(row=>selectedStore==='all'||String(row.store_id)===selectedStore),active=scoped.reduce((sum,row)=>sum+row.active,0),overdue=scoped.reduce((sum,row)=>sum+row.overdue,0),pending=loading||storeLoading;
-  return <section className="mg-page mg-operations-page"><div className="mg-page-content"><div className="mg-page-heading"><div><h1>Thao tác nhanh</h1><p>Chấm công, làm hợp đồng và xử lý xe tại quầy.</p></div><ReloadButton busy={pending} onClick={()=>setRetry(value=>value+1)}/></div>
+  return <section className="mg-page mg-operations-page"><div className="mg-page-content"><div className="mg-page-heading"><div><h1>Thao tác nhanh</h1><p>Chấm công, làm hợp đồng và xử lý xe tại quầy.</p></div></div>
     <div className="mg-operation-actions">{actions.map(action=><Link className="mg-operation-action" key={action.href} href={action.href}><span className="mg-operation-icon"><action.icon size={20}/></span><strong>{action.label}</strong><span>{action.description}</span></Link>)}</div>
     <form className="mg-return-search" onSubmit={event=>{event.preventDefault();if(plate.trim())router.push(`/contracts?action=return&query=${encodeURIComponent(plate.trim())}`);}}><label htmlFor="operations-return-plate">Nhận trả xe nhanh theo biển số / SĐT</label><input id="operations-return-plate" value={plate} onChange={event=>setPlate(event.target.value)} placeholder="VD: 34C1-358.49"/><button className="mg-button mg-button-primary" disabled={!plate.trim()}>Tìm hợp đồng đang thuê & trả xe</button></form>
     {(error||storeError) && <p className="mg-field-error" role="alert">{error||storeError}</p>}
