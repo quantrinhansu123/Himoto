@@ -2,15 +2,12 @@
 .toolbar label { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:600; }
 .toolbar input,.toolbar select { min-height:38px; border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; background:#fff; color:#172b45; }
 .month { display:flex; align-items:end; gap:8px; flex-wrap:wrap; }
-.filters,.dateFilters,.monthShortcuts { display:flex; align-items:end; gap:8px; }
+.filters,.dateFilters { display:flex; align-items:end; gap:8px; }
 .filters { width:100%; overflow-x:auto; padding:2px; }
 .filters > * { flex-shrink:0; }
 .filters .month { flex-wrap:nowrap; }
 .filters > label select { width:128px; }
 .filters button { white-space:nowrap; }
-.filterHelp { width:100%; margin:0; color:#64748b; font-size:12px; }
-.range { display:flex; align-items:end; gap:12px; flex-wrap:wrap; width:100%; padding-top:12px; border-top:1px solid #e2e8f0; }.range > span { font-size:12px; color:#64748b; padding-bottom:10px; }
-.modeGroup { display:flex; flex-wrap:wrap; gap:8px; }
 .windowNote { margin:12px 0 0; font-size:13px; color:#475569; }
 .grantsPanel { margin:10px 0 0; padding:10px 14px; border:1px solid #dce3eb; border-radius:8px; background:#f8fafc; font-size:13px; color:#172b45; }
 .grantsPanel summary { cursor:pointer; font-weight:600; }
@@ -50,4 +47,4 @@
 .legend { width:100%; border-collapse:collapse; font-size:12px; }.legend th,.legend td { border:1px solid #c5cdd6; padding:6px; text-align:left; }.legend b { display:inline-block; min-width:42px; padding:3px 6px; text-align:center; border-radius:10px; }
 @media(max-width:760px) { .notes { grid-template-columns:1fr; padding:12px; gap:20px; }.table .store { width:100px; min-width:100px; max-width:100px; }.table .name { left:100px; width:150px; min-width:150px; max-width:150px; }.toolbar { padding:12px; }.table .total { position:static; } }
 @media(max-width:1000px) { .fit .table { width:max-content; min-width:1300px; }.fit .table thead th { min-width:32px; } }
-@media(max-width:760px) { .filters,.filters .month,.dateFilters,.monthShortcuts { flex-wrap:wrap; }.filters > * { max-width:100%; } }
+@media(max-width:760px) { .filters,.filters .month,.dateFilters { flex-wrap:wrap; }.filters > * { max-width:100%; } }

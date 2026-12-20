@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
-import { addDays, dutyRequest, vietnamDate, weekStart } from '@/lib/management/duty-roster';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { dutyRequest, vietnamDate } from '@/lib/management/duty-roster';
 import { canLockShiftRegistration, canManageShiftRegistration, hasPermission, isRestrictedCallRole } from '@/lib/management/permissions';
 import { WeeklyShiftRegistrationDialog } from './WeeklyShiftRegistrationDialog';
 import { registrationDates, registrationMonthRange, registrationExcel, REGISTRATION_SHIFTS, registrationCredit, type RegisteredStaff, type RegistrationRange, type ShiftRegistration } from '@/lib/management/shift-registration';
@@ -16,11 +16,6 @@ import { ShiftChangeRequestsPanel } from './ShiftChangeRequestsPanel';
 
 const keyOf = (staff: number, date: string) => `${staff}:${date}`;
 const dayNames = ['CN', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
-const modeLabels: Record<'auto' | 'open' | 'locked', string> = {
-  auto: 'Tự động theo lịch',
-  open: 'Mở thủ công',
-  locked: 'Khóa thủ công',
-};
 function adjacentMonth(month: string, offset: number) {
   const date = new Date(`${month}-01T00:00:00Z`); date.setUTCMonth(date.getUTCMonth() + offset);
   return date.toISOString().slice(0, 7);
@@ -31,7 +26,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
   const canLock = canLockShiftRegistration(accessUser);
   const writable = canManageShiftRegistration(accessUser);
   const [selfOpen, setSelfOpen] = useState(false);
-  const [chosenWeek, setChosenWeek] = useState(() => weekStart(vietnamDate()));
   const [month, setMonth] = useState(() => (focusDate ?? vietnamDate()).slice(0, 7));
   const [range, setRange] = useState(() => focusDate ? { from: focusDate, to: focusDate } : registrationMonthRange(month));
   const [from, setFrom] = useState(range.from);
@@ -46,7 +40,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState('');
   const [saved, setSaved] = useState('');
-  const [overrideReason, setOverrideReason] = useState('');
   const lock = useRef(false);
   const mounted = useRef(true);
   const keepView = useRef(false);
@@ -78,13 +71,11 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
       setMonth(value); setRange(next); setFrom(next.from); setTo(next.to); setFilterError(''); setFitMonth(true);
     } catch { /* Keep the last valid month while typing. */ }
   }
-  function applyFilter(extend = false) {
+  function applyFilter() {
     if (lock.current) return;
     try {
-      registrationDates(from, to);
-      const next = extend ? { from: from < range.from ? from : range.from, to: to > range.to ? to : range.to } : { from, to };
-      const nextDates = registrationDates(next.from, next.to);
-      setRange(next); setFrom(next.from); setTo(next.to); setFilterError(''); setFitMonth(nextDates.length <= 31);
+      const nextDates = registrationDates(from, to);
+      setRange({ from, to }); setFilterError(''); setFitMonth(nextDates.length <= 31);
     } catch (cause) { setFilterError(cause instanceof Error ? cause.message : 'Khoảng ngày không hợp lệ.'); }
   }
   const cells = useMemo(() => new Map(data?.registrations.map(row => [keyOf(row.staff_id, row.work_date), row])), [data]);
@@ -100,10 +91,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
   const total = (person: RegisteredStaff) => dates.reduce((sum, date) => sum + registrationCredit(cells.get(keyOf(person.id, date))?.shift_code), 0);
   const excel=data?registrationExcel({...data,staff:people}):{headers:[],rows:[]};
   const unavailable = loading || Boolean(error) || !data;
-  const weeks = [...new Set(dates.map(weekStart))];
-  const week = weeks.includes(chosenWeek) ? chosenWeek : weeks[0];
-  const weekMode = data?.week_states?.find(s => s.week === week)?.mode ?? 'auto';
-  const weekLocked = data?.locked_weeks?.includes(week) ?? false;
   const canEditPerson = (person: RegisteredStaff) => writable && person.status === 'active' && person.store_id !== null &&
     (accessUser?.scope_all === true || canLock || person.store_id === accessUser?.store_id);
 
@@ -135,21 +122,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
     }
   }
 
-  async function toggleWeek(mode: 'auto' | 'open' | 'locked') {
-    if (lock.current || unavailable || !canLock || weekMode === mode) return;
-    if (!overrideReason.trim()) { notify('Nhập lý do thay đổi trạng thái tuần.'); return; }
-    lock.current = true; setPending(week); setSaved('');
-    try {
-      await dutyRequest('/api/auth/duty-roster/registrations', 'PATCH', { week, mode, reason: overrideReason });
-      if (mounted.current) {
-        setOverrideReason('');
-        setSaved(`Đã chuyển tuần ${week.split('-').reverse().join('/')} sang ${modeLabels[mode].toLowerCase()}.`);
-        softRefresh();
-      }
-    } catch (cause) {
-      if (mounted.current) setError(cause instanceof Error ? cause.message : 'Không đổi được trạng thái khóa tuần.');
-    } finally { lock.current = false; if (mounted.current) setPending(''); }
-  }
   return <section className="mg-page mg-shift-registration-page" aria-label="Đăng ký ca làm việc"><div className="mg-page-content">
     {selfOpen && <WeeklyShiftRegistrationDialog onClose={() => setSelfOpen(false)} onSaved={() => { refresh(); notify('Đã lưu đăng ký ca.'); }} onRequested={() => { refresh(); notify('Đã gửi yêu cầu đổi ca, chờ trưởng phòng giao dịch hoặc HCNS duyệt.'); }} />}
     <div className="mg-page-heading"><div><h1>{writable ? "Quản lý đăng ký ca" : "Đăng ký ca"}</h1><p>{writable ? 'Chọn mã ca ngay trong bảng để cập nhật đăng ký.' : 'Dùng nút Đăng ký / đổi ca của tôi để sửa ca cá nhân.'}</p></div><div className={writable ? 'mg-heading-actions' : `mg-heading-actions ${styles.personalActions}`}>
@@ -162,10 +134,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
         <div className={styles.month}><button type="button" className="mg-button" disabled={Boolean(pending) || month === '2000-01'} aria-label="Tháng trước" onClick={() => chooseMonth(adjacentMonth(month, -1))}><ChevronLeft size={18} /></button>
           <label>Tháng đăng ký<input type="month" min="2000-01" max="2100-12" value={month} disabled={Boolean(pending)} onChange={event => chooseMonth(event.target.value)} /></label>
           <button type="button" className="mg-button" disabled={Boolean(pending) || month === '2100-12'} aria-label="Tháng sau" onClick={() => chooseMonth(adjacentMonth(month, 1))}><ChevronRight size={18} /></button>
-          <div className={styles.monthShortcuts}>
-            <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={() => chooseMonth(month)}>Đủ ngày trong tháng</button>
-            <button type="button" className="mg-button" disabled={Boolean(pending)} onClick={() => chooseMonth(vietnamDate().slice(0, 7))}>Tháng này</button>
-          </div>
         </div>
         <label>Cơ sở<select value={store} onChange={event => setStore(event.target.value)}><option value="all">Tất cả cơ sở</option>{data?.stores.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}<option value="none">Chưa có cơ sở</option></select></label>
         <label>Tìm nhân viên<select value={staffFilter ?? ''} disabled={loading || !data} onChange={event => setStaffFilter(event.target.value || undefined)}>
@@ -177,23 +145,9 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
           <label>Từ ngày<input type="date" min="2000-01-01" max="2100-12-31" value={from} disabled={Boolean(pending)} onChange={event => setFrom(event.target.value)} /></label>
           <label>Đến ngày<input type="date" min="2000-01-01" max="2100-12-31" value={to} disabled={Boolean(pending)} onChange={event => setTo(event.target.value)} /></label>
           <button type="button" className="mg-button mg-button-primary" disabled={Boolean(pending)} onClick={() => applyFilter()}>Áp dụng bộ lọc</button>
-          <button type="button" className="mg-button" aria-describedby="registration-range-help" disabled={Boolean(pending)} onClick={() => applyFilter(true)}><Plus size={16} />Thêm ngày theo bộ lọc</button>
         </div>
       </div>
-      <p id="registration-range-help" className={styles.filterHelp}>Chỉ thêm cột hiển thị, không tự điền ca. Tối đa 93 ngày.</p>
       {filterError && <p className="mg-field-error" role="alert">{filterError}</p>}
-      {canLock && <div className={styles.range}>
-        <label>Tuần đăng ký<select value={week} disabled={Boolean(pending)} onChange={event => setChosenWeek(event.target.value)}>
-          {weeks.map(start => <option key={start} value={start}>{start.split('-').reverse().join('/')} – {addDays(start, 6).split('-').reverse().join('/')}{data?.locked_weeks?.includes(start) ? ' · Đã khóa' : ''}</option>)}
-        </select></label>
-        <span>Chế độ: <strong>{modeLabels[weekMode]}</strong> · {weekLocked ? 'Đang khóa' : 'Đang mở'}</span>
-        <label>Lý do thay đổi<input value={overrideReason} maxLength={2000} disabled={Boolean(pending)} onChange={e => setOverrideReason(e.target.value)} /></label>
-        <div className={styles.modeGroup} role="group" aria-label="Chọn trạng thái mở hoặc khóa tuần">
-          {(['open', 'locked', 'auto'] as const).map(targetMode => (
-            <button key={targetMode} type="button" className={`mg-button ${weekMode === targetMode ? 'mg-button-primary' : ''}`} aria-pressed={weekMode === targetMode} disabled={unavailable || Boolean(pending) || !overrideReason.trim() || weekMode === targetMode} onClick={() => void toggleWeek(targetMode)}>{modeLabels[targetMode]}</button>
-          ))}
-        </div>
-      </div>}
     </div>
     <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến thứ Hai 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa: nhân viên gửi yêu cầu đổi ca để trưởng phòng giao dịch hoặc HCNS phê duyệt; HCNS vẫn sửa trực tiếp được.</p>
     <ShiftChangeRequestsPanel reloadKey={reload} notify={notify} onApplied={softRefresh} />

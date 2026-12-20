@@ -40,10 +40,7 @@ export function ShiftChangeRequestsPanel({ reloadKey = 0, onApplied, notify }: {
   if (!data) return null;
   const pending = data.requests.filter(r => r.status === 'pending'), done = data.requests.filter(r => r.status !== 'pending').slice(0, 20);
   if (!data.requests.length && !data.can_approve) return null;
-  return <details className={styles.panel} open={pending.length > 0}>
-    <summary>Yêu cầu đổi ca {pending.length ? `· ${pending.length} chờ duyệt` : ''}</summary>
-    {!data.requests.length && <p className={styles.empty}>Chưa có yêu cầu đổi ca.</p>}
-    {[...pending, ...done].map(r => <div key={r.id} className={styles.row}>
+  const renderRequest = (r: ShiftChangeRequest) => <div key={r.id} className={styles.row}>
       <span><strong>{r.staff_name}</strong> ({r.store_name}) · {dateLabel(r.work_date)}: {codeLabel(r.from_code)} → <strong>{codeLabel(r.to_code)}</strong><br /><small>Lý do: {r.reason} · Gửi bởi {r.requested_by_name || '—'} {new Date(r.requested_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
         {r.decided_by_name && ` · ${SHIFT_CHANGE_STATUS_LABELS[r.status]} bởi ${r.decided_by_name}`}{r.decision_note && ` · ${r.decision_note}`}</small></span>
       <span className={styles.actions}><b className={`${styles.badge} ${styles[r.status]}`}>{SHIFT_CHANGE_STATUS_LABELS[r.status]}</b>
@@ -51,6 +48,18 @@ export function ShiftChangeRequestsPanel({ reloadKey = 0, onApplied, notify }: {
         {r.can_cancel && <button type="button" className="mg-button" disabled={Boolean(busy)} onClick={() => void act(r, 'cancel')}>Hủy yêu cầu</button>}</span>
       {rejecting?.id === r.id && <span className={styles.reject}><input aria-label="Lý do từ chối" placeholder="Lý do từ chối" value={note} maxLength={1000} onChange={e => setNote(e.target.value)} />
         <button type="button" className="mg-button mg-button-primary" disabled={Boolean(busy) || !note.trim()} onClick={() => void act(r, 'reject', note)}>Xác nhận từ chối</button><button type="button" className="mg-button" onClick={() => setRejecting(null)}>Bỏ qua</button></span>}
-    </div>)}
+    </div>;
+  return <details className={styles.panel} open={pending.length > 0}>
+    <summary>Yêu cầu đổi ca {pending.length ? `· ${pending.length} chờ duyệt` : ''}</summary>
+    {data.requests.length ? <div className={styles.columns}>
+      <section>
+        <h2>Chờ duyệt</h2>
+        {pending.length ? pending.map(renderRequest) : <p className={styles.empty}>Không có yêu cầu chờ duyệt.</p>}
+      </section>
+      <section>
+        <h2>Đã xử lý</h2>
+        {done.length ? done.map(renderRequest) : <p className={styles.empty}>Chưa có yêu cầu đã xử lý.</p>}
+      </section>
+    </div> : <p className={styles.empty}>Chưa có yêu cầu đổi ca.</p>}
   </details>;
 }
