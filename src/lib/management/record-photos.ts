@@ -155,7 +155,7 @@ export async function prepareRecordVideo(file:File):Promise<File> {
 }
 
 // A camera photo can exceed the hosting request limit. Resize locally before uploading.
-export async function prepareRecordPhoto(file: File): Promise<File> {
+export async function prepareRecordPhoto(file: File, { maxEdge = 1800, quality: initialQuality = 0.85 } = {}): Promise<File> {
   if (!file.type.startsWith('image/')) throw new Error('Chọn một ảnh từ camera hoặc thư viện.');
   if (file.size > 30 * 1024 * 1024) throw new Error('Ảnh gốc tối đa 30 MB.');
   const url = URL.createObjectURL(file);
@@ -163,7 +163,7 @@ export async function prepareRecordPhoto(file: File): Promise<File> {
     const image = new Image();
     image.src = url;
     await withRequestDeadline(() => image.decode(), 20_000, 'Xử lý ảnh quá lâu. Hãy chụp lại hoặc chọn ảnh nhỏ hơn.').catch(() => { throw new Error('Không đọc được ảnh. Hãy chụp lại hoặc chọn ảnh JPEG/PNG.'); });
-    const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
+    const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -172,7 +172,7 @@ export async function prepareRecordPhoto(file: File): Promise<File> {
     context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     let blob: Blob | null = null;
-    for (const quality of [0.85, 0.72, 0.58]) {
+    for (const quality of [initialQuality, 0.72, 0.58]) {
       blob = await withRequestDeadline(
         () => new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality)),
         20_000,

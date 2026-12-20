@@ -47,7 +47,7 @@ export async function uploadShiftEvidence(
       }
     }
   }else{
-    if(!item.prepared){onProgress?.('Đang chuẩn bị ảnh…');item.prepared=await prepareRecordPhoto(item.file);}
+    if(!item.prepared){onProgress?.('Đang chuẩn bị ảnh…');item.prepared=await prepareRecordPhoto(item.file, { maxEdge: 1600, quality: 0.82 });}
   }
   onProgress?.('Đang tải tệp lên máy chủ…');
   const url=`/api/auth/shift-reports/${id}/media/${item.key}`;
