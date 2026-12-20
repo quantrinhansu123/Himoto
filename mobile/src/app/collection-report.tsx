@@ -147,7 +147,15 @@ function CollectionReport() {
       </Card>} />
     {preview && <EditorSheet title="Báo cáo gửi nhóm Telegram PGD" onClose={() => { if (!busy) setPreview(undefined); }}>
       <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
-        {preview.messages.map((message, index) => <Card key={index}><Text style={text} selectable>{message}</Text></Card>)}
+        {preview.messages.map((message, index) => {
+          const matched = (data?.rows || []).filter(row => message.includes(`\n\n${row.code} · `));
+          return <Card key={index} style={{ gap: 10 }}>
+            <Text style={text} selectable>{message}</Text>
+            {matched.length > 0 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {matched.map(row => <Button key={row.id} size="sm" secondary label={`Sửa ${row.code}`} disabled={busy} onPress={() => { setPreview(undefined); router.push({ pathname: '/collection-followup/[id]', params: { id: String(row.id) } }); }} />)}
+            </View>}
+          </Card>;
+        })}
         {!!error && <InlineError message={error} />}
         <Button label={`Gửi ${preview.messages.length} tin báo cáo`} loading={busy}
           disabled={query.isFetching || data?.hash !== preview.hash}

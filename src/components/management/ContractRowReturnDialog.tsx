@@ -247,7 +247,7 @@ export function ContractRowReturnDialog({ contractId, contractCode = '',initialQ
           {done.rentalRefunded>0&&<p>Đã ghi nhận hoàn {formatMoney(done.depositRefunded+done.rentalRefunded)}: hoàn cọc {formatMoney(done.depositRefunded)}, hoàn tiền thuê trả sớm {formatMoney(done.rentalRefunded)}.</p>}
           {done.due!==null&&done.due<0&&<p role="alert">Tiền thuê còn thu dư {formatMoney(-done.due)}. Kiểm tra khoản hoàn trả sớm chưa ghi nhận; không gộp vào tiền cọc.</p>}
           {done.depositHeld>0&&<p role="alert">Chưa ghi nhận hoàn hết cọc. Hệ thống còn giữ {formatMoney(done.depositHeld)}; kiểm tra phiếu chi nếu đã hoàn tiền thực tế.</p>}
-          {done.telegramEvents.map(event=><ContractTelegramPanel key={event.key} id={event.orderId} eventKey={event.key} onlyEventKey/>)}
+          {done.telegramEvents.map(event=><ContractTelegramPanel key={event.key} id={event.orderId} eventKey={event.key} onlyEventKey onEdit={lines[0]?()=>openEditor(lines[0].row.item_id,'edit'):undefined}/>)}
           {lines[0]&&<button type="button" className="mg-button" onClick={()=>openEditor(lines[0].row.item_id,'edit')}><Pencil size={16}/>Sửa hồ sơ trả xe</button>}
           {done.closes&&lines[0]&&<button type="button" className="mg-button" onClick={()=>setRefundItem(lines[0].row.item_id)}><Wallet size={16}/>Bổ sung hoàn cọc</button>}
           {done.due===0&&done.depositHeld===0?<p>Đã ghi nhận đủ các khoản thu và hoàn tiền đã chọn trong lượt trả xe.</p>:canPayContracts ? <>

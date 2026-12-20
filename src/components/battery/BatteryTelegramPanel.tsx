@@ -5,7 +5,7 @@ import { NOTICE_STATUS_LABELS } from '@/lib/management/contract-telegram';
 import { batteryTelegramRequest, type BatteryTelegramState } from '@/lib/management/battery-telegram';
 import {BatteryPhotoFields} from './BatteryPhotoFields';
 
-export function BatteryTelegramPanel({ batteryId, requestId }: { batteryId: number; requestId: string }) {
+export function BatteryTelegramPanel({ batteryId, requestId, onEdit }: { batteryId: number; requestId: string; onEdit?: () => void }) {
   const [data, setData] = useState<BatteryTelegramState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,6 +34,7 @@ export function BatteryTelegramPanel({ batteryId, requestId }: { batteryId: numb
     <BatteryPhotoFields id={batteryId} eventKey={requestId} onChanged={()=>{void refresh();}} onPendingChange={setPhotosPending}/>
     <p>Kiểm tra đúng giao dịch thuê, gia hạn hoặc trả pin / sạc và nơi nhận rồi bấm gửi Telegram. Có thể mở lại từ Lịch sử.</p>
     <button className="mg-button" type="button" disabled={busy} onClick={() => void refresh()}>Làm mới trạng thái</button>
+    {onEdit && <button className="mg-button" type="button" disabled={busy} onClick={onEdit}>Sửa</button>}
     {error && <p role="alert" className="mg-field-error">{error}</p>}
     {data && !data.eligible ? <p>Không xác định được cơ sở hợp đồng pin để gửi Telegram.</p> : data && <>
       <p><strong>Nơi nhận: {data.destination_label}</strong></p>

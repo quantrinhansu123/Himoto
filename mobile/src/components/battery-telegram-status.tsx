@@ -1,6 +1,8 @@
 import { useEffect,useRef,useState } from "react";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
-import { Text } from "react-native";
+import { router } from "expo-router";
+import { Pencil } from "lucide-react-native";
+import { Text,View } from "react-native";
 import { useSession } from "@/providers/session";
 import { haptics } from "@/lib/haptics";
 import { toast } from "@/components/toast";
@@ -71,9 +73,20 @@ export function BatteryTelegramStatus({
 
   return (
     <Card style={{ gap: 12 }}>
-      <Text style={{ color: theme.text, fontSize: 20, fontWeight: "800" }}>
-        {heading}
-      </Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text style={{ color: theme.text, fontSize: 20, fontWeight: "800", flex: 1 }}>
+          {heading}
+        </Text>
+        {query.data && session!.user.permissions.includes("contracts.draft") && (
+          <Button
+            size="sm"
+            secondary
+            icon={<Pencil size={14} color={theme.text} />}
+            label="Sửa"
+            onPress={() => router.push({ pathname: "/battery-editor/[id]", params: { id } })}
+          />
+        )}
+      </View>
       {query.data && (
         <>
           <Text style={{ color: theme.muted }}>

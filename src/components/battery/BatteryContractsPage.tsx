@@ -106,10 +106,10 @@ export function BatteryContractsPage() {
         </table>
       </div>
     </div>
-    {editing !== undefined && dataset && <BatteryContractForm key={editing?.id || 'new'} row={editing} storeId={selectedStore} onClose={() => setEditing(undefined)} onRefresh={() => { setEditing(undefined); refresh(); }}
+    {editing !== undefined && dataset && <BatteryContractForm key={editing?.id || 'new'} row={editing} storeId={selectedStore} onEdit={row => setEditing(row)} onClose={() => setEditing(undefined)} onRefresh={() => { setEditing(undefined); refresh(); }}
       onSaved={(saved, print) => { setEditing(undefined); refresh(); notify('Đã lưu hợp đồng thuê pin.'); if (print) setPrinting(saved); }} />}
     {printing && <BatteryPrintPreview doc={printing} onClose={() => setPrinting(null)} />}
-    {workflow && <BatteryWorkflowDialog key={`${workflow.row.id}-${workflow.mode}`} id={workflow.row.id} code={workflow.row.code} initialMode={workflow.mode} onClose={() => setWorkflow(null)} onSaved={refresh} />}
+    {workflow && <BatteryWorkflowDialog key={`${workflow.row.id}-${workflow.mode}`} id={workflow.row.id} code={workflow.row.code} initialMode={workflow.mode} onClose={() => setWorkflow(null)} onSaved={refresh} onEdit={can('contracts.draft') ? () => { const row = workflow.row; setWorkflow(null); setEditing(row); } : undefined} />}
     {removing && <Dialog title="Xóa hợp đồng thuê pin" onClose={() => { if (!deleteLock.current) setRemoving(null); }}><div className="mg-dialog-body"><p>Xóa hợp đồng <strong>{removing.code}</strong> của <strong>{removing.customer_name}</strong>?</p>{deleteError && <p role="alert" className="mg-field-error">{deleteError}</p>}</div>
       <div className="mg-dialog-footer"><button type="button" className="mg-button" disabled={deleteBusy} onClick={() => setRemoving(null)}>Đóng</button><button type="button" className="mg-button mg-button-primary" disabled={deleteBusy || Boolean(deleteError)} onClick={() => void remove()}>{deleteBusy ? 'Đang xóa…' : 'Xác nhận xóa'}</button></div></Dialog>}
   </div></section>;
@@ -147,9 +147,9 @@ function formFromRow(row: BatteryContract): FormState {
   return fields as FormState;
 }
 
-export function BatteryContractForm({ row, storeId, prefill, sourceLabel, onClose, onSaved, onRefresh }: {
+export function BatteryContractForm({ row, storeId, prefill, sourceLabel, onEdit, onClose, onSaved, onRefresh }: {
   row: BatteryContract | null; storeId: string; prefill?: BatteryContractPrefill; sourceLabel?: string;
-  onClose: () => void; onSaved: (saved: BatteryContract, print: boolean) => void; onRefresh: () => void;
+  onEdit?: (row: BatteryContract) => void; onClose: () => void; onSaved: (saved: BatteryContract, print: boolean) => void; onRefresh: () => void;
 }) {
   const { dataset, contractAutofill } = useManagement();
   const stores = dataset?.stores.filter(store => ['active', 'opening'].includes(store.status) || store.id === row?.store_id || (prefill?.store_id != null && store.id === prefill.store_id)) || [];
@@ -241,7 +241,7 @@ export function BatteryContractForm({ row, storeId, prefill, sourceLabel, onClos
   const dialogTitle = row ? `Sửa hợp đồng thuê pin ${row.code}` : sourceLabel ? `Thuê pin / sạc · ${sourceLabel}` : 'Tạo hợp đồng thuê pin';
   if (created) return <>
     <Dialog title={`Đã lưu hợp đồng · ${created.code}`} onClose={() => onSaved(created, false)}>
-      <div className="mg-dialog-body"><p role="status">Đã lưu hợp đồng và các khoản thu. Kiểm tra và gửi Telegram thuê pin / sạc.</p><BatteryTelegramPanel batteryId={created.id} requestId="rental" /></div>
+      <div className="mg-dialog-body"><p role="status">Đã lưu hợp đồng và các khoản thu. Kiểm tra và gửi Telegram thuê pin / sạc.</p><BatteryTelegramPanel batteryId={created.id} requestId="rental" onEdit={onEdit ? () => { setCreated(null); onEdit(created); } : undefined} /></div>
       <div className="mg-dialog-footer"><button type="button" className="mg-button" onClick={() => setPreview(true)}><Printer size={16} />Xem / In hợp đồng</button><button type="button" className="mg-button" onClick={() => onSaved(created, false)}>Đóng</button></div>
     </Dialog>
     {preview && <BatteryPrintPreview doc={created} onClose={() => setPreview(false)} />}

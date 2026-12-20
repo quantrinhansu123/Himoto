@@ -182,7 +182,12 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
     <Card style={{ gap: 12 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Gửi thông tin và ảnh vào nhóm Telegram</Text>
-        <Button size="sm" secondary label="Làm mới" loading={query.isFetching} onPress={() => void query.refetch()} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {contractIssuedEditBlockReason(session?.user) === null && (
+            <Button size="sm" secondary label="Sửa" onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })} />
+          )}
+          <Button size="sm" secondary label="Làm mới" loading={query.isFetching} onPress={() => void query.refetch()} />
+        </View>
       </View>
 
       {status === "cancelled" && (

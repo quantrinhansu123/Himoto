@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { LoaderCircle, Send } from 'lucide-react';
+import { LoaderCircle, Pencil, Send } from 'lucide-react';
 import { contractTelegramRequest, NOTICE_STATUS_LABELS, type ContractTelegramState } from '@/lib/management/contract-telegram';
 import { ContractTelegramRetraction } from './ContractTelegramRetraction';
 import { ContractPhotoCard } from './ContractPhotoCard';
@@ -11,7 +11,7 @@ import { ContractPaymentDialog } from './ContractPaymentDialog';
 import { useManagement } from './ManagementProvider';
 import { ContractTransactionPhotos } from './ContractTransactionPhotos';
 
-export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyEventKey=false}:{id:number;eventKind?:string;eventKey?:string;returnItemIds?:number[];onlyEventKey?:boolean}) {
+export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyEventKey=false,onEdit}:{id:number;eventKind?:string;eventKey?:string;returnItemIds?:number[];onlyEventKey?:boolean;onEdit?:()=>void}) {
   const {can}=useManagement();
   const [feeSwapId,setFeeSwapId]=useState<number|null>(null);
   const [data,setData]=useState<ContractTelegramState|null>(null),[selected,setSelected]=useState(''),[loading,setLoading]=useState(false),[actionBusy,setBusy]=useState(false),[photoBusy,setPhotoBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
@@ -51,7 +51,7 @@ export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyE
   },[active,busy,refresh]);
   return <section className="mg-contract-telegram">
     <p>Bước cuối · Kiểm tra nội dung, ảnh và video đã lưu trước khi gửi vào nhóm nhận của giao dịch.</p>
-    <div className="mg-contract-history-toolbar"><button className="mg-button" type="button" disabled={loading||busy} onClick={()=>void refresh()}>{loading?<LoaderCircle size={15} className="mg-spin"/>:null}Làm mới nội dung và ảnh</button></div>
+    <div className="mg-contract-history-toolbar"><button className="mg-button" type="button" disabled={loading||busy} onClick={()=>void refresh()}>{loading?<LoaderCircle size={15} className="mg-spin"/>:null}Làm mới nội dung và ảnh</button>{onEdit&&<button className="mg-button" type="button" disabled={busy||loading} onClick={onEdit}><Pencil size={15}/>Sửa</button>}</div>
     {events.some(item=>item.preparation_error)&&<p role="status">Có giao dịch cần kiểm tra hồ sơ. Những giao dịch hợp lệ khác vẫn có thể gửi.</p>}
     {data&&!events.length&&<p>Chưa có giao dịch hoàn tất. Ảnh đã lưu sẽ tập hợp tại đây sau khi xác nhận giao dịch.</p>}
     {data&&events.length>0&&!event&&eventKind==='return'&&<p role="status">Chưa tìm thấy lượt trả xe đã lưu. Chọn giao dịch nếu cần xem hồ sơ khác.</p>}

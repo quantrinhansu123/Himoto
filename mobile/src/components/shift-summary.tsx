@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { router } from "expo-router";
+import { Pencil } from "lucide-react-native";
 import { Text, View } from "react-native";
 import { SHIFT_SUMMARY_FIELDS,OWNERSHIP_REPORT_GROUPS,reconciliation,shiftReportTypeLabel,shiftVehicleTotal,type ShiftReport,type ShiftTransfer } from "../../../shared/mobile-shift-reports";
 import { shiftTelegramText } from "../../../shared/shift-telegram-text";
 import { useSession } from "@/providers/session";
 import { useTheme,money,dateTime } from "@/theme";
-import { Card, KeyValueRow, StatusBadge } from "./ui";
+import { Button, Card, KeyValueRow, StatusBadge } from "./ui";
 import { FileExportButton } from "./file-export-button";
 
 const transferStatuses: Record<ShiftTransfer["status"], string> = {
@@ -74,7 +76,10 @@ export function ShiftSummary({report}:{report:ShiftReport}){
     </Card>
     {OWNERSHIP_REPORT_GROUPS.map(group=><Card key={group.title} style={{gap:6,padding:14}}><Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>{group.title}</Text>{group.fields.map(([key,label])=><KeyValueRow key={key} label={label} value={`${p.ownership_report!.values[key]==null?"Chưa ghi nhận":p.ownership_report!.values[key]?.toLocaleString("vi-VN")} (App: ${p.ownership_report!.app[key]==null?"Chưa có nguồn":p.ownership_report!.app[key]?.toLocaleString("vi-VN")})`}/>)}</Card>)}</>}
     <Card style={{gap:8,padding:14}}>
-      <Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>Nội dung báo cáo Telegram thuê sở hữu</Text>
+      <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8}}>
+        <Text style={{color:theme.text,fontWeight:"800",fontSize:16,flex:1}}>Nội dung báo cáo Telegram thuê sở hữu</Text>
+        <Button size="sm" secondary icon={<Pencil size={14} color={theme.text}/>} label="Sửa" onPress={()=>router.push({pathname:"/shift-editor/[id]",params:{id:String(report.id)}})} />
+      </View>
       {p.report_type!=="mid_shift"&&transferQuery.isFetching&&<Text style={{color:theme.muted}}>Đang tải chi tiết điều chuyển…</Text>}
       {p.report_type!=="mid_shift"&&transferQuery.isError&&<Text style={{color:theme.muted}}>Chưa tải được chi tiết điều chuyển.</Text>}
       <Text selectable style={{color:theme.text,fontSize:13.5,lineHeight:21}}>{shiftTelegramText(p,transfers)}</Text>

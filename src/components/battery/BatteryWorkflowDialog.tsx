@@ -16,7 +16,7 @@ const now = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
 const dateLabel = (value?: string) => value ? formatDateTime(value.length === 16 ? value + ':00+07:00' : value) : 'Chưa có';
 const group = (value: string) => value ? Number(value).toLocaleString('vi-VN') : '';
 
-export function BatteryWorkflowDialog({ id, code, initialMode, onClose, onSaved }: { id: number; code: string; initialMode: BatteryWorkflowMode; onClose: () => void; onSaved: () => void }) {
+export function BatteryWorkflowDialog({ id, code, initialMode, onClose, onSaved, onEdit }: { id: number; code: string; initialMode: BatteryWorkflowMode; onClose: () => void; onSaved: () => void; onEdit?: () => void }) {
   const { notify, can } = useManagement();
   const [context, setContext] = useState<BatteryWorkflowContext | null>(null);
   const [mode, setMode] = useState<BatteryWorkflowMode | 'collect_renewal'>(initialMode === 'telegram' ? 'history' : initialMode);
@@ -104,7 +104,7 @@ export function BatteryWorkflowDialog({ id, code, initialMode, onClose, onSaved 
             {entry.note && <p className="mg-battery-history-note">Ghi chú: {entry.note}</p>}
             {can(entry.action === 'return' ? 'contracts.return' : 'contracts.renew') && <button type="button" className="mg-button" onClick={() => setTelegramRequestId(entry.request_id)}>Gửi / xem Telegram</button>}
           </article>)}
-          {telegramRequestId && <BatteryTelegramPanel key={telegramRequestId} batteryId={id} requestId={telegramRequestId} />}
+          {telegramRequestId && <BatteryTelegramPanel key={telegramRequestId} batteryId={id} requestId={telegramRequestId} onEdit={can('contracts.draft') ? onEdit : undefined} />}
         </> : <fieldset className="mg-payment-fields" disabled={saving || uncertain}>
           <legend>{title}</legend>
           {mode === 'renew' && <>
