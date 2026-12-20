@@ -57,8 +57,13 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
       {state?.status==='unknown'&&<p>Kiểm tra nhóm trước khi gửi thêm; hệ thống giữ nguyên báo cáo và không tự gửi lại tin chưa rõ kết quả.</p>}
       {checking?state&&<p>Đang kiểm tra trạng thái…</p>:lastChecked&&!error&&<p>Đã kiểm tra lúc {lastChecked}.</p>}
     </div>
-    {canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config','unknown'].includes(state.status)&&<button type="button" className="mg-button" disabled={busy||checking} onClick={()=>void retry()}>Thử gửi Telegram</button>}
+    <div className="shift-actions">
+      {canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config','unknown'].includes(state.status)&&
+        <button type="button" className="mg-button mg-button-primary" disabled={busy||checking} onClick={()=>void retry()}>
+          {busy?'Đang yêu cầu gửi…':'Gửi lại Telegram'}
+        </button>}
+      <button type="button" className="mg-button" disabled={checking||busy} onClick={refresh}>Kiểm tra trạng thái</button>
+    </div>
     {error&&<p role="alert">{error}</p>}
-    <button type="button" className="mg-button" disabled={checking||busy} onClick={refresh}>Kiểm tra trạng thái</button>
   </div>;
 }
