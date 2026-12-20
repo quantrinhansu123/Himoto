@@ -5129,3 +5129,15 @@
   .shift-reports .shift-history-filters input, .shift-reports .shift-history-filters select { font-size: 16px; }
   .shift-reports .shift-history th, .shift-reports .shift-history td { padding: 8px 10px; }
 }
+
+/* Thông tin chung: xếp 5 trường thành 2 cột gọn trên mọi màn hình. */
+.shift-form .shift-info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.shift-form .shift-info-grid > .mg-field { min-width: 0; }
+.shift-form .shift-info-grid label.mg-field { display: flex; flex-direction: column; gap: 6px; }
+.shift-form .shift-info-grid .mg-field > label { margin-bottom: 0; }
+.shift-form .shift-info-grid .mg-field-wide { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+  .shift-form .shift-info-grid { gap: 10px 12px; }
+  .shift-form .shift-info-grid label.mg-field { gap: 4px; }
+  .shift-form .shift-info-grid :is(input, select) { min-width: 0; padding: 8px 9px; font-size: 13px; }
+}
