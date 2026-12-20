@@ -5145,3 +5145,23 @@
   .shift-form .shift-info-grid :is(input, select) { min-width: 0; max-width: 100%; padding: 8px 9px; font-size: 13px; }
   .shift-form .shift-info-grid input[type='date'] { display: block; -webkit-appearance: none; appearance: none; }
 }
+
+/* Nút chính của báo cáo ca: nền đỏ, chữ trắng in đậm; tách rõ các nút cạnh nhau trên mobile. */
+.shift-reports .mg-button-primary {
+  border-color: var(--mg-brand-600);
+  background: var(--mg-brand-600);
+  color: #fff !important;
+  font-weight: 700;
+}
+.shift-reports .mg-button-primary:hover:not(:disabled) {
+  border-color: var(--mg-brand-700);
+  background: var(--mg-brand-700);
+  color: #fff !important;
+}
+.shift-reports .mg-button-primary svg { color: currentColor; }
+@media (max-width: 767px) {
+  .shift-reports > .mg-page-heading .mg-heading-actions { column-gap: 10px; row-gap: 10px; }
+  .shift-reports .shift-view-navigation { column-gap: 10px; row-gap: 10px; }
+  .shift-reports .shift-form .shift-actions { display: flex; justify-content: stretch; gap: 12px; }
+  .shift-reports .shift-form .shift-actions > .mg-button { flex: 1 1 0; width: auto; min-width: 0; min-height: 46px; padding: 9px 10px; font-size: 14px !important; font-weight: 700; white-space: normal; text-align: center; }
+}
