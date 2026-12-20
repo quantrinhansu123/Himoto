@@ -30,7 +30,9 @@ export function ShiftStockCamera({label,remainingPhotos,collectLocation=false,on
   const capturing = useRef<AbortController|null>(null);
   const [ready,setReady] = useState(false);
   const [busy,setBusy] = useState(false);
-  const [captured,setCaptured] = useState(0);
+  const previewUrls = useRef<string[]>([]);
+  const [previews,setPreviews] = useState<string[]>([]);
+  useEffect(()=>()=>{ previewUrls.current.forEach(url=>URL.revokeObjectURL(url)); },[]);
   const [error,setError] = useState('');
   useEffect(()=>{
     let active = true;
@@ -67,7 +69,11 @@ export function ShiftStockCamera({label,remainingPhotos,collectLocation=false,on
       ]);
       if (!controller.signal.aborted) {
         onCapture({gps,image});
-        if (remainingPhotos!==undefined) setCaptured(count=>count+1);
+        if (remainingPhotos!==undefined) {
+          const url=URL.createObjectURL(image);
+          previewUrls.current=[url,...previewUrls.current];
+          setPreviews(previewUrls.current);
+        }
       }
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -86,7 +92,10 @@ export function ShiftStockCamera({label,remainingPhotos,collectLocation=false,on
     <div className="mg-dialog-body mg-attendance-capture">
       <video ref={video} autoPlay playsInline muted onLoadedData={()=>setReady(true)} aria-label={label}/>
       {!ready && !error && <p role="status">Đang mở camera…</p>}
-      {remainingPhotos!==undefined && <p role="status">Đã chụp {captured} ảnh trong lượt này. {remainingPhotos===0?'Đã đủ 60 ảnh.':'Có thể chụp tiếp.'}</p>}
+      {previews.length>0 && <div className="shift-camera-previews">
+        {previews.map((url,index)=><img key={url} src={url} loading="lazy" alt={`Ảnh đã chụp ${previews.length-index}`}/>)}
+      </div>}
+      {remainingPhotos!==undefined && <p role="status">Đã chụp {previews.length} ảnh trong lượt này. {remainingPhotos===0?'Đã đủ 60 ảnh.':'Có thể chụp tiếp.'}</p>}
       {error && <p className="mg-field-error" role="alert">{error}</p>}
     </div>
     <div className="mg-dialog-footer">
