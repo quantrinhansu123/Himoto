@@ -23,13 +23,14 @@ async function encodeJpeg(video:HTMLVideoElement) {
   throw Error('Không tạo được ảnh JPEG. Vui lòng chụp lại.');
 }
 
-export function ShiftStockCamera({label,onCapture,onClose}:{
-  label:string; onCapture:(photo:StockCameraPhoto)=>void; onClose:()=>void;
+export function ShiftStockCamera({label,remainingPhotos,onCapture,onClose}:{
+  label:string; remainingPhotos?:number; onCapture:(photo:StockCameraPhoto)=>void; onClose:()=>void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const capturing = useRef<AbortController|null>(null);
   const [ready,setReady] = useState(false);
   const [busy,setBusy] = useState(false);
+  const [captured,setCaptured] = useState(0);
   const [error,setError] = useState('');
   useEffect(()=>{
     let active = true;
@@ -55,7 +56,7 @@ export function ShiftStockCamera({label,onCapture,onClose}:{
   },[]);
 
   async function take() {
-    if (capturing.current || !video.current || video.current.readyState<2) return;
+    if (remainingPhotos===0 || capturing.current || !video.current || video.current.readyState<2) return;
     const controller = new AbortController();
     capturing.current=controller;
     setBusy(true);setError('');
@@ -63,7 +64,10 @@ export function ShiftStockCamera({label,onCapture,onClose}:{
       const [gps,image] = await Promise.all([
         requestBrowserLocation({signal:controller.signal}).catch(()=>null),encodeJpeg(video.current),
       ]);
-      if (!controller.signal.aborted) onCapture({gps,image});
+      if (!controller.signal.aborted) {
+        onCapture({gps,image});
+        if (remainingPhotos!==undefined) setCaptured(count=>count+1);
+      }
     } catch (cause) {
       if (!controller.signal.aborted) {
         setError((cause as Error).message);
@@ -81,11 +85,12 @@ export function ShiftStockCamera({label,onCapture,onClose}:{
     <div className="mg-dialog-body mg-attendance-capture">
       <video ref={video} autoPlay playsInline muted onLoadedData={()=>setReady(true)} aria-label={label}/>
       {!ready && !error && <p role="status">Đang mở camera…</p>}
+      {remainingPhotos!==undefined && <p role="status">Đã chụp {captured} ảnh trong lượt này. {remainingPhotos===0?'Đã đủ 60 ảnh.':'Có thể chụp tiếp.'}</p>}
       {error && <p className="mg-field-error" role="alert">{error}</p>}
     </div>
     <div className="mg-dialog-footer">
-      <button type="button" className="mg-button" onClick={onClose}>Hủy</button>
-      <button type="button" className="mg-button mg-button-primary" disabled={!ready||busy} onClick={()=>void take()}>
+      <button type="button" className="mg-button" onClick={onClose} disabled={remainingPhotos!==undefined && busy}>{remainingPhotos!==undefined?'Xong':'Hủy'}</button>
+      <button type="button" className="mg-button mg-button-primary" disabled={!ready||busy||remainingPhotos===0} onClick={()=>void take()}>
         <Camera size={16}/>{busy?'Đang lấy GPS…':'Chụp ảnh'}
       </button>
     </div>
