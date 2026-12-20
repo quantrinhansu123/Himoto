@@ -23,8 +23,8 @@ async function encodeJpeg(video:HTMLVideoElement) {
   throw Error('Không tạo được ảnh JPEG. Vui lòng chụp lại.');
 }
 
-export function ShiftStockCamera({label,remainingPhotos,onCapture,onClose}:{
-  label:string; remainingPhotos?:number; onCapture:(photo:StockCameraPhoto)=>void; onClose:()=>void;
+export function ShiftStockCamera({label,remainingPhotos,collectLocation=false,onCapture,onClose}:{
+  label:string; remainingPhotos?:number; collectLocation?:boolean; onCapture:(photo:StockCameraPhoto)=>void; onClose:()=>void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const capturing = useRef<AbortController|null>(null);
@@ -62,7 +62,8 @@ export function ShiftStockCamera({label,remainingPhotos,onCapture,onClose}:{
     setBusy(true);setError('');
     try {
       const [gps,image] = await Promise.all([
-        requestBrowserLocation({signal:controller.signal}).catch(()=>null),encodeJpeg(video.current),
+        collectLocation ? requestBrowserLocation({signal:controller.signal}).catch(()=>null) : null,
+        encodeJpeg(video.current),
       ]);
       if (!controller.signal.aborted) {
         onCapture({gps,image});
@@ -91,7 +92,7 @@ export function ShiftStockCamera({label,remainingPhotos,onCapture,onClose}:{
     <div className="mg-dialog-footer">
       <button type="button" className="mg-button" onClick={onClose} disabled={remainingPhotos!==undefined && busy}>{remainingPhotos!==undefined?'Xong':'Hủy'}</button>
       <button type="button" className="mg-button mg-button-primary" disabled={!ready||busy||remainingPhotos===0} onClick={()=>void take()}>
-        <Camera size={16}/>{busy?'Đang lấy GPS…':'Chụp ảnh'}
+        <Camera size={16}/>{busy?'Đang xử lý ảnh…':'Chụp ảnh'}
       </button>
     </div>
   </Dialog>;

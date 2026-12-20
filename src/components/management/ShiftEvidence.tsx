@@ -72,10 +72,10 @@ export function ShiftEvidence({balancePhoto=false,slots,media,pending,readonly,d
           </label>}
         </>}</div>;
     })}</div>
-    {camera&&!readonly&&!disabled&&<ShiftStockCamera label={`Chụp ${camera.label}`} remainingPhotos={Math.max(0,60-currentImages)} onClose={()=>setCamera(null)} onCapture={({image,gps})=>{
+    {camera&&!readonly&&!disabled&&<ShiftStockCamera label={`Chụp ${camera.label}`} remainingPhotos={Math.max(0,60-currentImages)} onClose={()=>setCamera(null)} onCapture={({image})=>{
       if(currentImages<60){
         const file=new File([image],`${camera.slot}-${Date.now()}.jpg`,{type:'image/jpeg'});
-        onFiles({...pending,[crypto.randomUUID()]:{category:camera.slot,file,gps}});
+        onFiles({...pending,[crypto.randomUUID()]:{category:camera.slot,file}});
       }
     }}/>}
   </div>;

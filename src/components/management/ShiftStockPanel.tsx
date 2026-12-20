@@ -158,7 +158,7 @@ export function ShiftStockPanel({reportId,revision,captures,writable,active,bloc
         void send({method:'DELETE',key:crypto.randomUUID(),revision,vehicleId:entry.vehicle.id});
       }
     }:undefined}/>
-    {active && camera && <ShiftStockCamera label="Chụp ảnh cận biển số"
+    {active && camera && <ShiftStockCamera label="Chụp ảnh cận biển số" collectLocation
       onClose={()=>setCamera(false)} onCapture={photo=>{
         setPlate(photo);
         setError('');setNotice('');setCamera(false);
