@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Save, CheckCircle2, ClipboardList, RefreshCw } from 'lucide-react';
 import {SHIFT_EXPORT_HEADERS,shiftExportRows} from '@/lib/management/filtered-list-export';
+import { RowActionsMenu } from './RowActionsMenu';
 import { FilteredExcelButton } from './FilteredExcelButton';
 import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
@@ -363,7 +364,6 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
       }
       pendingSave.current = null; setUnconfirmed(false);
       dirty.current = false; notify(plan.submit ? 'Đã chốt báo cáo cuối ca.' : 'Đã lưu nháp báo cáo và ảnh.');
-      if (plan.submit&&!plan.input.ownership_report) setShowList(true);
     } catch (e) {
       const uncertain = e instanceof UnconfirmedSaveError;
       if (!uncertain) pendingSave.current = null;
@@ -413,6 +413,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
     {editing&&!showList&&auditTarget&&<div className="shift-workflow" role="group" aria-label="Bước báo cáo"><button type="button" className="mg-button" aria-pressed={workflow==='pgd'} onClick={()=>setWorkflow('pgd')}>1. PGD kiểm kê</button><button type="button" className="mg-button" aria-pressed={workflow==='audit'} onClick={()=>{setAuditOpened(true);setWorkflow('audit');}}>2. KTNB đối soát</button></div>}
     {editing && <form hidden={showList||workflow!=='pgd'} className="mg-data-panel shift-form" noValidate onSubmit={e => { e.preventDefault(); void save(false); }}>
       <div className="shift-form-title"><ClipboardList size={22}/><div><h2>BÁO CÁO KIỂM KÊ PGD{compact?' THUÊ SỞ HỮU':''}{input.date ? ' - NGÀY '+input.date.split('-').reverse().join('/') : ''}</h2><p>{record?.status === 'submitted' ? 'Đã chốt · Chỉ xem' : compact ? 'Bản nháp' : stockPhotosRequired ? 'Bản nháp · Xe thiếu ảnh cần ghi biển số và lý do ở mục xe giữ bên ngoài' : 'Bản nháp · Ảnh đính kèm không bắt buộc'}</p></div></div>
+      {record?.status==='submitted'&&!showList&&workflow==='pgd'&&<ShiftTelegramStatus key={record.id} id={record.id} canSend={writable}/>}
       <ShiftGpsAlerts alerts={record?.gps_alerts} />
       {!!issues.length&&<div ref={issueList} tabIndex={-1} className="mg-billing-reminder shift-missing-fields" role="alert">
         <strong>Mục cần bổ sung trước khi chốt</strong>
@@ -485,7 +486,6 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
         {renderPhotos(['door'])}</div></>}
         <div id="shift-panel-ownership" role="tabpanel" aria-labelledby="shift-tab-ownership" hidden={tab!=='ownership'} tabIndex={0}><h3>Báo cáo cuối ngày thuê sở hữu</h3>{tab==='ownership'&&(input.ownership_report?<>{renderAutofill('ownership')}<OwnershipReportFields renderBalancePhoto={slot=>renderPhotos([slot],true)} report={input.ownership_report} input={input} transfers={autofilled.transfers} readonly={readonly} compact={compact} onChange={value=>update('ownership_report',value)}/></>:<p>Chọn mẫu Thuê sở hữu trong tab Thông tin để lập báo cáo theo mẫu và gửi Telegram khi chốt.</p>)}</div>
       </fieldset>
-      {record?.status==='submitted'&&<ShiftTelegramStatus id={record.id} canSend={writable}/>}
       {!midShift&&writable&&record?.status==='submitted'&&!showList&&workflow==='pgd'&&<ShiftReopenPanel key={record.id} id={record.id}
         onReopened={row=>{if(open(row)){setRetry(n=>n+1);notify('Đã mở lại báo cáo. Chỉnh và chốt để gửi bản mới.');}}}/>}
       {!readonly && busy && saveStatus && <p role="status">{saveStatus}</p>}
@@ -494,7 +494,13 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
     {auditTarget&&auditOpened&&<div hidden={showList||workflow!=='audit'}><ShiftAuditPanel key={auditTarget.id} report={auditTarget} onDirty={value=>{dirty.current=value;}} onBusy={value=>{lock.current=value;setBusy(value);}} onSaved={()=>setRetry(n=>n+1)}/></div>}
     {showList&&<div className="mg-data-panel shift-history"><h2 id="shift-history-title">Báo cáo theo cơ sở</h2><p>100 báo cáo gần nhất trong phạm vi PGD đang chọn. Chọn ngày để xem báo cáo cũ. Mỗi PGD có một báo cáo mỗi ngày cho loại báo cáo này.</p>
       <div className="shift-history-filters"><div className="mg-field"><label htmlFor="shift-history-date">Xem ngày</label><input id="shift-history-date" type="date" value={historyDate} onChange={e=>setHistoryDate(e.target.value)}/></div><div className="mg-field"><label htmlFor="shift-history-status">Tiến độ báo cáo</label><select id="shift-history-status" value={historyStatus} onChange={e=>setHistoryStatus(e.target.value)}>{SHIFT_REPORT_PROGRESS.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select></div>{historyDate&&<button type="button" className="mg-button" onClick={()=>setHistoryDate('')}>Xóa ngày lọc</button>}</div>
-      {listError?<div role="alert"><p>{listError}</p><button type="button" className="mg-button" onClick={()=>setRetry(n=>n+1)}>Tải lại danh sách</button></div>:loading?<p role="status">Đang tải báo cáo…</p>:!visibleRows.length?<p>Chưa có báo cáo phù hợp.</p>:<div className="shift-table-scroll" role="region" aria-labelledby="shift-history-title" tabIndex={0}><table><thead><tr><th>Ngày / PGD</th><th>Loại báo cáo</th><th>Nhân sự trực ca</th><th>Xe tại PGD / Pin</th><th>Tiền mặt</th><th>PGD</th><th>KTNB</th><th>Thao tác</th></tr></thead><tbody>{visibleRows.map(row=><tr key={row.id}><td><strong>{row.payload.date.split('-').reverse().join('/')}</strong><br/>{row.store_name}</td><td>{shiftReportTypeLabel(row.payload.report_type)}</td><td>{row.payload.staff}</td><td>{row.payload.vehicles} xe / {row.payload.batteries} pin</td><td className="shift-report-cash">{money(row.payload.cash)}</td><td><span className={row.status === 'submitted' ? 'shift-badge is-confirmed' : 'shift-badge'}>{row.status==='submitted'?'Đã chốt':'Bản nháp'}</span>{row.gps_alerts&&row.gps_alerts.total_alerts>0&&<><br/><span className="shift-badge" style={{backgroundColor:'#fee2e2',color:'#b91c1c',borderColor:'#fca5a5'}}>{row.gps_alerts.total_alerts} cảnh báo GPS</span></>}<br/><small>{row.created_by_name}</small></td><td><span className={'shift-badge '+(row.audit?.status==='confirmed'?'is-confirmed':'')}>{row.status==='draft'?'Chưa gửi':row.audit?.status==='confirmed'?(row.audit.result==='matched'?'Đã xác nhận · Khớp':'Có chênh lệch'):row.audit?'Đang đối soát':'Chờ đối soát'}</span>{row.audit&&<small>{row.audit.reviewer_name}</small>}</td><td><div className="shift-actions"><button type="button" className="mg-button" disabled={busy||unconfirmed} onClick={()=>open(row)}>Mở báo cáo</button>{row.status==='submitted'&&<button type="button" className="mg-button" disabled={busy||unconfirmed} onClick={()=>{if(open(row)){setAuditOpened(true);setWorkflow('audit');}}}>{can('shift.review')&&row.audit?.status!=='confirmed'?'Đối soát KTNB':'Xem đối soát'}</button>}</div></td></tr>)}</tbody></table></div>}
+      {listError?<div role="alert"><p>{listError}</p><button type="button" className="mg-button" onClick={()=>setRetry(n=>n+1)}>Tải lại danh sách</button></div>:loading?<p role="status">Đang tải báo cáo…</p>:!visibleRows.length?<p>Chưa có báo cáo phù hợp.</p>:<div className="shift-table-scroll" role="region" aria-labelledby="shift-history-title" tabIndex={0}><table><thead><tr><th>Ngày / PGD</th><th>Loại báo cáo</th><th>Nhân sự trực ca</th><th>Xe tại PGD / Pin</th><th>Tiền mặt</th><th>PGD</th><th>KTNB</th><th>Thao tác</th></tr></thead><tbody>{visibleRows.map(row=><tr key={row.id}><td><strong>{row.payload.date.split('-').reverse().join('/')}</strong><br/>{row.store_name}</td><td>{shiftReportTypeLabel(row.payload.report_type)}</td><td>{row.payload.staff}</td><td>{row.payload.vehicles} xe / {row.payload.batteries} pin</td><td className="shift-report-cash">{money(row.payload.cash)}</td><td><span className={row.status === 'submitted' ? 'shift-badge is-confirmed' : 'shift-badge'}>{row.status==='submitted'?'Đã chốt':'Bản nháp'}</span>{row.gps_alerts&&row.gps_alerts.total_alerts>0&&<><br/><span className="shift-badge" style={{backgroundColor:'#fee2e2',color:'#b91c1c',borderColor:'#fca5a5'}}>{row.gps_alerts.total_alerts} cảnh báo GPS</span></>}<br/><small>{row.created_by_name}</small></td><td><span className={'shift-badge '+(row.audit?.status==='confirmed'?'is-confirmed':'')}>{row.status==='draft'?'Chưa gửi':row.audit?.status==='confirmed'?(row.audit.result==='matched'?'Đã xác nhận · Khớp':'Có chênh lệch'):row.audit?'Đang đối soát':'Chờ đối soát'}</span>{row.audit&&<small>{row.audit.reviewer_name}</small>}</td><td><RowActionsMenu vertical label={'Thao tác báo cáo ' + row.store_name} disabled={busy||unconfirmed} actions={[
+        {key:'open',label:'Mở báo cáo',icon:<ClipboardList size={16}/>,onSelect:()=>open(row)},
+        ...(row.status==='submitted'?[{
+          key:'audit',label:can('shift.review')&&row.audit?.status!=='confirmed'?'Đối soát KTNB':'Xem đối soát',
+          icon:<CheckCircle2 size={16}/>,onSelect:()=>{if(open(row)){setAuditOpened(true);setWorkflow('audit');}},
+        }]:[]),
+      ]}/></td></tr>)}</tbody></table></div>}
     </div>}
 
   </div></section>;

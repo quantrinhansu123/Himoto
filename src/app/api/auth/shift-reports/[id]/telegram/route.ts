@@ -22,6 +22,6 @@ export const GET=withAccessRequest(async(request:NextRequest,context:Context)=>{
 export const POST=withAccessRequest(async(request:NextRequest,context:Context)=>{
   if(request.nextUrl.searchParams.get('stage')==='audit'?!hasPermission(dataAccess.getStore(),'shift.review'):!hasPermission(dataAccess.getStore(),'contracts.draft')&&!hasPermission(dataAccess.getStore(),'finance.write'))return NextResponse.json({message:'Không có quyền gửi báo cáo.'},{status:403});
   const {id}=await context.params;if(!/^[1-9]\d{0,14}$/.test(id))return NextResponse.json({message:'Báo cáo không hợp lệ.'},{status:400});
-  try{const result=await retryShiftTelegram(himotoPool,id,request.nextUrl.searchParams.get('stage')||'pgd');if(result.deliveryKey)after(()=>deliverReportTelegram(result.deliveryKey!));return NextResponse.json({data:{status:result.status}});
+  try{const result=await retryShiftTelegram(himotoPool,id,request.nextUrl.searchParams.get('stage')||'pgd',request.nextUrl.searchParams.get('confirm_unknown')==='1');if(result.deliveryKey)after(()=>deliverReportTelegram(result.deliveryKey!));return NextResponse.json({data:{status:result.status}});
   }catch(e){return e instanceof ShiftRequestError?NextResponse.json({message:e.message},{status:e.status}):failureResponse('Chưa gửi được báo cáo.',e);}
 });

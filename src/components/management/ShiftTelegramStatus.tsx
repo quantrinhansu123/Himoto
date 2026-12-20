@@ -35,9 +35,11 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
     setVersion(v=>v+1);
   }
   async function retry(){
+    const unknown=state?.status==='unknown';
+    if(unknown&&!window.confirm('Hãy kiểm tra nhóm Telegram trước. Gửi lại có thể tạo tin hoặc ảnh trùng nếu lần trước đã đến nhóm. Bạn muốn tiếp tục?'))return;
     setBusy(true);
     setError('');
-    try{await shiftApi(url,{method:'POST'});refresh();}
+    try{await shiftApi(unknown ? url + (stage === "audit" ? "&" : "?") + "confirm_unknown=1" : url,{method:"POST"});refresh();}
     catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -55,7 +57,7 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
       {state?.status==='unknown'&&<p>Kiểm tra nhóm trước khi gửi thêm; hệ thống giữ nguyên báo cáo và không tự gửi lại tin chưa rõ kết quả.</p>}
       {checking?state&&<p>Đang kiểm tra trạng thái…</p>:lastChecked&&!error&&<p>Đã kiểm tra lúc {lastChecked}.</p>}
     </div>
-    {canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config'].includes(state.status)&&<button type="button" className="mg-button" disabled={busy||checking} onClick={()=>void retry()}>Thử gửi Telegram</button>}
+    {canSend&&state&&!state.suppressed&&['pending','failed','awaiting_config','unknown'].includes(state.status)&&<button type="button" className="mg-button" disabled={busy||checking} onClick={()=>void retry()}>Thử gửi Telegram</button>}
     {error&&<p role="alert">{error}</p>}
     <button type="button" className="mg-button" disabled={checking||busy} onClick={refresh}>Kiểm tra trạng thái</button>
   </div>;

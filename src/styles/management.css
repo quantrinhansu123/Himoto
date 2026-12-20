@@ -4811,8 +4811,6 @@
 .mg-operation-action strong { font-size:14px; line-height:1.4; }
 .mg-operation-action > span:last-child { grid-column:2; font-size:12px; line-height:1.45; }
 .mg-operation-action:focus-visible { outline:2px solid #3974b7; outline-offset:2px; }
-.shift-history .shift-actions { display:flex; flex-flow:row nowrap; align-items:center; gap:6px; }
-.shift-history .shift-actions .mg-button { flex:none; white-space:nowrap; min-height:36px; padding:6px 10px; font-size:12px; }
 .shift-history-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; gap:10px; margin-bottom:14px; }
 .shift-history-filters .mg-field { min-width:0; margin:0; }
 .shift-history-filters input,.shift-history-filters select { width:100%; min-width:0; box-sizing:border-box; }
@@ -4830,6 +4828,7 @@
   .shift-reports > .mg-page-heading .mg-heading-actions .mg-excel-export { grid-column:1 / -1; }
   .shift-view-navigation { gap:6px; margin-bottom:12px; }
   .shift-view-navigation .mg-button { min-height:36px; font-size:12px; padding:6px 10px; }
+  .shift-view-navigation .mg-button:first-child { width:100%; justify-content:center; }
   .shift-view-navigation .mg-button-primary { color:#285f97; background:#eef5fc; border-color:#d9e8f7; }
   .shift-reports .shift-history { padding:12px; margin-bottom:14px; border-radius:12px; }
   .shift-history h2 { font-size:16px; margin-bottom:5px; }
@@ -5116,14 +5115,12 @@
 .shift-reports .shift-history .shift-table-scroll { border: 1px solid var(--mg-line); border-radius: 9px; }
 .shift-reports .shift-history table { font-size: 15px; }
 .shift-reports .shift-history th,
-.shift-reports .shift-history td { padding: 10px 12px; vertical-align: middle; }
+.shift-reports .shift-history td { padding: 10px 12px; vertical-align: middle; white-space: nowrap; }
 .shift-reports .shift-history th { color: #334155; font-size: 14px; font-weight: 750; }
 .shift-reports .shift-history tbody tr:last-child td { border-bottom: 0; }
 .shift-reports .shift-history tbody tr:hover { background: #f7f9fc; }
 .shift-reports .shift-report-cash { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
 .shift-reports .shift-history .shift-badge { font-size: 13px; font-weight: 700; }
-.shift-reports .shift-history .shift-actions { flex-wrap: wrap; }
-.shift-reports .shift-history .shift-actions .mg-button { min-height: 40px; font-size: 14px; font-weight: 700; }
 .shift-reports .shift-form .shift-tabs button { min-height: 42px; font-size: 14px; font-weight: 700; }
 
 @media (max-width: 767px) {

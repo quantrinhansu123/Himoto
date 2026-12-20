@@ -9,4 +9,15 @@ export async function readShiftTelegram(client:Pick<PoolClient,"query">,id:strin
     (status='pending' AND suppressed_at IS NULL AND (error_code IS DISTINCT FROM 'DELIVERY_RATE_LIMIT' OR updated_at<=now()-interval '30 seconds')) AS resume_ready
     FROM himoto.management_report_deliveries WHERE delivery_key=$1`,[shiftTelegramKey(id,stage)])).rows[0]||null;
 }
-export async function retryShiftTelegram(client:Pick<PoolClient,"query">,id:string,stage='pgd'){const key=shiftTelegramKey(id,stage),row=(await client.query("SELECT status,suppressed_at FROM himoto.management_report_deliveries WHERE delivery_key=$1",[key])).rows[0];if(!row)throw new ShiftRequestError("Báo cáo chưa chốt / chưa có tin Telegram.",404);if(row.suppressed_at)throw new ShiftRequestError('Báo cáo đang được thu hồi để mở lại.',409);if(row.status==='unknown'||row.status==='sending')throw new ShiftRequestError("Chưa rõ kết quả gửi. Kiểm tra nhóm Telegram trước; hệ thống không tự gửi trùng.",409);return {status:String(row.status),deliveryKey:row.status!=='sent'?key:null};}
+export async function retryShiftTelegram(client:Pick<PoolClient,"query">,id:string,stage='pgd',confirmUnknown=false){
+  const key=shiftTelegramKey(id,stage);
+  if(confirmUnknown){
+    const resumed=await client.query(`UPDATE himoto.management_report_deliveries
+      SET status='pending',error_code=NULL,updated_at=now()
+      WHERE delivery_key=$1 AND suppressed_at IS NULL AND
+        (status='unknown' OR (status='sending' AND updated_at<now()-interval '5 minutes'))
+      RETURNING delivery_key`,[key]);
+    if(resumed.rows.length)return {status:'pending',deliveryKey:key};
+    throw new ShiftRequestError('Trạng thái lượt gửi đã thay đổi hoặc vẫn đang xử lý. Hãy kiểm tra lại trạng thái.',409);
+  }
+  const row=(await client.query("SELECT status,suppressed_at FROM himoto.management_report_deliveries WHERE delivery_key=$1",[key])).rows[0];if(!row)throw new ShiftRequestError("Báo cáo chưa chốt / chưa có tin Telegram.",404);if(row.suppressed_at)throw new ShiftRequestError('Báo cáo đang được thu hồi để mở lại.',409);if(row.status==='unknown'||row.status==='sending')throw new ShiftRequestError("Chưa rõ kết quả gửi. Kiểm tra nhóm Telegram trước; hệ thống không tự gửi trùng.",409);return {status:String(row.status),deliveryKey:row.status!=='sent'?key:null};}
