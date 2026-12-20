@@ -4548,7 +4548,6 @@
 .mg-rental-period strong { color:var(--mg-text,#1e293b); font-weight:600; }
 .mg-record-total { display:inline-grid; grid-template-columns:1fr auto; align-items:center; gap:3px 18px; margin-top:12px; padding:10px 14px; max-width:100%; box-sizing:border-box; background:#fff; border:1px solid #e2e8f0; border-radius:10px; font-size:13px; }
 .mg-record-total strong { font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums; color:var(--mg-brand-600); }
-.mg-record-total small { grid-column:1/-1; color:#64748b; font-size:11px; }
 .mg-debt-report { margin:14px 0 20px; padding:14px; background:#fff; border:1px solid #dbe3ea; border-radius:12px; min-width:0; }
 .mg-debt-report > summary,.mg-ownership-report summary { cursor:pointer; font-weight:600; padding:8px 0; min-height:40px; }
 .mg-collection-panel { margin-top:16px; min-width:0; }
@@ -4633,7 +4632,6 @@
   .mg-mobile-sort { width: 100%; }
   .mg-mobile-sort select { max-width: none; }
   .mg-record-total { width: 100%; max-width: none; }
-  .mg-record-total small { line-height: 1.5; overflow-wrap: anywhere; }
 }
 @media (max-width: 600px) {
   .mg-overdue-filters > label { display: block; }
