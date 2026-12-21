@@ -138,6 +138,7 @@ import {isMobileSwapPreparation,isMobileSwapCandidates,isMobileSwapPreview,match
 import {isMobileVehicleTransferPreparation,isMobileTransferDestinations,isMobileVehicleTransferPreview,isMobileVehicleTransferReceipt,matchesVehicleTransferPreview,type MobileVehicleTransferPreparation,type MobileTransferDestinations,type MobileVehicleTransferPreview,type MobileVehicleTransferInput,type MobileVehicleTransferRecordInput,type MobileVehicleTransferReceipt} from "../../../shared/mobile-vehicle-transfers";
 import {isMobileVehicleStatusPreparation,isMobileVehicleStatusReview,isMobileVehicleStatusReceipt,matchesVehicleStatusReview,type MobileVehicleStatusInput,type MobileVehicleStatusPreparation,type MobileVehicleStatusReview,type MobileVehicleStatusReceipt} from '../../../shared/mobile-vehicle-status';
 import {isMobileRecoveryPreparation,isMobileRecoveryPreview,isMobileRecoveryReceipt,matchesRecoveryPreview,type MobileRecoveryPreparation,type MobileRecoveryPreview,type MobileRecoveryInput,type MobileRecoveryRecordInput,type MobileRecoveryReceipt} from '../../../shared/mobile-bad-debt-recovery';
+import {validPhotoTicket, validBatchReceipts, type DraftPhotoTicket, type DraftPhotoUpload} from '../../../shared/mobile-photo-batch';
 import {isMobileRecordMedia,isMobileMediaIdentity,isMobileMediaPhoto,isMobileMediaReceipt,isMobileMediaSlotInfo,isMobileMediaTargets,matchesMobileMediaTarget,type MobileMediaIdentity,type MobileMediaTarget,type MobileMediaEntity,type MobileMediaPhoto,type MobileRecordMedia,type MobileMediaReceipt,type MobileMediaSlotInfo,type MobileMediaTargets} from '../../../shared/mobile-record-media';
 import {
   isMobileDraftOptions,
@@ -320,6 +321,11 @@ export function createApi(
     refundQr:(id:string,bytes:ArrayBuffer,decodeOnly=false,signal?:AbortSignal)=>request<{fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}>(`/contracts/${id}/refund-qr${decodeOnly?"?decode=1":""}`,(v):v is {fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}=>!!v&&typeof v==='object'&&'fields'in v&&!!v.fields&&typeof v.fields==='object'&&Object.entries(v.fields).every(([key,value])=>['recipient_bank','recipient_account','recipient_name'].includes(key)&&typeof value==='string'&&value.length<=150)&&'warnings'in v&&Array.isArray(v.warnings)&&v.warnings.every(w=>typeof w==='string'),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:bytes,signal},decodeOnly?4000:60000),
     contractTelegram:(id:string,signal?:AbortSignal)=>request<ContractTelegramState>(`/contracts/${id}/telegram`,isMobileContractTelegram,{signal},60000),
     pendingTelegram:(params:string,signal?:AbortSignal)=>request<MobilePendingTelegram>(`/telegram/pending?${params}`,isMobilePendingTelegram,{signal}),
+    queueContractTelegram:(id:string,event:string,hash:string,key:string)=>request<{key:string;action:'send'}>(`/contracts/${id}/telegram`,
+      (v):v is {key:string;action:'send'}=>!!v&&typeof v==='object'&&'key'in v&&v.key===key&&'action'in v&&v.action==='send'&&
+        'operation'in v&&v.operation===`telegram.contract:${id}`&&'id'in v&&v.id===Number(id)&&
+        (('queued'in v&&v.queued===true)||isMobileTelegramResult(v)),
+      {method:'POST',body:JSON.stringify({action:'send',event_key:event,hash}),headers:{'Idempotency-Key':key,Prefer:'return=minimal'}},60000),
     saveContractTelegram:(id:string,input:MobileTelegramCommand,key:string)=>request<MobileTelegramResult>(`/contracts/${id}/telegram`,(v):v is MobileTelegramResult=>isMobileTelegramResult(v)&&v.key===key&&v.operation===`telegram.contract:${id}`&&v.action===input.action,{method:'POST',body:JSON.stringify(input),headers:{'Idempotency-Key':key}},90000),
     transferTelegram:(id:string,eventId:string,signal?:AbortSignal)=>request<MobileTransferTelegram>(`/vehicles/${id}/transfers/${eventId}/telegram`,(v):v is MobileTransferTelegram=>isMobileTransferTelegram(v)&&String(v.vehicle_id)===id&&String(v.event_id)===eventId,{signal},60000),
     saveTransferTelegram:(id:string,eventId:string,review:string,key:string)=>request<MobileTelegramResult>(`/vehicles/${id}/transfers/${eventId}/telegram`,(v):v is MobileTelegramResult=>isMobileTelegramResult(v)&&v.key===key&&v.operation===`telegram.transfer:${eventId}`&&String(v.id)===id,{method:'POST',body:JSON.stringify({action:'send',review}),headers:{'Idempotency-Key':key}},90000),
@@ -841,6 +847,14 @@ export function createApi(
       {method:'POST',body:'{}',headers:{'Idempotency-Key':key,'X-Record-Revision':review.revision,'X-Customer-Photo-Snapshot':review.snapshot}}),
     customerPhotoCopyReceipt:(id:number,key:string)=>request<{receipt:MobileCustomerPhotoCopyReceipt|null}>(`/record-media/contracts/${id}/copy-customer/${encodeURIComponent(key)}`,
       (value):value is {receipt:MobileCustomerPhotoCopyReceipt|null}=>!!value&&typeof value==='object'&&'receipt' in value&&(value.receipt===null||isCustomerPhotoCopyReceipt(value.receipt)&&value.receipt.id===id&&value.receipt.requestId===key)),
+    signDraftPhotos:(id:number,actor:number,files:DraftPhotoUpload[],signal:AbortSignal)=>
+      request<DraftPhotoTicket[]>(`/record-media/contracts/${id}/draft-photo-batch`,
+        (v):v is DraftPhotoTicket[]=>Array.isArray(v)&&v.length===files.length&&v.every((t,i)=>validPhotoTicket(t,actor,files[i])),
+        {method:'POST',signal,body:JSON.stringify({action:'sign',files})}),
+    commitDraftPhotos:(id:number,actor:number,files:DraftPhotoUpload[],key:string,signal:AbortSignal)=>
+      request<MobileMediaReceipt[]>(`/record-media/contracts/${id}/draft-photo-batch`,
+        (v):v is MobileMediaReceipt[]=>validBatchReceipts(v,actor,id,files,key),
+        {method:'POST',signal,headers:{'Idempotency-Key':key},body:JSON.stringify({action:'commit',files})},90000),
     draftPhotoReview:(id:number,slots:string[])=>request<{review:MobileMediaSlotInfo;receipt:MobileMediaReceipt|null}[]>(`/record-media/contracts/${id}/draft-photo-review`,
       (value):value is {review:MobileMediaSlotInfo;receipt:MobileMediaReceipt|null}[]=>Array.isArray(value)&&value.length===slots.length&&value.every((row,index)=>
         !!row&&isMobileMediaSlotInfo(row.review)&&row.review.target.entity==='contracts'&&row.review.target.id===id&&row.review.slot===slots[index]&&
@@ -852,7 +866,7 @@ export function createApi(
       request<MobileMediaReceipt>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(slot)}`,
         (value):value is MobileMediaReceipt=>isMobileMediaReceipt(value)&&value.requestId===key&&matchesMobileMediaTarget(value.target,target)&&value.slot===slot&&
           value.target.revision===target.revision&&value.target.referenceRevision===target.referenceRevision&&value.target.snapshot===target.snapshot&&value.bytes===bytes.byteLength,
-        {method:'PUT',body:bytes,headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':target.revision,'X-Reference-Revision':target.referenceRevision,'X-Photo-Revision':expectedPhotoRevision??'0','X-Media-Snapshot':target.snapshot??''}}),
+        {method:'PUT',body:bytes,headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':target.revision,'X-Reference-Revision':target.referenceRevision,'X-Photo-Revision':expectedPhotoRevision??'0','X-Media-Snapshot':target.snapshot??''}},90000),
     recordVideoSource:(target:MobileMediaIdentity,photo:MobileMediaPhoto)=>{
       if(!isMobileMediaIdentity(target)||!isMobileMediaPhoto(photo,target)||!photo.readable||photo.kind!=='video')throw new ApiError('Video không thuộc hồ sơ hoặc chưa hỗ trợ xem.',400,'INVALID_MEDIA_TARGET');
       return{uri:`${origin}/api/mobile/v1/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(photo.slot)}/video?revision=${encodeURIComponent(photo.revision)}`,headers:authorization(),useCaching:false};

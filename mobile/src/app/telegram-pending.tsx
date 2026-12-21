@@ -39,7 +39,7 @@ function Pending() {
         refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>
-          Giao dịch chờ gửi, thiếu cấu hình, lỗi hoặc đã thu hồi. Mở từng mục để kiểm tra và gửi.
+          Gồm giao dịch chưa gửi, gặp lỗi, đã thu hồi hoặc không có tiến triển trong 2 phút. Mở từng mục để đối chiếu.
         </Text>
         <ChoiceField label="Cơ sở" value={store} choices={[...(canReadAll ? [{ value: 'all', label: 'Tất cả cơ sở' }] : []), ...(workspace.data?.stores || []).filter(s => canReadAll || s.id === session!.user.storeId).map(s => ({ value: String(s.id), label: s.name }))]} searchable onChange={v => { setStore(v); setPage(1); }} />
         {query.isPending ? (
@@ -61,7 +61,8 @@ function Pending() {
                 <View style={{ gap: 2 }}>
                   <KeyValueRow label="Loại giao dịch" value={CONTRACT_EVENT_LABELS[row.event_type as ContractEventType] || row.event_type} />
                   <KeyValueRow label="Cơ sở / Thời điểm" value={`${row.store_name} · ${dateTime(row.created_at)}`} />
-                  {!!row.error_code && <KeyValueRow label="Mã lỗi" valueColor={theme.danger} value={row.error_code} />}
+                  {['pending','sending'].includes(row.status) && <Text style={{color:theme.warning}}>Đã chờ hơn 2 phút. Mở để kiểm tra tiến độ, tránh gửi trùng.</Text>}
+                  {!!row.error_code && !row.error_code.startsWith('DELIVERY_') && <KeyValueRow label="Mã lỗi" valueColor={theme.danger} value={row.error_code} />}
                 </View>
                 <Button size="sm" secondary icon={<Send size={13} color={theme.text} />} label="Kiểm tra & Gửi Telegram" onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id: String(row.order_id), event: row.event_key } })} />
               </Card>

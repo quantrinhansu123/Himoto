@@ -180,6 +180,7 @@ async function run(){
       assert.equal((await lookups.lookupMobileDraftPlate(draftActor,new URLSearchParams({license:'50A99999'}))).match,'none');
       const beforeConnections=connections;await assert.rejects(()=>lookups.lookupMobileDraftPlate(user,new URLSearchParams({license:'50A12345'})),e=>e.code==='FORBIDDEN');await assert.rejects(()=>lookups.lookupMobileDraftPlate(draftActor,new URLSearchParams('license=50A12345&scope_all=true')),e=>e.code==='INVALID_PLATE');assert.equal(connections,beforeConnections);
       checks.push('Exact plate lookup normalizes punctuation, detects ambiguity across fleet stores, returns no arbitrary candidate, keeps draft entitlement and rejects query scope injection; native transport rejects substituted license/request IDs');
+      await require('./lib/check-direct-contract-photos.cjs')({load,root,pg,user,service,writer,checks,loseCommit:()=>{lose=true;}});
     }finally{await pg.close();delete global.himotoPool;}
   }
   delete global.himotoPool;console.log(JSON.stringify({passed:checks.length,checks,fixtureOnly:true,operationalWrites:0},null,2));

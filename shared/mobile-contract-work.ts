@@ -24,7 +24,8 @@ export type ContractWorkCommand=
   {type:'bind-photo';photoId:string;slot:string}|
   {type:'remove-photo';photoId:string}|
   {type:'plan-metadata';key:string}|
-  {type:'plan-photo';key:string;photoId:string;review:MobileMediaSlotInfo}|
+  {type:'plan-photo';key:string;photoId:string;review:MobileMediaSlotInfo;deferred?:string[]}|
+  {type:'commit-photos';key:string;photos:{photoId:string;review:MobileMediaSlotInfo;receipt:MobileMediaReceipt}[];deferred:string[]}|
   {type:'plan-copy';key:string;review:MobileCustomerPhotoCopyReview}|
   {type:'committed';key:string;receipt:MobileWriteReceipt|MobileMediaReceipt|MobileCustomerPhotoCopyReceipt}|
   {type:'cancelled';key:string}|
@@ -101,6 +102,21 @@ export function remainingWorkPhotos(work:ContractWork){
 export function changeContractWork(previous:ContractWork,currentScope:ContractWorkScope,command:ContractWorkCommand,now:number):ContractWork {
   if(!isContractWork(previous)||!isContractWorkScope(currentScope)||!sameWorkActor(previous.scope,currentScope))throw new ContractWorkRuleError('Bản đang soạn không thuộc tài khoản hoặc môi trường này.');
   if(previous.status!=='open')throw new ContractWorkRuleError('Bản đang soạn đã kết thúc. Giữ kết quả trước khi mở bản mới.');
+  if(command.type==='commit-photos'){
+    // One remote transaction, one sealed generation. Keep the existing on-disk
+    // format and validate every individual slot, key, actor and digest.
+    const planned=previous.attempts.find(a=>a.state==='planned');
+    if(planned?.kind!=='photo'||planned.key!==command.key||planned.photoId!==command.photos[0]?.photoId||command.photos.length>3)
+      throw new ContractWorkRuleError('Lô ảnh không khớp mã đang lưu.');
+    let next=previous;
+    for(const [i,{photoId,review,receipt}] of command.photos.entries()){
+      const key=i?photoId:command.key;
+      if(i)next=changeContractWork(next,currentScope,{type:'plan-photo',key,photoId,review,deferred:command.deferred},now);
+      next=changeContractWork(next,currentScope,{type:'committed',key,receipt},now);
+      next=changeContractWork(next,currentScope,{type:'acknowledge',key},now);
+    }
+    return next;
+  }
   const settling=['committed','cancelled','acknowledge'].includes(command.type);
   // A saved contract keeps its original scope/ID. Current media review/RLS can
   // authorize finishing its queued images without granting metadata edits.
@@ -130,7 +146,8 @@ export function changeContractWork(previous:ContractWork,currentScope:ContractWo
       try{orderContractPhotoUploads(work.photos.filter(p=>!p.discarded),work.baseDraftId??1,work.input.draft.vehicles.map(v=>v.id));}catch(error){throw new ContractWorkRuleError((error as Error).message);}
       work.attempts.push({...base,kind:'metadata',operation:work.baseDraftId===null?'draft.create':`draft.update:${work.baseDraftId}`,input:clone(work.input)});
     }else if(command.type==='plan-photo'){
-      if(!metadataDone||remainingWorkPhotos(work)[0]?.id!==command.photoId)throw new ContractWorkRuleError('Hoàn tất ảnh theo thứ tự giấy tờ, biển số, GPLX rồi ảnh giao dịch.');
+      const pending=remainingWorkPhotos(work),deferred=command.deferred??[];
+      if(!metadataDone||deferred.some((id,i)=>pending[i]?.id!==id)||pending[deferred.length]?.id!==command.photoId)throw new ContractWorkRuleError('Hoàn tất ảnh theo thứ tự giấy tờ, biển số, GPLX rồi ảnh giao dịch.');
       if(command.review.target.canWrite===false||command.review.photo&&!command.review.photo.readable)throw new ContractWorkRuleError('Chưa được sửa hoặc chưa xem được ảnh cũ. Tải lại để rà soát.');
       work.attempts.push({...base,kind:'photo',operation:`media.contract:${work.contractId}`,photoId:command.photoId,review:clone(command.review)});
     }else if(command.type==='plan-copy'){

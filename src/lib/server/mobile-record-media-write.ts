@@ -67,10 +67,20 @@ export async function uploadMobileRecordMedia(user:SessionUser,raw:Params,slot:s
   const key=mobileRequestKey(request.headers.get('idempotency-key')),revision=request.headers.get('x-record-revision'),referenceRevision=request.headers.get('x-reference-revision'),expected=request.headers.get('x-photo-revision'),snapshot=request.headers.get('x-media-snapshot');
   if(request.nextUrl.search||!isMediaRevision(revision)||!isMediaRevision(referenceRevision)||!(expected==='0'||isMediaRevision(expected))||!snapshot||!/^[a-f0-9]{64}$/.test(snapshot))
     throw new MobileError('Cần phiên bản hồ sơ, lượt ghi nhận và ảnh đã rà soát.',400,'INVALID_MEDIA');
-  const data=await imageBytes(request),sha256=digest(data);
+  const data=await imageBytes(request);
   const storedPhoto=cloudflyPhotosEnabled()?await storeObjectPhoto(data,'image/jpeg',user.id,key):undefined;
-  return withMobileMedia(user,target,async db=>{
-    const saved=await idempotentMobileWrite(db,user.id,key,mediaOperation(target.entity,target.id),{target,slot,revision,referenceRevision,expected,snapshot,sha256,bytes:data.length},async()=>{
+  return withMobileMedia(user,target,db=>savePreparedMedia(db,user,{target,slot,key,revision,referenceRevision,expected,snapshot,data,storedPhoto}),true);
+}
+
+// Both transports use the same authorization, parent lock, revision guard and receipt.
+export async function savePreparedMedia(db:PoolClient,user:SessionUser,input:{
+  target:ReturnType<typeof parseMobileMediaTarget>;slot:string;key:string;revision:string;referenceRevision:string;
+  expected:string;snapshot:string;data:Buffer;storedPhoto?:import('./object-media').StoredPhoto;batch?:string;
+}):Promise<MobileMediaReceipt>{
+    const {target,slot,key,revision,referenceRevision,expected,snapshot,data,storedPhoto,batch}=input;
+    const sha256=digest(data);
+    const written:{proof?:MobileMediaReceipt}={};
+    const saved=await idempotentMobileWrite(db,user.id,key,mediaOperation(target.entity,target.id),{target,slot,revision,referenceRevision,expected,snapshot,sha256,bytes:data.length,...(batch?{batch}:{})},async()=>{
       const prepared=await readMediaTarget(db,target,true);
       if(prepared.revision!==revision||prepared.referenceRevision!==referenceRevision||prepared.snapshot!==snapshot)throw conflict();
       await requireContractPhotoSlot(db,target.entity,target.id,slot);
@@ -83,9 +93,9 @@ export async function uploadMobileRecordMedia(user:SessionUser,raw:Params,slot:s
         actorId:user.id,actorName:String(user.name??'').slice(0,4000),recordedAt:new Date(stored.updated_at).toISOString(),parentCurrent:true,referenceCurrent:true,photoCurrent:true,current:true};
       if(!isMobileMediaReceipt(proof))throw invalid();
       await db.query('INSERT INTO himoto.management_mobile_record_media(user_id,request_id,entity_type,entity_id,proof) VALUES($1,$2,$3,$4,$5::jsonb)',[user.id,key,target.entity,target.id,JSON.stringify(proof)]);
+      written.proof=proof;
       return{id:target.id,revision};
     });
-    const receipt=await original(db,user,key);if(!receipt||receipt.id!==saved.id||receipt.revision!==saved.revision)throw invalid();
+    const receipt=written.proof??await original(db,user,key);if(!receipt||receipt.id!==saved.id||receipt.revision!==saved.revision)throw invalid();
     return{...receipt,replayed:saved.replayed};
-  },true);
 }

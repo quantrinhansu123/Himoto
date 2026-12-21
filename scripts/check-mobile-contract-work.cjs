@@ -132,4 +132,5 @@ async function run(){
   }
   console.log(JSON.stringify({passed:checks.length,checks,fixtureOnly:true,operationalWrites:0,nativeAdapterExecuted:false,formIntegrationEnabled:false},null,2));
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+module.exports={start,add,metadata,scope,proof,review,journal,rules};
+if(require.main===module)run().catch(error=>{console.error(error);process.exitCode=1;});

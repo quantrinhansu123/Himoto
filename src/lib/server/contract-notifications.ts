@@ -70,7 +70,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
       ORDER BY n.created_at,n.id FOR UPDATE OF n SKIP LOCKED LIMIT 1
     ), lease AS (
       INSERT INTO himoto.management_telegram_delivery_leases(chat_id,thread_id,lease_id,notice_id,expires_at)
-      SELECT chat_id,COALESCE(thread_id,0),$2::uuid,id,clock_timestamp()+interval '3 minutes' FROM candidate WHERE chat_id IS NOT NULL
+      SELECT chat_id,COALESCE(thread_id,0),$2::uuid,id,clock_timestamp()+interval '5 minutes' FROM candidate WHERE chat_id IS NOT NULL
       ON CONFLICT(chat_id,thread_id) DO UPDATE SET lease_id=EXCLUDED.lease_id,notice_id=EXCLUDED.notice_id,expires_at=EXCLUDED.expires_at
       WHERE management_telegram_delivery_leases.expires_at<=clock_timestamp() RETURNING lease_id
     ) UPDATE himoto.management_contract_notifications n SET status='sending' FROM candidate c
@@ -85,11 +85,13 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
     let targetSaved=Boolean(row.delivery_target);
     let mediaRequests=0,reusedMedia=0,sourceBytes=0,uploadedBytes=0;
     try {
+      if(row.error_code==='DELIVERY_IN_FLIGHT'||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||ids.length&&row.error_code!=='DELIVERY_CONTINUE')
+        throw new TelegramDeliveryError('SEND_UNCERTAIN');
       if(row.delivery_target?.bot_id&&row.delivery_target.bot_id!==botId)throw new TelegramDeliveryError('BOT_CHANGED',true);
       const originalPhotos=await hydrateNotificationPhotos(database,row.order_id==null?null:Number(row.order_id),payload.photos||[]);
       // Cache failures cannot prevent delivery of the original verified source.
       const photos=await cachedTelegramMedia(database,botId,originalPhotos).catch(()=>{console.error('Telegram media cache read failed.');return originalPhotos;});
-      if(row.error_code==='DELIVERY_IN_FLIGHT'||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||ids.length>photos.length||ids.length&&row.error_code!=='DELIVERY_CONTINUE')throw new TelegramDeliveryError('SEND_UNCERTAIN');
+      if(ids.length>photos.length)throw new TelegramDeliveryError('SEND_UNCERTAIN');
       // The footer clock is when this message is delivered, not when the row was queued.
       const text=contractNotificationText(row.event_type,payload,new Date().toISOString());
       const upload=Array.isArray(row.delivery_review)&&row.delivery_review.some((review: {outcome?:string}) => ['media_upload_fallback','media_file_fallback','resume_remaining'].includes(review.outcome||''));
@@ -97,7 +99,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         const video=batch.length===1&&batch[0].type==='video/mp4';
         const started=Date.now(),offset=ids.length,bytes=batch.reduce((sum,file)=>sum+(file.data?.length||0),0);
         requireTelegramTime(deadline,video?TELEGRAM_VIDEO_TIMEOUT_MS:TELEGRAM_MEDIA_TIMEOUT_MS);
-        if(mediaRequests>0)await database.query("UPDATE himoto.management_telegram_delivery_leases SET expires_at=clock_timestamp()+interval '3 minutes' WHERE lease_id=$1",[leaseId]);
+        if(mediaRequests>0)await database.query("UPDATE himoto.management_telegram_delivery_leases SET expires_at=clock_timestamp()+interval '5 minutes' WHERE lease_id=$1",[leaseId]);
         const form=new FormData();form.append('chat_id',row.chat_id);if(row.thread_id)form.append('message_thread_id',String(row.thread_id));
         // Persist before the POST: a killed worker cannot turn an in-flight send into a replay.
         await database.query(targetSaved
@@ -184,9 +186,14 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         // through the existing topic lease; never replay a timed-out POST.
         const rateRetries=Array.isArray(row.delivery_review)?row.delivery_review.filter((review:{outcome?:string;media_offset?:number})=>review.outcome==='delivery_retry_scheduled'&&review.media_offset===ids.length).length:0;
         if(error instanceof TelegramDeliveryError&&error.definiteFailure&&error.message==='TELEGRAM_429'&&rateRetries<3){retrySeconds=error.retryAfterSeconds||30;contacted=false;}
+        // Only a failed source read is safe to retry without a delivery
+        // receipt. Never replay a Telegram POST whose outcome is uncertain.
+        const sourceFailure=!contacted && error instanceof TelegramDeliveryError &&
+          error.definiteFailure && error.message==='MEDIA_FETCH_FAILED';
+        if(sourceFailure && rateRetries<2)retrySeconds=rateRetries===0?5:20;
         continued=error instanceof TelegramContinuation&&!contacted||retrySeconds>0;
         const code=continued?'DELIVERY_CONTINUE':error instanceof TelegramPreparationError?error.code:error instanceof TelegramDeliveryError?error.message:contacted?'SEND_UNCERTAIN':'MEDIA_FETCH_FAILED';
-        const review=retrySeconds?[{outcome:'delivery_retry_scheduled',at:new Date().toISOString(),error_code:'TELEGRAM_429',retry_after:retrySeconds,
+        const review=retrySeconds?[{outcome:'delivery_retry_scheduled',at:new Date().toISOString(),error_code:sourceFailure?'MEDIA_FETCH_FAILED':'TELEGRAM_429',retry_after:retrySeconds,
           retry_at:new Date(Date.now()+retrySeconds*1000).toISOString(),media_offset:ids.length}]:continued?[]:[{outcome:'delivery_failed',at:new Date().toISOString(),error_code:code,
           ...(error instanceof TelegramDeliveryError?{description:error.description,method:error.method,duration_ms:error.durationMs}:error instanceof TelegramPreparationError?{description:error.message}:{}),media_offset:Math.min(ids.length,payload.photos?.length||0)}];
         await database.query(targetSaved

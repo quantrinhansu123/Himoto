@@ -1,3 +1,4 @@
+import { ContractDeliveryProgress } from '@/components/contract-delivery-progress';
 import {useCallback,useState} from 'react';
 import {Text,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -65,7 +66,8 @@ function Event({id,event:e,locked,onDirect,onReview,onRefresh}:{id:string;event:
         <StatusBadge status={e.status==='sent'?'completed':e.status==='failed'?'danger':e.status||'pending'} label={e.status?NOTICE_STATUS_LABELS[e.status]||e.status:'Chưa gửi'}/>
       </View>
       <KeyValueRow label="Nơi nhận" value={e.destination_label||'Theo cấu hình giao dịch'}/>
-      <KeyValueRow label="Tệp đính kèm" value={`${e.photo_count} ảnh · ${e.video_count||0} video${(e.delivery_attachment_count||0)>0?` (Đã gửi ${e.delivery_message_count||0}/${e.delivery_attachment_count})`:''}`}/>
+      <KeyValueRow label="Tệp đính kèm" value={`${e.photo_count} ảnh · ${e.video_count||0} video`}/>
+      <ContractDeliveryProgress event={e}/>
       {!!e.sent_at&&<KeyValueRow label="Thời điểm gửi" value={dateTime(e.sent_at)}/>}
       {!!e.preparation_error&&<InlineError message={e.preparation_error}/>}
       {!!e.permission_error&&<InlineError message={e.permission_error}/>}
@@ -78,7 +80,7 @@ function Event({id,event:e,locked,onDirect,onReview,onRefresh}:{id:string;event:
     {e.kind==='renewal'&&!e.archived_renewal&&session!.user.permissions.some(p=>p==='finance.write'||p==='contracts.renew')&&<Button secondary label="Kiểm tra ngày và tiền phiếu gia hạn" disabled={locked} onPress={()=>router.push({pathname:'/contract-correction/[kind]/[id]',params:{kind:'renewal',id}})}/>}
     {e.kind==='vehicle_swap'&&session!.user.permissions.includes('contracts.return')&&(()=>{const swapMatch=/(\d+)$/.exec(e.key);return swapMatch&&<Button secondary label="Thu phí thêm cho lượt đổi xe" disabled={locked} onPress={()=>router.push({pathname:'/payment/[id]',params:{id,fromSwap:'1',purpose:'extra',swap:swapMatch[1]}})}/>;})()}
     {e.can_resume?<Card style={{gap:12}}><Text style={{...text,fontWeight:'700'}}>Gửi chưa hoàn tất</Text><Text style={muted}>Telegram đã nhận {e.delivery_message_count||0}/{e.delivery_attachment_count||0} tệp. Gửi tiếp dùng nội dung, tệp và nhóm đã lưu; không dựng lại từ hồ sơ hiện tại.</Text>{uncertainResume&&<><InlineError message="Kiểm tra nhóm trước: phần album vừa mất phản hồi có thể đã tới nhóm và bị trùng một phần khi gửi tiếp."/><ChoiceField label="Xác nhận kiểm tra nhóm trước khi gửi tiếp" value={resumeChecked?'yes':'no'} disabled={locked} choices={[{value:'no',label:'Chưa kiểm tra nhóm'},{value:'yes',label:'Đã kiểm tra nhóm, đồng ý gửi tiếp phần còn thiếu'}]} onChange={v=>setResumeChecked(v==='yes')}/></>}{stored&&<Text selectable style={text}>{stored.text}</Text>}<Button label={(e.delivery_attachment_count||0)===(e.delivery_message_count||0)?'Gửi tiếp nội dung Telegram':'Gửi tiếp phần Telegram còn thiếu'} disabled={locked||(uncertainResume&&!resumeChecked)} onPress={()=>command('resume')}/></Card>:e.status==='unknown'?<Card style={{gap:12}}><InlineError message="Chưa xác định Telegram đã nhận hay chưa. Kiểm tra nhóm bằng mã hợp đồng trước khi xử lý."/>{e.can_retry_confirmed_absent?<><ChoiceField label="Đối chiếu tin trong nhóm Telegram" value={absent?'yes':'no'} disabled={locked} choices={[{value:'no',label:'Chưa đối chiếu'},{value:'yes',label:'Đã kiểm tra nhóm: chưa có tin này'}]} onChange={v=>setAbsent(v==='yes')}/><Button label="Gửi lại Telegram sau đối chiếu" disabled={locked||!absent} onPress={()=>command('retry_confirmed_absent')}/></>:<Text style={muted}>Chưa đủ điều kiện gửi lại. Kiểm tra lịch sử lần gửi và tải lại trạng thái.</Text>}</Card>:null}
-    {!!e.delivery_error&&<Text style={{...muted,color:theme.danger}}>Lỗi lần trước: {e.delivery_error}{e.delivery_error_description?` · ${e.delivery_error_description}`:''}</Text>}
+    {!!e.delivery_error&&!e.delivery_error.startsWith('DELIVERY_')&&<Text style={{...muted,color:theme.danger}}>Lỗi lần trước: {e.delivery_error}{e.delivery_error_description?` · ${e.delivery_error_description}`:''}</Text>}
     {e.unchanged&&['sent','pending','sending'].includes(e.status||'')&&<Text style={muted}>{e.status==='sent'?'Telegram đã nhận nội dung và tệp này. Nút gửi được khóa để tránh gửi trùng.':'Nội dung và tệp đã vào hàng đợi. Chờ Telegram trả kết quả.'}</Text>}
     <Button secondary label={gallery?'Ẩn ảnh và video sẽ gửi':'Xem toàn bộ ảnh và video sẽ gửi'} disabled={locked} onPress={()=>setGallery(!gallery)}/>
     {!e.archived_renewal && !e.attachments?.length && <Button secondary label="Mở ảnh và video hợp đồng" disabled={locked}

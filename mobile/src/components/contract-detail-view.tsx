@@ -1,3 +1,4 @@
+import { ContractDeliveryProgress } from '@/components/contract-delivery-progress';
 import React, { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -101,6 +102,7 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
         ? "reservation"
         : undefined;
   const [selectedKey, setSelectedKey] = useState("");
+  const queuedSend=useRef<{event:string;key:string}|null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
 
@@ -145,22 +147,23 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
     setSending(true);
     setSendError("");
     try {
-      const requestKey = uuid.v4().toLowerCase();
-      await api.saveContractTelegram(
-        id,
-        action === "update_summary"
-          ? { action: "update_summary", event_key: activeEvent.key, hash: activeEvent.hash, notice_id: activeEvent.notice_id }
-          : { action: "send", event_key: activeEvent.key, hash: activeEvent.hash },
-        requestKey,
-      );
+      if(action==='send'){
+        const eventKey=JSON.stringify([api.origin,session?.user.id,id,activeEvent.key,activeEvent.hash]);
+        if(queuedSend.current?.event!==eventKey)queuedSend.current={event:eventKey,key:uuid.v4().toLowerCase()};
+        await api.queueContractTelegram(id,activeEvent.key,activeEvent.hash,queuedSend.current.key);
+        queuedSend.current=null;
+      }else{
+        await api.saveContractTelegram(id,{action,event_key:activeEvent.key,hash:activeEvent.hash,notice_id:activeEvent.notice_id},uuid.v4().toLowerCase());
+      }
       haptics.success();
       toast.success(
         action === "update_summary"
           ? "Đã cập nhật nội dung tin Telegram."
           : "Đã xếp gửi Telegram. Trạng thái sẽ tự cập nhật.",
       );
-      await query.refetch();
+      void query.refetch();
     } catch (cause) {
+      void query.refetch();
       haptics.error();
       setSendError(cause instanceof Error ? cause.message : "Chưa gửi được Telegram.");
     } finally {
@@ -239,14 +242,8 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
               />
             </View>
             <KeyValueRow label="Nơi nhận" value={activeEvent.destination_label || "Theo cấu hình giao dịch"} />
-            <KeyValueRow
-              label="Tệp đính kèm"
-              value={`${activeEvent.photo_count} ảnh · ${activeEvent.video_count || 0} video${
-                (activeEvent.delivery_attachment_count || 0) > 0
-                  ? ` (Đã gửi ${activeEvent.delivery_message_count || 0}/${activeEvent.delivery_attachment_count})`
-                  : ""
-              }`}
-            />
+            <KeyValueRow label="Tệp đính kèm" value={`${activeEvent.photo_count} ảnh · ${activeEvent.video_count || 0} video`} />
+            <ContractDeliveryProgress event={activeEvent} />
             {!!activeEvent.sent_at && <KeyValueRow label="Thời điểm gửi" value={dateTime(activeEvent.sent_at)} />}
             {!!activeEvent.preparation_error && <InlineError message={activeEvent.preparation_error} />}
             {!!activeEvent.permission_error && <InlineError message={activeEvent.permission_error} />}
@@ -258,7 +255,7 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
                 Kỳ này đã được đưa vào lịch sử. Phiếu thu và tin Telegram trước đó được giữ để đối soát.
               </Text>
             )}
-            {!!activeEvent.delivery_error && (
+            {!!activeEvent.delivery_error && !activeEvent.delivery_error.startsWith("DELIVERY_") && (
               <Text style={{ color: theme.danger, fontSize: 13, lineHeight: 19 }}>
                 Lỗi lần trước: {activeEvent.delivery_error}
                 {activeEvent.delivery_error_description ? ` · ${activeEvent.delivery_error_description}` : ""}

@@ -72,7 +72,7 @@ function editableSummary(notice:{event_type:ContractEventType;payload:Notificati
 export async function readContractTelegram(db:Database,id:number,actorId:number,user:PermissionAccount,eventKey?:string) {
   const o=await readTelegramOrder(db,id);
   const writable=await canWriteTelegram(db,id,user,{store_id:o.store_id,ownership:o.ownership});
-  const notices=(await db.query(`SELECT id,event_key,root_event_key,event_type,photo_phases,photo_slots,payload,content_hash,status,sent_at,delivery_mode
+  const notices=(await db.query(`SELECT id,event_key,root_event_key,event_type,photo_phases,photo_slots,payload,content_hash,status,created_at,sent_at,delivery_mode
     ,error_code,message_ids,delivery_target,delivery_review,retraction FROM himoto.management_contract_notifications WHERE order_id=$1 ORDER BY created_at DESC,id`,[id])).rows
     .map(notice=>({...notice,...latestSummary(notice)}));
   const composer=o.draft_payload?.management_composer||{};
@@ -190,7 +190,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
       ...(updateSummary?{can_update_summary:true}:{}),
       ...(!writable?{permission_error:telegramBranchError}:{}),
       delivery_contract_code:latest?.payload?.code,
-      delivery_started_at:latest?.delivery_target?.started_at||null,delivery_updated_at:progress?.at||latest?.delivery_target?.started_at||null,
+      delivery_started_at:latest?.delivery_target?.started_at||telegramTimestamp(latest?.created_at)||null,delivery_updated_at:progress?.at||latest?.delivery_target?.started_at||null,
       delivery_retry_at:latest?.status==='pending'&&progress?.outcome==='delivery_retry_scheduled'?progress.retry_at:null,
       can_resume:writable&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&Boolean(latest&&canResumeNotice(latest)),
       delivery_attachment_count:latest?.payload?.photos?.length||0,

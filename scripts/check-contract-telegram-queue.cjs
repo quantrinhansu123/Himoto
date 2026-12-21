@@ -1,0 +1,76 @@
+// Actual claim, lease, checkpoint and pending queries in a disposable SQL engine.
+// No Telegram, customer, provider or production database connections.
+require('./lib/offline-tests.cjs');
+const assert=require('node:assert/strict'),path=require('node:path');
+const {load,root}=require('./lib/load-typescript.cjs');
+const server=name=>load(path.join(root,'lib/server',name));
+async function run(){
+  const arg=process.argv.indexOf('--pglite-path');assert(arg>0);
+  const {PGlite}=require(path.resolve(process.argv[arg+1])),db=new PGlite();
+  try{
+    await db.exec(`
+      CREATE SCHEMA himoto;
+      CREATE TABLE himoto.orders(id bigint primary key,customer_id bigint,store_id bigint,order_status text,order_type text,draft_payload jsonb,deleted_at timestamptz,contract_number text,draft_reference text,customer_name text);
+      CREATE TABLE himoto.customers(id bigint,name text);
+      CREATE TABLE himoto.stores(id bigint,store_name text,kind text);
+      CREATE TABLE himoto.management_telegram_settings(singleton boolean,bot_cipher text);
+      CREATE TABLE himoto.management_store_telegram(store_id bigint,chat_id text,thread_id integer,enabled boolean);
+      CREATE TABLE himoto.management_ownership_telegram(route text,chat_id text,thread_id integer,enabled boolean);
+      CREATE TABLE himoto.management_telegram_delivery_leases(chat_id text,thread_id integer,lease_id uuid,notice_id integer,expires_at timestamptz,PRIMARY KEY(chat_id,thread_id));
+      CREATE TABLE himoto.management_contract_notifications(id integer PRIMARY KEY,order_id bigint,store_id bigint,event_key text,root_event_key text,event_type text,payload jsonb,status text,error_code text,created_at timestamptz,sent_at timestamptz,delivery_review jsonb DEFAULT '[]',message_ids jsonb,delivery_mode text DEFAULT 'manual',retraction jsonb,delivery_target jsonb,vehicle_event_id bigint,battery_contract_id bigint);
+      INSERT INTO himoto.management_telegram_settings VALUES(true,'fixture');
+      INSERT INTO himoto.management_store_telegram VALUES(7,'qa',1,true);
+      INSERT INTO himoto.stores VALUES(7,'QA','rental');
+      INSERT INTO himoto.orders(id,store_id,order_status) VALUES(1,7,'rented');
+      INSERT INTO himoto.management_contract_notifications(id,order_id,store_id,event_key,event_type,status,created_at,delivery_review)
+      VALUES(1,1,7,'QA','rental','pending',now()-interval '4 minutes','[{"at":"legacy"}]');
+    `);
+    const pending=()=>server('contract-telegram-pending').readPendingContractTelegram(db,7);
+    assert.equal((await pending()).total,1);
+    assert.equal((await server('contract-telegram-pending').readPendingContractTelegram(db,8)).total,0);
+    const photos=Array.from({length:17},(_,i)=>({slot:'rental-'+(i+1)}));
+    await db.query('UPDATE himoto.management_contract_notifications SET payload=$1',[JSON.stringify({photos})]);
+    const worker=server('contract-notifications'),delivery=server('telegram-delivery');
+    server('integration-secrets').openIntegrationSecret=()=>({token:'123:qa'});
+    Object.assign(server('telegram-retractions'),{dispatchTelegramRetractions:async()=>{},telegramBotIdentity:()=>123});
+    Object.assign(server('contract-notification-content'),{contractNotificationText:()=>'qa',hydrateNotificationPhotos:async(_,id,p)=>p});
+    Object.assign(server('telegram-media-cache'),{cachedTelegramMedia:async(_,id,p)=>p,rememberTelegramMedia:async()=>{}});
+    let failure='source',next=0;
+    const calls=[];
+    delivery.telegramMediaBatches=async function*(items,start){
+      for(let i=start;i<items.length;i+=10){
+        if(i===10&&failure==='source')throw new delivery.TelegramDeliveryError('MEDIA_FETCH_FAILED',true);
+        yield items.slice(i,i+10).map(p=>({file_id:p.slot,type:'image/jpeg'}));
+      }
+    };
+    delivery.telegramCall=async(token,method,body,send,count=1)=>{
+      calls.push([method,count]);
+      if(failure==='uncertain')throw new delivery.TelegramDeliveryError('SEND_UNCERTAIN');
+      return Array.from({length:count},()=>++next);
+    };
+    const dispatch=()=>worker.dispatchContractNotifications(global.fetch,1,db,[1]);
+    const read=async()=>(await db.query('SELECT * FROM himoto.management_contract_notifications WHERE id=1')).rows[0];
+    const expire=()=>db.query("UPDATE himoto.management_telegram_delivery_leases SET expires_at=now()-interval '1 second'");
+    await dispatch();
+    let row=await read();
+    assert.equal(row.status,'pending');assert.equal(row.message_ids.length,10);
+    assert.equal(row.delivery_review.at(-1).retry_after,5);
+    assert.equal(row.delivery_review.at(-1).error_code,'MEDIA_FETCH_FAILED');
+    assert.equal((await pending()).total,0);
+    await dispatch();assert.deepEqual((await read()).delivery_review,row.delivery_review);
+    await expire();await dispatch();row=await read();
+    assert.equal(row.delivery_review.at(-1).retry_after,20);
+    failure=null;await expire();assert.equal((await dispatch()).sent,1);
+    assert.deepEqual(calls,[['sendMediaGroup',10],['sendMediaGroup',7],['sendMessage',1]]);
+    row=await read();assert.equal(row.message_ids.length,18);assert.equal(row.delivery_review.at(-1).media_count,17);
+    assert.equal((await pending()).total,0);
+    await db.query("UPDATE himoto.management_contract_notifications SET status='pending',error_code=NULL,message_ids=NULL,delivery_review='[]'");
+    failure='uncertain';await dispatch();await dispatch();
+    assert.equal((await read()).status,'unknown');assert.equal(calls.length,4);
+    await db.query("UPDATE himoto.management_contract_notifications SET status='sending',error_code='DELIVERY_IN_FLIGHT'");
+    server('contract-notification-content').hydrateNotificationPhotos=async()=>{throw new delivery.TelegramDeliveryError('MEDIA_FETCH_FAILED',true);};
+    await dispatch();assert.equal((await read()).status,'unknown');assert.equal(calls.length,4);
+    console.log('PASS stalled queue, store scope, lease, retries, 10 + 7 media, summary, ambiguous POST and interrupted worker');
+  }finally{await db.close();}
+}
+run().catch(e=>{console.error(e.message,e.stack?.slice(0,650));process.exitCode=1;});

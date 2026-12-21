@@ -1,0 +1,75 @@
+import { fetch } from 'expo/fetch';
+import type { MobileApi } from './api';
+import type { DraftWorkController } from './draft-work-controller';
+import type { ContractPendingPhoto } from '../hooks/use-contract-photos';
+import type { MobileMediaReceipt, MobileMediaSlotInfo } from '../../../shared/mobile-record-media';
+import { MAX_DIRECT_PHOTOS, validPhotoTicket, type DraftPhotoTicket, type DraftPhotoUpload } from '../../../shared/mobile-photo-batch';
+
+export type PhotoReview = {review:MobileMediaSlotInfo;receipt:MobileMediaReceipt|null};
+export function temporaryPhotoError(error: unknown) {
+  const e=error as {status?:number;code?:string}|null;
+  return e?.code==='NETWORK'||e?.status===408||e?.status===429||Number(e?.status)>=500;
+}
+
+export async function putDraftPhoto(file:DraftPhotoUpload,ticket:DraftPhotoTicket,actor:number,
+  row:ContractPendingPhoto,signal:AbortSignal) {
+  if(!validPhotoTicket(ticket,actor,file)||signal.aborted)return false;
+  const bytes=await row.photo.bytes();
+  if(bytes.byteLength!==file.bytes||signal.aborted)return false;
+  const controller=new AbortController();
+  const stop=()=>controller.abort();
+  signal.addEventListener('abort',stop,{once:true});
+  const timer=setTimeout(stop,45000);
+  try {
+    // No session/cookies. A conditional PUT may already have completed on a prior attempt.
+    const response=await fetch(ticket.url,{method:'PUT',headers:ticket.headers,body:bytes,
+      credentials:'omit',redirect:'error',signal:controller.signal});
+    await response.body?.cancel().catch(()=>{});
+    return response.ok||response.status===412;
+  } finally { clearTimeout(timer); signal.removeEventListener('abort',stop); }
+}
+
+// Only durable new photos can take the direct path. Replacements always require
+// review and the original conditional single-slot writer.
+export async function prepareDirectPhotos(api:MobileApi,work:DraftWorkController,contract:number,actor:number,
+  rows:ContractPendingPhoto[],reviews:PhotoReview[],signal:AbortSignal) {
+  const local=work.getHead()?.work.photos;
+  const files:DraftPhotoUpload[]=[];
+  for(const [i,row] of rows.entries()){
+    const photo=local?.find(p=>p.id===row.id&&!p.discarded&&p.slot===row.slot);
+    const {review,receipt}=reviews[i],target=review.target;
+    if(!photo||!row.durable||review.photo||receipt||target.canWrite===false||!target.snapshot)continue;
+    files.push({slot:row.slot,photoId:row.id,bytes:photo.bytes,sha256:photo.sha256,
+      snapshot:target.snapshot,revision:target.revision,referenceRevision:target.referenceRevision});
+  }
+  const ready=new Map<string,{file:DraftPhotoUpload;ticket:DraftPhotoTicket}>();
+  if(files.length){
+    const tickets=await api.signDraftPhotos(contract,actor,files,signal);
+    files.forEach((file,i)=>ready.set(file.photoId,{file,ticket:tickets[i]}));
+  }
+  return ready;
+}
+
+export function photoWindow(ms:number,success:boolean) {
+  return !success||ms>8000?1:ms>3000?2:MAX_DIRECT_PHOTOS;
+}
+
+export async function stagePhotoWindow(
+  items:{row:ContractPendingPhoto;file:DraftPhotoUpload;ticket:DraftPhotoTicket}[],
+  actor:number,signal:AbortSignal,progress:(active:number)=>void,put=putDraftPhoto
+) {
+  const start=Date.now();
+  let active=items.length;
+  progress(active);
+  const sent=await Promise.all(items.map(async ({file,ticket,row})=>{
+    try {
+      for(let n=0;n<2&&!signal.aborted;n++){
+        if(n)await new Promise(resolve=>setTimeout(resolve,600));
+        try { if(await put(file,ticket,actor,row,signal))return true; }
+        catch { /* Safe to retry the same immutable private object. */ }
+      }
+      return false;
+    } finally { progress(--active); }
+  }));
+  return {sent,window:photoWindow(Date.now()-start,sent.every(Boolean))};
+}

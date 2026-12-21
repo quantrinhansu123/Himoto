@@ -51,6 +51,21 @@ async function main(){
     assert.deepEqual((await readContractTelegram(db,9301,7,user,'renewal:9301:4')).state.events,[]);
   }
   assert.equal(notices.length,2);
-  console.log(JSON.stringify({passed:4,checks:['GET is read-only and cannot schedule delivery even for pending state','Unauthorized/failed write schedules nothing','Explicit send/resume/retry or retract schedules only after committed service response and filters dispatcher to original contract or vehicle event','A hidden archived renewal is absent from list and direct reads, while other archived deliveries and renewal version numbering stay intact'],realTelegramRequests:0,dispatcher:'mock only'},null,2));
+  const server=name=>load(path.join(root,'lib/server',name));
+  const service=server('mobile-telegram'),key=require('node:crypto').randomUUID();
+  let saved=0,previews=0;
+  server('mobile-context').withMobileData=async(_u,_s,fn)=>fn();
+  const commands=[];
+  server('himoto-database').himotoPool={connect:async()=>({query:async sql=>{commands.push(sql);return{rows:[]};},release(){}})};
+  server('contract-telegram').saveContractTelegram=async()=>{saved++;return 'send';};
+  server('contract-telegram').readContractTelegram=async()=>{previews++;throw Error('simulated preview timeout');};
+  server('mobile-writes').idempotentMobileWrite=async(_db,_u,_k,_op,_body,save)=>saved?{id:9301,revision:'1',replayed:true}:save();
+  const send=prefer=>service.writeMobileContractTelegram({id:7,permissions:['contracts.read']},'9301',new NextRequest('https://qa.invalid/telegram',{
+    method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key,Prefer:prefer},body:JSON.stringify({action:'send',event_key:'event',hash:'a'.repeat(64)})}));
+  for(let i=0;i<2;i++)assert.deepEqual(await send('return=minimal'),{operation:'telegram.contract:9301',key,id:9301,action:'send',queued:true});
+  assert.equal(saved,1);assert.equal(previews,0);assert.equal(commands.filter(c=>c==='COMMIT').length,2);
+  await assert.rejects(()=>send(''),/simulated preview timeout/);
+  assert.equal(previews,1);assert.equal(commands.at(-1),'ROLLBACK');
+  console.log(JSON.stringify({passed:5,checks:['Inline enqueue and replay commit without preview queries while full receipts preserve their preview','GET with no pending work schedules nothing','Unauthorized/failed write schedules nothing','Explicit send/resume/retry or retract schedules only after committed service response and filters dispatcher to original contract or vehicle event','A hidden archived renewal is absent from list and direct reads, while other archived deliveries and renewal version numbering stay intact'],realTelegramRequests:0,dispatcher:'mock only'},null,2));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
