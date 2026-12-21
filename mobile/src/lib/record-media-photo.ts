@@ -10,13 +10,26 @@ export async function selectRecordMediaPhotos(camera:boolean,signal:AbortSignal,
   const result=await(camera?ImagePicker.launchCameraAsync(options):ImagePicker.launchImageLibraryAsync(options));
   if(result.canceled||signal.aborted)return;
   const failures:string[]=[];
-  for(let index=0;index<result.assets.length;index++){
-    if(signal.aborted)return;
-    let photo:RecordMediaPhoto;
-    try{photo=await prepareRecordMediaAsset(result.assets[index],signal);}
-    catch(error){if(signal.aborted)return;failures.push(`Ảnh ${index+1}: ${(error as Error).message}`);continue;}
-    if(signal.aborted){photo.dispose();return;}
-    await onPhoto(photo,index,result.assets.length);
+  async function prepare(index:number) {
+    try { return await prepareRecordMediaAsset(result.assets![index],signal); }
+    catch(error) {
+      if(!signal.aborted) failures.push(`Ảnh ${index+1}: ${(error as Error).message}`);
+      return null;
+    }
+  }
+  // Prepare one image ahead while the caller persists or sends the current photo.
+  const total=result.assets.length;
+  let pending=total ? prepare(0) : undefined;
+  try {
+    for(let index=0;pending;index++){
+      const photo=await pending;
+      pending=undefined;
+      if(signal.aborted){photo?.dispose();return;}
+      if(index+1<total) pending=Promise.resolve().then(()=>prepare(index+1));
+      if(photo) await onPhoto(photo,index,total);
+    }
+  } finally {
+    if(pending) (await pending)?.dispose();
   }
   if(failures.length)throw Error(`Đã giữ các ảnh chuẩn bị thành công. ${failures.join('\n')}`);
 }
