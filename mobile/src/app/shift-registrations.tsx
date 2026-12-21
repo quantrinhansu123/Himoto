@@ -4,7 +4,7 @@ import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronRight, Lock, Search, SlidersHorizontal, Unlock, X } from 'lucide-react-native';
-import { REGISTRATION_SHIFTS, registrationDates, registrationMonthRange, registrationCredit, type RegistrationInput, type RegisteredStaff, type ShiftRegistration } from '../../../shared/mobile-shift-registration';
+import { REGISTRATION_SHIFTS, filterRegistrationStaff, registrationDates, registrationMonthRange, registrationCredit, type RegistrationInput, type RegisteredStaff, type ShiftRegistration } from '../../../shared/mobile-shift-registration';
 import { dutyToday, dutyWeekStart, dutyAddDays } from '../../../shared/mobile-duty-roster';
 import { shiftCreditLabel } from '../../../shared/attendance-shifts';
 import { useSession } from '@/providers/session';
@@ -14,7 +14,7 @@ import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
 import { Button, Card, InfoBanner, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
-import { ChoiceField, FormField } from '@/components/form-fields';
+import { CheckboxField, ChoiceField, FormField } from '@/components/form-fields';
 import { toast } from '@/components/toast';
 import { DateField } from '@/components/date-field';
 import { FilteredListExport } from '@/components/filtered-list-export';
@@ -30,7 +30,9 @@ const modeLabels: Record<'auto' | 'open' | 'locked', string> = {
 function Board({ initialDate, initialStaff }: { initialDate?: string; initialStaff?: string }) {
   const { api, session } = useSession(), theme = useTheme(), cache = useQueryClient(), running = useRef(false);
   const startDay = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : dutyToday();
-  const [month, setMonth] = useState(() => startDay.slice(0, 7)), [store, setStore] = useState('all'), [search, setSearch] = useState(() => canManageShiftRegistration(session!.user) ? initialStaff ?? '' : ''), [day, setDay] = useState(startDay);
+  const [month, setMonth] = useState(() => startDay.slice(0, 7)), [search, setSearch] = useState(() => canManageShiftRegistration(session!.user) ? initialStaff ?? '' : ''), [day, setDay] = useState(startDay);
+  const [stores, setStores] = useState<string[]>([]);
+  const [staffId, setStaffId] = useState('');
   const [range,setRange]=useState(()=>registrationMonthRange(startDay.slice(0, 7))),[from,setFrom]=useState(range.from),[to,setTo]=useState(range.to),[filterError,setFilterError]=useState('');
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reason,setReason]=useState('');
@@ -63,11 +65,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
     } finally { running.current=false; setBusy(false); }
   }
   const debouncedSearch = useDebouncedValue(search, 250);
-  const staff = useMemo(() => {
-    const normalize = (value: string) => value.toLocaleLowerCase('vi');
-    const needle = normalize(debouncedSearch.trim());
-    return data?.staff.filter(row => (store === 'all' || store === 'none' ? store === 'all' || !row.store_id : String(row.store_id) === store) && (!needle || normalize(`${row.name} ${row.position}`).includes(needle))) || [];
-  }, [data?.staff, store, debouncedSearch]);
+  const staff = useMemo(() => filterRegistrationStaff(data?.staff ?? [], stores, staffId, debouncedSearch), [data?.staff, stores, staffId, debouncedSearch]);
   const { byStaffDay, creditsByStaff } = useMemo(() => {
     const dateSet = new Set(dates);
     const cellMap = new Map<string, ShiftRegistration>();
@@ -104,7 +102,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
   }
   const currentMonthRange = registrationMonthRange(month);
   const customRangeActive = range.from !== currentMonthRange.from || range.to !== currentMonthRange.to;
-  const activeFilterCount = Number(store !== 'all') + Number(customRangeActive);
+  const activeFilterCount = Number(stores.length > 0) + Number(Boolean(staffId)) + Number(customRangeActive);
   const selectedDayIndex = Math.max(0, dates.indexOf(selectedDay));
   const stepDay = (delta: -1 | 1) => {
     const nextIndex = selectedDayIndex + delta;
@@ -114,12 +112,15 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
     const d = new Date(`${iso}T12:00:00+07:00`);
     return ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][d.getUTCDay()] || '';
   };
-  const activeStoreName =
-    store === 'all'
-      ? 'Tất cả cơ sở'
-      : store === 'none'
-        ? 'Chưa có cơ sở'
-        : data?.stores.find(s => String(s.id) === store)?.name || 'Cơ sở đã chọn';
+  const storeOptions = [
+    ...(data?.stores ?? []).map(store => ({ value: String(store.id), label: store.name })),
+    ...(data?.staff.some(person => person.store_id === null) ? [{ value: 'none', label: 'Chưa có cơ sở' }] : []),
+  ];
+  const activeStoreName = stores.length > 1 ? `${stores.length} cơ sở đã chọn`
+    : stores.length ? storeOptions.find(store => store.value === stores[0])?.label ?? 'Cơ sở đã chọn' : 'Tất cả cơ sở';
+  const exportFilters = new URLSearchParams({ from: range.from, to: range.to, search: debouncedSearch });
+  for (const store of stores) exportFilters.append('store', store);
+  if (staffId) exportFilters.set('staff', staffId);
 
   const pullRefresh = usePullToRefresh(() => reload());
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}><FlatList data={staff} keyExtractor={person => String(person.id)} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={5} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 11, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} colors={[theme.primary]} />}
@@ -238,7 +239,15 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
       {filtersOpen && (
         <Card style={{ gap: 10, padding: 13 }}>
           <ChoiceField label="Chọn nhanh ngày đăng ký" value={selectedDay} choices={dates.map(value => ({ value, label: `${weekdayLabel(value)} · ${value.split('-').reverse().join('/')}` }))} disabled={busy} onChange={setDay} searchable />
-          {writable && <ChoiceField label="Cơ sở" value={store} searchable choices={[{ value: 'all', label: 'Tất cả cơ sở' }, ...(data?.stores || []).map(s => ({ value: String(s.id), label: s.name })), { value: 'none', label: 'Chưa có cơ sở' }]} onChange={setStore} />}
+          {writable && <>
+            <Text style={{ color: theme.text, fontWeight: '700' }}>Cơ sở</Text>
+            <CheckboxField label="Tất cả cơ sở" checked={!stores.length} disabled={locked} onChange={() => setStores([])} />
+            {storeOptions.map(store => <CheckboxField key={store.value} label={store.label} checked={stores.includes(store.value)} disabled={locked}
+              onChange={checked => setStores(current => checked ? [...current, store.value] : current.filter(id => id !== store.value))} />)}
+            <ChoiceField label="Nhân viên" value={staffId} searchable disabled={locked}
+              choices={[{ value: '', label: 'Tất cả nhân viên' }, ...(data?.staff ?? []).map(person => ({ value: String(person.id), label: `${person.name} · ${person.store_name}` }))]}
+              onChange={value => { setStaffId(value); setSearch(''); }} />
+          </>}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}><DateField label="Từ ngày" value={from} onChange={setFrom} disabled={busy} /></View>
             <View style={{ flex: 1 }}><DateField label="Đến ngày" value={to} onChange={setTo} disabled={busy} /></View>
@@ -255,7 +264,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {writable && (
               <View style={{ flex: 1 }}>
-                <FilteredListExport kind="shift-registrations" filters={new URLSearchParams({ from: range.from, to: range.to, store, search }).toString()} disabled={locked || !staff.length} />
+                <FilteredListExport kind="shift-registrations" filters={exportFilters.toString()} disabled={locked || !staff.length} />
               </View>
             )}
             <Button size="sm" secondary label="Yêu cầu đổi ca" disabled={busy} onPress={() => router.push('/shift-change-requests')} />

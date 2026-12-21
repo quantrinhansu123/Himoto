@@ -108,6 +108,7 @@ import type {AttendanceLocation} from '../../../shared/mobile-support';
 import { isShiftChangeRequestList, type ShiftChangeRequestList, isRegistrationMonth, isRegistrationRange, isSelfRegistrationWeek, isShiftRegistration, type RegistrationMonth, type RegistrationRange, type SelfRegistrationWeek, type ShiftRegistration, type RegistrationInput, type SelfRegistrationInput } from '../../../shared/mobile-shift-registration';
 import { isMobileStaffAccounts, type MobileStaffAccount } from '../../../shared/mobile-staff-accounts';
 import { isMobileAttendanceLocations, type MobileAttendanceLocation } from '../../../shared/mobile-attendance-locations';
+import { isExplanationOptions, isExplanationReceipt } from '../../../shared/attendance-explanations';
 import { isReminderHistory,isReminderOptions,isReminderContext,isReminderResult,isReminderStatus,type MobileReminderHistory,type MobileReminderOptions,type DebtReminderContext,type MobileReminderResult,type DebtReminderInput,type ReminderStatus } from "../../../shared/mobile-debt-reminders";
 import { isVoucherDeleteSelection, isVoucherDeletion, type VoucherDeleteSelection, type VoucherDeletion } from "../../../shared/mobile-cashbook-delete";
 import { isStaffProfile, isStaffOptions, isStaffWriteResult, isStaffResult, type MobileStaffProfile, type MobileStaffOptions, type MobileStaffInput, type MobileStaffWriteResult, type MobileStaffResult } from "../../../shared/mobile-staff";
@@ -311,6 +312,10 @@ export function createApi(
   return {
     attendance:(params:string,signal?:AbortSignal)=>request(`/attendance?${params}`,isAttendanceSummary,{signal}),
     attendanceOverview:(signal?:AbortSignal)=>request('/attendance?view=summary',isAttendanceOverview,{signal}),
+    attendanceExplanations:(signal?:AbortSignal)=>request('/attendance/explanations',isExplanationOptions,{signal}),
+    createAttendanceExplanation:(body:FormData)=>request('/attendance/explanations',isExplanationReceipt,{method:'POST',body},45000),
+    decideAttendanceExplanation:(input:{id:string;decision:'approve'|'reject'|'cancel';note?:string})=>request('/attendance/explanations',isExplanationReceipt,{method:'PATCH',body:JSON.stringify(input)}),
+    attendanceExplanationPhoto:(id:string,slot:number)=>({uri:`${origin}/api/mobile/v1/attendance/explanations?${new URLSearchParams({photo:id,slot:String(slot)})}`,headers:authorization()}),
     manageAttendance:(method:'PATCH'|'DELETE',body:import('../../../shared/mobile-support').AttendanceEdit)=>request('/attendance',(v):v is {success:true}=>!!v&&typeof v==='object'&&'success'in v&&v.success===true,{method,body:JSON.stringify(body)}),
     clockAttendance:(body:FormData)=>request('/attendance',isAttendanceReceipt,{method:'POST',body},45000),
     resolveAttendance:(key:string)=>request(`/attendance?request_id=${encodeURIComponent(key)}`,isAttendanceResolution),

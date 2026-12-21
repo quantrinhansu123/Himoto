@@ -8,6 +8,10 @@
 .filters .month { flex-wrap:nowrap; }
 .filters > label select { width:128px; }
 .filters button { white-space:nowrap; }
+.storeFilters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; width:100%; min-width:0; margin:0; padding:8px 10px; border:1px solid #dce3eb; border-radius:8px; }
+.storeFilters legend { padding:0 4px; font-size:13px; font-weight:600; }
+.storeFilters label { flex-direction:row; align-items:center; min-height:30px; }
+.storeFilters input { min-height:0; width:16px; height:16px; margin:0; }
 .windowNote { margin:12px 0 0; font-size:13px; color:#475569; }
 .grantsPanel { margin:10px 0 0; padding:10px 14px; border:1px solid #dce3eb; border-radius:8px; background:#f8fafc; font-size:13px; color:#172b45; }
 .grantsPanel summary { cursor:pointer; font-weight:600; }

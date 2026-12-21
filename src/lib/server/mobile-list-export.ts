@@ -46,11 +46,13 @@ export async function exportMobileList(user:SessionUser,kind:string,request:Next
     return{filename:`himoto-cham-cong-${exportFrom}-${exportTo}.xlsx`,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',contentBase64:Buffer.from(bytes).toString('base64'),rowCount:rows.length};
   }
   if(kind==='shift-registrations'){
-    if([...params.keys()].some(k=>!['from','to','store','search'].includes(k)||params.getAll(k).length!==1))throw new MobileError('Bộ lọc đăng ký ca không hợp lệ.');
-    const from=params.get('from')||'',to=params.get('to')||'',store=params.get('store')||'all',search=params.get('search')||'';
+    if([...params.keys()].some(k=>!['from','to','store','search','staff'].includes(k)||k!=='store'&&params.getAll(k).length!==1))throw new MobileError('Bộ lọc đăng ký ca không hợp lệ.');
+    const from=params.get('from')||'',to=params.get('to')||'',search=params.get('search')||'',staff=params.get('staff')||'';
+    const stores=params.getAll('store');
     try{registrationDates(from,to);}catch(error){throw new MobileError((error as Error).message);}
-    if(!/^(all|none|[1-9]\d{0,14})$/.test(store)||search.length>120)throw new MobileError('Bộ lọc đăng ký ca không hợp lệ.');
-    const data=await readMobileRegistrationRange(user,from,to),table=registrationExcel(data,store,search);
+    if(stores.length>100||stores.some(store=>!/^(none|[1-9]\d{0,14})$/.test(store)&&!(stores.length===1&&store==='all'))||
+      search.length>120||staff&&!/^[1-9]\d{0,14}$/.test(staff))throw new MobileError('Bộ lọc đăng ký ca không hợp lệ.');
+    const data=await readMobileRegistrationRange(user,from,to),table=registrationExcel(data,stores[0]==='all'?[]:stores,search,staff);
     return mobileFilteredWorkbook(`himoto-dang-ky-ca-${from}-${to}`,table.headers,table.rows);
   }
   if(kind==='work-shifts'){

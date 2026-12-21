@@ -4,14 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog } from './Dialog';
 import { dutyRequest } from '@/lib/management/duty-roster';
 import styles from './AttendanceExplanationsPanel.module.css';
+import { prepareRecordPhoto } from '@/lib/management/record-photos';
+import { EXPLANATION_KIND_LABELS as KIND_LABELS, EXPLANATION_MAX_PHOTOS, EXPLANATION_MAX_PHOTO_BYTES, EXPLANATION_MAX_UPLOAD_BYTES, explanationNeedsPhoto, type ExplanationKind as Kind } from '../../../shared/attendance-explanations';
 
-type Kind = 'missing_log' | 'forgot_clock' | 'other_store';
 type Status = 'pending' | 'approved' | 'rejected' | 'cancelled';
-type Explanation = { id: string; staff_name: string; home_store_name: string; store_id: number; store_name: string; work_date: string; kind: Kind; reason: string; has_photo: boolean; status: Status; requested_by_name: string; requested_at: string; decided_by_name: string | null; decision_note: string | null; can_decide: boolean; can_cancel: boolean };
-type ExplanationList = { explanations: Explanation[]; can_approve: boolean; stores: { id: number; name: string }[]; home_store_id: number | null };
+type Explanation = { id: string; staff_name: string; home_store_name: string; store_id: number; store_name: string; work_date: string; kind: Kind; reason: string; has_photo: boolean; photo_count?: number; status: Status; requested_by_name: string; requested_at: string; decided_by_name: string | null; decision_note: string | null; can_decide: boolean; can_cancel: boolean };
+type ExplanationList = { explanations: Explanation[]; can_approve: boolean; stores: { id: number; name: string }[]; home_store_id: number | null; reasons?: string[] };
 
 const API = '/api/auth/attendance/explanations';
-const KIND_LABELS: Record<Kind, string> = { missing_log: 'Thiếu log chấm công', forgot_clock: 'Quên chấm công', other_store: 'Chấm công ở cơ sở khác' };
 const STATUS_LABELS: Record<Status, string> = { pending: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Từ chối', cancelled: 'Đã hủy' };
 const dateLabel = (date: string) => date.split('-').reverse().join('/');
 
@@ -48,7 +48,7 @@ export function AttendanceExplanationsPanel({ notify, staffName }: { notify: (me
   const pending = data?.explanations.filter(item => item.status === 'pending') ?? [];
   const done = data?.explanations.filter(item => item.status !== 'pending').slice(0, 20) ?? [];
   return <>
-    {open && data && <ExplanationDialog stores={data.stores} homeStoreId={data.home_store_id} staffName={staffName} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); notify('Đã gửi giải trình chấm công.'); setReload(value => value + 1); }} />}
+    {open && data && <ExplanationDialog stores={data.stores} reasons={data.reasons ?? []} homeStoreId={data.home_store_id} staffName={staffName} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); notify('Đã gửi giải trình chấm công.'); setReload(value => value + 1); }} />}
     <details className={styles.panel} open={pending.length > 0 || Boolean(error)}>
       <summary>Giải trình chấm công {pending.length ? `· ${pending.length} chờ duyệt` : ''}</summary>
       <p className={styles.empty}><button type="button" className="mg-button" disabled={!data} onClick={() => setOpen(true)}>Gửi giải trình mới</button></p>
@@ -58,7 +58,7 @@ export function AttendanceExplanationsPanel({ notify, staffName }: { notify: (me
         <span><strong>{item.staff_name}</strong> ({item.home_store_name}) · {dateLabel(item.work_date)} · {KIND_LABELS[item.kind]}{item.kind === 'other_store' && <> tại <strong>{item.store_name}</strong></>}<br />
           <small>Lý do: {item.reason} · Gửi bởi {item.requested_by_name || '—'} {new Date(item.requested_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
             {item.decided_by_name && ` · ${STATUS_LABELS[item.status]} bởi ${item.decided_by_name}`}{item.decision_note && ` · ${item.decision_note}`}
-            {item.has_photo && <> · <a href={`${API}?photo=${item.id}`} target="_blank" rel="noopener noreferrer">Xem ảnh giải trình</a></>}</small></span>
+            {Array.from({length: item.photo_count ?? Number(item.has_photo)}, (_, index) => <span key={index}> · <a href={`${API}?photo=${item.id}&slot=${index + 1}`} target="_blank" rel="noopener noreferrer">Xem ảnh {index + 1}</a></span>)}</small></span>
         <span className={styles.actions}><b className={`${styles.badge} ${styles[item.status]}`}>{STATUS_LABELS[item.status]}</b>
           {item.can_decide && <><button type="button" className="mg-button mg-button-primary" disabled={Boolean(busy)} onClick={() => void act(item, 'approve')}>Duyệt</button><button type="button" className="mg-button" disabled={Boolean(busy)} onClick={() => { setRejecting(item); setNote(''); }}>Từ chối</button></>}
           {item.can_cancel && <button type="button" className="mg-button" disabled={Boolean(busy)} onClick={() => void act(item, 'cancel')}>Hủy</button>}</span>
@@ -69,25 +69,29 @@ export function AttendanceExplanationsPanel({ notify, staffName }: { notify: (me
   </>;
 }
 
-function ExplanationDialog({ stores, homeStoreId, staffName, onClose, onSaved }: { stores: { id: number; name: string }[]; homeStoreId: number | null; staffName?: string; onClose: () => void; onSaved: () => void }) {
+function ExplanationDialog({ stores, reasons, homeStoreId, staffName, onClose, onSaved }: { stores: { id: number; name: string }[]; reasons: string[]; homeStoreId: number | null; staffName?: string; onClose: () => void; onSaved: () => void }) {
   const [kind, setKind] = useState<Kind>('missing_log');
   const [date, setDate] = useState(() => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10));
   const [storeId, setStoreId] = useState('');
   const [reason, setReason] = useState('');
-  const [photo, setPhoto] = useState<File | null>(null);
+  const [photos, setPhotos] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (lock.current) return;
-    if (photo && photo.size > 2 * 1024 * 1024) { setError('Ảnh giải trình tối đa 2 MB.'); return; }
+    if (!photos.length && explanationNeedsPhoto(kind)) { setError('Tải lên ít nhất một ảnh giải trình.'); return; }
     lock.current = true; setBusy(true); setError('');
     try {
       const form = new FormData();
       form.set('kind', kind); form.set('work_date', date); form.set('reason', reason.trim());
       if (kind === 'other_store') form.set('store_id', storeId);
-      if (photo) form.set('photo', photo);
+      const budget = Math.min(EXPLANATION_MAX_PHOTO_BYTES, Math.floor(EXPLANATION_MAX_UPLOAD_BYTES / Math.max(1, photos.length)));
+      for (const photo of photos) {
+        const upload = photo.size <= budget ? photo : await prepareRecordPhoto(photo, { maxEdge: 1200, maxBytes: budget });
+        form.append('photo', upload);
+      }
       const response = await fetch(API, { method: 'POST', body: form, credentials: 'same-origin' });
       const body = await response.json().catch(() => null);
       if (!response.ok || body?.status !== 'success') throw new Error(body?.message || 'Không gửi được giải trình. Tải lại để kiểm tra.');
@@ -102,8 +106,23 @@ function ExplanationDialog({ stores, homeStoreId, staffName, onClose, onSaved }:
       <label className="mg-field">Ngày giải trình<input type="date" required value={date} max={new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)} disabled={busy} onChange={event => setDate(event.target.value)} /></label>
       {kind === 'other_store' && <label className="mg-field">Cơ sở đã chấm công<select required value={storeId} disabled={busy} onChange={event => setStoreId(event.target.value)}>
         <option value="">Chọn cơ sở</option>{stores.filter(store => store.id !== homeStoreId).map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>}
-      <label className="mg-field">Lý do<textarea required rows={3} maxLength={1000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} placeholder="Ví dụ: Điện thoại hết pin nên không chấm công ra ca" /></label>
-      <label className="mg-field">Ảnh giải trình{kind === 'forgot_clock' ? ' (không bắt buộc)' : ''}<input type="file" accept="image/jpeg,image/png,image/webp" required={kind !== 'forgot_clock'} disabled={busy} onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
+      {reasons.length > 0 && <label className="mg-field">Dùng lại lý do<select value={reasons.includes(reason) ? reason : ''} disabled={busy} onChange={event => setReason(event.target.value)}>
+        <option value="">Nhập lý do mới</option>{reasons.map(value => <option key={value} value={value}>{value}</option>)}
+      </select></label>}
+      <label className="mg-field">Lý do<textarea required rows={3} maxLength={1000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} placeholder="Nhập lý do giải trình" /></label>
+      <label className="mg-field">Ảnh giải trình · {photos.length}/{EXPLANATION_MAX_PHOTOS}{!explanationNeedsPhoto(kind) && ' (không bắt buộc)'}
+        <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy || photos.length === EXPLANATION_MAX_PHOTOS} onChange={event => {
+          const selected = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = '';
+          if (photos.length + selected.length > EXPLANATION_MAX_PHOTOS) { setError('Đính kèm tối đa 4 ảnh giải trình.'); return; }
+          setError(''); setPhotos(current => [...current, ...selected]);
+        }} />
+      </label>
+      {photos.map((photo, index) => <div key={index}>
+        {photo.name} <button type="button" className="mg-button" disabled={busy} aria-label={`Bỏ ảnh ${index + 1}`} onClick={() => {
+          setPhotos(current => current.filter((_, position) => position !== index)); setError('');
+        }}>Bỏ ảnh</button>
+      </div>)}
       {error && <p className="mg-field-error" role="alert">{error}</p>}
     </form>
     <div className="mg-dialog-footer">

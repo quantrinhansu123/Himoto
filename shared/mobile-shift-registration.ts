@@ -16,9 +16,17 @@ export function registrationDates(from: string, to: string) {
   return Array.from({length:count},(_,index)=>new Date(Date.parse(`${from}T00:00:00Z`)+index*86_400_000).toISOString().slice(0,10));
 }
 export function registrationMonthRange(month:string){const dates=monthDates(month);return{from:dates[0],to:dates[dates.length-1]};}
-export function registrationExcel(data:RegistrationRange,store='all',search='') {
+export function filterRegistrationStaff(staff: RegisteredStaff[], stores: readonly string[], staffId = '', search = '') {
+  const needle = search.trim().toLocaleLowerCase('vi');
+  return staff.filter(person =>
+    (!stores.length || stores.includes(String(person.store_id ?? 'none'))) &&
+    (!staffId || String(person.id) === staffId) &&
+    (!needle || `${person.name} ${person.position}`.toLocaleLowerCase('vi').includes(needle))
+  );
+}
+export function registrationExcel(data:RegistrationRange,store:string | readonly string[]='all',search='',staffId='') {
   const dates=registrationDates(data.from,data.to),cells=new Map(data.registrations.map(row=>[`${row.staff_id}:${row.work_date}`,row]));
-  const people=data.staff.filter(person=>(store==='all'||(store==='none'?person.store_id===null:String(person.store_id)===store))&&`${person.name} ${person.position}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
+  const people=filterRegistrationStaff(data.staff,typeof store==='string'?(store==='all'?[]:[store]):store,staffId,search);
   return{headers:['Địa điểm làm việc','Họ và tên','Chức vụ',...dates.map(date=>date.split('-').reverse().join('/')),'Tổng công đăng ký'],rows:people.map(person=>[person.store_name,person.name,person.position,...dates.map(date=>cells.get(`${person.id}:${date}`)?.shift_code||''),dates.reduce((sum,date)=>sum+registrationCredit(cells.get(`${person.id}:${date}`)?.shift_code),0)])};
 }
 export type ShiftChangeStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';

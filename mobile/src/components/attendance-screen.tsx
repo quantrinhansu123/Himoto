@@ -27,6 +27,7 @@ import { dutyToday } from '../../../shared/mobile-duty-roster';
 import { canConfigureMobileAttendance, canReviewAttendance } from '../../../shared/access-permissions';
 import { isAttendanceReceipt, type AttendanceLocation, type AttendanceEntry } from '../../../shared/mobile-support';
 import { AttendanceEdit } from './attendance-edit';
+import { AttendanceExplanations } from './attendance-explanations';
 import { FilteredListExport } from './filtered-list-export';
 import { dateTime, useTheme } from '@/theme';
 
@@ -284,6 +285,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
   return <>
     <FlatList ref={listRef} keyboardShouldPersistTaps="handled" data={historyOnly ? query.data?.rows || [] : []} keyExtractor={row => String(row.id)} contentContainerStyle={{ padding: 16, paddingBottom: 36, gap: 12, maxWidth: 760, width: '100%', alignSelf: 'center' }} refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       ListHeaderComponent={<View style={{ gap: 12 }}>
+        {historyOnly && <AttendanceExplanations />}
         {!historyOnly && <>
           {liveClockLabel ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -358,6 +360,7 @@ export function AttendanceScreen({ historyOnly = false }: { historyOnly?: boolea
             {canReview && <Chip label="Bảng đăng ký ca" icon={<Clock3 size={14} color={theme.text} />} disabled={busy} onPress={() => router.push('/shift-registrations')} />}
             {canConfigLocations && <Chip label="Cài đặt" icon={<MapPin size={14} color={theme.text} />} disabled={busy} onPress={() => router.push('/attendance-locations')} />}
           </ScrollView>
+          <AttendanceExplanations />
           {!!notice && <InfoBanner tone="success" message={notice} />}
           {!!error && !action && <InlineError message={error} />}
         </>}

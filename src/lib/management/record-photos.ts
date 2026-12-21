@@ -155,7 +155,7 @@ export async function prepareRecordVideo(file:File):Promise<File> {
 }
 
 // A camera photo can exceed the hosting request limit. Resize locally before uploading.
-export async function prepareRecordPhoto(file: File, { maxEdge = 1800, quality: initialQuality = 0.85 } = {}): Promise<File> {
+export async function prepareRecordPhoto(file: File, { maxEdge = 1800, quality: initialQuality = 0.85, maxBytes = MAX_PHOTO_BYTES } = {}): Promise<File> {
   if (!file.type.startsWith('image/')) throw new Error('Chọn một ảnh từ camera hoặc thư viện.');
   if (file.size > 30 * 1024 * 1024) throw new Error('Ảnh gốc tối đa 30 MB.');
   const url = URL.createObjectURL(file);
@@ -178,9 +178,9 @@ export async function prepareRecordPhoto(file: File, { maxEdge = 1800, quality: 
         20_000,
         'Nén ảnh quá lâu trên thiết bị. Hãy chụp lại ảnh.',
       );
-      if (blob && blob.size <= MAX_PHOTO_BYTES) break;
+      if (blob && blob.size <= maxBytes) break;
     }
-    if (!blob || blob.size > MAX_PHOTO_BYTES) throw new Error('Ảnh sau xử lý vẫn quá 2 MB. Hãy chụp gần hơn hoặc chọn ảnh nhỏ hơn.');
+    if (!blob || blob.size > maxBytes) throw new Error('Ảnh sau xử lý vẫn quá lớn. Hãy chụp gần hơn hoặc chọn ảnh nhỏ hơn.');
     return new File([blob], 'anh-ho-so.jpg', { type: 'image/jpeg' });
   } finally { URL.revokeObjectURL(url); }
 }

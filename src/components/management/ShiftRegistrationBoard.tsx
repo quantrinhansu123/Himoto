@@ -13,6 +13,7 @@ import { useManagement } from './ManagementProvider';
 import { useReloadAction } from './ReloadButton';
 import styles from './ShiftRegistrationBoard.module.css';
 import { ShiftChangeRequestsPanel } from './ShiftChangeRequestsPanel';
+import { filterRegistrationStaff } from '../../../shared/mobile-shift-registration';
 
 const keyOf = (staff: number, date: string) => `${staff}:${date}`;
 const dayNames = ['CN', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
@@ -32,7 +33,7 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
   const [to, setTo] = useState(range.to);
   const [filterError, setFilterError] = useState('');
   const [fitMonth, setFitMonth] = useState(!focusDate);
-  const [store, setStore] = useState('all');
+  const [stores, setStores] = useState<string[]>([]);
   const [staffFilter, setStaffFilter] = useState(focusStaff);
   const [data, setData] = useState<RegistrationRange | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,10 +80,7 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
     } catch (cause) { setFilterError(cause instanceof Error ? cause.message : 'Khoảng ngày không hợp lệ.'); }
   }
   const cells = useMemo(() => new Map(data?.registrations.map(row => [keyOf(row.staff_id, row.work_date), row])), [data]);
-  const people = useMemo(() => (data?.staff || []).filter(person =>
-    (!staffFilter || String(person.id) === staffFilter) &&
-    (store === 'all' || (store === 'none' ? person.store_id === null : String(person.store_id) === store)),
-  ), [data, staffFilter, store]);
+  const people = useMemo(() => filterRegistrationStaff(data?.staff ?? [], stores, staffFilter), [data, staffFilter, stores]);
   const groups = useMemo(() => {
     const result = new Map<string, RegisteredStaff[]>();
     for (const person of people) { const key = String(person.store_id ?? 'none'); result.set(key, [...(result.get(key) || []), person]); }
@@ -135,7 +133,6 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
           <label>Tháng đăng ký<input type="month" min="2000-01" max="2100-12" value={month} disabled={Boolean(pending)} onChange={event => chooseMonth(event.target.value)} /></label>
           <button type="button" className="mg-button" disabled={Boolean(pending) || month === '2100-12'} aria-label="Tháng sau" onClick={() => chooseMonth(adjacentMonth(month, 1))}><ChevronRight size={18} /></button>
         </div>
-        <label>Cơ sở<select value={store} onChange={event => setStore(event.target.value)}><option value="all">Tất cả cơ sở</option>{data?.stores.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}<option value="none">Chưa có cơ sở</option></select></label>
         <label>Tìm nhân viên<select value={staffFilter ?? ''} disabled={loading || !data} onChange={event => setStaffFilter(event.target.value || undefined)}>
           <option value="">Tất cả nhân viên</option>
           {staffFilter && !data?.staff.some(person => String(person.id) === staffFilter) && <option value={staffFilter}>Nhân viên từ chấm công</option>}
@@ -147,6 +144,18 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
           <button type="button" className="mg-button mg-button-primary" disabled={Boolean(pending)} onClick={() => applyFilter()}>Áp dụng bộ lọc</button>
         </div>
       </div>
+      <fieldset className={styles.storeFilters} disabled={unavailable || Boolean(pending)}>
+        <legend>Cơ sở</legend>
+        <label><input type="checkbox" checked={!stores.length} onChange={() => setStores([])} /> Tất cả cơ sở</label>
+        {[...(data?.stores ?? []).map(item => ({ id: String(item.id), name: item.name })),
+          ...(data?.staff.some(person => person.store_id === null) ? [{ id: 'none', name: 'Chưa có cơ sở' }] : [])].map(item =>
+          <label key={item.id}><input type="checkbox" checked={stores.includes(item.id)}
+            onChange={event => {
+              const checked = event.target.checked;
+              setStores(current => checked ? [...current, item.id] : current.filter(id => id !== item.id));
+            }} /> {item.name}</label>
+        )}
+      </fieldset>
       {filterError && <p className="mg-field-error" role="alert">{filterError}</p>}
     </div>
     <p className={styles.windowNote}>Đăng ký tuần kế tiếp: thứ Sáu 00:00 đến thứ Hai 00:00 (giờ Việt Nam). Ngoài cửa sổ này tuần tự động khóa: nhân viên gửi yêu cầu đổi ca để trưởng phòng giao dịch hoặc HCNS phê duyệt; HCNS vẫn sửa trực tiếp được.</p>
