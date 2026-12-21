@@ -1,3 +1,4 @@
+import {parseHeadquartersInventory,type HeadquartersInventory} from './headquarters-shift';
 import { parseExternalVehicles, type ExternalVehicle, type ShiftAudit, type ShiftMedia, type ShiftSnapshot } from './shift-audits';
 import {parseOwnershipReport,type OwnershipReport} from './ownership-report';
 import type { ShiftGpsAlertSummary, ShiftStockCapture } from './shift-stock-check';
@@ -39,6 +40,7 @@ export interface ShiftInput {
   report_type?: ShiftReportType;
   ownership_report?:OwnershipReport;
   ownership_compact?:true;
+  headquarters_inventory?:HeadquartersInventory;
   store_id: number; date: string; staff: string; vehicles: number; batteries: number;
   charged: number; transfers: number; cash: number; personal: number; company: number;
   rented_batteries?: number;
@@ -87,6 +89,23 @@ export function parseShiftInput(raw: unknown): ShiftInput {
     throw Error('Dòng xe bên ngoài trong bản nháp không hợp lệ.');
   }
   if (b.electrical_devices !== undefined && (typeof b.electrical_devices !== 'string' || b.electrical_devices.length > 1000)) throw new Error('Danh sách thiết bị điện tối đa 1.000 ký tự.');
+  if(b.headquarters_inventory!==undefined){
+    if(b.report_type==='mid_shift'||b.ownership_report!==undefined||b.ownership_compact)
+      throw Error('Mẫu kiểm kê Trụ sở chính chỉ dùng cho báo cáo cuối ca.');
+    if(b.notes.length>3000)throw Error('Ghi chú Trụ sở chính tối đa 3.000 ký tự.');
+    const inventory=parseHeadquartersInventory(b.headquarters_inventory);
+    for(const key of ['vehicles','transfers']){
+      if(!Number.isSafeInteger(b[key])||Number(b[key])<0||Number(b[key])>100000)
+        throw Error('Số xe phải là số nguyên từ 0 đến 100.000.');
+    }
+    // Legacy report readers require these numeric keys. Only the counted
+    // stock and transfers are observations on this template.
+    return {store_id:Number(b.store_id),date:b.date,report_type:'end_shift',staff:b.staff.trim(),notes:b.notes.trim(),
+      vehicles:Number(b.vehicles),transfers:Number(b.transfers),headquarters_inventory:inventory,
+      batteries:(inventory.pin15??0)+(inventory.pin24??0),charged:0,cash:0,personal:0,company:0,electricity_off:false,
+      ...(missing.length?{draft_missing:[...new Set(missing)] as ShiftDraftField[]}:{}),
+    };
+  }
   const numbers = ['vehicles', 'batteries', 'charged', 'transfers', 'cash', 'personal', 'company'] as const;
   for (const key of numbers) if (!Number.isSafeInteger(b[key]) || Number(b[key]) < 0 || Number(b[key]) > (['cash', 'personal', 'company'].includes(key) ? 1e12 : 100000)) throw new Error('Số lượng và số tiền phải là số nguyên không âm hợp lệ.');
   if (Number(b.charged) > Number(b.batteries)) throw new Error('Số pin đầy không được vượt tổng số pin.');

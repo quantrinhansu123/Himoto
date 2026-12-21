@@ -38,7 +38,7 @@ async function main() {
       session.userFromSession=async()=>({id:7,access_role:'admin',scope_all:true,permissions:[]});
       Object.defineProperty(database.himotoPool,'connect',{configurable:true,value:async()=>({release(){},query:async(sql,params)=>{
         statements.push(sql);
-        if(sql==='SELECT kind FROM himoto.stores WHERE id=$1')return {rows:[{kind:'physical'}],rowCount:1};
+        if(sql==='SELECT kind,store_name FROM himoto.stores WHERE id=$1')return {rows:[{kind:'physical'}],rowCount:1};
         if(sql.startsWith('SELECT * FROM himoto.management_shift_reports'))return {rows:[{id:1,status:locked?'submitted':'draft',revision:1,store_id:1,payload:base}]};
         if(sql.startsWith('UPDATE himoto.management_shift_reports SET app_snapshot')||sql.startsWith('UPDATE himoto.management_shift_reports SET submitted_at'))return {rows:[]};
         if(sql.startsWith('UPDATE himoto.management_shift_reports')){assert.equal(params[1],'submitted');return {rows:[{id:1,revision:2}]};}

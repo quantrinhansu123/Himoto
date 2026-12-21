@@ -1,5 +1,6 @@
-import { SHIFT_DRAFT_NUMBERS,SHIFT_SUMMARY_FIELDS,type ShiftDraftField,type ShiftInput,type ShiftSummary } from './shift-reports';
-import { ownershipEndShiftFieldIssues, validateOwnershipSubmission } from './ownership-report';
+import { applyShiftStore, HQ_STOCK_FIELDS } from './headquarters-shift';
+import { emptyShiftSummary, SHIFT_DRAFT_NUMBERS,SHIFT_SUMMARY_FIELDS,type ShiftDraftField,type ShiftInput,type ShiftSummary } from './shift-reports';
+import { blankOwnershipReport, ownershipEndShiftFieldIssues, validateOwnershipSubmission } from './ownership-report';
 
 type Section='information'|'inventory'|'summary'|'accounts'|'safety'|'ownership';
 type Inventory='vehicles'|'batteries'|'transfers';
@@ -18,6 +19,16 @@ const labels:Record<typeof SHIFT_DRAFT_NUMBERS[number],{label:string;section:Sec
   company:{label:'Số dư tài khoản công ty',section:'accounts'},
 };
 const summaryKey = (key:ShiftDraftField) => key.slice('summary.'.length) as keyof ShiftSummary;
+
+export function selectShiftStore(input:ShiftInput,id:number,store?:{name:string;kind?:string}):ShiftInput {
+  const next=applyShiftStore({...input,store_id:id,summary:emptyShiftSummary(),
+    ownership_report:input.ownership_report||store?.kind==='lease_to_own'?blankOwnershipReport():undefined},store?.name);
+  // Never carry counts or the transfer note into a different store's HQ form.
+  if(input.store_id!==id&&(input.headquarters_inventory||next.headquarters_inventory)){
+    next.vehicles=NaN;next.transfers=NaN;next.notes='';
+  }
+  return next;
+}
 
 export function blankEndShiftFields(input:ShiftInput):ShiftInput {
   return {...input,...Object.fromEntries(SHIFT_DRAFT_NUMBERS.map(key=>[key,NaN]))};
@@ -39,6 +50,15 @@ export function serializeShiftDraft(input:ShiftInput,stockPhotos:boolean,actorNa
   const missing:ShiftDraftField[]=[];
   if(!draft.staff.trim()){
     missing.push('staff');draft.staff=actorName.trim()||'Nhân sự chưa điền';
+  }
+  if(input.headquarters_inventory){
+    for(const key of ['vehicles','transfers'] as const){
+      if(Number.isNaN(draft[key])){missing.push(key);draft[key]=0;}
+    }
+    const h=input.headquarters_inventory;
+    return {store_id:draft.store_id,date:draft.date,report_type:'end_shift',staff:draft.staff,notes:draft.notes,
+      vehicles:draft.vehicles,transfers:draft.transfers,headquarters_inventory:h,
+      batteries:(h.pin15??0)+(h.pin24??0),charged:0,cash:0,personal:0,company:0,electricity_off:false,draft_missing:missing};
   }
   for(const key of SHIFT_DRAFT_NUMBERS){
     if(key==='vehicles'&&stockPhotos){draft.vehicles=0;continue;}
@@ -63,6 +83,19 @@ export function shiftFormIssues(input:ShiftInput,stockPhotos:boolean,ownershipCo
   if(!input.store_id)issues.push({message:'Chọn PGD.',section:'information',id:'shift-store'});
   if(!input.date)issues.push({message:'Chọn ngày báo cáo.',section:'information',id:'shift-date'});
   if(!input.staff.trim())issues.push({message:'Nhập nhân sự trực ca.',section:'information',id:'shift-staff'});
+  if(input.headquarters_inventory){
+    const h=input.headquarters_inventory;
+    const count=(n:number|null,label:string,key:string)=>{
+      if(n===null||!Number.isSafeInteger(n)||n<0||n>100000)
+        issues.push({message:`${label} cần là số nguyên từ 0 đến 100.000. Điền 0 nếu không có.`,section:'inventory',id:'shift-'+key});
+    };
+    count(input.vehicles,'Xe lưu kho thực tế','vehicles');
+    count(input.transfers,'Xe điều chuyển','transfers');
+    for(const [key,label] of HQ_STOCK_FIELDS)count(h[key],label,key);
+    if((h.pin15??0)+(h.pin24??0)>100000)issues.push({message:'Tổng số pin không được vượt 100.000.',section:'inventory',id:'shift-pin24'});
+    if(input.notes.length>3000)issues.push({message:'Ghi chú tối đa 3.000 ký tự.',section:'inventory',id:'shift-notes'});
+    return issues;
+  }
   if (ownershipCompact && input.ownership_report) {
     return [...issues, ...ownershipEndShiftFieldIssues(input.ownership_report).map(({ key, message }) => ({
       message, section: 'ownership' as const, id: `ownership-${key}`,

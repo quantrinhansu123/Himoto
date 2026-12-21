@@ -1,4 +1,5 @@
 import 'server-only';
+import { HQ_STOCK_FIELDS, isHeadquartersEndShift } from '../../../shared/headquarters-shift';
 import type { PoolClient } from 'pg';
 import type { DataAccess } from './access-context';
 import { hasPermission } from '@/lib/management/permissions';
@@ -58,7 +59,7 @@ export async function listShiftReports(client:Database,store:string|null,date:st
     if (isAdmin && !all) {
       const branch = branchMap.get(Number(store_id)) ?? null;
       let liveVehicles: VehicleGpsSnapshotItem[] | undefined;
-      if (id != null && r.status === 'draft' && (r.payload?.report_type ?? 'end_shift') === 'end_shift' && await hasGpsTable(client, 'gps_devices')) {
+      if (id != null && r.status === 'draft' && !r.payload?.headquarters_inventory && (r.payload?.report_type ?? 'end_shift') === 'end_shift' && await hasGpsTable(client, 'gps_devices')) {
         const hasStockFn = (await client.query<{ ok: boolean }>(`SELECT to_regclass('himoto.vehicles') IS NOT NULL AND to_regprocedure('himoto.vehicle_rental_blockers(bigint[])') IS NOT NULL AS ok`)).rows[0]?.ok;
         if (hasStockFn) {
           const expected = await expectedShiftStock(client, Number(store_id), {});
@@ -91,8 +92,17 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
   if (raw.status === 'submitted' && (input.report_type ?? 'end_shift') === 'end_shift') {
     await lockShiftClose(client, input.store_id, input.date);
   }
-    const store = (await client.query<{kind:string}>('SELECT kind FROM himoto.stores WHERE id=$1', [input.store_id])).rows[0];
+    const store = (await client.query<{kind:string;store_name:string}>('SELECT kind,store_name FROM himoto.stores WHERE id=$1', [input.store_id])).rows[0];
     if (!store) throw new ShiftRequestError('PGD không tồn tại.');
+    const headquarters=isHeadquartersEndShift(input.report_type,store.store_name);
+    if(headquarters!==Boolean(input.headquarters_inventory))
+      throw new ShiftRequestError('Mẫu kiểm kê chưa đúng cơ sở. Cập nhật ứng dụng và mở lại báo cáo cuối ca.',422,'SHIFT_TEMPLATE_MISMATCH');
+    if(raw.status==='submitted'&&input.headquarters_inventory){
+      for(const [key,label] of HQ_STOCK_FIELDS){
+        if(input.headquarters_inventory[key]===null)
+          throw new ShiftRequestError(`Bổ sung ${label} trước khi chốt.`,422,'SHIFT_FIELDS_MISSING');
+      }
+    }
     const compact = input.ownership_compact === true && isOwnershipEndShift(input, store.kind);
     if (input.ownership_compact && !compact) throw new ShiftRequestError('Mẫu rút gọn chỉ dành cho báo cáo cuối ca của PGD thuê sở hữu.', 422);
     if (raw.status === 'submitted' && input.draft_missing?.some(field => !compact || field === 'staff')) {
@@ -115,8 +125,8 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
       savedPayload=existing.payload;
       priorSnapshot=existing.app_snapshot;
     }
-    if (raw.status === 'submitted' && !compact && !input.electricity_off) throw new ShiftRequestError('Xác nhận đã tắt thiết bị điện trước khi chốt.');
-    const stockApplies = !compact && (input.report_type ?? 'end_shift') === 'end_shift' &&
+    if (raw.status === 'submitted' && !compact && !headquarters && !input.electricity_off) throw new ShiftRequestError('Xác nhận đã tắt thiết bị điện trước khi chốt.');
+    const stockApplies = !compact && !headquarters && (input.report_type ?? 'end_shift') === 'end_shift' &&
       (isShiftStockDay(input.date) || hasStockEvidence);
     const verifyStock = raw.status === 'submitted' && stockApplies;
     let expectedForAudit: ShiftStockVehicle[] | null = null;
@@ -141,7 +151,7 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
     }
 
     let stockGpsAudit: VehicleGpsSnapshotItem[] | undefined;
-    if (raw.status === 'submitted' && !compact && (input.report_type ?? 'end_shift') === 'end_shift' && await hasGpsTable(client, 'gps_devices')) {
+    if (raw.status === 'submitted' && !compact && !headquarters && (input.report_type ?? 'end_shift') === 'end_shift' && await hasGpsTable(client, 'gps_devices')) {
       const branch = await readBranchCoords(client, input.store_id);
       if (!expectedForAudit) {
         const hasStockFn = (await client.query<{ ok: boolean }>(`SELECT to_regclass('himoto.vehicles') IS NOT NULL AND to_regprocedure('himoto.vehicle_rental_blockers(bigint[])') IS NOT NULL AS ok`)).rows[0]?.ok;
@@ -181,7 +191,7 @@ export async function saveShiftReport(client:Database,actor:Omit<DataAccess,'ope
       await client.query('RELEASE SAVEPOINT shift_snapshot');
       // Restore transaction-local timeouts/planner settings modified inside readShiftSnapshot.
       await client.query('SET LOCAL statement_timeout=DEFAULT; SET LOCAL jit=DEFAULT; SET LOCAL join_collapse_limit=DEFAULT; SET LOCAL from_collapse_limit=DEFAULT');
-      const transfers = input.report_type === 'mid_shift' ? [] : await readShiftTransfers(client, input.store_id, input.date);
+      const transfers = headquarters || input.report_type === 'mid_shift' ? [] : await readShiftTransfers(client, input.store_id, input.date);
       const text = shiftTelegramText(input, transfers);
       const stockPlatePhotoIds = verifyStock ? stockCaptures.map(capture => capture.plate_photo_id) : [];
       const attachments = await shiftTelegramAttachments(client,saved.id,'pgd',stockPlatePhotoIds);

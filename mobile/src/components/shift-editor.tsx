@@ -1,3 +1,4 @@
+import { applyShiftStore, headquartersText, headquartersTitle, HQ_SHIFT_TABS, HQ_STOCK_FIELDS } from "../../../shared/headquarters-shift";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +33,7 @@ import { compareShiftStock, unexplainedShiftStock, isShiftStockDay } from "../..
 import {
   blankEndShiftFields,
   restoreShiftDraft,
+  selectShiftStore,
   serializeShiftDraft,
   shiftFormIssues,
   type ShiftFormIssue,
@@ -151,7 +153,7 @@ export function ShiftEditor({
       if (isOwnershipEndShift(restored, storeKind) && !restored.staff.trim()) {
         restored.staff = session?.user.name?.trim() || "";
       }
-      return restored;
+      return applyShiftStore(restored,options.stores.find(s=>s.id===restored.store_id)?.name??initialRecord.store_name);
     }
     const selected = Number(initialStore);
     const value = blank(
@@ -167,14 +169,16 @@ export function ShiftEditor({
     if (options.stores.find((s) => s.id === value.store_id)?.kind === "lease_to_own") {
       value.ownership_report = blankOwnershipReport();
     }
-    return initialReportType === "end_shift" ? blankEndShiftFields(value) : value;
+    return applyShiftStore(initialReportType === "end_shift" ? blankEndShiftFields(value) : value,
+      options.stores.find(s=>s.id===value.store_id)?.name);
   });
 
   const storeKind = options.stores.find((s) => s.id === input.store_id)?.kind;
   const compact = isOwnershipEndShift(input, storeKind);
-  const tabs = compact ? OWNERSHIP_END_SHIFT_TABS : SHIFT_REPORT_TABS;
+  const hq = input.headquarters_inventory;
+  const tabs = hq ? HQ_SHIFT_TABS : compact ? OWNERSHIP_END_SHIFT_TABS : SHIFT_REPORT_TABS;
   const [baseline, setBaseline] = useState(() => JSON.stringify(input));
-  const [tab, setTab] = useState(compact ? "ownership" : "information");
+  const [tab, setTab] = useState(hq ? "inventory" : compact ? "ownership" : "information");
   const [inventoryTab, setInventoryTab] = useState<InventoryTab>("vehicles");
   const [working, setWorking] = useState(false);
   const [pickingPhoto, setPickingPhoto] = useState(false);
@@ -233,7 +237,7 @@ export function ShiftEditor({
         }).toString(),
         signal,
       ),
-    enabled: Boolean(api && input.store_id > 0),
+    enabled: Boolean(!hq && api && input.store_id > 0),
     staleTime: 120_000,
     retry: false,
   });
@@ -268,15 +272,21 @@ export function ShiftEditor({
     if (key === "store_id" || key === "date") {
       setDuplicate(false);
     }
+    if (key === "store_id") {
+      const store=options.stores.find(s=>s.id===value);
+      const next=selectShiftStore(input,Number(value),store);
+      setIssues([]);setError("");setInput(next);
+      if(next.headquarters_inventory)setTab("inventory");
+      return;
+    }
     setInput((previous) => ({
       ...previous,
       [key]: value,
-      ...(key === "store_id" || key === "date"
+      ...(key === "date"
         ? {
             summary: emptyShiftSummary(),
             ownership_report:
-              previous.ownership_report ||
-              (key === "store_id" && options.stores.find((s) => s.id === value)?.kind === "lease_to_own")
+              previous.ownership_report
                 ? blankOwnershipReport()
                 : undefined,
           }
@@ -290,7 +300,7 @@ export function ShiftEditor({
       const latest = await api.shift(String(reportId));
       if (alive.current) {
         setRecord(latest);
-        if (latest.stock_captures) {
+        if (latest.stock_captures && !latest.payload.headquarters_inventory) {
           setInput((current) => ({ ...current, vehicles: latest.stock_captures!.length }));
         }
       }
@@ -365,7 +375,7 @@ export function ShiftEditor({
     if (record || !input.store_id || !input.date || unconfirmed) return;
     const summaryStamp = `${input.store_id}:${input.date}:summary`;
     const ownershipStamp = `${input.store_id}:${input.date}:ownership`;
-    const needSummary = !compact && !started.current.has(summaryStamp);
+    const needSummary = !hq && !compact && !started.current.has(summaryStamp);
     const needOwnership = hasOwnershipReport && !started.current.has(ownershipStamp);
     if (!needSummary && !needOwnership) return;
     if (needSummary) started.current.add(summaryStamp);
@@ -374,7 +384,7 @@ export function ShiftEditor({
       if (needSummary) await fillRef.current("summary", true);
       if (needOwnership) await fillRef.current("ownership", true);
     })();
-  }, [record, input.store_id, input.date, hasOwnershipReport, compact, unconfirmed]);
+  }, [record, input.store_id, input.date, hasOwnershipReport, compact, unconfirmed, hq]);
 
   const transferStamp = `${input.store_id}:${input.date}`;
   const autofilledTransfers =
@@ -383,7 +393,7 @@ export function ShiftEditor({
       : undefined;
 
   useEffect(() => {
-    const needsTransfers = tab === "inventory" && inventoryTab === "transfers" || tab === "ownership" && input.report_type !== "mid_shift";
+    const needsTransfers = !hq && tab === "inventory" && inventoryTab === "transfers" || tab === "ownership" && input.report_type !== "mid_shift";
     if (!api || !needsTransfers || !input.store_id || !input.date || autofilledTransfers) {
       return;
     }
@@ -410,7 +420,7 @@ export function ShiftEditor({
       if (loadingTransferRef.current === transferStamp) loadingTransferRef.current = "";
       controller.abort();
     };
-  }, [api, tab, inventoryTab, input.report_type, input.store_id, input.date, autofilledTransfers, transferStamp, transferPreview.key]);
+  }, [api, tab, inventoryTab, input.report_type, input.store_id, input.date, autofilledTransfers, transferStamp, transferPreview.key, hq]);
 
   const transfers = autofilledTransfers ?? (transferPreview.key === transferStamp ? transferPreview.rows : undefined);
   const outgoingTransfers = transfers ? transfers.filter((item) => item.direction === "out").length : 0;
@@ -418,7 +428,7 @@ export function ShiftEditor({
 
   const endShift = (input.report_type ?? "end_shift") === "end_shift";
   const stockPhotosRequired =
-    endShift && !compact && (isShiftStockDay(input.date) || record?.stock_captures !== undefined);
+    endShift && !hq && !compact && (isShiftStockDay(input.date) || record?.stock_captures !== undefined);
   const inventoryValues = stockPhotosRequired
     ? { ...input, vehicles: record?.stock_captures?.length ?? 0 }
     : input;
@@ -952,10 +962,10 @@ export function ShiftEditor({
         <ShiftGpsAlerts alerts={record?.gps_alerts} />
         <View style={{ gap: 4 }}>
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>
-            {`BÁO CÁO ${typeLabel.toUpperCase()}${input.date ? " - NGÀY " + input.date.split("-").reverse().join("/") : ""}`}
+            {hq ? headquartersTitle(input.date) : `BÁO CÁO ${typeLabel.toUpperCase()}${input.date ? " - NGÀY " + input.date.split("-").reverse().join("/") : ""}`}
           </Text>
           <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 20 }}>
-            {compact ? "Thuê sở hữu · Bản nháp" : `Loại báo cáo: ${typeLabel} · Bản nháp · ${stockPhotosRequired
+            {hq ? "Bản nháp · Ảnh minh chứng không bắt buộc" : compact ? "Thuê sở hữu · Bản nháp" : `Loại báo cáo: ${typeLabel} · Bản nháp · ${stockPhotosRequired
               ? "Xe thiếu ảnh cần ghi biển số và lý do ở mục xe giữ bên ngoài"
               : "Ảnh đính kèm không bắt buộc"}`}
           </Text>
@@ -1045,7 +1055,7 @@ export function ShiftEditor({
           ))}
         </ScrollView>
 
-        {tab === "inventory" && (
+        {!hq && tab === "inventory" && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {INVENTORY_TABS.map(([key, label]) => {
               const active = inventoryTab === key;
@@ -1081,12 +1091,12 @@ export function ShiftEditor({
             <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>
               Thông tin chung
             </Text>
-            {!compact && <>{renderAutofill("information")}
+            {!hq && !compact && <>{renderAutofill("information")}
             <Text style={{ color: theme.muted, fontSize: 13.5, lineHeight: 20 }}>
               PGD, ngày báo cáo và nhân sự trực ca dùng chung cho tất cả các tab báo cáo.
             </Text></>}
             <FormField label="Loại báo cáo" value={typeLabel} editable={false} />
-            <ChoiceField
+            {!hq && <ChoiceField
               label="Mẫu báo cáo"
               value={input.ownership_report ? "ownership" : "pgd"}
               choices={[
@@ -1095,7 +1105,7 @@ export function ShiftEditor({
               ]}
               disabled={busy || unconfirmed}
               onChange={(v) => update("ownership_report", v === "ownership" ? blankOwnershipReport() : undefined)}
-            />
+            />}
             <ChoiceField
               label="PGD"
               placeholder="Chọn PGD"
@@ -1125,7 +1135,21 @@ export function ShiftEditor({
           </Card>
         )}
 
-        {tab === "inventory" && inventoryTab === "vehicles" && (
+        {hq && tab === "inventory" && (
+          <Card style={{gap:16}}>
+            {n("vehicles","1. Xe lưu kho thực tế")}
+            {n("transfers","2. Xe điều chuyển")}
+            <FormField label="Ghi chú" value={input.notes} multiline maxLength={3000}
+              editable={!busy && !unconfirmed} onChangeText={v=>update("notes",v)}/>
+            {HQ_STOCK_FIELDS.map(([key,label])=>(
+              <ShiftNumberField key={key} label={label} nullable value={hq[key]} disabled={busy||unconfirmed}
+                onChange={v=>update("headquarters_inventory",{...hq,[key]:v})}/>
+            ))}
+            {renderInlineEvidence(["vehicles","batteries"])}
+          </Card>
+        )}
+
+        {!hq && tab === "inventory" && inventoryTab === "vehicles" && (
           <Card style={{ gap: 16 }}>
             <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>
               Kiểm kê xe
@@ -1344,7 +1368,7 @@ export function ShiftEditor({
           </Card>
         )}
 
-        {tab === "inventory" && inventoryTab === "batteries" && (
+        {!hq && tab === "inventory" && inventoryTab === "batteries" && (
           <Card style={{ gap: 16 }}>
             <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>
               Pin cửa hàng
@@ -1357,7 +1381,7 @@ export function ShiftEditor({
           </Card>
         )}
 
-        {tab === "inventory" && inventoryTab === "transfers" && (
+        {!hq && tab === "inventory" && inventoryTab === "transfers" && (
           <Card style={{ gap: 14 }}>
             <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 19, fontWeight: "800" }}>
               Xe điều chuyển
@@ -1771,7 +1795,7 @@ export function ShiftEditor({
         {confirmSubmit && (
           <ConfirmEdit
             title={`Chốt báo cáo ${typeLabel.toLowerCase()}?`}
-            message={compact
+            message={hq ? headquartersText(input)+"\n\nChốt và gửi báo cáo vào nhóm Telegram của Trụ sở chính?" : compact
               ? "Chốt và gửi báo cáo thuê sở hữu cùng các ảnh minh chứng vào nhóm Telegram? Báo cáo và ảnh sẽ được khóa."
               : `${input.date.split("-").reverse().join("/")} · ${options.stores.find((s) => s.id === input.store_id)?.name || ""}\nLoại báo cáo: ${typeLabel}\nNhân sự: ${input.staff}\nTổng số xe: ${shiftVehicleTotal(inventoryValues) ?? "Chưa đủ"}\nTiền mặt: ${money(input.cash)}${pendingMedia.length ? `\nTệp minh chứng chờ tải: ${pendingMedia.length} tệp` : ""}\n${input.ownership_report ? "Chốt và gửi báo cáo thuê sở hữu qua Telegram? Báo cáo và ảnh sẽ được khóa." : "Báo cáo và ảnh sẽ được khóa sau khi chốt để KTNB đối soát."}`}
             confirmLabel="Xác nhận chốt báo cáo ca"

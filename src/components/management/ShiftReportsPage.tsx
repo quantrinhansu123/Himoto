@@ -1,5 +1,7 @@
 'use client';
 
+import {applyShiftStore, shiftStockSummary, headquartersText, headquartersTitle, HQ_SHIFT_TABS, HQ_STOCK_FIELDS, HQ_SHIFT_DESCRIPTION, isHeadquartersEndShift} from '../../../shared/headquarters-shift';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Save, CheckCircle2, ClipboardList, RefreshCw } from 'lucide-react';
 import {SHIFT_EXPORT_HEADERS,shiftExportRows} from '@/lib/management/filtered-list-export';
@@ -24,7 +26,7 @@ import {compareShiftStock,unexplainedShiftStock,isShiftStockCheck,isShiftStockDa
 import {ShiftStockPanel, ShiftStockProofs} from './ShiftStockPanel';
 import {ShiftReopenPanel} from './ShiftReopenPanel';
 import {ShiftGpsAlerts} from './ShiftGpsAlerts';
-import {blankEndShiftFields,restoreShiftDraft,serializeShiftDraft,shiftFormIssues,type ShiftFormIssue} from '@/lib/management/shift-report-fields';
+import {blankEndShiftFields,selectShiftStore,restoreShiftDraft,serializeShiftDraft,shiftFormIssues,type ShiftFormIssue} from '@/lib/management/shift-report-fields';
 
 const blank = (store = 0): ShiftInput => ({ store_id: store, date: vietnamDate(), staff: '', vehicles: 0, batteries: 0, charged: 0, rented_batteries: 0, transfers: 0, cash: 0, personal: 0, company: 0, electricity_off: false, notes: '', summary: emptyShiftSummary(), daily_vehicles: 0, monthly_vehicles: 0, other_vehicles: 0 });
 
@@ -139,8 +141,10 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
   const readonly = !writable || record?.status === 'submitted';
   const stores = dataset?.stores || [];
   const compact = readonly ? input.ownership_compact === true : isOwnershipEndShift(input, stores.find(s=>s.id===input.store_id)?.kind);
-  const formTabs = compact ? OWNERSHIP_END_SHIFT_TABS : REPORT_TABS;
-  const stockPhotosRequired = !compact && (input.report_type ?? 'end_shift') === 'end_shift' &&
+  const hq=input.headquarters_inventory;
+  const headquartersPage = editing && !showList ? !!hq : isHeadquartersEndShift(reportType,stores.find(s=>String(s.id)===selectedStore)?.name);
+  const formTabs = hq ? HQ_SHIFT_TABS : compact ? OWNERSHIP_END_SHIFT_TABS : REPORT_TABS;
+  const stockPhotosRequired = !hq && !compact && (input.report_type ?? 'end_shift') === 'end_shift' &&
     (isShiftStockDay(input.date) || record?.stock_captures !== undefined);
   const inventoryValues = !readonly && stockPhotosRequired ? {...input,vehicles:record?.stock_captures?.length ?? 0} : input;
   const historyForStore = rows.filter(row => row.payload.store_id === input.store_id);
@@ -191,10 +195,12 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
     if(!row&&storeKind==='lease_to_own')next.ownership_report=blankOwnershipReport();
     const openCompact=row?.status==='submitted'?next.ownership_compact===true:isOwnershipEndShift(next,storeKind);
     if(openCompact&&!next.staff.trim())next.staff=accessUser?.name.trim()??'';
-    setInput(next);
+    const opened=row?.status==='submitted'||!writable?next:
+      applyShiftStore(next,stores.find(s=>s.id===next.store_id)?.name??row?.store_name);
+    setInput(opened);
     autoStarted.current.clear();pendingDelete.current=null;setAuditTarget(row?.status==='submitted'?row:null);setAuditOpened(false);setWorkflow('pgd');
     pendingSave.current = null; setUnconfirmed(false);
-    setRecord(row || null); setFiles({}); setError(''); setIssues([]); setDuplicate(false); setEditing(true); setShowList(false); setTab(openCompact?'ownership':'information'); setInventoryTab('vehicles'); setAutofilled({});
+    setRecord(row || null); setFiles({}); setError(''); setIssues([]); setDuplicate(false); setEditing(true); setShowList(false); setTab(opened.headquarters_inventory?'inventory':openCompact?'ownership':'information'); setInventoryTab('vehicles'); setAutofilled({});
     return true;
 
   }
@@ -235,8 +241,17 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
     setInput(current=>({...current,vehicles:captures.length}));
     setRetry(value=>value+1);
   }
-  function update<K extends keyof ShiftInput>(key: K, value: ShiftInput[K]) { dirty.current = true; if(key==='store_id'||key==='date')autoStarted.current.clear();setInput(current => ({ ...current, [key]: value,
-    ...((key==='store_id'||key==='date')?{summary:emptyShiftSummary(),ownership_report:current.ownership_report||key==='store_id'&&stores.find(s=>s.id===value)?.kind==='lease_to_own'?blankOwnershipReport():undefined}:{}),
+  function update<K extends keyof ShiftInput>(key: K, value: ShiftInput[K]) { dirty.current = true;
+    if(key==='store_id'||key==='date')autoStarted.current.clear();
+    if(key==='store_id'){
+      const store=stores.find(s=>s.id===value);
+      const next=selectShiftStore(input,Number(value),store);
+      setIssues([]);setError('');setInput(next);
+      if(next.headquarters_inventory)setTab('inventory');
+      return;
+    }
+    setInput(current => ({ ...current, [key]: value,
+    ...(key==='date'?{summary:emptyShiftSummary(),ownership_report:current.ownership_report?blankOwnershipReport():undefined}:{}),
   })); }
   async function autofill(section: ShiftAutofillSection,silent=false) {
     if (lock.current || stockLock.current || readonly || unconfirmed) return;
@@ -275,12 +290,12 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
   const autoFillAction=useRef(autofill);autoFillAction.current=autofill;
   const ownershipEnabled=Boolean(input.ownership_report);
   useEffect(()=>{
-    if(!editing||readonly||record?.id||!input.store_id||!input.date||unconfirmed)return;
+    if(hq||!editing||readonly||record?.id||!input.store_id||!input.date||unconfirmed)return;
     const sections:ShiftAutofillSection[]=[...(compact?[]:['summary' as const]),...(ownershipEnabled?['ownership' as const]:[])];
     const pending=sections.filter(section=>!autoStarted.current.has(`${input.store_id}:${input.date}:${section}`));
     for(const section of pending)autoStarted.current.add(`${input.store_id}:${input.date}:${section}`);
     void(async()=>{for(const section of pending)await autoFillAction.current(section,true);})();
-  },[editing,readonly,record?.id,input.store_id,input.date,ownershipEnabled,compact,unconfirmed]);
+  },[editing,readonly,record?.id,input.store_id,input.date,ownershipEnabled,compact,unconfirmed,hq]);
   function renderAutofill(section: ShiftAutofillSection) {
     const result = autofilled[section];
     const visible = result?.store_id === input.store_id && result.date === input.date;
@@ -331,7 +346,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
           if(!data.electricity_off){setTab('safety');throw new Error('Xác nhận đã tắt thiết bị điện trước khi chốt.');}
         }
       } catch (e) { setError((e as Error).message); return; }
-      if (submit && !window.confirm(input.ownership_report?'Chốt và gửi báo cáo thuê sở hữu cùng các ảnh minh chứng vào nhóm Telegram? Báo cáo và ảnh sẽ được khóa.':`Chốt báo cáo ${shiftReportTypeLabel(input.report_type).toLowerCase()}? Báo cáo và ảnh sẽ được khóa sau khi chốt.`)) return;
+      if (submit && !window.confirm(hq?headquartersText(data)+'\n\nChốt và gửi báo cáo vào nhóm Telegram của Trụ sở chính?':input.ownership_report?'Chốt và gửi báo cáo thuê sở hữu cùng các ảnh minh chứng vào nhóm Telegram? Báo cáo và ảnh sẽ được khóa.':`Chốt báo cáo ${shiftReportTypeLabel(input.report_type).toLowerCase()}? Báo cáo và ảnh sẽ được khóa sau khi chốt.`)) return;
       const pendingPhotos = Object.entries(files).map(([key,item]) => ({ slot:item.category, file:item.file, key, gps:item.gps, saved: false }));
       pendingSave.current = { input:data, submit, current: record, draftSaved: Boolean(submit && record && pendingPhotos.length === 0), draftKey: crypto.randomUUID(), submitKey: crypto.randomUUID(),
         photos: pendingPhotos };
@@ -404,7 +419,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
     return shiftExportRows(filterHistory(result));
   }
   return <section className="mg-page"><div className="mg-page-content shift-reports">
-    <div className="mg-page-heading"><div><div className="mg-eyebrow">VẬN HÀNH PGD</div><h1>{title}</h1><p>{midShift ? 'Kiểm kê xe, pin và tiền tại thời điểm giữa ca.' : SHIFT_REPORT_DESCRIPTION}</p></div><div className="mg-heading-actions"><FilteredExcelButton disabled={loading || Boolean(listError)} filename={midShift ? "himoto-bao-cao-giua-ca" : "himoto-bao-cao-het-ca"} headers={SHIFT_EXPORT_HEADERS} getRows={exportHistory}/><button className="mg-button" disabled={busy || loading} onClick={() => setRetry(n => n+1)}><RefreshCw size={16}/>Làm mới</button>{writable && <button className="mg-button mg-button-primary" disabled={busy || stockBlocking || unconfirmed || !stores.length} onClick={() => open()}><Plus size={16}/>Tạo báo cáo</button>}</div></div>
+    <div className="mg-page-heading"><div><div className="mg-eyebrow">VẬN HÀNH PGD</div><h1>{title}</h1><p>{midShift ? 'Kiểm kê xe, pin và tiền tại thời điểm giữa ca.' : headquartersPage ? HQ_SHIFT_DESCRIPTION : SHIFT_REPORT_DESCRIPTION}</p></div><div className="mg-heading-actions"><FilteredExcelButton disabled={loading || Boolean(listError)} filename={midShift ? "himoto-bao-cao-giua-ca" : "himoto-bao-cao-het-ca"} headers={SHIFT_EXPORT_HEADERS} getRows={exportHistory}/><button className="mg-button" disabled={busy || loading} onClick={() => setRetry(n => n+1)}><RefreshCw size={16}/>Làm mới</button>{writable && <button className="mg-button mg-button-primary" disabled={busy || stockBlocking || unconfirmed || !stores.length} onClick={() => open()}><Plus size={16}/>Tạo báo cáo</button>}</div></div>
     {directoryError && <p role="alert">{directoryError}</p>}
     <div className="shift-view-navigation" aria-label="Danh sách và chi tiết báo cáo">
       <button type="button" className={'mg-button'+(showList ? ' mg-button-primary' : '')} aria-pressed={showList} disabled={busy || stockBlocking || unconfirmed} onClick={() => setShowList(true)}><ClipboardList size={16}/>Danh sách báo cáo{!loading && !listError ? ` (${rows.length})` : ''}</button>
@@ -412,7 +427,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
     </div>
     {editing&&!showList&&auditTarget&&<div className="shift-workflow" role="group" aria-label="Bước báo cáo"><button type="button" className="mg-button" aria-pressed={workflow==='pgd'} onClick={()=>setWorkflow('pgd')}>1. PGD kiểm kê</button><button type="button" className="mg-button" aria-pressed={workflow==='audit'} onClick={()=>{setAuditOpened(true);setWorkflow('audit');}}>2. KTNB đối soát</button></div>}
     {editing && <form hidden={showList||workflow!=='pgd'} className="mg-data-panel shift-form" noValidate onSubmit={e => { e.preventDefault(); void save(false); }}>
-      <div className="shift-form-title"><ClipboardList size={22}/><div><h2>BÁO CÁO KIỂM KÊ PGD{compact?' THUÊ SỞ HỮU':''}{input.date ? ' - NGÀY '+input.date.split('-').reverse().join('/') : ''}</h2><p>{record?.status === 'submitted' ? 'Đã chốt · Chỉ xem' : compact ? 'Bản nháp' : stockPhotosRequired ? 'Bản nháp · Xe thiếu ảnh cần ghi biển số và lý do ở mục xe giữ bên ngoài' : 'Bản nháp · Ảnh đính kèm không bắt buộc'}</p></div></div>
+      <div className="shift-form-title"><ClipboardList size={22}/><div><h2>{hq?headquartersTitle(input.date):<>BÁO CÁO KIỂM KÊ PGD{compact?' THUÊ SỞ HỮU':''}{input.date ? ' - NGÀY '+input.date.split('-').reverse().join('/') : ''}</>}</h2><p>{record?.status === 'submitted' ? 'Đã chốt · Chỉ xem' : compact ? 'Bản nháp' : stockPhotosRequired ? 'Bản nháp · Xe thiếu ảnh cần ghi biển số và lý do ở mục xe giữ bên ngoài' : 'Bản nháp · Ảnh đính kèm không bắt buộc'}</p></div></div>
       {record?.status==='submitted'&&!showList&&workflow==='pgd'&&<ShiftTelegramStatus key={record.id} id={record.id} canSend={writable}/>}
       <ShiftGpsAlerts alerts={record?.gps_alerts} />
       {!!issues.length&&<div ref={issueList} tabIndex={-1} className="mg-billing-reminder shift-missing-fields" role="alert">
@@ -425,7 +440,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
         const next = event.key === 'ArrowRight' ? (index+1)%formTabs.length : event.key === 'ArrowLeft' ? (index+formTabs.length-1)%formTabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? formTabs.length-1 : -1;
         if (next >= 0) { event.preventDefault(); setTab(formTabs[next][0]); document.getElementById('shift-tab-'+formTabs[next][0])?.focus(); }
       }}>{label}</button>)}</div>
-      {tab === 'inventory' && <div className="shift-tabs shift-inventory-tabs" role="tablist" aria-label="Các mục kiểm kê">{INVENTORY_TABS.map(([key,label],index) => <button key={key} id={'shift-inventory-tab-'+key} type="button" role="tab" aria-selected={inventoryTab === key} aria-controls={'shift-inventory-panel-'+key} tabIndex={inventoryTab === key ? 0 : -1} disabled={stockBlocking && inventoryTab!==key} onClick={() => setInventoryTab(key)} onKeyDown={event => {
+      {!hq && tab === 'inventory' && <div className="shift-tabs shift-inventory-tabs" role="tablist" aria-label="Các mục kiểm kê">{INVENTORY_TABS.map(([key,label],index) => <button key={key} id={'shift-inventory-tab-'+key} type="button" role="tab" aria-selected={inventoryTab === key} aria-controls={'shift-inventory-panel-'+key} tabIndex={inventoryTab === key ? 0 : -1} disabled={stockBlocking && inventoryTab!==key} onClick={() => setInventoryTab(key)} onKeyDown={event => {
         if (stockBlocking) return;
         const next = event.key === 'ArrowRight' ? (index+1)%INVENTORY_TABS.length : event.key === 'ArrowLeft' ? (index+INVENTORY_TABS.length-1)%INVENTORY_TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? INVENTORY_TABS.length-1 : -1;
         if (next >= 0) { event.preventDefault(); setInventoryTab(INVENTORY_TABS[next][0]); document.getElementById('shift-inventory-tab-'+INVENTORY_TABS[next][0])?.focus(); }
@@ -433,16 +448,35 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
       {error && tab !== 'inventory' && <p ref={errorRef} className="mg-field-error" role="alert">{error}</p>}
       <fieldset disabled={busy || readonly || unconfirmed}>
         <div id="shift-panel-information" role="tabpanel" aria-labelledby="shift-tab-information" hidden={tab !== 'information'} tabIndex={0}>
-        <h3>Thông tin chung</h3>{!compact&&<>{renderAutofill('information')}<p>PGD, ngày báo cáo và nhân sự trực ca dùng chung cho tất cả các tab báo cáo.</p></>}
+        <h3>Thông tin chung</h3>{!hq&&!compact&&<>{renderAutofill('information')}<p>PGD, ngày báo cáo và nhân sự trực ca dùng chung cho tất cả các tab báo cáo.</p></>}
         <div className="mg-form-grid shift-info-grid">
           <label className="mg-field">Loại báo cáo<input value={shiftReportTypeLabel(reportType)} readOnly /></label>
-          <label className="mg-field">Mẫu báo cáo<select value={input.ownership_report?'ownership':'pgd'} onChange={e=>update('ownership_report',e.target.value==='ownership'?blankOwnershipReport():undefined)}><option value="pgd">Kiểm kê PGD</option><option value="ownership">Thuê sở hữu · Tự thống kê và gửi Telegram khi chốt</option></select></label>
+          {!hq&&<label className="mg-field">Mẫu báo cáo<select value={input.ownership_report?'ownership':'pgd'} onChange={e=>update('ownership_report',e.target.value==='ownership'?blankOwnershipReport():undefined)}><option value="pgd">Kiểm kê PGD</option><option value="ownership">Thuê sở hữu · Tự thống kê và gửi Telegram khi chốt</option></select></label>}
           <div className="mg-field"><label htmlFor="shift-store">PGD</label><select id="shift-store" required value={input.store_id || ''} disabled={!!record} onChange={e => update('store_id',Number(e.target.value))}><option value="">Chọn PGD</option>{stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
           <div className="mg-field"><label htmlFor="shift-date">Ngày báo cáo</label><input id="shift-date" type="date" required disabled={!!record} value={input.date} onChange={e => update('date',e.target.value)}/></div>
           <div className="mg-field mg-field-wide"><label htmlFor="shift-staff">Nhân sự trực ca</label><input id="shift-staff" required maxLength={1000} placeholder="Nhập họ tên các nhân sự trực ca" value={input.staff} onChange={e => update('staff',e.target.value)}/></div>
         </div>
         </div>
-        {!compact&&<><div id="shift-panel-summary" role="tabpanel" aria-labelledby="shift-tab-summary" hidden={tab !== 'summary'} tabIndex={0}><h3>Thống kê hợp đồng và thu chi trong ngày</h3>{renderAutofill('summary')}
+        {hq&&<div id="shift-panel-inventory" role="tabpanel" aria-labelledby="shift-tab-inventory" hidden={tab!=='inventory'} tabIndex={0}>
+          {error&&tab==='inventory'&&<p ref={errorRef} className="mg-field-error" role="alert">{error}</p>}
+          <div className="mg-form-grid">
+            {numeric('vehicles','1. Xe lưu kho thực tế')}
+            {numeric('transfers','2. Xe điều chuyển')}
+            <div className="mg-field mg-field-wide">
+              <label htmlFor="shift-notes">Ghi chú</label>
+              <textarea id="shift-notes" rows={2} maxLength={3000} value={input.notes} onChange={e=>update('notes',e.target.value)}/>
+            </div>
+          </div>
+          <div className="mg-form-grid shift-hq-equipment">
+            {HQ_STOCK_FIELDS.map(([key,label])=><div className="mg-field" key={key}>
+              <label htmlFor={'shift-'+key}>{label}</label>
+              <input id={'shift-'+key} type="number" min={0} max={100000} step={1} value={hq[key]??''}
+                onChange={e=>update('headquarters_inventory',{...hq,[key]:e.target.value===''?null:Number(e.target.value)})}/>
+            </div>)}
+          </div>
+          {renderPhotos(['vehicles','batteries'])}
+        </div>}
+        {!hq&&!compact&&<><div id="shift-panel-summary" role="tabpanel" aria-labelledby="shift-tab-summary" hidden={tab !== 'summary'} tabIndex={0}><h3>Thống kê hợp đồng và thu chi trong ngày</h3>{renderAutofill('summary')}
         <p>Tự điền theo PGD và ngày báo cáo từ phiếu đã duyệt, sau đó kiểm tra và bổ sung số liệu thực tế.</p>
 
         {!input.summary ? <p>Báo cáo này chưa ghi nhận thống kê hợp đồng và thu chi.</p> : <div className="shift-summary-grid">{SHIFT_SUMMARY_GROUPS.map(({ title, fields }) => <div key={title} className="shift-summary-card"><h4>{title}</h4>{fields.map(([key, label, currency]) => { const currentValue = input.summary![key] ?? 0; return <div key={key} className="mg-field"><label htmlFor={'shift-summary-' + key}>{label}{currency ? ' (đồng)' : ''}</label><input id={'shift-summary-' + key} type="number" min="0" max={currency ? 1e12 : 100000} step="1" required value={Number.isNaN(currentValue) ? '' : currentValue} onChange={event => update('summary', { ...input.summary!, [key]: event.target.value === '' ? NaN : Number(event.target.value) })}/>{currency && Number.isFinite(currentValue) && <small>{money(currentValue)}</small>}</div>; })}</div>)}</div>}
@@ -488,7 +522,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
           <div className="mg-field"><label htmlFor="shift-notes">Bất thường / chênh lệch (nếu có)</label><input id="shift-notes" list="shift-note-options" maxLength={5000} placeholder="Chọn nội dung cũ hoặc gõ nội dung mới" value={input.notes} onChange={e => update('notes',e.target.value)}/><datalist id="shift-note-options">{noteOptions.map(value => <option key={value} value={value}/>)}</datalist><small>Gợi ý từ các báo cáo đã tải của PGD đang chọn. Nội dung mới được lưu khi lưu báo cáo.</small></div>
         </div>
         {renderPhotos(['door'])}</div></>}
-        <div id="shift-panel-ownership" role="tabpanel" aria-labelledby="shift-tab-ownership" hidden={tab!=='ownership'} tabIndex={0}><h3>Báo cáo cuối ngày thuê sở hữu</h3>{tab==='ownership'&&(input.ownership_report?<>{renderAutofill('ownership')}<OwnershipReportFields renderBalancePhoto={slot=>renderPhotos([slot],true)} report={input.ownership_report} input={input} transfers={autofilled.transfers} readonly={readonly} compact={compact} onChange={value=>update('ownership_report',value)}/></>:<p>Chọn mẫu Thuê sở hữu trong tab Thông tin để lập báo cáo theo mẫu và gửi Telegram khi chốt.</p>)}</div>
+        {!hq&&<div id="shift-panel-ownership" role="tabpanel" aria-labelledby="shift-tab-ownership" hidden={tab!=='ownership'} tabIndex={0}><h3>Báo cáo cuối ngày thuê sở hữu</h3>{tab==='ownership'&&(input.ownership_report?<>{renderAutofill('ownership')}<OwnershipReportFields renderBalancePhoto={slot=>renderPhotos([slot],true)} report={input.ownership_report} input={input} transfers={autofilled.transfers} readonly={readonly} compact={compact} onChange={value=>update('ownership_report',value)}/></>:<p>Chọn mẫu Thuê sở hữu trong tab Thông tin để lập báo cáo theo mẫu và gửi Telegram khi chốt.</p>)}</div>}
       </fieldset>
       {!midShift&&writable&&record?.status==='submitted'&&!showList&&workflow==='pgd'&&<ShiftReopenPanel key={record.id} id={record.id}
         onReopened={row=>{if(open(row)){setRetry(n=>n+1);notify('Đã mở lại báo cáo. Chỉnh và chốt để gửi bản mới.');}}}/>}
@@ -498,7 +532,7 @@ export function ShiftReportsPage({ reportType = 'end_shift' }: { reportType?: Sh
     {auditTarget&&auditOpened&&<div hidden={showList||workflow!=='audit'}><ShiftAuditPanel key={auditTarget.id} report={auditTarget} onDirty={value=>{dirty.current=value;}} onBusy={value=>{lock.current=value;setBusy(value);}} onSaved={()=>setRetry(n=>n+1)}/></div>}
     {showList&&<div className="mg-data-panel shift-history"><h2 id="shift-history-title">Báo cáo theo cơ sở</h2><p>100 báo cáo gần nhất trong phạm vi PGD đang chọn. Chọn ngày để xem báo cáo cũ. Mỗi PGD có một báo cáo mỗi ngày cho loại báo cáo này.</p>
       <div className="shift-history-filters"><div className="mg-field"><label htmlFor="shift-history-date">Xem ngày</label><input id="shift-history-date" type="date" value={historyDate} onChange={e=>setHistoryDate(e.target.value)}/></div><div className="mg-field"><label htmlFor="shift-history-status">Tiến độ báo cáo</label><select id="shift-history-status" value={historyStatus} onChange={e=>setHistoryStatus(e.target.value)}>{SHIFT_REPORT_PROGRESS.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select></div>{historyDate&&<button type="button" className="mg-button" onClick={()=>setHistoryDate('')}>Xóa ngày lọc</button>}</div>
-      {listError?<div role="alert"><p>{listError}</p><button type="button" className="mg-button" onClick={()=>setRetry(n=>n+1)}>Tải lại danh sách</button></div>:loading?<p role="status">Đang tải báo cáo…</p>:!visibleRows.length?<p>Chưa có báo cáo phù hợp.</p>:<div className="shift-table-scroll" role="region" aria-labelledby="shift-history-title" tabIndex={0}><table><thead><tr><th>Ngày / PGD</th><th>Loại báo cáo</th><th>Nhân sự trực ca</th><th>Xe tại PGD / Pin</th><th>Tiền mặt</th><th>PGD</th><th>KTNB</th><th>Thao tác</th></tr></thead><tbody>{visibleRows.map(row=><tr key={row.id}><td><strong>{row.payload.date.split('-').reverse().join('/')}</strong><br/>{row.store_name}</td><td>{shiftReportTypeLabel(row.payload.report_type)}</td><td>{row.payload.staff}</td><td>{row.payload.vehicles} xe / {row.payload.batteries} pin</td><td className="shift-report-cash">{money(row.payload.cash)}</td><td><span className={row.status === 'submitted' ? 'shift-badge is-confirmed' : 'shift-badge'}>{row.status==='submitted'?'Đã chốt':'Bản nháp'}</span>{row.gps_alerts&&row.gps_alerts.total_alerts>0&&<><br/><span className="shift-badge" style={{backgroundColor:'#fee2e2',color:'#b91c1c',borderColor:'#fca5a5'}}>{row.gps_alerts.total_alerts} cảnh báo GPS</span></>}<br/><small>{row.created_by_name}</small></td><td><span className={'shift-badge '+(row.audit?.status==='confirmed'?'is-confirmed':'')}>{row.status==='draft'?'Chưa gửi':row.audit?.status==='confirmed'?(row.audit.result==='matched'?'Đã xác nhận · Khớp':'Có chênh lệch'):row.audit?'Đang đối soát':'Chờ đối soát'}</span>{row.audit&&<small>{row.audit.reviewer_name}</small>}</td><td><RowActionsMenu vertical label={'Thao tác báo cáo ' + row.store_name} disabled={busy||unconfirmed} actions={[
+      {listError?<div role="alert"><p>{listError}</p><button type="button" className="mg-button" onClick={()=>setRetry(n=>n+1)}>Tải lại danh sách</button></div>:loading?<p role="status">Đang tải báo cáo…</p>:!visibleRows.length?<p>Chưa có báo cáo phù hợp.</p>:<div className="shift-table-scroll" role="region" aria-labelledby="shift-history-title" tabIndex={0}><table><thead><tr><th>Ngày / PGD</th><th>Loại báo cáo</th><th>Nhân sự trực ca</th><th>Xe tại PGD / Pin</th><th>Tiền mặt</th><th>PGD</th><th>KTNB</th><th>Thao tác</th></tr></thead><tbody>{visibleRows.map(row=><tr key={row.id}><td><strong>{row.payload.date.split('-').reverse().join('/')}</strong><br/>{row.store_name}</td><td>{shiftReportTypeLabel(row.payload.report_type)}</td><td>{row.payload.staff}</td><td>{shiftStockSummary(row.payload)}</td><td className="shift-report-cash">{row.payload.headquarters_inventory?'—':money(row.payload.cash)}</td><td><span className={row.status === 'submitted' ? 'shift-badge is-confirmed' : 'shift-badge'}>{row.status==='submitted'?'Đã chốt':'Bản nháp'}</span>{row.gps_alerts&&row.gps_alerts.total_alerts>0&&<><br/><span className="shift-badge" style={{backgroundColor:'#fee2e2',color:'#b91c1c',borderColor:'#fca5a5'}}>{row.gps_alerts.total_alerts} cảnh báo GPS</span></>}<br/><small>{row.created_by_name}</small></td><td><span className={'shift-badge '+(row.audit?.status==='confirmed'?'is-confirmed':'')}>{row.status==='draft'?'Chưa gửi':row.audit?.status==='confirmed'?(row.audit.result==='matched'?'Đã xác nhận · Khớp':'Có chênh lệch'):row.audit?'Đang đối soát':'Chờ đối soát'}</span>{row.audit&&<small>{row.audit.reviewer_name}</small>}</td><td><RowActionsMenu vertical label={'Thao tác báo cáo ' + row.store_name} disabled={busy||unconfirmed} actions={[
         {key:'open',label:'Mở báo cáo',icon:<ClipboardList size={16}/>,onSelect:()=>open(row)},
         ...(row.status==='submitted'?[{
           key:'audit',label:can('shift.review')&&row.audit?.status!=='confirmed'?'Đối soát KTNB':'Xem đối soát',

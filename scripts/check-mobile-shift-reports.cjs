@@ -332,6 +332,56 @@ Nhân sự kiểm kê: QA Ca tối`;
     assert.match(compactDelivery.text,/TK Công ty mới :\n0/);
     assert.doesNotMatch(compactDelivery.text,/Pin|Hợp đồng và thu chi|Tiền mặt/);
     checks.push('Compact TSH saves on mobile and closes on web with just the Telegram fields, keeps missing legacy values and checks store, permissions, report type and both bank amounts');
+    // HQ is a warehouse count. Do not let a client opt another branch out of
+    // its closing controls or overwrite an entered count with photo count.
+    const {applyShiftStore,isHeadquartersEndShift,headquartersText}=load(path.resolve('shared/headquarters-shift'));
+    const {restoreShiftDraft}=load(path.resolve('shared/shift-report-fields'));
+    const {shiftExportRows,SHIFT_EXPORT_HEADERS}=load(path.join(root,'lib/management/filtered-list-export'));
+    const hqName='Trụ sở chính';
+    assert(isHeadquartersEndShift('end_shift','  TRU   SO CHINH '));
+    assert(!isHeadquartersEndShift('mid_shift',hqName));
+    assert(!isHeadquartersEndShift('end_shift','PGD Nguyễn Hoàng'));
+    const hqBlank=applyShiftStore({...blankEndShiftFields(base),report_type:'end_shift',date:today,store_id:25},hqName);
+    assert.equal(shiftFormIssues(hqBlank,false).length,5);
+    assert.equal(applyShiftStore(hqBlank,'PGD khác').headquarters_inventory,undefined);
+    const partial=serializeShiftDraft({...hqBlank,headquarters_inventory:{pin15:0,pin24:null,chargers:null}},false,'QA');
+    await assert.rejects(()=>save({payload:{...partial,store_id:23},status:'draft'}),e=>e.status===422);
+    await assert.rejects(()=>save({payload:partial,status:'draft'}),e=>e.status===403);
+    await query('INSERT INTO himoto.stores VALUES(25,$1,$2)',[hqName,'rental']);
+    const startedHQ=await save({payload:partial,status:'draft'},randomUUID(),adminActor);
+    const reportHQ=await api.readMobileShift(adminActor,String(startedHQ.receipt.id));
+    assert(dto.isShiftReport(reportHQ));
+    const restoredHQ=restoreShiftDraft(reportHQ.payload);
+    assert(Number.isNaN(restoredHQ.vehicles));assert(Number.isNaN(restoredHQ.transfers));
+    assert.deepEqual(restoredHQ.headquarters_inventory,{pin15:0,pin24:null,chargers:null});
+    assert.deepEqual(shiftExportRows([reportHQ])[0].slice(-4),[null,0,null,null]);
+    const fullHQ={...restoredHQ,vehicles:23,transfers:0,notes:'Đã nhận đủ',headquarters_inventory:{pin15:0,pin24:9,chargers:4}};
+    assert.deepEqual(shiftFormIssues(fullHQ,false),[]);
+    const ready=serializeShiftDraft(fullHQ,false,'QA');
+    for(const bad of [-1,0.5,100001,'2',undefined])assert.throws(()=>dto.parseShiftInput({...ready,headquarters_inventory:{...ready.headquarters_inventory,chargers:bad}}));
+    assert.throws(()=>dto.parseShiftInput({...ready,report_type:'mid_shift'}));
+    assert.throws(()=>dto.parseShiftInput({...ready,ownership_report:compactOwner}));
+    const closeHQ=payload=>save({id:reportHQ.id,revision:reportHQ.revision,payload,status:'submitted'},randomUUID(),adminActor);
+    await assert.rejects(()=>closeHQ(partial),e=>e.status===422);
+    await assert.rejects(()=>closeHQ({...ready,headquarters_inventory:{...ready.headquarters_inventory,pin15:null}}),e=>e.status===422);
+    await assert.rejects(()=>closeHQ({...base,date:today,store_id:25,electricity_off:true}),e=>e.status===422);
+    const hqKey=randomUUID();
+    const closeBody={id:reportHQ.id,revision:reportHQ.revision,payload:ready,status:'submitted'};
+    const doneHQ=await save(closeBody,hqKey,adminActor);
+    assert.equal((await save(closeBody,hqKey,adminActor)).receipt.id,doneHQ.receipt.id);
+    const savedHQ=await api.readMobileShift(adminActor,String(doneHQ.receipt.id));
+    assert.equal(savedHQ.payload.vehicles,23);assert.equal(savedHQ.payload.batteries,9);
+    assert.equal(savedHQ.status,'submitted');assert.equal(savedHQ.payload.summary,undefined);
+    const rowHQ=shiftExportRows([savedHQ])[0];
+    assert.equal(rowHQ.length,SHIFT_EXPORT_HEADERS.length);assert.deepEqual(rowHQ.slice(-4),[0,0,9,4]);
+    assert.equal(rowHQ[7],null);
+    const queuedHQ=(await query('SELECT route,text FROM himoto.management_report_deliveries WHERE delivery_key=$1',[doneHQ.deliveryKey])).rows;
+    assert.equal(queuedHQ.length,1);assert.equal(queuedHQ[0].route,'store');
+    assert.equal(queuedHQ[0].text,headquartersText(savedHQ.payload));
+    assert.equal(shiftTelegramText({...savedHQ.payload,date:'2026-12-19'}),[
+      'BÁO CÁO KIỂM KÊ TRỤ SỞ CHÍNH - Ngày 19/12/2026','1. Xe lưu kho thực tế: 23','2. Xe điều chuyển: 0',
+      'Ghi chú: Đã nhận đủ','3. Pin 1.5: 0','4. Pin 2.4: 9','5. Sạc: 4'].join('\n'));
+    checks.push('HQ end shift preserves blank and zero, rejects a forged store or other template, closes with 5 counts, exports separate equipment and queues one dated store message');
     const out=process.argv.indexOf('--fixture-output');if(out>=0){const file=path.resolve(process.argv[out+1]);assert(file.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(file));const seeded=await save({payload:{...base,date:'2026-11-01'},status:'draft'});const record=await api.readMobileShift(actor,String(seeded.receipt.id));const options=await api.readMobileShiftOptions(actor);options.canReview=false;fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({fixtureOnly:true,source:'Actual shared SQL report domain with deterministic analytics source; no operational data or messaging',options,record,auditReport:confirmedReport,exported,snapshot:snapshot(),stock:{record:{...record,payload:currentPayload},inventory:initialStock}},null,2));}
     console.log(JSON.stringify({passed:checks.length,checks,operationalWrites:0,realMessagesSent:0,snapshotSource:'Deterministic QA adapter; real analytics/RLS/multi-session acceptance remains separate'},null,2));
   }finally{snap.readShiftSnapshot=originalSnapshot;ownership.readOwnershipReport=originalOwnership;ocr.extractPhoto=originalOcr;sessions.userFromSession=originalSession;for(const[k,d]of Object.entries(descriptors)){if(d)Object.defineProperty(db.himotoPool,k,d);else delete db.himotoPool[k];}await sql.close();}

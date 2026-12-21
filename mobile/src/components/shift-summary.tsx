@@ -1,3 +1,4 @@
+import { headquartersText } from "../../../shared/headquarters-shift";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { Pencil } from "lucide-react-native";
@@ -21,7 +22,7 @@ export function ShiftSummary({report}:{report:ShiftReport}){
   const transferQuery=useQuery({
     queryKey:["shift-transfers",session?.user.id,p.store_id,p.date],
     queryFn:({signal})=>api!.shiftAutofill(p.store_id,p.date,"transfers",signal),
-    enabled:!!api&&!!session&&p.store_id>0&&!!p.date,
+    enabled:!p.headquarters_inventory&&!!api&&!!session&&p.store_id>0&&!!p.date,
     staleTime:60_000,
   });
   const transfers=transferQuery.data?.transfers||[];
@@ -38,7 +39,8 @@ export function ShiftSummary({report}:{report:ShiftReport}){
       <KeyValueRow label="Cập nhật" value={new Intl.DateTimeFormat("vi-VN",{timeZone:"Asia/Ho_Chi_Minh",dateStyle:"short",timeStyle:"short"}).format(new Date(report.updated_at))}/>
     </View>
   </Card>
-  {!compact&&<><Card style={{gap:8,padding:14}}>
+  {p.headquarters_inventory&&<Card style={{padding:14}}><Text selectable style={{color:theme.text,fontSize:15,lineHeight:25}}>{headquartersText(p)}</Text></Card>}
+  {!p.headquarters_inventory&&!compact&&<><Card style={{gap:8,padding:14}}>
     <Text style={{color:theme.text,fontWeight:"800",fontSize:16}}>Kiểm kê xe / pin</Text>
     <View style={{gap:2}}>
       {[["Xe tại PGD",p.vehicles],["Xe thuê ngày",p.daily_vehicles],["Xe thuê tháng",p.monthly_vehicles],["Xe khác / thuê sở hữu",p.other_vehicles],["Tổng tài sản xe",shiftVehicleTotal(p)],["Pin cửa hàng",p.batteries],["Pin đầy",p.charged],["Pin đã cho thuê",p.rented_batteries],["Xe điều chuyển",p.transfers]].map(([label,value])=><KeyValueRow key={String(label)} label={String(label)} value={value==null?"Chưa ghi nhận":String(value)} emphasize={label==="Tổng tài sản xe"}/>)}

@@ -32,6 +32,7 @@ export const emptyAuditInput = ():AuditInput=>({book:emptyAuditValues(),actual:e
 export const assetTotal = (v:AuditValues):number|null => [v.daily_vehicles,v.monthly_vehicles,v.vehicles,v.external_vehicles,v.other_vehicles].every(n=>n!==null)
   ? v.daily_vehicles!+v.monthly_vehicles!+v.vehicles!+v.external_vehicles!+v.other_vehicles! : null;
 export function pgdAuditValues(input:ShiftInput):AuditValues {
+  if(input.headquarters_inventory)return {...emptyAuditValues(),vehicles:input.vehicles,batteries:input.batteries};
   const s=input.summary;
   return {...emptyAuditValues(),daily_vehicles:input.daily_vehicles??null,monthly_vehicles:input.monthly_vehicles??null,
     vehicles:input.vehicles,external_vehicles:input.external_vehicles?.length??0,batteries:input.batteries,cash:input.cash,personal:input.personal,company:input.company,

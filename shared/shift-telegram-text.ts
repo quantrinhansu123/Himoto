@@ -1,3 +1,4 @@
+import { headquartersText } from './headquarters-shift';
 import { ownershipReportText, type OwnershipReport } from './ownership-report';
 import { shiftReportTypeLabel, type ShiftInput } from './shift-reports';
 import type { ShiftTransfer } from './shift-autofill';
@@ -33,6 +34,7 @@ function detailSection(title: string, rows: string[], limit: number) {
 
 export function shiftTelegramText(input: ShiftInput, transfers: ShiftTransfer[] = []) {
   const endShift = input.report_type !== 'mid_shift';
+  if(endShift&&input.headquarters_inventory)return headquartersText(input);
   const activeTransfers = endShift ? transfers.filter(row => !['cancelled', 'rejected'].includes(row.status)) : [];
   if (endShift && input.ownership_report) return ownershipShiftText(input, input.ownership_report, activeTransfers);
   const summary = input.ownership_report ? ownershipReportText(input.date, input.ownership_report, input.transfers) : [

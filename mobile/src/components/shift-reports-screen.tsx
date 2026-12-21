@@ -1,3 +1,4 @@
+import { shiftStockSummary, HQ_SHIFT_DESCRIPTION, isHeadquartersEndShift } from '../../../shared/headquarters-shift';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
@@ -32,6 +33,7 @@ function ShiftReportsList({ initialReportType }: { initialReportType: ShiftRepor
   const pullRefresh = usePullToRefresh(() => Promise.allSettled([query.refetch(), options.refetch()]));
   if (!allowed) return <StateView title="Không có quyền xem báo cáo ca" />;
   const midShift = reportType === 'mid_shift';
+  const headquarters = isHeadquartersEndShift(reportType,options.data?.stores.find(s=>String(s.id)===store)?.name);
   const title = midShift ? 'Báo cáo giữa ca' : 'Báo cáo Hết ca';
   const rows = query.data?.rows.filter(row => matchesShiftReportProgress(row, status)) || [];
   const createStore = session!.user.allStores ? (store !== 'all' ? store : undefined) : (session!.user.storeId ? String(session!.user.storeId) : undefined);
@@ -49,7 +51,7 @@ function ShiftReportsList({ initialReportType }: { initialReportType: ShiftRepor
             { value: 'end_shift', label: 'Báo cáo Hết ca' },
           ]}
         />
-        <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{midShift ? 'Kiểm kê xe, pin và tiền tại thời điểm giữa ca.' : SHIFT_REPORT_DESCRIPTION}</Text>
+        <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 19 }}>{midShift ? 'Kiểm kê xe, pin và tiền tại thời điểm giữa ca.' : headquarters ? HQ_SHIFT_DESCRIPTION : SHIFT_REPORT_DESCRIPTION}</Text>
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
           {options.data?.canWrite && (
             <Button
@@ -99,8 +101,8 @@ function ShiftReportsList({ initialReportType }: { initialReportType: ShiftRepor
             </View>
             <View style={{ gap: 2 }}>
               <KeyValueRow label="Nhân sự trực ca" value={row.payload.staff} />
-              <KeyValueRow label="Xe tại PGD / Pin" value={`${row.payload.vehicles} xe / ${row.payload.batteries} pin`} />
-              <KeyValueRow label="Tiền mặt két" strong value={money(row.payload.cash)} />
+              <KeyValueRow label="Xe tại PGD / Pin" value={shiftStockSummary(row.payload)} />
+              {row.payload.headquarters_inventory?<KeyValueRow label="Sạc" value={String(row.payload.headquarters_inventory.chargers??'Chưa nhập')} />:<KeyValueRow label="Tiền mặt két" strong value={money(row.payload.cash)} />}
               <KeyValueRow label="Người lập" value={row.created_by_name} />
             </View>
             <View style={{ flexDirection: 'row', gap: 8, paddingTop: 2 }}>

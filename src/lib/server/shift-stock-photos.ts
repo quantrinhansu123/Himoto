@@ -90,7 +90,7 @@ async function draft(client: Pick<PoolClient,'query'>, id: number, branchId: num
   if (!report || (branchId !== undefined && Number(report.store_id) !== branchId)) {
     throw new ShiftRequestError('Báo cáo không tồn tại hoặc nằm ngoài phạm vi được phân công.', 404);
   }
-  if (report.status !== 'draft' || (report.payload.report_type ?? 'end_shift') !== 'end_shift' ||
+  if (report.status !== 'draft' || report.payload.headquarters_inventory || (report.payload.report_type ?? 'end_shift') !== 'end_shift' ||
       !isShiftStockDay(report.report_date) && report.payload.stock_captures === undefined) {
     throw new ShiftRequestError('Mở bản nháp cuối ca hôm nay hoặc tiếp tục bản nháp đã bắt đầu kiểm kê.', 409);
   }
