@@ -52,7 +52,19 @@ async function test() {
     parentCurrent: true, referenceCurrent: true, photoCurrent: true, current: true, replayed: false });
   saved.set('rental-1', proof('rental-1', randomUUID()));
   let dropOnce = true;
+  class ApiError extends Error {
+    constructor(message, status, code) { super(message); Object.assign(this, { status, code }); }
+  }
+  const transport = {};
+  new Function('require', 'exports', ts.transpileModule(readFileSync('mobile/src/lib/contract-photo-upload.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText)(name => {
+    if (name === 'expo/fetch') return { fetch: () => assert.fail('direct path disabled') };
+    assert.equal(name, '../../../shared/mobile-photo-batch');
+    return load(path.join(root, '../shared/mobile-photo-batch'));
+  }, transport);
   const api = {
+    async signDraftPhotos() { throw new ApiError('disabled', 409, 'DIRECT_PHOTOS_DISABLED'); },
     origin: scope.origin,
     async draftPhotoReview(contractId, slots) {
       assert.equal(contractId, id);
@@ -95,6 +107,9 @@ async function test() {
       '@/providers/session': { useSession: () => ({ api, session: { token: 'synthetic', user: { id: 7, storeId: 23 } } }) },
       '@/theme': { useTheme: () => ({}) },
       '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
+      '@/lib/api': { ApiError },
+      '@/lib/contract-photo-upload': transport,
+      '@/lib/offline-status': load(path.join(root, '../mobile/src/lib/offline-status')),
       '@/lib/pending-writes': { pendingWrites: ledger },
       '@/lib/haptics': { haptics: { success() {} } },
       './toast': { toast: { success() {} } },

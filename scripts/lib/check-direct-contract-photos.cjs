@@ -28,6 +28,30 @@ module.exports=async function({load,root,pg,user,service,writer,checks,loseCommi
       assert(!validPhotoTicket({...ticket,url:ticket.url.replace('s3.cloudfly.vn','invalid.example')},user.id,files[i]));
       assert(!validPhotoTicket({...ticket,headers:{...ticket.headers,Authorization:'unsafe'}},user.id,files[i]));
     }
+    // The native transport may use only the signed headers, without app cookies
+    // or a bearer token. A precondition rejection still requires server verification.
+    const ts=require('typescript'),transport={};
+    const code=ts.transpile(require('fs').readFileSync('mobile/src/lib/contract-photo-upload.ts','utf8'),
+      {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS});
+    const calls=[];
+    new Function('require','exports',code)(name=>{
+      if(name==='expo/fetch')return {fetch:async(url,init)=>{
+        calls.push({url,init});return new Response(null,{status:412});
+      }};
+      assert.equal(name,'../../../shared/mobile-photo-batch');
+      return load(path.resolve('shared/mobile-photo-batch'));
+    },transport);
+    const row={photo:{bytes:async()=>Uint8Array.from(jpeg).buffer}},signal=new AbortController().signal;
+    assert.equal(await transport.putDraftPhoto(files[0],tickets[0],user.id+1,row,signal),false);
+    assert.equal(await transport.putDraftPhoto(files[0],tickets[0],user.id,row,signal),true);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].url,tickets[0].url);
+    const init=calls[0].init;
+    assert.equal(init.method,'PUT');assert.equal(init.credentials,'omit');assert.equal(init.redirect,'error');
+    assert.deepEqual(init.headers,tickets[0].headers);assert.deepEqual(Buffer.from(init.body),jpeg);
+    process.env.HIMOTO_DIRECT_PHOTOS='0';
+    await assert.rejects(()=>call('sign'),e=>e.code==='DIRECT_PHOTOS_DISABLED');
+    process.env.HIMOTO_DIRECT_PHOTOS='1';
     let corrupt=true;
     client.send=async command=>{
       assert.equal(command.constructor.name,'GetObjectCommand');
