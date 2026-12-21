@@ -89,6 +89,7 @@ export default function Account() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
   const updateState = Updates.useUpdates();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -107,6 +108,8 @@ export default function Account() {
   }, []);
 
   async function handleCheckUpdate() {
+    if (checkingUpdate) return;
+    setAvailableUpdate(false);
     if (__DEV__ || !Updates.isEnabled) {
       setUpdateMessage(
         "Bản thử nghiệm không nhận cập nhật tự động. Dùng bản Himoto đã cài chính thức.",
@@ -114,18 +117,12 @@ export default function Account() {
       return;
     }
     setCheckingUpdate(true);
-    setUpdateMessage("");
+    setUpdateMessage("Đang kiểm tra bản cập nhật…");
     try {
-      if (updateState.isUpdatePending) {
-        await Updates.reloadAsync();
-        return;
-      }
-      const update = await Updates.checkForUpdateAsync();
-      if (update.isAvailable) {
-        setUpdateMessage("Đang tải bản cập nhật mới...");
-        await Updates.fetchUpdateAsync();
-        setUpdateMessage("Đã tải xong bản mới! Đang khởi động lại ứng dụng...");
-        await Updates.reloadAsync();
+      const update = updateState.isUpdatePending ? null : await Updates.checkForUpdateAsync();
+      if (!update || update.isAvailable || update.isRollBackToEmbedded) {
+        setAvailableUpdate(true);
+        setUpdateMessage("Có bản cập nhật. Nhấn Cập nhật để áp dụng.");
       } else {
         setUpdateMessage(
           "Ứng dụng đang ở phiên bản mới nhất trên hệ thống.",
@@ -133,6 +130,28 @@ export default function Account() {
       }
     } catch (cause) {
       setUpdateMessage(`Chưa thể kiểm tra: ${(cause as Error).message}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function applyUpdate() {
+    if (checkingUpdate || !availableUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      if (!updateState.isUpdatePending) {
+        setUpdateMessage("Đang tải bản cập nhật…");
+        const result = await Updates.fetchUpdateAsync();
+        if (!result.isNew && !result.isRollBackToEmbedded) {
+          setAvailableUpdate(false);
+          setUpdateMessage("Ứng dụng đang ở phiên bản mới nhất trên hệ thống.");
+          return;
+        }
+      }
+      setUpdateMessage("Đang khởi động lại ứng dụng…");
+      await Updates.reloadAsync();
+    } catch (cause) {
+      setUpdateMessage(`Chưa thể cập nhật. Vui lòng thử lại. ${(cause as Error).message}`);
     } finally {
       setCheckingUpdate(false);
     }
@@ -321,11 +340,7 @@ export default function Account() {
             onPress={() => router.navigate("/offline-sync")}
           />
           <ListActionRow
-            title={
-              updateState.isUpdatePending
-                ? "Áp dụng bản cập nhật mới"
-                : "Kiểm tra bản cập nhật mới"
-            }
+            title="Kiểm tra bản cập nhật mới"
             subtitle={updateSubtitle}
             rightText={versionText}
             icon={<RefreshCw size={18} color={theme.accent} accessible={false} />}
@@ -336,15 +351,13 @@ export default function Account() {
               void handleCheckUpdate();
             }}
           />
+          {!!updateMessage && (
+            <View style={{ gap: 8 }}>
+              <InfoBanner tone="info" title="Trạng thái cập nhật" message={updateMessage} />
+              {availableUpdate && <Button label="Cập nhật" disabled={checkingUpdate} onPress={applyUpdate} />}
+            </View>
+          )}
         </Card>
-
-        {!!updateMessage && (
-          <InfoBanner
-            tone="info"
-            title="Trạng thái cập nhật"
-            message={updateMessage}
-          />
-        )}
 
         {Platform.OS !== "web" && <HapticSetting />}
         <BiometricSettings />
