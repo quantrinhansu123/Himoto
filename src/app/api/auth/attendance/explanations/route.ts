@@ -3,7 +3,7 @@ import { withAccessRequest } from '@/lib/server/access-request';
 import { ownerDatabase } from '@/lib/server/himoto-database';
 import { SESSION_COOKIE, userFromSession } from '@/lib/server/management-session';
 import { AttendanceError } from '@/lib/server/attendance';
-import { createAttendanceExplanation, decideAttendanceExplanation, listAttendanceExplanations, readExplanationPhoto } from '@/lib/server/attendance-explanations';
+import { createAttendanceExplanation, decideAttendanceExplanation, listAttendanceExplanations, readExplanationPhoto, resolveExplanation } from '@/lib/server/attendance-explanations';
 import { failureResponse } from '@/lib/server/public-failure';
 import { EXPLANATION_MAX_UPLOAD_BYTES } from '../../../../../../shared/attendance-explanations';
 
@@ -34,7 +34,8 @@ async function handle(request: NextRequest) {
     }
     const data = request.method === 'POST' ? await createAttendanceExplanation(client, user, form!)
       : request.method === 'PATCH' ? await decideAttendanceExplanation(client, user, body)
-      : await listAttendanceExplanations(client, user, { status: params.get('status') });
+      : params.has('request_id') ? await resolveExplanation(client, user, params.get('request_id') || '')
+      : await listAttendanceExplanations(client, user, { status: params.get('status'), paged: params.get('paged') === '1', cursor: params.get('cursor') });
     await client.query('COMMIT');
     return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
   } catch (error) {

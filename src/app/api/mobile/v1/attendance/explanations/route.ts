@@ -3,7 +3,7 @@ import { ownerDatabase } from '@/lib/server/himoto-database';
 import { requireMobileSession } from '@/lib/server/mobile-session';
 import { MOBILE_HEADERS, mobileFailure, mobileJson } from '@/lib/server/mobile-response';
 import { AttendanceError } from '@/lib/server/attendance';
-import { createAttendanceExplanation, decideAttendanceExplanation, listAttendanceExplanations, readExplanationPhoto } from '@/lib/server/attendance-explanations';
+import { createAttendanceExplanation, decideAttendanceExplanation, listAttendanceExplanations, readExplanationPhoto, resolveExplanation } from '@/lib/server/attendance-explanations';
 import { EXPLANATION_MAX_UPLOAD_BYTES } from '../../../../../../../shared/attendance-explanations';
 
 export const runtime = 'nodejs';
@@ -36,7 +36,8 @@ export async function GET(request: NextRequest) {
       }
       const result = body ? await createAttendanceExplanation(db, user, body)
         : writing ? await decideAttendanceExplanation(db, user, decision)
-        : await listAttendanceExplanations(db, user);
+        : params.has('request_id') ? await resolveExplanation(db, user, params.get('request_id') || '')
+        : await listAttendanceExplanations(db, user, { status: params.get('status'), paged: params.get('paged') === '1', cursor: params.get('cursor') });
       await db.query('COMMIT');
       return mobileJson(result);
     } catch (error) {

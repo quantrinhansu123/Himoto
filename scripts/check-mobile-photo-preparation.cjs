@@ -41,6 +41,13 @@ async function run(){
   smaller.dispose();assert.deepEqual([...files.keys()],[original]);
   checks.push('An oversized first JPEG retries compression without decoding the original again, removes rejected outputs and retains the first output under 2 MiB');
 
+  reset();sizes=[1400000,930000];dimensions={width:1200,height:900};
+  const explanation=await preparePhoto(original,undefined,1048576);
+  assert.deepEqual(loads,[{uri:original,options:{maxWidth:1200,maxHeight:1200}}]);
+  assert.equal(explanation.size,930000);assert.ok(explanation.size*4<=4*1024*1024);
+  explanation.dispose();assert.deepEqual([...files.keys()],[original]);
+  checks.push('Four explanation images fit the combined 4 MiB budget after compression');
+
   reset();sizes=[3000000];await assert.rejects(()=>preparePhoto(original),/2 MB/);
   assert.deepEqual(saves.map(save=>save.compress),[0.78,0.65,0.52]);assert.deepEqual([...files.keys()],[original]);assert.equal(releasedImage,1);assert.equal(releasedContext,1);
   checks.push('Images still above the backend byte limit fail without keeping a misleading upload-ready result or deleting the original');

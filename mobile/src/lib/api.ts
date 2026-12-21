@@ -108,7 +108,8 @@ import type {AttendanceLocation} from '../../../shared/mobile-support';
 import { isShiftChangeRequestList, type ShiftChangeRequestList, isRegistrationMonth, isRegistrationRange, isSelfRegistrationWeek, isShiftRegistration, type RegistrationMonth, type RegistrationRange, type SelfRegistrationWeek, type ShiftRegistration, type RegistrationInput, type SelfRegistrationInput } from '../../../shared/mobile-shift-registration';
 import { isMobileStaffAccounts, type MobileStaffAccount } from '../../../shared/mobile-staff-accounts';
 import { isMobileAttendanceLocations, type MobileAttendanceLocation } from '../../../shared/mobile-attendance-locations';
-import { isExplanationOptions, isExplanationReceipt } from '../../../shared/attendance-explanations';
+import { isExplanationOptions, isExplanationReceipt, isExplanationResolution } from '../../../shared/attendance-explanations';
+import { explanationPage, uploadExplanation } from '../../../shared/explanation-delivery';
 import { isReminderHistory,isReminderOptions,isReminderContext,isReminderResult,isReminderStatus,type MobileReminderHistory,type MobileReminderOptions,type DebtReminderContext,type MobileReminderResult,type DebtReminderInput,type ReminderStatus } from "../../../shared/mobile-debt-reminders";
 import { isVoucherDeleteSelection, isVoucherDeletion, type VoucherDeleteSelection, type VoucherDeletion } from "../../../shared/mobile-cashbook-delete";
 import { isStaffProfile, isStaffOptions, isStaffWriteResult, isStaffResult, type MobileStaffProfile, type MobileStaffOptions, type MobileStaffInput, type MobileStaffWriteResult, type MobileStaffResult } from "../../../shared/mobile-staff";
@@ -220,9 +221,9 @@ export function createApi(
     const current = access?.current() || token;
     return current ? { Authorization: `Bearer ${current}`,...(access?.storeId?{"X-Himoto-Store-Id":String(access.storeId)}:{}) } : undefined;
   };
-  function request<T>(path: string, validate: (value: unknown) => value is T, options: RequestInit = {}, timeoutMs = 25000): Promise<T> {
+  function request<T>(path: string, validate: (value: unknown) => value is T, options: RequestInit = {}, timeoutMs = 25000, progress?: (text: string) => void): Promise<T> {
     const timeout = timeoutMs;
-    const send = () => networkRequest(path, validate, options, timeout);
+    const send = () => networkRequest(path, validate, options, timeout, false, progress);
     return offline ? offline.execute(path, validate, options, send, timeout) : send();
   }
   async function networkRequest<T>(
@@ -231,6 +232,7 @@ export function createApi(
     options: RequestInit = {},
     timeoutMs = 25000,
     refreshed = false,
+    progress?: (text: string) => void,
   ): Promise<T> {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -244,7 +246,8 @@ export function createApi(
     try {
       if (access) token = await access.token();
       if (controller.signal.aborted) throw new DOMException('Aborted','AbortError');
-      const response = await fetch(`${origin}/api/mobile/v1${path}`, {
+      const transport = progress ? uploadExplanation(progress) : fetch;
+      const response = await transport(`${origin}/api/mobile/v1${path}`, {
         ...options,
         signal: controller.signal,
         credentials: "omit",
@@ -262,7 +265,7 @@ export function createApi(
       if (!response.ok) {
         if (response.status === 401 && access && !refreshed) {
           token = await access.token(true);
-          return await networkRequest(path, validate, options, timeoutMs, true);
+          return await networkRequest(path, validate, options, timeoutMs, true, progress);
         }
         throw new ApiError(
           typeof data?.message === "string"
@@ -312,8 +315,9 @@ export function createApi(
   return {
     attendance:(params:string,signal?:AbortSignal)=>request(`/attendance?${params}`,isAttendanceSummary,{signal}),
     attendanceOverview:(signal?:AbortSignal)=>request('/attendance?view=summary',isAttendanceOverview,{signal}),
-    attendanceExplanations:(signal?:AbortSignal)=>request('/attendance/explanations',isExplanationOptions,{signal}),
-    createAttendanceExplanation:(body:FormData)=>request('/attendance/explanations',isExplanationReceipt,{method:'POST',body},45000),
+    attendanceExplanations:(signal?:AbortSignal,status='',cursor='')=>request('/attendance/explanations?'+explanationPage(status,cursor),isExplanationOptions,{signal}),
+    resolveExplanation:(key:string,signal?:AbortSignal)=>request('/attendance/explanations?request_id='+encodeURIComponent(key),isExplanationResolution,{signal},8000),
+    createAttendanceExplanation:(body:FormData,progress?:(text:string)=>void,signal?:AbortSignal)=>request('/attendance/explanations',isExplanationReceipt,{method:'POST',body,signal},60000,progress),
     decideAttendanceExplanation:(input:{id:string;decision:'approve'|'reject'|'cancel';note?:string})=>request('/attendance/explanations',isExplanationReceipt,{method:'PATCH',body:JSON.stringify(input)}),
     attendanceExplanationPhoto:(id:string,slot:number)=>({uri:`${origin}/api/mobile/v1/attendance/explanations?${new URLSearchParams({photo:id,slot:String(slot)})}`,headers:authorization()}),
     manageAttendance:(method:'PATCH'|'DELETE',body:import('../../../shared/mobile-support').AttendanceEdit)=>request('/attendance',(v):v is {success:true}=>!!v&&typeof v==='object'&&'success'in v&&v.success===true,{method,body:JSON.stringify(body)}),

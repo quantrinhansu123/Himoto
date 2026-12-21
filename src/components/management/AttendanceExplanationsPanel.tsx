@@ -5,11 +5,13 @@ import { Dialog } from './Dialog';
 import { dutyRequest } from '@/lib/management/duty-roster';
 import styles from './AttendanceExplanationsPanel.module.css';
 import { prepareRecordPhoto } from '@/lib/management/record-photos';
+import { deliverExplanation, explanationPage, uploadExplanation } from '../../../shared/explanation-delivery';
+import { isExplanationReceipt } from '../../../shared/attendance-explanations';
 import { EXPLANATION_KIND_LABELS as KIND_LABELS, EXPLANATION_MAX_PHOTOS, EXPLANATION_MAX_PHOTO_BYTES, EXPLANATION_MAX_UPLOAD_BYTES, explanationNeedsPhoto, type ExplanationKind as Kind } from '../../../shared/attendance-explanations';
 
 type Status = 'pending' | 'approved' | 'rejected' | 'cancelled';
 type Explanation = { id: string; staff_name: string; home_store_name: string; store_id: number; store_name: string; work_date: string; kind: Kind; reason: string; has_photo: boolean; photo_count?: number; status: Status; requested_by_name: string; requested_at: string; decided_by_name: string | null; decision_note: string | null; can_decide: boolean; can_cancel: boolean };
-type ExplanationList = { explanations: Explanation[]; can_approve: boolean; stores: { id: number; name: string }[]; home_store_id: number | null; reasons?: string[] };
+type ExplanationList = { explanations: Explanation[]; can_approve: boolean; stores: { id: number; name: string }[]; home_store_id: number | null; reasons?: string[]; next_cursor?: string | null };
 
 const API = '/api/auth/attendance/explanations';
 const STATUS_LABELS: Record<Status, string> = { pending: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Từ chối', cancelled: 'Đã hủy' };
@@ -24,17 +26,24 @@ export function AttendanceExplanationsPanel({ notify, staffName }: { notify: (me
   const [rejecting, setRejecting] = useState<Explanation | null>(null);
   const [note, setNote] = useState('');
   const [reload, setReload] = useState(0);
+  const [status, setStatus] = useState('');
+  const [pages, setPages] = useState(['']);
+  const cursor = pages[pages.length - 1];
+  function navigate(next: string[], filter = status) {
+    setPages(next); setStatus(filter); setData(null); setError(''); setRejecting(null); setNote('');
+    setReload(value => value + 1);
+  }
   const running = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
-    dutyRequest<ExplanationList>(API, 'GET', undefined, controller.signal)
+    dutyRequest<ExplanationList>(API + '?' + explanationPage(status, cursor), 'GET', undefined, controller.signal)
       .then(result => {
         if (!Array.isArray(result.explanations) || !Array.isArray(result.stores)) throw new Error('Dữ liệu giải trình chưa hợp lệ. Tải lại để kiểm tra.');
         if (!controller.signal.aborted) { setData(result); setError(''); }
       })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không tải được giải trình chấm công.'); });
     return () => controller.abort();
-  }, [reload]);
+  }, [reload, cursor, status]);
   const act = useCallback(async (item: Explanation, decision: 'approve' | 'reject' | 'cancel', text = '') => {
     if (running.current) return;
     running.current = true; setBusy(item.id);
@@ -46,15 +55,24 @@ export function AttendanceExplanationsPanel({ notify, staffName }: { notify: (me
     finally { running.current = false; setBusy(''); setReload(value => value + 1); }
   }, [notify]);
   const pending = data?.explanations.filter(item => item.status === 'pending') ?? [];
-  const done = data?.explanations.filter(item => item.status !== 'pending').slice(0, 20) ?? [];
   return <>
-    {open && data && <ExplanationDialog stores={data.stores} reasons={data.reasons ?? []} homeStoreId={data.home_store_id} staffName={staffName} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); notify('Đã gửi giải trình chấm công.'); setReload(value => value + 1); }} />}
-    <details className={styles.panel} open={pending.length > 0 || Boolean(error)}>
-      <summary>Giải trình chấm công {pending.length ? `· ${pending.length} chờ duyệt` : ''}</summary>
+    {open && data && <ExplanationDialog stores={data.stores} reasons={data.reasons ?? []} homeStoreId={data.home_store_id} staffName={staffName} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); notify('Đã gửi giải trình chấm công.'); navigate([''], ''); }} />}
+    <details className={styles.panel} open={pending.length > 0 || Boolean(error || cursor || status || reload)}>
+      <summary>Giải trình chấm công {pending.length && !cursor ? `· ${pending.length}${data?.next_cursor && data.explanations.length === pending.length ? '+' : ''} chờ duyệt` : ''}</summary>
       <p className={styles.empty}><button type="button" className="mg-button" disabled={!data} onClick={() => setOpen(true)}>Gửi giải trình mới</button></p>
+      <div className={styles.actions}>
+        <select aria-label="Trạng thái giải trình" disabled={Boolean(busy)} value={status} onChange={event => navigate([''], event.target.value)}>
+          <option value="">Tất cả trạng thái</option>
+          {Object.entries(STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <button type="button" className="mg-button" disabled={!cursor || Boolean(busy)} onClick={() => navigate(pages.slice(0,-1))}>Trang trước</button>
+        <span>Trang {pages.length}</span>
+        <button type="button" className="mg-button" disabled={!data?.next_cursor || Boolean(busy)} onClick={() => data?.next_cursor && navigate([...pages, data.next_cursor])}>Trang sau</button>
+      </div>
+      {!data && !error && <p className={styles.empty}>Đang tải giải trình…</p>}
       {error && <p className="mg-field-error" role="alert">{error} <button type="button" className="mg-button" disabled={Boolean(busy)} onClick={() => setReload(value => value + 1)}>Tải lại</button></p>}
       {data && !data.explanations.length && <p className={styles.empty}>Chưa có giải trình nào.</p>}
-      {[...pending, ...done].map(item => <div key={item.id} className={styles.row}>
+      {data?.explanations.map(item => <div key={item.id} className={styles.row}>
         <span><strong>{item.staff_name}</strong> ({item.home_store_name}) · {dateLabel(item.work_date)} · {KIND_LABELS[item.kind]}{item.kind === 'other_store' && <> tại <strong>{item.store_name}</strong></>}<br />
           <small>Lý do: {item.reason} · Gửi bởi {item.requested_by_name || '—'} {new Date(item.requested_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
             {item.decided_by_name && ` · ${STATUS_LABELS[item.status]} bởi ${item.decided_by_name}`}{item.decision_note && ` · ${item.decision_note}`}
@@ -78,23 +96,40 @@ function ExplanationDialog({ stores, reasons, homeStoreId, staffName, onClose, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
+  const attempt = useRef<{ fields: string; photos: File[]; key: string } | null>(null);
+  const [progress, setProgress] = useState('');
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (lock.current) return;
     if (!photos.length && explanationNeedsPhoto(kind)) { setError('Tải lên ít nhất một ảnh giải trình.'); return; }
     lock.current = true; setBusy(true); setError('');
     try {
+      const fields = JSON.stringify([kind, date, reason.trim(), storeId]);
+      const existing = attempt.current;
+      const retrying = Boolean(existing && existing.fields === fields && existing.photos === photos);
+      const key = retrying && existing ? existing.key : crypto.randomUUID();
       const form = new FormData();
+      form.set('request_id', key);
       form.set('kind', kind); form.set('work_date', date); form.set('reason', reason.trim());
       if (kind === 'other_store') form.set('store_id', storeId);
       const budget = Math.min(EXPLANATION_MAX_PHOTO_BYTES, Math.floor(EXPLANATION_MAX_UPLOAD_BYTES / Math.max(1, photos.length)));
-      for (const photo of photos) {
+      for (const [index, photo] of photos.entries()) {
+        setProgress(`Đang chuẩn bị ảnh ${index + 1}/${photos.length}…`);
         const upload = photo.size <= budget ? photo : await prepareRecordPhoto(photo, { maxEdge: 1200, maxBytes: budget });
         form.append('photo', upload);
       }
-      const response = await fetch(API, { method: 'POST', body: form, credentials: 'same-origin' });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || body?.status !== 'success') throw new Error(body?.message || 'Không gửi được giải trình. Tải lại để kiểm tra.');
+      attempt.current = { fields, key, photos };
+      await deliverExplanation(async () => {
+        const response = await uploadExplanation(setProgress)(API, { method: 'POST', body: form });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || body?.status !== 'success' || !isExplanationReceipt(body.data)) {
+          throw Object.assign(new Error(body?.message || 'Chưa xác nhận được giải trình. Thử gửi lại.'), { status: response.ok ? 502 : response.status });
+        }
+        return body.data;
+      }, async () => {
+        const resolved = await dutyRequest<{result: {id: string} | null}>(API + '?request_id=' + key, 'GET');
+        return resolved.result;
+      }, setProgress, retrying);
       onSaved();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không gửi được giải trình.'); }
     finally { lock.current = false; setBusy(false); }
@@ -123,6 +158,7 @@ function ExplanationDialog({ stores, reasons, homeStoreId, staffName, onClose, o
           setPhotos(current => current.filter((_, position) => position !== index)); setError('');
         }}>Bỏ ảnh</button>
       </div>)}
+      {busy && <p role="status">{progress}</p>}
       {error && <p className="mg-field-error" role="alert">{error}</p>}
     </form>
     <div className="mg-dialog-footer">

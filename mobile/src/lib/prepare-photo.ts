@@ -16,13 +16,14 @@ const cancelled = (signal?: AbortSignal) => {
 };
 
 /** Prepares a picker/camera image only; it never uploads, records money or deletes the selected original. */
-export async function preparePhoto(source: string, signal?: AbortSignal): Promise<PreparedPhoto> {
+export async function preparePhoto(source: string, signal?: AbortSignal, budget = MAX_BYTES): Promise<PreparedPhoto> {
   if (!/^(file|content):\/\//.test(source)) throw new Error("Chọn ảnh trên thiết bị để tiếp tục.");
   cancelled(signal);
   const cache = new URL(Paths.cache.uri).href.replace(/\/?$/, "/");
   const original = source.startsWith("file:") ? new URL(source).href.toLowerCase() : source;
   // SDK 58 downsamples during decoding, avoiding a full-resolution camera bitmap.
-  const context = ImageManipulator.manipulate(source, { maxWidth: MAX_EDGE, maxHeight: MAX_EDGE });
+  const edge = budget < MAX_BYTES ? 1200 : MAX_EDGE;
+  const context = ImageManipulator.manipulate(source, { maxWidth: edge, maxHeight: edge });
   const generated = new Set<string>();
   let image: ImageRef | undefined;
   let accepted: string | undefined;
@@ -45,13 +46,13 @@ export async function preparePhoto(source: string, signal?: AbortSignal): Promis
       generated.add(output);
       cancelled(signal);
       const size = new File(output).size;
-      if (typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_BYTES) {
+      if (typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_BYTES && size <= budget) {
         accepted = output;
         return { uri: output, width: image.width, height: image.height, size, mimeType: "image/jpeg", dispose: () => { for (const uri of generated) remove(uri); } };
       }
       remove(output);
     }
-    throw new Error("Ảnh vẫn vượt giới hạn 2 MB. Chụp rõ riêng phần bill hoặc chọn ảnh khác.");
+    throw new Error(`Ảnh sau khi nén vẫn vượt ${Math.min(MAX_BYTES, budget) / 1048576} MB. Chụp gần hơn hoặc chọn ảnh khác.`);
   } finally {
     for (const uri of generated) if (uri !== accepted) remove(uri);
     try { image?.release(); } finally { context.release(); }

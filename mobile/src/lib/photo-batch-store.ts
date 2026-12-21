@@ -4,7 +4,7 @@ import {File,Paths} from 'expo-file-system';
 import {uuid} from 'expo';
 import type {BatchPhoto,PhotoBatchStore} from './photo-batch';
 let opening:Promise<SQLite.SQLiteDatabase>|undefined;
-async function database(){
+export async function openPhotoDatabase(){
   if(!opening)opening=(async()=>{
     const name='himoto.mobile.photo-batch-key.v1';let key=await SecureStore.getItemAsync(name);
     if(!key){key=(uuid.v4()+uuid.v4()).replaceAll('-','');await SecureStore.setItemAsync(name,key,{keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});}
@@ -17,7 +17,7 @@ async function database(){
   })().catch(error=>{opening=undefined;throw error;});return opening;
 }
 export async function openPhotoBatchStore(scope:string):Promise<PhotoBatchStore>{
-  const db=await database();
+  const db=await openPhotoDatabase();
   return {
     async list(){return(await db.getAllAsync<{metadata:string}>('SELECT metadata FROM photos WHERE scope=? ORDER BY sequence,id',scope)).map(row=>JSON.parse(row.metadata) as BatchPhoto);},
     async add(row,photo){const bytes=new Uint8Array(await photo.bytes());if(bytes.byteLength!==row.size||bytes.length>2097152)throw Error('Ảnh chuẩn bị không khớp.');await db.runAsync('INSERT INTO photos(scope,id,metadata,bytes,sequence) VALUES(?,?,?,?,?)',scope,row.id,JSON.stringify(row),bytes,Date.now());},

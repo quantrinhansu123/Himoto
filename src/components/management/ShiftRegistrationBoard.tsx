@@ -80,7 +80,12 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
     } catch (cause) { setFilterError(cause instanceof Error ? cause.message : 'Khoảng ngày không hợp lệ.'); }
   }
   const cells = useMemo(() => new Map(data?.registrations.map(row => [keyOf(row.staff_id, row.work_date), row])), [data]);
-  const people = useMemo(() => filterRegistrationStaff(data?.staff ?? [], stores, staffFilter), [data, staffFilter, stores]);
+  const staffOptions = useMemo(() => filterRegistrationStaff(data?.staff ?? [], stores), [data, stores]);
+  const people = useMemo(() => filterRegistrationStaff(staffOptions, [], staffFilter), [staffOptions, staffFilter]);
+  function changeStores(next: string[]) {
+    if (staffFilter && !filterRegistrationStaff(data?.staff ?? [], next, staffFilter).length) setStaffFilter(undefined);
+    setStores(next);
+  }
   const groups = useMemo(() => {
     const result = new Map<string, RegisteredStaff[]>();
     for (const person of people) { const key = String(person.store_id ?? 'none'); result.set(key, [...(result.get(key) || []), person]); }
@@ -136,7 +141,7 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
         <label>Tìm nhân viên<select value={staffFilter ?? ''} disabled={loading || !data} onChange={event => setStaffFilter(event.target.value || undefined)}>
           <option value="">Tất cả nhân viên</option>
           {staffFilter && !data?.staff.some(person => String(person.id) === staffFilter) && <option value={staffFilter}>Nhân viên từ chấm công</option>}
-          {data?.staff.map(person => <option key={person.id} value={person.id}>{person.name} · {person.store_name}</option>)}
+          {staffOptions.map(person => <option key={person.id} value={person.id}>{person.name} · {person.store_name}</option>)}
         </select></label>
         <div className={styles.dateFilters} role="group" aria-label="Bộ lọc ngày đăng ký ca">
           <label>Từ ngày<input type="date" min="2000-01-01" max="2100-12-31" value={from} disabled={Boolean(pending)} onChange={event => setFrom(event.target.value)} /></label>
@@ -146,13 +151,13 @@ export function ShiftRegistrationBoard({ focusDate, focusStaff }: { focusDate?: 
       </div>
       <fieldset className={styles.storeFilters} disabled={unavailable || Boolean(pending)}>
         <legend>Cơ sở</legend>
-        <label><input type="checkbox" checked={!stores.length} onChange={() => setStores([])} /> Tất cả cơ sở</label>
+        <label><input type="checkbox" checked={!stores.length} onChange={() => changeStores([])} /> Tất cả cơ sở</label>
         {[...(data?.stores ?? []).map(item => ({ id: String(item.id), name: item.name })),
           ...(data?.staff.some(person => person.store_id === null) ? [{ id: 'none', name: 'Chưa có cơ sở' }] : [])].map(item =>
           <label key={item.id}><input type="checkbox" checked={stores.includes(item.id)}
             onChange={event => {
               const checked = event.target.checked;
-              setStores(current => checked ? [...current, item.id] : current.filter(id => id !== item.id));
+              changeStores(checked ? [...stores, item.id] : stores.filter(id => id !== item.id));
             }} /> {item.name}</label>
         )}
       </fieldset>

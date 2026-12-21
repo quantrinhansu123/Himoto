@@ -1,4 +1,6 @@
 import 'server-only';
+import { createHash } from 'node:crypto';
+import { EXPLANATION_CURSOR, EXPLANATION_PAGE_SIZE, EXPLANATION_REQUEST_ID } from '../../../shared/attendance-explanations';
 import type { PoolClient } from 'pg';
 import type { SessionUser } from './management-session';
 import { attendancePhotoMime, attendanceStaff, AttendanceError } from './attendance';
@@ -14,13 +16,23 @@ export interface AttendanceExplanation {
   requested_by_name: string; requested_at: string; decided_by_name: string | null; decided_at: string | null; decision_note: string | null;
   can_decide: boolean; can_cancel: boolean;
 }
-export interface AttendanceExplanationList { explanations: AttendanceExplanation[]; can_approve: boolean; stores: { id: number; name: string }[]; home_store_id: number | null; reasons: string[] }
+export interface AttendanceExplanationList { explanations: AttendanceExplanation[]; can_approve: boolean; stores: { id: number; name: string }[]; home_store_id: number | null; reasons: string[]; next_cursor: string | null }
 const ID = /^[1-9]\d{0,17}$/;
 const inScope = (scope: 'all' | number | null, ...storeIds: number[]) => scope === 'all' || (scope !== null && storeIds.includes(scope));
 const validDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 const fail = (message: string, status = 400): never => { throw new AttendanceError(message, status); };
 
+export async function resolveExplanation(db: Database, user: SessionUser, key: string, expectedHash?: string) {
+  if (!EXPLANATION_REQUEST_ID.test(key)) fail('Mã gửi giải trình không hợp lệ.');
+  const row = (await db.query(`SELECT id::text,client_request_hash FROM himoto.staff_attendance_explanations
+    WHERE requested_by=$1 AND client_request_id=$2::uuid`, [user.id, key])).rows[0];
+  if (row && expectedHash && row.client_request_hash !== expectedHash) fail('Mã gửi đã được dùng cho nội dung khác.', 409);
+  return { result: row ? { id: String(row.id) } : null };
+}
+
 export async function createAttendanceExplanation(db: Database, user: SessionUser, form: FormData) {
+  const key = form.get('request_id');
+  if (key !== null && (typeof key !== 'string' || !EXPLANATION_REQUEST_ID.test(key))) return fail('Mã gửi giải trình không hợp lệ.');
   const kind = String(form.get('kind') || '') as ExplanationKind;
   if (!Object.hasOwn(EXPLANATION_KIND_LABELS, kind)) fail('Chọn loại giải trình hợp lệ.');
   const workDate = form.get('work_date');
@@ -54,10 +66,16 @@ export async function createAttendanceExplanation(db: Database, user: SessionUse
     photos.push({ data, mime: attendancePhotoMime(data) });
   }
   if (!photos.length && explanationNeedsPhoto(kind)) fail('Tải lên ít nhất một ảnh giải trình.');
+  const hash = key ? createHash('sha256').update(JSON.stringify([staff.id, storeId, workDate, kind, reason,
+    photos.map(photo => createHash('sha256').update(photo.data).digest('hex'))])).digest('hex') : null;
   await db.query('SELECT pg_advisory_xact_lock(73413,hashtext($1))', [String(staff.id)]);
+  if (key && hash) {
+    const { result } = await resolveExplanation(db, user, key, hash);
+    if (result) return result;
+  }
   try {
-    const result = await db.query(`INSERT INTO himoto.staff_attendance_explanations(staff_id,home_store_id,store_id,work_date,kind,reason,photo,photo_mime,requested_by)
-      VALUES($1,$2,$3,$4::date,$5,$6,$7,$8,$9) RETURNING id::text`, [staff.id, staff.store_id, storeId, workDate, kind, reason, photos[0]?.data ?? null, photos[0]?.mime ?? null, user.id]);
+    const result = await db.query(`INSERT INTO himoto.staff_attendance_explanations(staff_id,home_store_id,store_id,work_date,kind,reason,photo,photo_mime,requested_by,client_request_id,client_request_hash)
+      VALUES($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,$11) RETURNING id::text`, [staff.id, staff.store_id, storeId, workDate, kind, reason, photos[0]?.data ?? null, photos[0]?.mime ?? null, user.id, key, hash]);
     const id = String(result.rows[0].id);
     for (const [index, photo] of photos.slice(1).entries()) {
       await db.query('INSERT INTO himoto.staff_attendance_explanation_photos(explanation_id,slot,photo,photo_mime) VALUES($1,$2,$3,$4)',
@@ -70,10 +88,14 @@ export async function createAttendanceExplanation(db: Database, user: SessionUse
   }
 }
 
-export async function listAttendanceExplanations(db: Database, user: SessionUser, filter: { status?: string | null } = {}): Promise<AttendanceExplanationList> {
+export async function listAttendanceExplanations(db: Database, user: SessionUser, filter: { status?: string | null; cursor?: string | null; paged?: boolean } = {}): Promise<AttendanceExplanationList> {
   const scope = shiftChangeApprovalScope(user);
   const own = await attendanceStaff(db, user);
   const status = filter.status && ['pending', 'approved', 'rejected', 'cancelled'].includes(filter.status) ? filter.status : null;
+  if (filter.status && !status) fail('Trạng thái giải trình không hợp lệ.');
+  const [pending, date, id] = (filter.cursor || '').split(':');
+  if (filter.cursor && (!EXPLANATION_CURSOR.test(filter.cursor) || !validDate(date))) fail('Trang giải trình không hợp lệ.');
+  const limit = filter.paged ? EXPLANATION_PAGE_SIZE : 300;
   const rows = (await db.query(`SELECT e.id::text,e.staff_id,p.full_name AS staff_name,e.home_store_id,hs.store_name AS home_store_name,e.store_id,s.store_name,e.work_date::text,e.kind,e.reason,
       e.photo IS NOT NULL AS has_photo,(e.photo IS NOT NULL)::int+
       (SELECT count(*) FROM himoto.staff_attendance_explanation_photos f WHERE f.explanation_id=e.id) AS photo_count,
@@ -84,8 +106,12 @@ export async function listAttendanceExplanations(db: Database, user: SessionUser
     LEFT JOIN himoto.users ru ON ru.id=e.requested_by LEFT JOIN himoto.users du ON du.id=e.decided_by
     WHERE ($1::text IS NULL OR e.status=$1)
       AND (($2::boolean AND $3::bigint IS NULL) OR ($3::bigint IS NOT NULL AND (e.store_id=$3 OR e.home_store_id=$3)) OR e.staff_id=$4::bigint OR e.requested_by=$5)
-    ORDER BY (e.status='pending') DESC,e.work_date DESC,e.id DESC LIMIT 300`,
-    [status, scope === 'all', typeof scope === 'number' ? scope : null, own?.id ?? null, user.id])).rows;
+      AND ($6::boolean IS NULL OR ((e.status='pending'),e.work_date,e.id) < ($6::boolean,$7::date,$8::bigint))
+    ORDER BY (e.status='pending') DESC,e.work_date DESC,e.id DESC LIMIT $9`,
+    [status, scope === 'all', typeof scope === 'number' ? scope : null, own?.id ?? null, user.id,
+      filter.cursor ? pending === '1' : null, date ?? null, id ?? null, limit + 1])).rows;
+  const more = rows.length > limit;
+  if (more) rows.pop();
   const explanations: AttendanceExplanation[] = rows.map(row => {
     const pending = row.status === 'pending';
     const mine = Number(row.requested_by) === user.id || (row.staff_user_id != null && Number(row.staff_user_id) === user.id);
@@ -102,12 +128,14 @@ export async function listAttendanceExplanations(db: Database, user: SessionUser
   const stores = (await db.query("SELECT id,store_name FROM himoto.stores WHERE status IN ('active','opening') ORDER BY store_name")).rows.map(r => ({ id: Number(r.id), name: String(r.store_name) }));
   const reasons = (await db.query(`SELECT trim(reason) AS reason FROM himoto.staff_attendance_explanations
     WHERE requested_by=$1 GROUP BY trim(reason) ORDER BY max(requested_at) DESC,trim(reason) LIMIT 30`, [user.id])).rows.map(row => String(row.reason));
-  return { explanations, can_approve: canApproveShiftChange(user), stores, home_store_id: own?.store_id ? Number(own.store_id) : null, reasons };
+  const last = explanations.at(-1);
+  const next_cursor = more && last ? `${last.status === 'pending' ? 1 : 0}:${last.work_date}:${last.id}` : null;
+  return { explanations, next_cursor, can_approve: canApproveShiftChange(user), stores, home_store_id: own?.store_id ? Number(own.store_id) : null, reasons };
 }
 
 export async function decideAttendanceExplanation(db: Database, user: SessionUser, raw: unknown) {
   const v = (raw ?? {}) as Record<string, unknown>;
-  if (typeof v.id !== 'string' || !ID.test(v.id) || !['approve', 'reject', 'cancel'].includes(String(v.decision))) return fail('Yêu cầu giải trình không hợp lệ.');
+  if (typeof v.id !== 'string' || !ID.test(v.id) || typeof v.decision !== 'string' || !['approve', 'reject', 'cancel'].includes(v.decision)) return fail('Yêu cầu giải trình không hợp lệ.');
   const note = typeof v.note === 'string' ? v.note.trim() : '';
   if (note.length > 1000) fail('Ghi chú tối đa 1000 ký tự.');
   if (v.decision === 'reject' && !note) fail('Nhập lý do từ chối.');

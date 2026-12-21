@@ -4,6 +4,8 @@
 .row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin:8px 0 0; padding-top:8px; border-top:1px solid #e2e8f0; }
 .row small { color:#64748b; }
 .actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.panel > .actions { margin-top:8px; }
+.panel > .actions select { max-width:100%; border:1px solid #cbd5e1; border-radius:6px; padding:8px; font:inherit; color:inherit; background:white; }
 .reject { display:flex; flex-wrap:wrap; gap:6px; width:100%; }
 .reject input { flex:1 1 220px; min-width:0; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; }
 .badge { padding:2px 8px; border-radius:999px; font-size:12px; background:#e2e8f0; }

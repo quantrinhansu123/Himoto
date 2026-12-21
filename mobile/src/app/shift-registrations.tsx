@@ -65,7 +65,12 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
     } finally { running.current=false; setBusy(false); }
   }
   const debouncedSearch = useDebouncedValue(search, 250);
-  const staff = useMemo(() => filterRegistrationStaff(data?.staff ?? [], stores, staffId, debouncedSearch), [data?.staff, stores, staffId, debouncedSearch]);
+  const staffOptions = useMemo(() => filterRegistrationStaff(data?.staff ?? [], stores), [data?.staff, stores]);
+  const staff = useMemo(() => filterRegistrationStaff(staffOptions, [], staffId, debouncedSearch), [staffOptions, staffId, debouncedSearch]);
+  function changeStores(next: string[]) {
+    if (staffId && !filterRegistrationStaff(data?.staff ?? [], next, staffId).length) setStaffId('');
+    setStores(next);
+  }
   const { byStaffDay, creditsByStaff } = useMemo(() => {
     const dateSet = new Set(dates);
     const cellMap = new Map<string, ShiftRegistration>();
@@ -206,7 +211,7 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
               placeholder="Tìm nhân viên, chức vụ…"
               placeholderTextColor={theme.muted}
               value={search}
-              onChangeText={setSearch}
+              onChangeText={value => { setSearch(value); if (value) setStaffId(''); }}
               maxLength={120}
               autoCorrect={false}
               style={{ flex: 1, color: theme.text, fontSize: 14.5, paddingVertical: 8 }}
@@ -241,11 +246,11 @@ function Board({ initialDate, initialStaff }: { initialDate?: string; initialSta
           <ChoiceField label="Chọn nhanh ngày đăng ký" value={selectedDay} choices={dates.map(value => ({ value, label: `${weekdayLabel(value)} · ${value.split('-').reverse().join('/')}` }))} disabled={busy} onChange={setDay} searchable />
           {writable && <>
             <Text style={{ color: theme.text, fontWeight: '700' }}>Cơ sở</Text>
-            <CheckboxField label="Tất cả cơ sở" checked={!stores.length} disabled={locked} onChange={() => setStores([])} />
+            <CheckboxField label="Tất cả cơ sở" checked={!stores.length} disabled={locked} onChange={() => changeStores([])} />
             {storeOptions.map(store => <CheckboxField key={store.value} label={store.label} checked={stores.includes(store.value)} disabled={locked}
-              onChange={checked => setStores(current => checked ? [...current, store.value] : current.filter(id => id !== store.value))} />)}
+              onChange={checked => changeStores(checked ? [...stores, store.value] : stores.filter(id => id !== store.value))} />)}
             <ChoiceField label="Nhân viên" value={staffId} searchable disabled={locked}
-              choices={[{ value: '', label: 'Tất cả nhân viên' }, ...(data?.staff ?? []).map(person => ({ value: String(person.id), label: `${person.name} · ${person.store_name}` }))]}
+              choices={[{ value: '', label: 'Tất cả nhân viên' }, ...staffOptions.map(person => ({ value: String(person.id), label: `${person.name} · ${person.store_name}` }))]}
               onChange={value => { setStaffId(value); setSearch(''); }} />
           </>}
           <View style={{ flexDirection: 'row', gap: 8 }}>
