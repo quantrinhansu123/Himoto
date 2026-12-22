@@ -9,6 +9,7 @@ import { Dialog } from './Dialog';
 import { TransferQrPanel } from './TransferQrPanel';
 import { useManagement } from './ManagementProvider';
 import { formatDateTime, formatMoney } from '@/lib/formatters';
+import { depositDifference } from '@/lib/management/deposit-review';
 import { PAYABLE_STATUSES, RENEWABLE_STATUSES, PAYMENT_METHODS, PaymentAccount, PaymentContext, PaymentInput, PaymentMethod, PaymentPurpose, PaymentRequestError, RenewalItem, canAddExtraReceipt, loadPaymentContext, paymentAccountKey, paymentAccounts, saveContractPayment, vietnamPaymentTime } from '@/lib/management/contract-payments';
 import { transferQr } from '@/lib/management/transfer-qr';
 import { bulkDelete } from '@/lib/management/bulk-delete';
@@ -144,6 +145,7 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
   const rentalRefundAllowed=Boolean(refundInScope&&context&&canAddExtraReceipt(context.status));
   const refund = purpose === 'deposit_refund'||rentalRefund;
   const refundLimit=rentalRefund?context?.rental_refundable||0:context?.deposit_held||0;
+  const depositWarning=context?depositDifference(context.deposit_amount,context.deposit_paid):'';
   const depositAllowed=Boolean(context&&!context.completed_from_hold&&canAddExtraReceipt(context.status)&&(context.deposit_remaining??0)>0);
   const canCollect = purpose === 'deposit'?depositAllowed:purpose === 'renewal' ? renewable : purpose === 'extra' ? extraAllowed : rentalRefund?rentalRefundAllowed:refund ? refundAllowed : payable;
   const effectiveAmount = purpose === 'renewal' ? String(renewalTotal || '') : amount;
@@ -273,6 +275,7 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
             </>}
             {purpose === 'extra' && <p className="mg-field-wide">Khoản thu thêm (phụ thu, phí phát sinh…) được cộng vào tiền hợp đồng và tổng đã thu, ghi thành phiếu Thu trong Sổ quỹ / Sổ két. Công nợ còn thiếu không đổi.</p>}
             {purpose==='deposit'&&<p className="mg-field-wide">Thu phần cọc còn thiếu theo hợp đồng, tối đa {formatMoney(context.deposit_remaining||0)}. Tiền cọc được tách riêng, không làm giảm nợ tiền thuê.</p>}
+            {refund && !rentalRefund && depositWarning && <p role="alert" className="mg-field-wide mg-composer-hint">{depositWarning} Kiểm tra phiếu thu trước khi chi trả.</p>}
             {refund && !rentalRefund && <p className="mg-field-wide">Trả lại tiền cọc cho khách: ghi phiếu Chi trong Sổ quỹ / Sổ két, không làm thay đổi tiền thuê và công nợ. Tối đa {formatMoney(context.deposit_held)}.</p>}
             {rentalRefund&&<p className="mg-field-wide">Chỉ ghi nhận sau khi đã hoàn tiền thuê cho khách. Khoản này trừ doanh thu vào ngày giờ chi, không trừ tiền cọc. Mức đối chiếu {formatMoney(refundLimit)}. Khoản vượt mức được lưu vào Bất thường HĐ.</p>}
             {purpose === 'renewal' ? <label>Tổng tiền gia hạn (VNĐ)<input aria-label="Số tiền thu (VNĐ)" value={groupAmount(effectiveAmount)} readOnly placeholder="Chọn xe và nhập tiền" /></label>

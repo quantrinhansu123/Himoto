@@ -15,6 +15,8 @@ import { hasSalesCommissionRole, staffCustomerSourceLabel, staffRoles } from '@/
 import { canEditIssuedContract,contractProfile,saveContractProfile,saveFullContract } from '@/lib/management/contract-profile';
 import { RentalTermsEditor } from '@/components/management/RentalTermsEditor';
 import { ReceiptCorrectionsEditor } from '@/components/management/ReceiptCorrectionsEditor';
+import { depositDifference, depositEditError } from '@/lib/management/deposit-review';
+import { formatMoney } from '@/lib/formatters';
 import { ManagementRow } from '@/lib/management/types';
 import { CONTRACT_STATUSES, CONTRACT_TYPES } from '@/lib/management/config';
 import { mapApiRow } from '@/lib/management/repository';
@@ -105,6 +107,12 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
   const draft = canSaveDraft && !draftInput.reservation && quotedTotal !== null && draftInput.total_amount !== quotedTotal
     ? { ...draftInput, total_amount: quotedTotal }
     : draftInput;
+  const [savedDeposit,setSavedDeposit] = useState(Number(draft.deposit_amount || 0));
+  const [receiptsChanged,setReceiptsChanged] = useState(false);
+  const paidDeposit = Number(draft.deposit_paid_amount ?? row?.deposit_paid);
+  const enteredDeposit = Number(draft.deposit_amount || 0);
+  const needsReceiptEdit = editingIssued && Number.isSafeInteger(paidDeposit) && !!depositEditError(savedDeposit,enteredDeposit,paidDeposit);
+  const depositWarning = editingIssued ? depositDifference(enteredDeposit,paidDeposit) : '';
   const selectedGps=useSelectedVehicleGps(draft.vehicles.map(vehicle=>vehicle.id));
   // Commission picker mirrors "Nguồn khách" until the user picks someone directly.
   const salesFollowsSource = useRef(!draft.sales_staff_id && !draft.sales_staff_name?.trim() && !draft.tls_staff_id);
@@ -237,6 +245,7 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
       const next = createContractDraft(dataset, selectedStore, latest);
       if (next.tls_staff_id) next.customer_source = 'TLS';
       setDraft(next);
+      setSavedDeposit(Number(next.deposit_amount || 0));
       salesFollowsSource.current = !next.sales_staff_id && !next.sales_staff_name?.trim() && !next.tls_staff_id;
       setSavedDraft({ id: latest.id, revision: String(latest.draft_revision || '') });
       setProfileRevision(String(latest.draft_revision || ''));
@@ -251,6 +260,11 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
   }, [dataset, draftId, ensureData, selectedStore]);
   useReloadAction(useCallback(() => { void reloadRecord(); }, [reloadRecord]));
   const busy = useRef(false);
+  function closeComposer() {
+    if (busy.current) return;
+    if (receiptsChanged && row) onSaved?.(row.code);
+    onClose();
+  }
   const [lookupError, setLookupError] = useState('');
   const [lookupRetry, setLookupRetry] = useState(0);
   const [customerMatches, setCustomerMatches] = useState<ManagementRow[]>([]);
@@ -578,6 +592,7 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
     if (savingRecord && row) {
       if (source === 'api') {
         if (!canEditIssuedContract(accessUser, row.store_id)) { setSaveError('Tài khoản chưa được cấp quyền Lập / sửa hợp đồng.'); return; }
+        if (needsReceiptEdit) { setEditingReceipts(true); return; }
         busy.current = true; setSaving(true); setProfileMessage('');
         try {
           const profile = contractProfile(draft);
@@ -897,7 +912,7 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
     </button>
   );
   return <>
-    <Dialog dismissOnBackdrop={false} title={row?.status==='deposit_contract'?'Bổ sung hồ sơ hợp đồng cọc':reserving ? 'Nhận cọc giữ xe' : editingDraft ? row ? 'Chỉnh sửa bản nháp' : 'Nhập hợp đồng' : mode === 'edit' ? 'Chỉnh sửa hợp đồng' : 'Điền và in hợp đồng'} subtitle={row ? `${row.code} · ID ${row.id}` : 'Bản nháp · Chưa phát hành hợp đồng'} className="mg-contract-composer" onClose={() => { if (!busy.current) onClose(); }}>
+    <Dialog dismissOnBackdrop={false} title={row?.status==='deposit_contract'?'Bổ sung hồ sơ hợp đồng cọc':reserving ? 'Nhận cọc giữ xe' : editingDraft ? row ? 'Chỉnh sửa bản nháp' : 'Nhập hợp đồng' : mode === 'edit' ? 'Chỉnh sửa hợp đồng' : 'Điền và in hợp đồng'} subtitle={row ? `${row.code} · ID ${row.id}` : 'Bản nháp · Chưa phát hành hợp đồng'} className="mg-contract-composer" onClose={closeComposer}>
       <form ref={form} noValidate onSubmit={submit}>
         <div className="mg-dialog-body mg-composer-body">
           <ContractReviewNotice row={row}/>
@@ -1020,12 +1035,16 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
             <div className="mg-field mg-field-wide"><RecordPhotoFields key={`transaction-${photoVersion}`} entity="contracts" recordId={savedDraft?.id||row?.id} slots={contractPhotoSlots('rental')} title="Ảnh xe 4 góc, toàn cảnh & video" value={transactionMedia} onChange={setTransactionMedia} disabled={saving} onBusyChange={setMediaBusy('vehicle')}/><p>Ảnh/video được lưu cùng bản nháp và tập hợp ở bước cuối với CCCD, GPLX và ảnh biển số. Chỉ gửi Telegram khi chủ động bấm Gửi toàn bộ.</p></div>
           </>)}
           {panel('payment', 'Chi phí', <>
-            {editingIssued && !ownership && row && <div className="mg-heading-actions">
-              <button type="button" className="mg-button" disabled={saving} onClick={() => setEditingTerms(true)}>Sửa tiền / ngày thuê</button>
+            {editingIssued && row && <div className="mg-heading-actions">
+              {!ownership&&<button type="button" className="mg-button" disabled={saving} onClick={() => setEditingTerms(true)}>Sửa tiền / ngày thuê</button>}
               {canEditIssuedContract(accessUser,row.store_id)&&<button type="button" className="mg-button" disabled={saving} onClick={() => setEditingReceipts(true)}>Sửa phiếu thu đã ghi</button>}
             </div>}
             <div className="mg-contract-cost-section"><h3>{reserving ? 'Tiền giữ xe / Đặt cọc' : 'Tiền cọc'}</h3><div className="mg-form-grid mg-contract-grid-two">
               {moneyField('deposit_amount', reserving ? 'Số tiền cọc giữ xe (VNĐ)' : 'Số tiền đặt cọc (VNĐ)')}{paymentMethodField('deposit_payment_method', 'Hình thức dự kiến nhận cọc')}
+              {editingIssued&&Number.isSafeInteger(paidDeposit)&&<p className="mg-field-wide mg-composer-hint" role="status">
+                {depositWarning?<><strong>{depositWarning}</strong> Mở “Sửa phiếu thu đã ghi” nếu số thực thu chưa đúng. </>:<>Đã thu cọc {formatMoney(paidDeposit)}. </>}
+                Khi trả xe, hệ thống chỉ hoàn cọc thực thu còn giữ.
+              </p>}
             </div></div>
             <div className="mg-contract-cost-section"><h3>Phí thuê xe</h3><div className="mg-form-grid mg-contract-grid-two">
               <div className="mg-field"><label htmlFor="contract-package_name">Kỳ tính tiền thuê</label><select id="contract-package_name" value={draft.package_name} onChange={event => change('package_name',event.target.value)}><option value="Theo ngày">1 ngày</option><option value="Theo tuần">1 tuần</option><option value="Theo tháng">1 tháng</option>{draft.package_name==='Tùy chọn'&&<option value="Tùy chọn">Tùy chọn</option>}</select></div>
@@ -1081,7 +1100,7 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
         </div>
         <div className="mg-dialog-footer"><span className="mg-form-note">{row?.status==='deposit_contract'?'Điền thông tin khách, giấy tờ và người làm hợp đồng → Lưu hồ sơ hợp đồng → Tiếp tục giao xe. Tiền cọc và tiền thuê giữ theo giao dịch đã ghi.':editingIssued ? 'Lưu toàn bộ hồ sơ, xe, tiền và thời gian thuê. Mỗi lần sửa được ghi vào lịch sử hợp đồng.' : canSaveDraft ? ownershipApproval ? canIssue ? 'Duyệt hợp đồng sau khi kiểm tra hồ sơ và các khoản tiền đã nhận. Xe phải đang Lưu kho.' : 'Lưu nháp chờ quản lý duyệt. Bản nháp chưa phát hành; xe vẫn cho thuê được.' : 'Lưu nháp giữ chỗ; xe vẫn cho thuê được. Phát hành hợp đồng thuê khi xe đã Lưu kho.' : '* Theo yêu cầu hồ sơ khi in'}</span>
           <ReloadButton name="Làm mới bản nháp" busy={reloading} disabled={saving} onClick={() => { void reloadRecord(); }} />
-          <button type="button" className="mg-button" disabled={saving || reloading} onClick={onClose}>Đóng</button>
+          <button type="button" className="mg-button" disabled={saving || reloading} onClick={closeComposer}>Đóng</button>
           {canSaveDraft && <button type="submit" value="draft" className="mg-button" disabled={saving || processingCustomerPhoto || processingPlatePhoto || processingMedia || processingLicense || customerOcr.pending || plateOcr.pending || !canSaveContractDrafts} title={!canSaveContractDrafts ? 'Chưa kết nối API lưu bản nháp' : undefined}>{saving ? <LoaderCircle size={16} className="mg-spin" /> : <Save size={16} />}{saving ? 'Đang lưu…' : ownershipApproval&&!canIssue?'Lưu nháp chờ duyệt':'Lưu nháp'}</button>}
           {editingIssued && <button type="submit" className="mg-button mg-button-primary" disabled={saving || (source==='api' && !canEditIssuedContract(accessUser,row?.store_id))}>{saving ? <LoaderCircle size={16} className="mg-spin" /> : <Save size={16} />}{saving ? 'Đang lưu…' : 'Lưu hợp đồng'}</button>}
           {row && !canSaveDraft && !editingIssued && source === 'api' && canEditIssuedContract(accessUser,row.store_id) && <button type="button" className="mg-button" disabled={saving || processingCustomerPhoto || processingPlatePhoto || processingMedia || processingLicense || customerOcr.pending || plateOcr.pending || !profileRevision} onClick={()=>void persistProfile()}><Save size={16}/>Lưu hồ sơ hợp đồng</button>}
@@ -1104,7 +1123,18 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
       </form>
     </Dialog>
     {editingTerms && row && <RentalTermsEditor id={row.id} onClose={() => setEditingTerms(false)} onSaved={() => { setEditingTerms(false); onSaved?.(draft.contract_number.trim() || row.code); onClose(); }} />}
-    {editingReceipts && row && <ReceiptCorrectionsEditor id={row.id} onClose={() => setEditingReceipts(false)} onSaved={() => { setEditingReceipts(false); onSaved?.(draft.contract_number.trim() || row.code); onClose(); }} />}
+    {editingReceipts && row && <ReceiptCorrectionsEditor id={row.id}
+      proposedDeposit={needsReceiptEdit?{amount:String(enteredDeposit),revision:profileRevision}:undefined}
+      onClose={() => setEditingReceipts(false)} onSaved={result => {
+        setEditingReceipts(false);
+        setSavedDeposit(Number(result.deposit_amount));
+        const paid=result.receipts.filter(r=>r.deposit).reduce((sum,r)=>sum+Number(r.parts[0].amount),0);
+        setDraft(previous=>({...previous,deposit_amount:result.deposit_amount,deposit_paid_amount:String(paid)}));
+        setProfileRevision(result.revision);
+        setReceiptsChanged(true);
+        setSaveError('');
+        setProfileMessage(`Đã lưu phiếu thu. Cọc còn giữ ${formatMoney(result.balances.deposit_held)}. Bấm Lưu hợp đồng nếu còn thay đổi khác.`);
+      }} />}
     {customerModal && <CustomerCreateDialog allowIncomplete startDraft={reserving} foreign={draft.customer.customer_type==='foreign'} idCard={draft.customer.customer_type==='foreign'?normalizeIdCard(idInput):/^\d{9}$|^\d{12}$/.test(normalizeIdCard(idInput)) ? normalizeIdCard(idInput) : ''} storeId={customerStoreId} onCreated={customerCreated} onClose={() => setCustomerModal(false)} />}
     {document && <ContractPrintPreview doc={document} contractId={savedDraft?.id || row?.id} onClose={() => setDocument(null)} />}
     {typeManagerOpen && <ContractTypeManager onClose={()=>setTypeManagerOpen(false)} onCreated={type=>{changeRentalType(type);setTypeManagerOpen(false);}} />}

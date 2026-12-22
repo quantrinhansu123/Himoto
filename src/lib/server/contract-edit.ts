@@ -3,6 +3,8 @@ import { recordOverdueRateReview } from './overdue-rate-reviews';
 import type { PoolClient } from 'pg';
 import { canAdjustIssuedRentalWindow,type PermissionAccount } from '@/lib/management/permissions';
 import { contractProfile } from '@/lib/management/contract-profile';
+import { depositEditError } from '@/lib/management/deposit-review';
+import { depositReceiptSql } from './contract-deposits';
 import { createContractDraft,emptyVehicle,dateTimeInput } from '@/lib/management/contract-document';
 import { chargeTotal } from '@/lib/management/contract-charges';
 import { rentalLineRate } from '@/lib/management/contract-pricing';
@@ -67,6 +69,15 @@ export async function updateIssuedContract(db:Database,id:number,user:Permission
   const returnChanged = draft.backfill!==undefined && draft.backfill.returned_at!==previous.backfill?.returned_at;
   if((datesChanged||returnChanged)&&!canAdjustIssuedRentalWindow(user)){
     throw new ContractProfileError('Chỉ quản lý được sửa thời gian thuê sau khi hợp đồng đã phát hành.',403);
+  }
+  const previousDeposit = Number(o.first_deposit_amount || 0) + Number(o.additional_deposit_amount || 0);
+  if (Number(draft.deposit_amount) !== previousDeposit) {
+    // Use the locked order and approved receipts, even when an old form submits
+    // a stale paid amount. Only the receipt editor can correct the actual money.
+    const { rows } = await db.query(`SELECT COALESCE(SUM(t.value),0) AS paid FROM himoto.transactions t
+      WHERE t.order_id=$1 AND t.status='approved' AND t.type IN ('in','addon') AND ${depositReceiptSql()}`, [id]);
+    const error = depositEditError(previousDeposit, Number(draft.deposit_amount), Number(rows[0].paid));
+    if (error) throw new ContractProfileError(error, 409);
   }
   const removed = lines.filter(line=>!ids.includes(Number(line.vehicle_id)));
   const added = ids.filter(vehicle=>!lines.some(line=>Number(line.vehicle_id)===vehicle));

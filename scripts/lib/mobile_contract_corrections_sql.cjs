@@ -51,6 +51,37 @@ module.exports=async function({pg,raw,load,root,user}){
  assert.equal((await pg.query('SELECT order_status FROM himoto.orders WHERE id=9406')).rows[0].order_status,'wait_payment');
  assert.equal((await pg.query("SELECT jsonb_array_length(draft_payload#>'{management_composer,receipt_reclassifications}')n FROM himoto.orders WHERE id=9406")).rows[0].n,1);
  checks.push('Mobile receipt reclassification matches web permissions, preserves amount/account/date, updates balances and returned contract status atomically with idempotent replay');
+ // A migrated lease-to-own deposit lives in the original approved voucher.
+ await pg.exec(`INSERT INTO himoto.orders(id,contract_number,order_type,order_status,store_id,total,pid,first_deposit_amount,additional_deposit_amount,draft_payload)
+  VALUES(9407,'QA-DEPOSIT','ownership','completed',23,'450000',3450000,3000000,0,
+   '{"legacy_migration":{},"management_composer":{"draft":{"deposit_amount":"3000000"},"return_settlements":[{"refund_deferred":true,"refund_pending_amount":3000000}]}}');
+  INSERT INTO himoto.vehicles VALUES(29407,'Xe QA','QA-29407');
+  INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,type,rent_at,return_at,completed_at,hiring_fee,total_renewal_amount)
+    VALUES(19407,9407,29407,'day','2026-10-01T01:00Z','2026-10-03T01:00Z','2026-10-03T02:00Z',450000,0);
+  INSERT INTO himoto.transactions(order_id,name,type,value,status,created_at,user_id,store_id,payment_method,note)
+    VALUES(9407,'order:deposit:9407','in',3000000,'approved','2026-10-01T01:05Z',7,23,1,'QA'),
+          (9407,'order:additional_deposit','in',1000000,'cancelled','2026-10-01T01:06Z',7,23,1,'QA');`);
+ const original=await api.readMobileReceiptCorrections(drafter,'9407');
+ const editDeposit=(input,key=randomUUID())=>api.writeMobileContractCorrection(drafter,'9407','receipts',request(input,key));
+ const termsOnly={revision:original.revision,deposit_amount:'4000000',reason:'Đối chiếu cọc',receipts:original.receipts};
+ await assert.rejects(()=>editDeposit(termsOnly),e=>e.status===409&&/Xác nhận số thực thu/.test(e.message));
+ await assert.rejects(()=>editDeposit({...termsOnly,confirmed_deposit_paid:'2000000'}),e=>e.status===409);
+ await editDeposit({...termsOnly,confirmed_deposit_paid:'3000000'});
+ const partial=await web.readPaymentContext(raw,9407);
+ assert.equal(partial.deposit_held,3000000);assert.equal(partial.deposit_remaining,1000000);
+ const fix={...termsOnly,revision:partial.revision,receipts:structuredClone(original.receipts)};
+ fix.receipts[0].parts[0].amount='4000000';
+ const fixKey=randomUUID();
+ await editDeposit(fix,fixKey);assert((await editDeposit(fix,fixKey)).receipt.replayed);
+ const fixed=await web.readPaymentContext(raw,9407);
+ assert.deepEqual([fixed.deposit_amount,fixed.deposit_paid,fixed.deposit_held,fixed.deposit_remaining,fixed.deposit_refunded,fixed.paid_amount],[4000000,4000000,4000000,0,0,450000]);
+ assert.equal(fixed.history.length,1);assert.equal(fixed.history[0].id,original.receipts[0].id);
+ assert.equal(fixed.history[0].paid_at,original.receipts[0].paid_at);
+ const audit=(await pg.query('SELECT draft_payload FROM himoto.orders WHERE id=9407')).rows[0].draft_payload.management_composer;
+ assert.equal(audit.return_settlements[0].refund_pending_amount,4000000);assert.equal(audit.return_settlements[0].refund_deferred,true);
+ assert.equal(audit.receipt_corrections.at(-1).before_pending,3000000);
+ assert.equal(audit.receipt_corrections.at(-1).before[0].value,3000000);
+ checks.push('An explicit partial deposit stays at 3M. Correcting a legacy receipt to 4M updates held and pending, preserves rent, creates no payout and is safe to retry.');
  const out=process.argv.indexOf('--fixture-output');if(out>=0){
   const target=path.resolve(process.argv[out+1]);assert(target.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(target));
   await pg.exec("INSERT INTO himoto.orders(id,contract_number,order_status,store_id,total,pid,first_deposit_amount,additional_deposit_amount,total_rental_fees,rent_at,return_at,draft_payload)VALUES(9405,'CORRECT9405','renting',23,'300000',250000,200000,0,300000,'2026-10-01T01:00Z','2026-10-03T01:00Z','{}');INSERT INTO himoto.vehicles VALUES(29405,'Xe sửa tiền QA','CORRECT29405');INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,type,rent_at,return_at,hiring_fee,total_renewal_amount)VALUES(19405,9405,29405,'day','2026-10-01T01:00Z','2026-10-03T01:00Z',100000,100000)");

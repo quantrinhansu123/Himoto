@@ -146,6 +146,7 @@ export function DepositRefundDialog({ itemId, onClose, onSaved, onTelegram }: {
       {!state && !loading && <button type="button" className="mg-button" onClick={() => setRefresh(value => value + 1)}>Tải lại</button>}
       {state && <>
         <p><strong>Cọc còn giữ {formatMoney(state.held)}</strong></p>
+        {state.review_reason&&<p role="alert" className="mg-composer-hint">{state.review_reason} Kiểm tra phiếu thu trước khi chi trả.</p>}
         {state.vouchers.length > 0 && <ul className="mg-operation-picks">{state.vouchers.map(row =>
           <li key={row.id}><span>Phiếu #{row.id} · {formatMoney(row.amount)} · {row.method} · {row.account} · {formatDateTime(row.paid_at)}</span>{state.can_submit && !state.blocked_reason && <button type="button" className="mg-button" disabled={busy||loading} onClick={()=>selectVoucher(String(row.id))}>Sửa phiếu</button>}</li>)}</ul>}
         {state.requests.length > 0 && <details>

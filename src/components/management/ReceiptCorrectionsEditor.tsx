@@ -2,31 +2,41 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {Dialog} from './Dialog';
 import {formatMoney} from '@/lib/formatters';
+import {depositDifference} from '@/lib/management/deposit-review';
 import {PAYMENT_METHODS,paymentAccountMatchesMethod,vietnamPaymentTime,type PaymentMethod} from '@/lib/management/contract-payments';
 import {RECEIPT_KIND_LABEL,receiptCorrectionsRequest,type ReceiptCorrectionState,type ReceiptReclassificationInput,type ReceiptSplit} from '@/lib/management/receipt-corrections';
-export function ReceiptCorrectionsEditor({id,onClose,onSaved}:{id:number;onClose:()=>void;onSaved:()=>void}){
+export function ReceiptCorrectionsEditor({id,proposedDeposit,onClose,onSaved}:{id:number;proposedDeposit?:{amount:string;revision:string};onClose:()=>void;onSaved:(state:ReceiptCorrectionState)=>void}){
  const [state,setState]=useState<ReceiptCorrectionState|null>(null),[reason,setReason]=useState(''),[error,setError]=useState(''),[saving,setSaving]=useState(false);
  const [reclassifying,setReclassifying]=useState<{id:number;reason:string}|null>(null);
- const [savedBalances,setSavedBalances]=useState<ReceiptCorrectionState['balances']|null>(null);
+ const [saved,setSaved]=useState<ReceiptCorrectionState|null>(null);
+ const savedBalances=saved?.balances;
+ const [confirmedPartial,setConfirmedPartial]=useState('');
  const busy=useRef(false),request=useRef<{body:string;id:string}|null>(null),errorRef=useRef<HTMLParagraphElement>(null);
  const original=useRef<ReceiptCorrectionState|null>(null);
  const reasonRef=useRef<HTMLTextAreaElement>(null),resultRef=useRef<HTMLParagraphElement>(null);
- useEffect(()=>{let active=true;void receiptCorrectionsRequest(id).then(value=>{if(active){original.current=value;setState(value);}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[id]);
+ const proposedAmount=proposedDeposit?.amount, proposedRevision=proposedDeposit?.revision;
+ useEffect(()=>{let active=true;void receiptCorrectionsRequest(id).then(value=>{
+  if(!active)return;
+  if(proposedRevision && proposedRevision!==value.revision){setError('Hợp đồng vừa thay đổi. Đóng và tải lại hợp đồng trước khi sửa cọc.');return;}
+  original.current=value;
+  setState(proposedAmount===undefined?value:{...value,deposit_amount:proposedAmount});
+ }).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[id,proposedAmount,proposedRevision]);
  const selected=state?.receipts.find(r=>r.id===reclassifying?.id);
  const targetKind=selected?.deposit?'rental':'deposit';
  const hasEdits=state!==original.current&&(state?.deposit_amount!==original.current?.deposit_amount||JSON.stringify(state?.receipts)!==JSON.stringify(original.current?.receipts));
- function close(){if(!busy.current){if(savedBalances)onSaved();else onClose();}}
+ function close(){if(!busy.current){if(saved)onSaved(saved);else onClose();}}
  function parts(index:number,next:ReceiptSplit[]){setState(s=>s&&({...s,receipts:s.receipts.map((r,i)=>i===index?{...r,parts:next.map(p=>{const accounts=s.accounts.filter(a=>paymentAccountMatchesMethod(a,p.method));return !p.account_id&&accounts.length===1?{...p,account_id:accounts[0].id}:p;})}:r)}));}
  async function submit(e:FormEvent){
   e.preventDefault();
   if(!state||busy.current||savedBalances)return;
+  if(!selected&&partialKey&&confirmedPartial!==partialKey){setError('Xác nhận số cọc thực thu hoặc sửa số tiền trên phiếu trước khi lưu.');requestAnimationFrame(()=>errorRef.current?.focus());return;}
   const editReason=(reclassifying?.reason??reason).trim();
   if(!editReason){setError(selected?'Nhập lý do đổi loại phiếu.':'Nhập lý do sửa tiền cọc / khoản thu.');requestAnimationFrame(()=>errorRef.current?.focus());return;}
   const common={revision:state.revision,reason:editReason};
   const input=selected?{
    ...common,operation:'reclassify',receipt_id:selected.id,receipt_revision:selected.revision,to:targetKind,
   } satisfies Omit<ReceiptReclassificationInput,'request_id'>:{
-   ...common,deposit_amount:state.deposit_amount,receipts:state.receipts.map(r=>{
+   ...common,deposit_amount:state.deposit_amount,...(partialKey?{confirmed_deposit_paid:String(sums.deposit)}:{}),receipts:state.receipts.map(r=>{
     const positive=r.parts.filter(p=>Number(p.amount)>0);
     return {...r,parts:positive.length?positive:[{...r.parts[0],amount:'0'}]};
    }),
@@ -36,14 +46,19 @@ export function ReceiptCorrectionsEditor({id,onClose,onSaved}:{id:number;onClose
   if(request.current?.body!==body)request.current={body,id:crypto.randomUUID()};
   try{
    const result=await receiptCorrectionsRequest(id,{...input,request_id:request.current.id});
-   if(selected){setSavedBalances(result.balances);requestAnimationFrame(()=>resultRef.current?.focus());}
-   else onSaved();
+   if(selected){setSaved(result);requestAnimationFrame(()=>resultRef.current?.focus());}
+   else onSaved(result);
   }catch(e){setError(e instanceof Error?e.message:'Chưa lưu được khoản thu.');requestAnimationFrame(()=>errorRef.current?.focus());}finally{busy.current=false;setSaving(false);}
  }
  function changePaidAt(id:number, paidAt:string) {
   setState(current=>current&&({...current,receipts:current.receipts.map(receipt=>receipt.id===id?{...receipt,paid_at:paidAt}:receipt)}));
  }
  const sums={deposit:0,rental:0,cash:0,transfer:0};state?.receipts.forEach(r=>r.parts.forEach(p=>{const n=Number(p.amount)||0;sums[r.deposit?'deposit':'rental']+=n;sums[p.method==='cash'?'cash':'transfer']+=n;}));
+ const deposits=state?.receipts.filter(r=>r.deposit)??[];
+ const single=deposits.length===1&&deposits[0].parts.length===1?deposits[0]:undefined;
+ const difference=state?.deposit_amount?depositDifference(Number(state.deposit_amount),sums.deposit):'';
+ const changedDeposit=state?.deposit_amount!==original.current?.deposit_amount||sums.deposit!==original.current?.receipts.filter(r=>r.deposit).reduce((sum,r)=>sum+Number(r.parts[0].amount),0);
+ const partialKey=state&&changedDeposit&&sums.deposit<Number(state.deposit_amount)?`${state.deposit_amount}/${sums.deposit}`:'';
  return <Dialog title={selected?'Đổi loại phiếu thu':'Sửa tiền cọc / khoản đã thu'} subtitle={state?.code} className="mg-receipt-corrections-dialog" onClose={close}><form onSubmit={submit} noValidate><div className="mg-dialog-body">
  {!state&&!error&&<p role="status">Đang tải phiếu thu…</p>}
  {savedBalances&&selected&&<div className="mg-receipt-correction">
@@ -62,6 +77,15 @@ export function ReceiptCorrectionsEditor({id,onClose,onSaved}:{id:number;onClose
  <p className="mg-field-wide">Sửa lại phiếu đã ghi, có lưu lịch sử trước–sau. Chỉ nhập số tiền khách đã thực tế thanh toán; không cộng thêm một lần thu mới. Phí thuê hợp đồng và ngày thuê sửa ở mục Tiền / ngày thuê.</p>
  {hasEdits&&state.reclassifiable_receipt_ids?.length>0&&<small className="mg-field-wide">Lưu hoặc bỏ các thay đổi đang nhập trước khi đổi loại phiếu.</small>}
  <label className="mg-field-wide">Tiền cọc thỏa thuận (VNĐ)<input aria-label="Tiền cọc thỏa thuận" inputMode="numeric" value={state.deposit_amount} onChange={e=>setState({...state,deposit_amount:e.target.value.replace(/\D/g,'')})}/></label>
+ {difference&&<div className="mg-field-wide mg-receipt-correction">
+  <p role="alert"><strong>{difference}</strong> Khi trả xe, hệ thống tính theo phiếu thu, trừ cọc đã hoàn và đã khấu trừ.</p>
+  {single&&<button type="button" className="mg-button" onClick={()=>{
+   setError('');setConfirmedPartial('');
+   setState({...state,receipts:state.receipts.map(r=>r.id===single.id?{...r,parts:[{...r.parts[0],amount:state.deposit_amount}]}:r)});
+  }}>Đã thu đúng hợp đồng · Sửa phiếu #{single.id} thành {formatMoney(Number(state.deposit_amount))}</button>}
+  {!single&&deposits.length>0&&<p>Đối chiếu từng khoản và sửa đúng phiếu đã ghi sai.</p>}
+  {partialKey&&<label className="mg-checkbox"><input type="checkbox" checked={confirmedPartial===partialKey} onChange={e=>{setConfirmedPartial(e.target.checked?partialKey:'');setError('');}}/>Xác nhận thực thu {formatMoney(sums.deposit)}, còn thiếu {formatMoney(Number(state.deposit_amount)-sums.deposit)} so với hợp đồng.</label>}
+ </div>}
  {state.receipts.map((r,index)=><section className="mg-field-wide mg-receipt-correction" key={r.id}><h3>Phiếu #{r.id} · {RECEIPT_KIND_LABEL[r.deposit?'deposit':'rental']}</h3>
  {state.reclassifiable_receipt_ids?.includes(r.id)&&<button type="button" className="mg-button" disabled={hasEdits} onClick={()=>{setError('');setReclassifying({id:r.id,reason:''});requestAnimationFrame(()=>reasonRef.current?.focus());}}>Đổi loại phiếu</button>}
  <label>Ngày giờ thu (giờ Việt Nam)<input type="datetime-local" value={r.paid_at.includes('Z')||/[+-]\d\d:\d\d$/.test(r.paid_at)?vietnamPaymentTime(new Date(r.paid_at)):r.paid_at} onChange={e=>changePaidAt(r.id,e.target.value)}/></label>

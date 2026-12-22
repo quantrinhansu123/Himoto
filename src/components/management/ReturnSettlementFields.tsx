@@ -6,6 +6,7 @@ import type { ReturnReceipt,ReturnSettlement } from '@/lib/management/contract-r
 import { returnRefundEvidenceSlots,returnRefundQrSlot } from '@/lib/management/contract-photos';
 import { photoEndpoint,type SavedPhoto } from '@/lib/management/record-photos';
 import { formatMoney } from '@/lib/formatters';
+import { depositDifference } from '@/lib/management/deposit-review';
 import { ContractWorkflowGuide } from './ContractWorkflowGuide';
 import { normalizeRefundAccount,returnRentalRefundable,validRefundAccount,pendingReturnRefund } from '@/lib/management/return-refunds';
 import { mergeRefundRecipient } from '@/lib/management/refund-qr';
@@ -20,6 +21,7 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
   const [context,setContext]=useState<PaymentContext>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const [rows,setRows]=useState<Partial<Record<Kind,Row>>>({});
   const [refundDeferred,setRefundDeferred]=useState(false);
+  const [reviewedDeposit,setReviewedDeposit]=useState('');
   const [splitRefund,setSplitRefund]=useState(false);
   const [recipient,setRecipient]=useState({recipient_bank:'',recipient_account:'',recipient_name:''});
   const [hasRefundQr,setHasRefundQr]=useState(false);
@@ -113,8 +115,12 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
         : '')
     : '';
   const recipientError='Số tài khoản khách nhận chưa hợp lệ. Kiểm tra lại số tài khoản hoặc để trống nếu chưa có.';
+  const difference=context?depositDifference(context.deposit_amount,context.deposit_paid):'';
+  const reviewKey=context&&difference&&(closes||depositOffsetTotal>0)
+    ? `${orderId}/${context.revision}/${context.deposit_amount}/${context.deposit_paid}/${context.deposit_held}` : '';
   const blockReason=!context ? error||'Đang tải số tiền và tài khoản thu / hoàn…'
     : qrBusy ? 'Đang lưu / đọc ảnh QR. Chờ xử lý xong trước khi xác nhận.'
+    : reviewKey&&reviewKey!==reviewedDeposit ? 'Đối chiếu cọc hợp đồng với phiếu thu trước khi xác nhận trả xe.'
     : earlyDiscount>0&&(context.total_amount===null||context.total_amount+netAdjustment<0) ? 'Tiền giảm do trả sớm vượt tổng tiền thuê hoặc tiền thuê chưa được đối chiếu.'
     : receiptValidationError ? receiptValidationError
     : refundDecisionMissing ? 'Chọn đã hoàn hoặc chưa hoàn cọc trước khi xác nhận.'
@@ -176,6 +182,10 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
   return <section className="mg-return-settlement" aria-label="Thu phí và hoàn cọc" data-blocked={blocked} aria-busy={qrBusy}><h3>2. Thu phí và hoàn tiền</h3>
     <ContractWorkflowGuide workflow="return" company={context.company_paid_amount>0||context.history.some(row=>!row.deposit&&row.type==='in'&&row.method.includes('công ty'))} early={early} late={late}/>
     <p>Chỉ chọn khoản đã thực nhận hoặc đã hoàn cho khách. Mỗi khoản tạo một phiếu thu/chi cùng lượt xác nhận. Số tiền gợi ý chỉ tham khảo — nhập đúng số khách đã trả, không bắt khớp.</p>
+    {difference&&<div className="mg-composer-hint">
+      <p role="alert"><strong>{difference}</strong> Cọc còn giữ {formatMoney(context.deposit_held)}. Nếu đã thu đủ, đóng cửa sổ và chọn “Sửa phiếu thu đã ghi” trong hợp đồng trước khi trả xe.</p>
+      {reviewKey&&<label className="mg-checkbox"><input type="checkbox" disabled={disabled} checked={reviewedDeposit===reviewKey} onChange={event=>setReviewedDeposit(event.target.checked?reviewKey:'')}/>Đã đối chiếu chứng từ, số cọc thực thu là {formatMoney(context.deposit_paid)}.</label>}
+    </div>}
     {context.company_paid_amount>0&&context.deposit_held>0&&<p className="mg-composer-hint" role="status">Hợp đồng có giao dịch qua TK công ty: cần hoàn nguyên cọc ({formatMoney(context.deposit_held)}) và thu riêng phí trả xe (không khấu trừ vào cọc).</p>}
     {depositOffsetTotal>0&&<p role="status">Đã chọn <strong>Trừ vào cọc: {formatMoney(depositOffsetTotal)}</strong> (ghi nhận doanh thu, không sinh giao dịch ngân hàng/két) · Cọc còn lại sau khấu trừ: <strong>{formatMoney(effectiveDepositHeld)}</strong>.</p>}
     {receiptValidationError&&<p className="mg-field-error" role="alert">{receiptValidationError}</p>}

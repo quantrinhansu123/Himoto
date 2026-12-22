@@ -262,6 +262,7 @@ export function DepositRefundScreen({ id, itemId, event }: { id: string; itemId:
       {data && <>
         <Card style={{ gap: 10 }}>
           <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 22, fontWeight: '800' }}>Cọc còn giữ {money(data.held)}</Text>
+          {!!data.review_reason && <Text style={text}>{data.review_reason} Kiểm tra phiếu thu trước khi chi trả.</Text>}
           <CollapsibleList title="Phiếu hoàn cọc đã ghi" count={data.vouchers.length}
             summary={`${data.vouchers.length} phiếu`}>
             {data.vouchers.map(row => <View key={row.id} style={{ gap: 8 }}><Text style={text}>

@@ -11,7 +11,7 @@ export interface MobileReceiptCorrections {
   reclassifiableReceiptIds?: number[];
   balances?: MobileReceiptBalances;
 }
-export interface MobileReceiptCorrectionInput { revision: string; deposit_amount: string; reason: string; receipts: MobileEditableReceipt[] }
+export interface MobileReceiptCorrectionInput { revision: string; deposit_amount: string; confirmed_deposit_paid?: string; reason: string; receipts: MobileEditableReceipt[] }
 export interface MobileReceiptReclassificationInput {
   operation: 'reclassify'; revision: string; receipt_id: number; receipt_revision: string; to: MobileReceiptKind; reason: string;
 }

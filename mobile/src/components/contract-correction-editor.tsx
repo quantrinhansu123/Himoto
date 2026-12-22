@@ -34,6 +34,9 @@ export function ContractCorrectionEditor({ id, kind }: { id: string; kind: Mobil
     reviewDetails = `Phiếu #${confirm.receipt_id}${amountText}\n${MOBILE_RECEIPT_KIND_LABEL[fromKind]} → ${MOBILE_RECEIPT_KIND_LABEL[confirm.to]}`;
   } else if (confirm && 'deposit_amount' in confirm) {
     reviewDetails = `Cọc thỏa thuận: ${money(Number(confirm.deposit_amount))}\n` + confirm.receipts.filter(r => JSON.stringify(r.parts) !== JSON.stringify((context as MobileReceiptCorrections | null)?.receipts.find(old => old.id === r.id)?.parts)).map(r => `Phiếu #${r.id}: ${r.parts.map(p => `${money(Number(p.amount))} · ${methods.find(m => m.value === p.method)?.label} · ${p.account_id ? `tài khoản/két #${p.account_id}` : 'chưa phân bổ'}`).join(' + ')}`).join('\n');
+    if (confirm.confirmed_deposit_paid !== undefined) {
+      reviewDetails += `\nXác nhận cọc thực thu ${money(Number(confirm.confirmed_deposit_paid))}, còn thiếu ${money(Number(confirm.deposit_amount) - Number(confirm.confirmed_deposit_paid))} so với hợp đồng. Khi trả xe chỉ hoàn cọc thực thu còn giữ.`;
+    }
   } else if (confirm) {
     const renewalCtx = context as MobileRenewalCorrections | null;
     if (confirm.renewal_version !== undefined) {
@@ -102,7 +105,8 @@ function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
     Keyboard.dismiss(); if (!input.reason.trim()) { setError('Nhập lý do sửa khoản thu.'); return; }
     if (!/^(0|[1-9]\d{0,12})$/.test(input.deposit_amount) || input.receipts.some(r => r.parts.some(p => !/^\d{0,13}$/.test(p.amount)))) { setError('Nhập số tiền nguyên VND hợp lệ trước khi kiểm tra.'); return; }
     const receipts = input.receipts.map(r => { const positive = r.parts.filter(p => Number(p.amount) > 0); return { ...r, parts: positive.length ? positive : [{ ...r.parts[0], amount: '0' }] }; });
-    onReview({ ...input, reason: input.reason.trim(), receipts });
+    onReview({ ...input, reason: input.reason.trim(), receipts,
+      ...(sums.deposit < Number(input.deposit_amount) ? { confirmed_deposit_paid: String(sums.deposit) } : {}) });
   }
   function reviewReclassify() {
     Keyboard.dismiss();
@@ -136,6 +140,7 @@ function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
       {initial.balances && <Text style={muted}>Cọc còn giữ: {money(initial.balances.depositHeld)} · Thuê đã thu: {initial.balances.rentalPaid === null ? 'Chưa đối chiếu' : money(initial.balances.rentalPaid)} · Công nợ: {initial.balances.remaining === null ? 'Chưa đối chiếu' : money(initial.balances.remaining)}</Text>}
       <Text style={muted}>Sửa ngày thu, số tiền và tài khoản thực tế thanh toán trên phiếu cũ. Phiếu gia hạn, thu khác và hoàn tiền xử lý riêng.</Text>
       <FormField label="Tiền cọc thỏa thuận (VND)" value={formatMoneyDigits(input.deposit_amount)} keyboardType="number-pad" editable={!disabled} maxLength={17} onChangeText={v => change({ ...input, deposit_amount: v.replace(/\D/g, '') })} />
+      {Number(input.deposit_amount) !== sums.deposit && <Text style={text}>Phiếu thu cọc đang ghi {money(sums.deposit)}. Nếu đã thu đủ, sửa đúng số tiền trên phiếu cọc bên dưới trước khi lưu.</Text>}
     </Card>
     {input.receipts.length > 0 ? input.receipts.map(row => (
       <Card key={row.id} style={{ gap: 14 }}>

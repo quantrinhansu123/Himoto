@@ -8,7 +8,7 @@ import { RowAction, RowActionsMenu } from './RowActionsMenu';
 import { ManagementMobileList } from './ManagementMobileList';
 import { useManagement } from './ManagementProvider';
 import { GpsEvidence } from './GpsEvidence';
-import { ContractMonitoringAmount,ContractGpsIndicator } from './ContractMonitoringCells';
+import { ContractDepositAmount,ContractMonitoringAmount,ContractGpsIndicator } from './ContractMonitoringCells';
 import { ContractRentalPeriod } from './ContractRentalPeriod';
 import { ContractHoldStatus } from './ContractHoldStatus';
 import { ContractCollectionNote } from './ContractCollectionNotes';
@@ -27,6 +27,7 @@ export function Cell({ row, column, config }: { row: ManagementRow; column: Mana
   const value = row[column.key];
   if(config.kind==='vehicles'&&column.key==='beneficiary_store_name')return <span className="mg-cell-value" title={String(value||'')}>{value||(['using','rent'].includes(row.status)?'Chưa xác định':'—')}</span>;
   if(config.kind==='contracts'&&column.key==='collection_notes')return <ContractCollectionNote row={row}/>;
+  if(config.kind==='contracts'&&column.key==='deposit_amount')return <ContractDepositAmount row={row}/>;
   if(config.kind==='contracts'&&column.key==='status'&&row.status==='reserved')return <ContractHoldStatus row={row} label={optionLabel(config,'status',row.status)}/>;
   if(config.kind==='contracts'&&column.key==='status'&&row.status==='completed'&&row.bad_debt_closed_at)return <span className="mg-status mg-status-yellow"><span/>Đã đóng · {row.total_amount==null||row.paid_amount==null?'cần đối chiếu':Number(row.total_amount)>Number(row.paid_amount)?'còn công nợ':'nợ đã thu đủ'}</span>;
   if(column.key==='rental_period')return <ContractRentalPeriod row={row}/>;

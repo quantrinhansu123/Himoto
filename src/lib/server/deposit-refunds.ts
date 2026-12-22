@@ -10,6 +10,7 @@ import type { DataAccess } from './access-context';
 import { VEHICLE_ORDER_SQL } from './contract-classification';
 import { ContractPaymentError, parseContractPayment, readPaymentContext, recordContractPayment } from './contract-payments';
 import { lockShiftClose } from './shift-close-lock';
+import { depositDifference } from '@/lib/management/deposit-review';
 
 type Database = Pick<PoolClient, 'query'>;
 type Actor = Pick<DataAccess, 'id' | 'role' | 'access_role' | 'role_slug' | 'permissions' | 'store_id' | 'store_kind' | 'scope_all'>;
@@ -117,7 +118,7 @@ export async function readDepositRefundState(db: Database, actor: Actor, itemId:
     code: context.code, held: context.deposit_held, can_submit: canSubmit(actor, order.store_id),
     can_send_telegram: hasPermission(actor, 'contracts.return'),
     blocked_reason: eligibility(context) || emptyReason,
-    review_reason: '',
+    review_reason: depositDifference(context.deposit_amount,context.deposit_paid),
     accounts: PAYMENT_METHODS.flatMap(({value: method}) => paymentAccounts(context, method).map(account => ({
       id: account.id, method, label: account.label,
     }))),

@@ -70,7 +70,9 @@ export async function readPaymentContext(client: Database, id: number, options?:
   if(options&&(!Number.isSafeInteger(options.page)||options.page<1||options.page>100000||!Number.isSafeInteger(options.size)||options.size<0||options.size>50||(options.asOf!==undefined&&(!Number.isSafeInteger(options.asOf)||options.asOf<0))))throw new ContractPaymentError('Trang lịch sử thu/chi không hợp lệ.');
   const result = await client.query(`SELECT o.id, COALESCE(NULLIF(o.contract_number,''), o.draft_reference, '#' || o.id::text) AS code,
       CASE WHEN o.order_status='renting' AND COALESCE(o.return_at,(SELECT max(d.return_at) FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL)) < now() THEN 'overdue' ELSE o.order_status END AS status,
-      o.store_id, o.total, o.draft_payload, COALESCE(o.first_deposit_amount,0)+COALESCE(o.additional_deposit_amount,0) AS deposit_amount, ${rentalPaidSql()} AS rental_paid, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset, o.xmin::text AS revision,
+      o.store_id, o.total, o.draft_payload, CASE WHEN o.first_deposit_amount IS NOT NULL OR o.additional_deposit_amount IS NOT NULL
+        THEN COALESCE(o.first_deposit_amount,0)+COALESCE(o.additional_deposit_amount,0) END AS deposit_amount,
+      ${rentalPaidSql()} AS rental_paid, dep.paid AS deposit_paid, dep.refunded AS deposit_refunded, dep.offset_amount AS deposit_offset, o.xmin::text AS revision,
       EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL)
         AND NOT EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NULL) AS all_returned,
       COALESCE(o.return_at,(SELECT max(d.return_at) FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL)) AS end_date
@@ -140,7 +142,7 @@ export async function readPaymentContext(client: Database, id: number, options?:
     total_amount: total, paid_amount: paid, remaining: total === null || paid === null ? null : Math.max(total - paid, 0), ...(billing ? {billing, billing_base_total: baseTotal} : {}),
     settlement_total:settlementTotal,settlement_remaining:settlementTotal===null||paid===null?null:Math.max(settlementTotal-paid,0),all_returned:order.all_returned===true,payment_closed_at:order.draft_payload?.management_composer?.lifecycle?.payment_closure?.at,
     deposit_paid: depositPaid, deposit_refunded: depositRefunded, ...(depositOffset > 0 ? { deposit_offset: depositOffset } : {}), deposit_held: Math.max(depositPaid - depositRefunded - depositOffset, 0),
-    deposit_remaining:Math.max((money(order.deposit_amount)??0)-depositPaid,0),
+    deposit_amount:money(order.deposit_amount),deposit_remaining:Math.max((money(order.deposit_amount)??0)-depositPaid,0),
     rental_refundable:rentalRefundable,
     company_paid_amount: historyTotals?Number(historyTotals.company_paid):company.reduce((sum, row) => sum + Number(row.amount), 0), company_payment_count: historyTotals?Number(historyTotals.company_count):company.length,
     ...(options?{history_page:historyPage,history_pages:historyPages,history_total:historyTotal}:{}),

@@ -171,6 +171,7 @@ function ReturnForm({ id }: { id: string }) {
   const [fees, setFees] = useState<MobileReturnPreview | null>(null), [feeInput, setFeeInput] = useState<MobileReturnPreviewInput | null>(null), [feeSig, setFeeSig] = useState('');
   const [receipts, setReceipts] = useState<ReturnReceiptDraft[]>([]);
   const [rentalRefund, setRentalRefund] = useState<ReturnMoneyDraft | null>(null), [depositRefund, setDepositRefund] = useState<ReturnMoneyDraft | null>(null);
+  const [reviewedDeposit, setReviewedDeposit] = useState('');
   const [depositRefundTransfer, setDepositRefundTransfer] = useState<ReturnMoneyDraft | null>(null);
   const [deferredRecipient, setDeferredRecipient] = useState({ bank: '', recipientAccount: '', recipientName: '' });
   const [overpaymentPrompt, setOverpaymentPrompt] = useState<{ totalIncrease: number } | null>(null);
@@ -432,7 +433,8 @@ function ReturnForm({ id }: { id: string }) {
     ? 'STK cần 3–34 chữ/số hoặc dấu gạch nối; chấp nhận dấu chấm và khoảng trắng phân nhóm.' : '';
   const readyMoney = (row: ReturnMoneyDraft | ReturnReceiptDraft) => /^[1-9]\d{0,12}$/.test(row.amount)
     && (row.method === 'deposit_offset' ? depositOffsetAllowed : data?.accounts.some(account => account.method === row.method && String(account.id) === row.account));
-  const badSettlement = includedReceipts.some(row => !readyMoney(row))
+  const depositReviewKey = data?.depositWarning && (closes || depositOffsetTotal > 0) ? `${data.id}/${data.revision}/${data.depositWarning}/${depositHeld}` : '';
+  const badSettlement = Boolean(depositReviewKey && reviewedDeposit !== depositReviewKey) || includedReceipts.some(row => !readyMoney(row))
     || Boolean(rentalRefund && !readyMoney(rentalRefund))
     || Boolean(depositRefund && effectiveDepositHeld > 0 && (!depositRefundAllowed || !readyMoney(depositRefund) || depositRefundTransfer && !readyMoney(depositRefundTransfer)))
     || Boolean((refundDeferred || transferSelected) && recipientError)
@@ -726,6 +728,9 @@ function ReturnForm({ id }: { id: string }) {
           </Disclosure>
           <Card style={{ gap: 12 }}>
             <Text accessibilityRole="header" style={heading}>2. Thu phí và hoàn tiền</Text>
+            {!!data.depositWarning && <InfoBanner tone="warning" title="Đối chiếu tiền cọc" message={`${data.depositWarning} Nếu sai, sửa phiếu thu trước khi trả xe.`} />}
+            {!!depositReviewKey && <CheckboxField label="Đã kiểm tra chứng từ, cọc thực thu đúng với phiếu" checked={reviewedDeposit === depositReviewKey} disabled={locked}
+              onChange={checked => { setReviewedDeposit(checked ? depositReviewKey : ''); clearReview(); }} />}
             <Disclosure title="Hồ sơ cần kiểm tra khi trả xe">
               {contractReturnGuide(data.depositOffsetAllowed === false, estimates.some(row => row.estimate.early), estimates.some(row => row.estimate.late))
                 .map(item => <Text key={item} style={callout}>• {item}</Text>)}

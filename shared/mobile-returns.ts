@@ -18,7 +18,7 @@ export interface MobileReturnPreview {
 
 export interface MobileReturnPreparation {
   id:number;code:string;status:string;storeId:number;revision:string;
-  customerName?:string;activeItemCount?:number;
+  customerName?:string;activeItemCount?:number;depositWarning?:string;
   available:boolean;blockedReason:string|null;ownership:boolean;holdActive:boolean;completedFromHold:boolean;depositOffsetAllowed?:boolean;
   totalAmount:number|null;rentalPaid:number|null;rentalRemaining:number|null;depositHeld:number;rentalRefundable:number;
   items:{page:number;pages:number;total:number;rows:{
@@ -37,6 +37,7 @@ const time=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{
 const gate=(value:Record<string,unknown>)=>typeof value.available==='boolean'&&(value.blockedReason===null||text(value.blockedReason)&&value.blockedReason.length>0)&&value.available===(value.blockedReason===null);
 export function isMobileReturnPreparation(value:unknown):value is MobileReturnPreparation {
   if(!object(value)||!positive(value.id)||!positive(value.storeId)||!text(value.code)||!text(value.status)||!revision(value.revision)||!gate(value)||
+    (value.depositWarning!==undefined&&!text(value.depositWarning))||
     ![value.ownership,value.holdActive,value.completedFromHold].every(row=>typeof row==='boolean')||(value.depositOffsetAllowed!==undefined&&typeof value.depositOffsetAllowed!=='boolean')||!time(value.observedAt)||
     ![value.totalAmount,value.rentalPaid,value.rentalRemaining].every(row=>row===null||money(row))||!money(value.depositHeld)||!money(value.rentalRefundable))return false;
   if(value.available&&(!['renting','overdue','wait_payment'].includes(value.status)||value.totalAmount===null||value.rentalPaid===null||value.rentalRemaining===null))return false;

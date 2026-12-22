@@ -8,6 +8,8 @@ import type {ReceiptCorrectionInput,ReceiptCorrectionState,ReceiptReclassificati
 import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {depositReceiptSql} from './contract-deposits';
 import {ContractPaymentError,readPaymentContext} from './contract-payments';
+import {pendingReturnRefund} from '@/lib/management/return-refunds';
+import {depositDifference} from '@/lib/management/deposit-review';
 type DB=Pick<PoolClient,'query'>;
 const eligible=`t.status='approved' AND t.type IN ('in','addon') AND t.payment_method IS DISTINCT FROM 4 AND (${depositReceiptSql()} OR t.name IN ('order:rental_fees','order:payment')) AND NOT EXISTS(SELECT 1 FROM himoto.management_contract_payments p WHERE p.transaction_id=t.id AND p.renewal_payload IS NOT NULL)`;
 const money=(v:unknown)=>typeof v==='string'&&/^(0|[1-9]\d{0,12})$/.test(v);
@@ -17,7 +19,8 @@ function allowed(user:PermissionAccount){if(!canEditIssuedContract(user)&&!hasPe
 export function parseReceiptCorrection(body:unknown):ReceiptCorrectionInput {
  if(!body||typeof body!=='object'||Array.isArray(body))throw new ContractPaymentError('Thông tin sửa khoản thu không hợp lệ.');
  const v=body as ReceiptCorrectionInput;
- if(Object.keys(v).some(k=>!['request_id','revision','deposit_amount','reason','receipts'].includes(k))||typeof v.request_id!=='string'||!requestIdPattern.test(v.request_id)||typeof v.revision!=='string'||!revisionPattern.test(v.revision)||!money(v.deposit_amount)||typeof v.reason!=='string'||!v.reason.trim()||v.reason.trim().length>500||!Array.isArray(v.receipts))throw new ContractPaymentError('Kiểm tra số tiền cọc, phiên bản hợp đồng và lý do sửa.');
+ if(Object.keys(v).some(k=>!['request_id','revision','deposit_amount','confirmed_deposit_paid','reason','receipts'].includes(k))||typeof v.request_id!=='string'||!requestIdPattern.test(v.request_id)||typeof v.revision!=='string'||!revisionPattern.test(v.revision)||!money(v.deposit_amount)||typeof v.reason!=='string'||!v.reason.trim()||v.reason.trim().length>500||!Array.isArray(v.receipts))throw new ContractPaymentError('Kiểm tra số tiền cọc, phiên bản hợp đồng và lý do sửa.');
+ if(v.confirmed_deposit_paid!==undefined&&!money(v.confirmed_deposit_paid))throw new ContractPaymentError('Số cọc thực thu đã xác nhận không hợp lệ.');
  const ids=new Set<number>();
  for(const r of v.receipts){
   if(!r||typeof r!=='object'||Object.keys(r).some(k=>!['id','revision','deposit','paid_at','parts'].includes(k))||!Number.isSafeInteger(r.id)||r.id<=0||ids.has(r.id)||typeof r.revision!=='string'||!/^\d{1,20}$/.test(r.revision)||typeof r.deposit!=='boolean'||typeof r.paid_at!=='string'||!Array.isArray(r.parts)||!r.parts.length)throw new ContractPaymentError('Danh sách phiếu cần sửa không hợp lệ.');
@@ -82,7 +85,7 @@ export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAc
  if(rows.length!==input.receipts.length||rows.some(t=>requested.get(Number(t.id))?.revision!==t.revision))throw new ContractPaymentError('Danh sách phiếu thu vừa thay đổi. Tải lại trước khi sửa.',409);
  await ensureTelegramIdle(db,id);
  for(const r of input.receipts)for(const p of r.parts)if(p.account_id)await db.query(`SELECT id FROM himoto.${p.method==='cash'?'cash':'banks'} WHERE id=$1 FOR SHARE`,[p.account_id]);
- const context=await readPaymentContext(db,id);let delta=0,deposit=0;const inserted:number[]=[],before:unknown[]=[],after:unknown[]=[];
+ const context=await readPaymentContext(db,id);let delta=0,deposit=context.deposit_paid;const inserted:number[]=[],before:unknown[]=[],after:unknown[]=[];
  for(const t of rows){
   const r=requested.get(Number(t.id))!,old=context.history.find(h=>h.id===r.id)!;
   if(r.deposit!==old.deposit||Number(t.store_id)!==Number(o.store_id))throw new ContractPaymentError('Phiếu phải giữ đúng loại và cơ sở của hợp đồng.',409);
@@ -90,7 +93,7 @@ export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAc
   const paidAt=dateChanged?new Date(r.paid_at+':00+07:00'):t.created_at;
   if(dateChanged&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(r.paid_at)||!Number.isFinite(paidAt.getTime())||
     new Date(paidAt.getTime()+7*3600000).toISOString().slice(0,16)!==r.paid_at))throw new ContractPaymentError(`Phiếu #${r.id}: ngày giờ thu không hợp lệ.`);
-  const amount=r.parts.reduce((n,p)=>n+Number(p.amount),0);delta+=amount-Number(t.value);if(old.deposit)deposit+=amount;
+  const amount=r.parts.reduce((n,p)=>n+Number(p.amount),0);delta+=amount-Number(t.value);if(old.deposit)deposit+=amount-Number(t.value);
   const original={amount:String(t.value),method:old.payment_method||'cash',account_id:old.account_id||0};
   if(!dateChanged&&r.parts.length===1&&r.parts[0].amount===original.amount&&r.parts[0].method===original.method&&r.parts[0].account_id===original.account_id)continue;
   before.push(t);
@@ -103,11 +106,29 @@ export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAc
   after.push(r);
  }
  if(deposit>Number(input.deposit_amount)||deposit<context.deposit_refunded+(context.deposit_offset??0))throw new ContractPaymentError('Cọc đã thu không được vượt cọc hợp đồng hoặc thấp hơn cọc đã hoàn / đã khấu trừ.',409);
+ const agreementChanged=Number(input.deposit_amount)!==Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0);
+ if((agreementChanged||deposit!==context.deposit_paid)&&deposit<Number(input.deposit_amount)&&input.confirmed_deposit_paid!==String(deposit)){
+  throw new ContractPaymentError(`${depositDifference(Number(input.deposit_amount),deposit)} Xác nhận số thực thu hoặc sửa phiếu cọc trước khi lưu.`,409);
+ }
  if(!Number.isSafeInteger(Number(o.pid)+delta)||Number(o.pid)+delta<0||Number(o.pid)+delta>9999999999999)throw new ContractPaymentError('Tổng tiền đã thu không hợp lệ.',409);
- if(!before.length&&Number(input.deposit_amount)===Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0))throw new ContractPaymentError('Tiền cọc và khoản thu chưa thay đổi.');
- payload.management_composer={...composer,draft:{...composer.draft,deposit_amount:input.deposit_amount},receipt_corrections:[...history,{request_id:input.request_id,hash,at:new Date().toISOString(),actor_id:user.id,reason:input.reason,before_deposit:Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0),after_deposit:Number(input.deposit_amount),before,after,inserted_transaction_ids:inserted}]};
+ if(!before.length&&!agreementChanged)throw new ContractPaymentError('Tiền cọc và khoản thu chưa thay đổi.');
+ const last=Array.isArray(composer.return_settlements)?composer.return_settlements.at(-1):undefined;
+ const refreshPending=deposit!==context.deposit_paid&&context.all_returned&&last?.refund_deferred===true;
+ const audit={request_id:input.request_id,hash,at:new Date().toISOString(),actor_id:user.id,reason:input.reason,
+  before_deposit:Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0),after_deposit:Number(input.deposit_amount),
+  before_paid:context.deposit_paid,after_paid:deposit,confirmed_deposit_paid:input.confirmed_deposit_paid,
+  ...(refreshPending?{before_pending:last.refund_pending_amount}:{}),before,after,inserted_transaction_ids:inserted};
+ payload.management_composer={...composer,draft:{...composer.draft,deposit_amount:input.deposit_amount},receipt_corrections:[...history,audit]};
  const result=await db.query(`UPDATE himoto.orders SET first_deposit_amount=$2,additional_deposit_amount=0,pid=pid+$3,draft_payload=$4::json,contract_snapshot=NULL,updated_at=now() WHERE id=$1 RETURNING id`,[id,input.deposit_amount,delta,JSON.stringify(payload)]);
  if(result.rowCount!==1)throw new ContractPaymentError('Không đủ quyền sửa hợp đồng.',409);
+ if(refreshPending){
+  // Re-read after pid and receipts have both changed. A simultaneous rental
+  // correction, an earlier payout or an offset can also change the amount due.
+  const current=await readPaymentContext(db,id,{page:1,size:0});
+  last.refund_pending_amount=pendingReturnRefund(current.deposit_held,current.rental_refundable??0,current.remaining);
+  const saved=await db.query('UPDATE himoto.orders SET draft_payload=$2::json WHERE id=$1',[id,JSON.stringify(payload)]);
+  if(saved.rowCount!==1)throw new ContractPaymentError('Không cập nhật được số tiền chờ hoàn.',409);
+ }
  return readReceiptCorrections(db,id,user);
 }
 

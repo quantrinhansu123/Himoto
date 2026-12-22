@@ -711,7 +711,7 @@ function PaymentForm({
             value={money(data.depositHeld)}
             strong
           />
-          {!fromContractMenu && data.depositRemaining > 0 && (
+          {(!fromContractMenu || purpose === 'deposit_refund') && data.depositRemaining > 0 && (
             <KeyValueRow
               label="Cọc còn thiếu"
               value={money(data.depositRemaining)}

@@ -40,6 +40,7 @@ async function main(){
      CREATE TABLE ${schema}.customers(id bigint,deleted_at timestamptz);
      CREATE TABLE ${schema}.users(id bigint,name text);
      CREATE TABLE ${schema}.management_contract_notifications(order_id bigint,status text);
+     CREATE TABLE ${schema}.transactions(order_id bigint,status text,type text,name text,value bigint);
      CREATE TABLE ${schema}.management_contract_payments(order_id bigint,transaction_id bigint,renewal_payload jsonb);
      ALTER TABLE ${schema}.orders ENABLE ROW LEVEL SECURITY;
      CREATE POLICY branch_scope ON ${schema}.orders USING(himoto.access_store(store_id)) WITH CHECK(himoto.access_store(store_id));

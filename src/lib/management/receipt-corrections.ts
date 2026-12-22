@@ -8,7 +8,7 @@ export interface ReceiptCorrectionState {
  reclassifiable_receipt_ids:number[];
  balances:{deposit_held:number;rental_paid:number|null;remaining:number|null};
 }
-export interface ReceiptCorrectionInput {request_id:string;revision:string;deposit_amount:string;reason:string;receipts:EditableReceipt[]}
+export interface ReceiptCorrectionInput {request_id:string;revision:string;deposit_amount:string;confirmed_deposit_paid?:string;reason:string;receipts:EditableReceipt[]}
 export interface ReceiptReclassificationInput {
  operation:'reclassify';request_id:string;revision:string;receipt_id:number;receipt_revision:string;to:ReceiptKind;reason:string;
 }

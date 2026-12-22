@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 import type { SessionUser } from './management-session';
 import { hasPermission } from '@/lib/management/permissions';
 import { paymentAccounts } from '@/lib/management/contract-payments';
+import { depositDifference } from '@/lib/management/deposit-review';
 import { ContractPaymentError,readPaymentContext } from './contract-payments';
 import { ContractReturnError,loadContractReturnablePage } from './contract-returns';
 import { mobileFinanceId } from './mobile-finance';
@@ -23,12 +24,14 @@ export async function readMobileReturnPreparation(user:SessionUser,value:string,
       await client.query("SET LOCAL statement_timeout='20s'");await client.query("SET LOCAL lock_timeout='5s'");
       const context=await readPaymentContext(client,id,{page:1,size:0,asOf:Date.now()});
       const page=await loadContractReturnablePage(client,id,Number(rawPage));
+      const depositWarning=depositDifference(context.deposit_amount,context.deposit_paid);
       const blockedReason=context.status==='bad_debt'?'Nợ xấu cần bước thu hồi xe riêng, không ghi trả xe thông thường.'
         :!['renting','overdue','wait_payment'].includes(context.status)?'Trạng thái hợp đồng chưa cho phép ghi trả xe.'
         :page.total===0?'Hợp đồng không có dòng xe phù hợp để ghi nhận trả.'
         :!context.items.some(row=>row.return_at!==null)?'Không còn xe có hạn trả rõ ràng để ghi nhận trả.'
         :context.total_amount===null||context.paid_amount===null||context.remaining===null?'Số dư hợp đồng cần đối chiếu trước khi quyết toán trả xe.':null;
       const result:MobileReturnPreparation={id,code:context.code,status:context.status,storeId:context.store_id,revision:context.revision,
+        ...(depositWarning?{depositWarning}:{}),
         customerName:page.rows[0]?.customer_name.slice(0,4000)??'',activeItemCount:context.items.length,
         available:blockedReason===null,blockedReason,ownership:!!context.billing,holdActive:context.hold_active===true,completedFromHold:context.completed_from_hold===true,depositOffsetAllowed:context.company_paid_amount===0,
         totalAmount:context.total_amount,rentalPaid:context.paid_amount,rentalRemaining:context.remaining,depositHeld:context.deposit_held,rentalRefundable:context.rental_refundable??0,

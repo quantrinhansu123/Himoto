@@ -2,6 +2,16 @@ import type { ManagementRow } from '@/lib/management/types';
 import { usesLegacyOwnershipFees } from '@/lib/management/contract-overdue';
 import { formatValue } from '@/lib/management/table-utils';
 import { GPS_STATE_LABELS } from '@/lib/management/gps';
+import { depositDifference } from '@/lib/management/deposit-review';
+
+export function ContractDepositAmount({row}:{row:ManagementRow}){
+  const amount=formatValue(row.deposit_amount,'money');
+  if(row.status==='draft'||row.deposit_amount==null||row.deposit_paid==null)return <>{amount}</>;
+  const difference=depositDifference(Number(row.deposit_amount),Number(row.deposit_paid));
+  return difference?<span className="mg-monitoring-amount" title={difference}>
+    <strong>{amount}</strong><small>Đã thu {formatValue(row.deposit_paid,'money')}</small>
+  </span>:<>{amount}</>;
+}
 
 export function contractVehicleIds(row:ManagementRow):number[]{
   try{const vehicles=JSON.parse(String(row.vehicles_json||'[]'));return Array.isArray(vehicles)?[...new Set(vehicles.filter(vehicle=>!vehicle.completed_at).map(vehicle=>Number(vehicle.id)).filter(id=>Number.isSafeInteger(id)&&id>0))] as number[]:[];}catch{return [];}

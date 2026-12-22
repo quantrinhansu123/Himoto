@@ -11,6 +11,7 @@ import type { MobileContractDraft } from '@himoto/mobile-contract';
 import type { MobileContractEditInput } from '../../../shared/mobile-contract-edit';
 import { issuedContractStatuses } from '../../../shared/mobile-contract-edit';
 import { addRentalDays, rentalDayCount } from '../../../shared/rental-time';
+import { formatMoney } from '../../../shared/vietnam-format-money';
 import { useSession } from '@/providers/session';
 import { useTheme } from '@/theme';
 import { useContractEditWrite } from '@/hooks/use-contract-edit-write';
@@ -540,14 +541,17 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
             {step === 3 && (
               <>
                 <DraftSection title="Chi phí">
-                  {!printing && !profileOnly && !d.ownership && value.rental_type !== 'ownership' && value.rental_type !== 'ownership_cd' && (
+                  {!printing && !profileOnly && (
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                      <Button size="sm" equalWidth secondary label="Sửa tiền / ngày thuê" disabled={disabled} onPress={() => router.push({ pathname: '/rental-terms/[id]', params: { id } })} />
+                      {!d.ownership && value.rental_type !== 'ownership' && value.rental_type !== 'ownership_cd' &&
+                        <Button size="sm" equalWidth secondary label="Sửa tiền / ngày thuê" disabled={disabled} onPress={() => router.push({ pathname: '/rental-terms/[id]', params: { id } })} />}
                       {session?.user.permissions.some(p => p === 'contracts.draft' || p === 'finance.write') && (
                         <Button size="sm" equalWidth secondary label="Sửa phiếu thu đã ghi" disabled={disabled} onPress={() => router.push({ pathname: '/contract-correction/[kind]/[id]', params: { kind: 'receipts', id } })} />
                       )}
                     </View>
                   )}
+                  {!printing && !profileOnly && profile?.depositPaid != null && Number(d.deposit_amount) !== profile.depositPaid &&
+                    <Text style={muted}>Cọc hợp đồng {formatMoney(d.deposit_amount)}, đã thu {formatMoney(profile.depositPaid)}. Chọn “Sửa phiếu thu đã ghi” để đối chiếu tiền thực thu trước khi trả xe.</Text>}
                   <DraftFees {...props} composer editingIssued={!printing && !profileOnly} disabled={disabled || profileOnly} evidencePhotos={media('evidence')} />
                 </DraftSection>
               </>

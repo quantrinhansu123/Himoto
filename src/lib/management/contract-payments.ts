@@ -47,6 +47,7 @@ export interface PaymentContext {
   hold_active?:boolean;completed_from_hold?:boolean;
   total_amount: number | null; paid_amount: number | null; remaining: number | null;
   deposit_paid: number; deposit_refunded: number; deposit_offset?: number; deposit_held: number;
+  deposit_amount?: number | null;
   deposit_remaining?:number;
   rental_refundable?:number;
   company_paid_amount: number; company_payment_count: number;
