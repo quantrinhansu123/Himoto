@@ -65,7 +65,7 @@ export async function stagePhotoWindow(
   actor:number,signal:AbortSignal,progress:(active:number)=>void,put=putDraftPhoto,report?:ReportTransfer
 ) {
   const start=Date.now();
-  const loaded=new Map<string,number>();
+  const samples=new Map<string,Parameters<ReportTransfer>[0]>();
   const total=items.reduce((sum,item)=>sum+item.file.bytes,0);
   let active=items.length;
   progress(active);
@@ -75,9 +75,12 @@ export async function stagePhotoWindow(
         if(n)await new Promise(resolve=>setTimeout(resolve,600));
         try {
           if(await put(file,ticket,actor,row,signal,report ? sample=>{
-            loaded.set(file.photoId,sample.loaded);
-            const bytes=[...loaded.values()].reduce((n,v)=>n+v,0);
-            report({...sample,total,loaded:bytes,waiting:bytes>=total});
+            samples.set(file.photoId,sample);
+            const current=[...samples.values()];
+            const bytes=current.reduce((sum,s)=>sum+s.loaded,0);
+            report({total,loaded:bytes,waiting:bytes>=total,
+              speed:current.reduce((sum,s)=>sum+(s.waiting?0:s.speed),0),
+              slow:current.some(s=>s.slow)});
           }:undefined))return true;
         }
         catch { /* Safe to retry the same immutable private object. */ }

@@ -1,7 +1,7 @@
 import { withAccessRequest } from '@/lib/server/access-request';
 import { NextRequest, NextResponse } from 'next/server';
 import { himotoPool } from '@/lib/server/himoto-database';
-import { protectDatabaseRequest } from '@/lib/server/management-session';
+import { contractPhotoDraftKey, protectDatabaseRequest } from '@/lib/server/management-session';
 import { dataAccess } from '@/lib/server/access-context';
 import { copyContractCustomerPhotos } from '@/lib/server/contract-customer-photos';
 import { RecordPhotoError, parsePhotoTarget, readRecordPhotos } from '@/lib/server/record-photos';
@@ -20,7 +20,9 @@ async function GETHandler(request: NextRequest, { params }: { params: Promise<{ 
     let data = await readRecordPhotos(client, target.entity, target.id);
     if(target.entity==='vehicles' && !isAdminAccount(dataAccess.getStore())) data=data.filter(row=>!isVehicleDocumentSlot(row.slot));
     await client.query('COMMIT');
-    return NextResponse.json({ status: 'success', data }, { headers: { 'Cache-Control': 'private, no-store' } });
+    const draftKey=target.entity==='contracts' && request.nextUrl.searchParams.get('draft')==='1'
+      ? contractPhotoDraftKey(request,target.id) : undefined;
+    return NextResponse.json({ status: 'success', data, draftKey }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => {});
     if (error instanceof RecordPhotoError) return NextResponse.json({ status: 'error', message: error.message }, { status: error.status });

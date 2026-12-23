@@ -35,6 +35,14 @@ function sessionKey() {
 }
 function signature(body: string, key: string) { return createHmac('sha256', key).update(body).digest('base64url'); }
 
+/** The browser receives only a scoped key after the record access check.
+ * A fresh login or a different contract cannot decrypt an older local draft. */
+export function contractPhotoDraftKey(request:NextRequest,contract:number) {
+  const token=request.cookies.get(SESSION_COOKIE)?.value;
+  if(!token || !verifySession(token))return undefined;
+  return createHmac('sha256',sessionKey()).update(`himoto:photo-draft:v1:${contract}:${token}`).digest('hex');
+}
+
 export function signSession(id: number, key = sessionKey(), now = Date.now(),passwordVersion=0) {
   const body = Buffer.from(JSON.stringify({ id, expires: now + SESSION_SECONDS * 1000,...(passwordVersion?{password_version:passwordVersion}:{}) })).toString('base64url');
   return `${body}.${signature(body, key)}`;

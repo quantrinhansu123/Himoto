@@ -158,17 +158,29 @@ async function loadMedia(photo: TelegramAttachment, upload: boolean, lighter = f
   if (photo.mime_type !== 'video/mp4' && data.length > TELEGRAM_ALBUM_BYTES) throw new TelegramDeliveryError('PHOTO_SIZE', true);
   return { data, type: photo.mime_type === 'video/mp4' ? 'video/mp4' : 'image/jpeg', source_bytes: sourceBytes };
 }
+// Count albums only. Videos and one-photo messages are independent sends.
+function photoGroupSize(photos:TelegramAttachment[],start:number,upload:boolean) {
+  let n=0;
+  while(n<10 && start+n<photos.length && photos[start+n].mime_type!=='video/mp4') n++;
+  if(n<=5 || process.env.HIMOTO_SMALL_ALBUMS==='0')return n;
+  if(!upload && photos.slice(start,start+n).every(p=>p.telegram_file_id))return n;
+  return Math.ceil(n/2);
+}
+export function remainingAlbums(photos:TelegramAttachment[],offset:number,upload:boolean) {
+  let albums=0;
+  while(offset<photos.length){
+    const size=photoGroupSize(photos,offset,upload);
+    if(size>1)albums++;
+    offset+=size||1;
+  }
+  return albums;
+}
 /** Preserve attachment order, cap uploaded photo albums by bytes/count and upload each video separately. */
 export async function* telegramMediaBatches(photos: TelegramAttachment[], offset: number, deadline: number, upload = false, contract = false): AsyncGenerator<Media[]> {
   if (contract && process.env.HIMOTO_SMALL_ALBUMS !== '0') {
     // Prepare one bounded group ahead, never a video. Only the consumer issues
     // Telegram POSTs, in order, after persisting each preceding acknowledgement.
-    const sizeAt = (start:number) => {
-      let n=0;
-      while(n<10 && start+n<photos.length && photos[start+n].mime_type!=='video/mp4') n++;
-      if(!upload && n && photos.slice(start,start+n).every(p=>p.telegram_file_id)) return n;
-      return n>5 ? Math.ceil(n/2) : n;
-    };
+    const sizeAt = (start:number) => photoGroupSize(photos,start,upload);
     const prepare = async (start:number,count:number) => {
       try {
         requireTelegramTime(deadline,TELEGRAM_MEDIA_TIMEOUT_MS+25_000);

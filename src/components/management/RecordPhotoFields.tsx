@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState,type ReactNode } from 'react';
 import { Camera, ImagePlus, LoaderCircle, X } from 'lucide-react';
+import { openPhotoDraft, rememberPhotoReceipt } from '@/lib/management/photo-draft';
+import { releaseDraftPhoto } from '@/lib/management/record-photos';
 import { slowUplink } from '../../../shared/photo-transfer';
 import { PendingPhotos, PhotoEntity, PhotoSlot, SavedPhoto, deleteRecordPhoto, photoEndpoint, prepareRecordPhoto, saveRecordPhotos, uploadRecordMedia } from '@/lib/management/record-photos';
 import type { PhotoOcrController } from './usePhotoOcr';
@@ -52,16 +54,22 @@ export function PhotoField({ slot, file, savedUrl, disabled, onChange, onBusyCha
   </div>;
 }
 
-export function RecordPhotoFields({ entity, recordId, slots, value, onChange, disabled = false, onBusyChange, title = 'Ảnh hồ sơ', ocr,bulkImageLabel='Chọn nhiều ảnh',bulkPosition='top',compact=false,actions }: {
+export function RecordPhotoFields({ entity, recordId, slots, value, onChange, disabled = false, onBusyChange, title = 'Ảnh hồ sơ', ocr,bulkImageLabel='Chọn nhiều ảnh',bulkPosition='top',compact=false,actions,readOnly=false }: {
   entity: PhotoEntity; recordId?: number; slots: PhotoSlot[]; value: PendingPhotos; onChange: (value: PendingPhotos) => void;
-  disabled?: boolean; onBusyChange?: (busy: boolean) => void; title?: string; ocr?: PhotoOcrController;bulkImageLabel?:string;bulkPosition?:'top'|'bottom';compact?:boolean;actions?:ReactNode;
+  disabled?: boolean; onBusyChange?: (busy: boolean) => void; title?: string; ocr?: PhotoOcrController;bulkImageLabel?:string;bulkPosition?:'top'|'bottom';compact?:boolean;actions?:ReactNode;readOnly?:boolean;
 }) {
   const [saved, setSaved] = useState<SavedPhoto[]>([]), [error, setError] = useState(''), [retry, setRetry] = useState(0);
+  const section=entity==='contracts' && recordId && !readOnly ? slots.map(s=>s.key).sort().join('|') : '';
+  const activeKey=useRef('');
+  const vault=useRef<Awaited<ReturnType<typeof openPhotoDraft>>|null>(null);
+  const [keeping,setKeeping]=useState(0),[restoreCount,setRestoreCount]=useState(0);
+  const [storageError,setStorageError]=useState(false);
+  const latestChange=useRef(onChange);latestChange.current=onChange;
   const [savedReady,setSavedReady]=useState(!recordId||entity==='vehicles');
   const busySlots = useRef(new Set<string>());
   const latestValue = useRef(value); latestValue.current = value;
   const latestSaved = useRef(saved); latestSaved.current = saved;
-  const [preparing,setPreparing]=useState('');
+  const [preparing,setPreparing]=useState<{done:number;total:number}|null>(null);
   const [offline,setOffline]=useState(false);
   useEffect(()=>{
     const update=()=>setOffline(navigator.onLine===false);
@@ -98,25 +106,25 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
     if(disabled||batchBusy||busySlots.current.has('__signed')||!savedReady||!files.length)return;
     setError('');setBatchBusy(true);busySlots.current.add('__signed');onBusyChange?.(true);
     try{for(const [index,source] of files.entries()){
-      setPreparing(`Đang xử lý ảnh ${index+1}/${files.length}…`);
+      setPreparing({done:index,total:files.length});
       const file=await prepareRecordPhoto(source);
       const slot=nextSignedContractPhotoSlot([...latestSaved.current.map(photo=>photo.slot),...Object.keys(latestValue.current)]);
       const next={...latestValue.current,[slot]:file};latestValue.current=next;onChange(next);upload(slot,file);
     }}catch(cause){setError(cause instanceof Error?cause.message:'Không xử lý được ảnh hợp đồng.');}
-    finally{setPreparing('');setBatchBusy(false);busySlots.current.delete('__signed');onBusyChange?.(busySlots.current.size>0);}
+    finally{setPreparing(null);setBatchBusy(false);busySlots.current.delete('__signed');onBusyChange?.(busySlots.current.size>0);}
   }
   async function chooseForSlot(slot:string,files:File[]){
     if(isSignedContractPhoto(slot)){await chooseSignedPages(files);return;}
     if(disabled||batchBusy||!savedReady||!files.length)return;
     setError('');setBatchBusy(true);busySlots.current.add('__group');onBusyChange?.(true);
     try{for(const [index,source] of files.entries()){
-      setPreparing(`Đang xử lý ảnh ${index+1}/${files.length}…`);
+      setPreparing({done:index,total:files.length});
       const file=await prepareSlotPhoto(source,slot);
       const key=nextPhotoInGroup(slot,[...latestSaved.current.map(photo=>photo.slot),...Object.keys(latestValue.current)]);
       const next={...latestValue.current,[key]:file};latestValue.current=next;onChange(next);upload(key,file);
       if(key===photoBaseSlot(key))ocr?.read(key,file);
     }}catch(cause){setError(cause instanceof Error?cause.message:'Không xử lý được ảnh.');}
-    finally{setPreparing('');setBatchBusy(false);busySlots.current.delete('__group');onBusyChange?.(busySlots.current.size>0);}
+    finally{setPreparing(null);setBatchBusy(false);busySlots.current.delete('__group');onBusyChange?.(busySlots.current.size>0);}
   }
   async function chooseMany(files:File[],video:boolean) {
     if(disabled||batchBusy||!savedReady)return;
@@ -137,7 +145,7 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
     if(files.length>available.length){setError(`Còn ${available.length} ô ${video?'video':'ảnh'}. Chọn tối đa số tệp này.`);return;}
     setError('');setBatchBusy(true);busySlots.current.add('__batch');onBusyChange?.(true);
     try{for(let i=0;i<files.length;i++){
-      setPreparing(`Đang xử lý tệp ${i+1}/${files.length}…`);
+      setPreparing({done:i,total:files.length});
       const file=await(video?prepareRecordVideo(files[i]):prepareSlotPhoto(files[i],available[i].key));
       let slot=available[i].key;
       const qrSlot=!video&&compact?slots.find(item=>/^return-[1-9]\d*-document-2$/.test(item.key))?.key:undefined;
@@ -153,10 +161,12 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
       }
       const next={...latestValue.current,[slot]:file};latestValue.current=next;onChange(next);upload(slot,file);
     }}catch(cause){setError(cause instanceof Error?cause.message:'Không xử lý được tệp.');}
-    finally{setPreparing('');setBatchBusy(false);busySlots.current.delete('__batch');onBusyChange?.(busySlots.current.size>0);}
+    finally{setPreparing(null);setBatchBusy(false);busySlots.current.delete('__batch');onBusyChange?.(busySlots.current.size>0);}
   }
   function applySlot(slot: string, file?: File) {
-    const hadPending = Boolean(latestValue.current[slot]);
+    const old=latestValue.current[slot];
+    const hadPending = Boolean(old);
+    if(old&&old!==file)void releaseDraftPhoto(old);
     const next = { ...latestValue.current };
     if (file) { next[slot] = file; upload(slot, file); ocr?.read(slot, file); }
     else {
@@ -171,28 +181,88 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
       setSaved(current => current.filter(photo => photo.slot !== slot));
     }).catch(cause => { setError(cause instanceof Error ? cause.message : 'Không xóa được ảnh.'); });
   }
-  function upload(slot: string, file: File, retry = false) {
+  function upload(slot: string, file: File, retry = false, restored=false) {
+    if(!restored&&!retry&&vault.current&&file.type==='image/jpeg'){
+      setKeeping(n=>n+1);
+      void vault.current.keep(slot,file,latestSaved.current)
+        .catch(()=>setStorageError(true)).finally(()=>setKeeping(n=>n-1));
+    }
     setUploadStates(current => ({ ...current, [slot]: { loading: true } }));
     void uploadRecordMedia(file, retry, { onProgress: progress => {
       if (latestValue.current[slot] === file) setUploadStates(current => ({ ...current, [slot]: { loading: true,
         percent:progress.percent,message:file.type.startsWith('image/')?progress.message:`${progress.message}${progress.percent === undefined ? '…' : ` · ${progress.percent}%`}` } }));
-    } }).then(() => {
+    } }).then(async receipt => {
+      if(file.type==='image/jpeg' && 'public_id' in receipt && !('resource_type' in receipt))
+        await rememberPhotoReceipt(file,receipt)?.catch(()=>setStorageError(true));
       if (latestValue.current[slot] === file) setUploadStates(current => ({ ...current, [slot]: { loading: false } }));
     }).catch(cause => {
       if (latestValue.current[slot] === file) setUploadStates(current => ({ ...current, [slot]: { loading: false, error: cause instanceof Error ? cause.message : 'Không tải được ảnh.' } }));
     });
   }
+  const uploadRef=useRef(upload);uploadRef.current=upload;
+  const stateRef=useRef(uploadStates);stateRef.current=uploadStates;
+  useEffect(()=>{
+    const controller=new AbortController();
+    let checking=false;
+    const resume=async()=>{
+      if(checking||!section||!recordId||!activeKey.current||!Object.values(stateRef.current).some(s=>s.error))return;
+      checking=true;
+      try{
+        // A different login may have taken over this browser while the tab was offline.
+        const response=await fetch(photoEndpoint(entity,recordId)+'?draft=1',{signal:controller.signal,cache:'no-store'});
+        const result=await response.json();
+        if(controller.signal.aborted)return;
+        if(!response.ok||!result.draftKey||result.draftKey!==activeKey.current){
+          setError('Phiên đăng nhập đã thay đổi. Mở lại hồ sơ để kiểm tra ảnh.');return;
+        }
+        for(const [key,state] of Object.entries(stateRef.current)){
+          const file=latestValue.current[key];
+          if(file?.type==='image/jpeg' && state.error && !state.loading)uploadRef.current(key,file,true);
+        }
+      }catch{ /* The user can still retry manually if the connection drops again. */ }
+      finally{checking=false;}
+    };
+    window.addEventListener('online',resume);
+    return ()=>{controller.abort();window.removeEventListener('online',resume);};
+  },[entity,recordId,section]);
   useEffect(() => {
+    vault.current=null;activeKey.current='';
+    setStorageError(false);setRestoreCount(0);
     setSaved([]); setError('');setSavedReady(!recordId||entity==='vehicles');
     if (!recordId) return;
     const controller = new AbortController();
-    fetch(photoEndpoint(entity, recordId), { signal: controller.signal, cache: 'no-store' }).then(async response => {
+    fetch(photoEndpoint(entity, recordId)+(section?'?draft=1':''), { signal: controller.signal, cache: 'no-store' }).then(async response => {
       const result = await response.json();
       if (!response.ok || result.status !== 'success') throw new Error(result.message || 'Không tải được ảnh đã lưu.');
-      if (!controller.signal.aborted) {setSaved(result.data);setSavedReady(true);}
+      if(controller.signal.aborted)return;
+      setSaved(result.data);
+      if(section){
+        try{
+          const draft=await openPhotoDraft(result.draftKey,section);
+          const recovered=await draft.restore(result.data);
+          if(controller.signal.aborted)return;
+          vault.current=draft;activeKey.current=result.draftKey;
+          const next={...latestValue.current};
+          let count=0;
+          for(const item of recovered){
+            if(next[item.slot])continue;
+            next[item.slot]=item.file;
+            count++;
+          }
+          if(count){
+            latestValue.current=next;
+            latestChange.current(next);
+            setRestoreCount(count);
+            for(const item of recovered){
+              if(next[item.slot]===item.file)uploadRef.current(item.slot,item.file,false,true);
+            }
+          }
+        }catch{if(!controller.signal.aborted)setStorageError(true);}
+      }
+      if(!controller.signal.aborted)setSavedReady(true);
     }).catch(cause => { if (!controller.signal.aborted) { setError(cause instanceof Error ? cause.message : 'Không tải được ảnh đã lưu.'); setSavedReady(false); } });
     return () => controller.abort();
-  }, [entity, recordId, retry]);
+  }, [entity, recordId, retry, section]);
   const occupied=slots.filter(slot=>value[slot.key]||saved.some(photo=>photo.slot===slot.key));
   const pendingImages=Object.entries(value).filter(([key,file])=>file && !isVideoSlot(key) && uploadStates[key]);
   const confirmed=pendingImages.filter(([key])=>!uploadStates[key].loading&&!uploadStates[key].error).length;
@@ -219,11 +289,18 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
     }}>{tab==='quick'?'Tải nhanh / Hàng loạt':'Tải ảnh chi tiết'}</button>)}</div>}
     {compact?<div role="tabpanel" id={`${tabId}-quick-panel`} aria-labelledby={`${tabId}-quick`} hidden={uploadTab!=='quick'} tabIndex={0}>{toolbar}</div>:bulkPosition==='top'&&toolbar}
     {actions}
-    {!!preparing&&<p role="status">{preparing}</p>}
+    {preparing&&<div role="status" className="mg-photo-transfer">
+      <strong>Đang xử lý tệp {preparing.done+1}/{preparing.total} · {Math.round(100*preparing.done/preparing.total)}% đã xử lý</strong>
+      <progress aria-label="Tiến độ xử lý tệp" max={preparing.total} value={preparing.done}/>
+    </div>}
     {totalBytes>0&&<div className="mg-photo-transfer" role="status">
-      <strong>Kho ảnh đã nhận {confirmed}/{pendingImages.length} ảnh</strong>
+      <strong>Kho ảnh đã nhận {confirmed}/{pendingImages.length} ảnh · Đã chuyển {Math.min(100,Math.floor(100*transferred/totalBytes))}% dung lượng</strong>
       <progress aria-label="Dung lượng ảnh đã truyền" max={totalBytes} value={Math.min(totalBytes,transferred)}/>
-      {offline&&confirmed<pendingImages.length&&<small role="alert">Đang mất mạng. Giữ màn hình này và thử lại ảnh lỗi khi có kết nối.</small>}
+      {section&&!!restoreCount&&<small>Đã khôi phục {restoreCount} ảnh từ bản nháp. Kiểm tra trước khi bấm lưu.</small>}
+      {section&&storageError&&<small role="alert">Trình duyệt chưa giữ được bản nháp ảnh. Giữ tab này mở đến khi lưu xong.</small>}
+      {section&&!storageError&&<small>{keeping?'Đang lưu bản nháp ảnh trên máy…':'Đã giữ bản nháp ảnh trên trình duyệt trong 24 giờ, dùng lại trong cùng phiên đăng nhập.'}</small>}
+      {entity==='contracts'&&!recordId&&<small>Hợp đồng chưa có mã. Hãy lưu nháp trước khi đóng tab.</small>}
+      {offline&&confirmed<pendingImages.length&&<small role="alert">Đang mất mạng. {section&&!storageError?'Hệ thống sẽ thử lại ảnh lỗi khi có kết nối.':'Giữ tab mở và thử lại khi có mạng.'}</small>}
       {active.map((state,i)=><small key={i}>{state.message}</small>)}
       {!!failed.length&&<div role="alert">{failed.length} ảnh chưa tải được. Giữ form và kiểm tra mạng.
         <button type="button" className="mg-button" disabled={disabled||batchBusy||offline} onClick={()=>{for(const [key,file] of failed)upload(key,file,true);}}>Thử lại ảnh lỗi</button>
@@ -284,7 +361,7 @@ export function SavedRecordPhotos({ entity, recordId, slots, title,onPendingChan
       }}>{busy ? 'Đang lưu tệp…' : saveLabel}</button>
     </div>;
   return <div className={`mg-saved-photos${compact?' is-compact':''}`}>
-    <RecordPhotoFields key={version} entity={entity} recordId={recordId} slots={slots} title={title} value={photos} onChange={value => { setPhotos(value); setMessage(''); }} disabled={busy||readOnly} onBusyChange={setProcessing} bulkImageLabel={bulkImageLabel} bulkPosition={bulkPosition} compact={compact} actions={compact?commit:undefined}/>
+    <RecordPhotoFields key={`${entity}-${recordId}-${version}`} readOnly={readOnly} entity={entity} recordId={recordId} slots={slots} title={title} value={photos} onChange={value => { setPhotos(value); setMessage(''); }} disabled={busy||readOnly} onBusyChange={setProcessing} bulkImageLabel={bulkImageLabel} bulkPosition={bulkPosition} compact={compact} actions={compact?commit:undefined}/>
     {!compact&&commit}
     {error && <p className="mg-field-error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}
   </div>;

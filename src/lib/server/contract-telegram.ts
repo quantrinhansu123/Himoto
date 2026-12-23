@@ -69,6 +69,14 @@ function editableSummary(notice:{event_type:ContractEventType;payload:Notificati
   const text=contractNotificationText(notice.event_type,snapshot,telegramTimestamp(notice.sent_at));
   return text!==historyText(notice)?{text,snapshot,target,messageId:ids.at(-1)!}:null;
 }
+function deliveryBatch(step?:{outcome?:string;media_count?:number;album_index?:number;album_total?:number}){
+  const sending=step?.outcome==='media_sending';
+  return {
+    delivery_batch_count:sending?Number(step.media_count)||0:0,
+    delivery_album_index:sending?Number(step.album_index)||0:0,
+    delivery_album_total:sending?Number(step.album_total)||0:0,
+  };
+}
 // Same scoped session, vehicle contract filter and cross-store grant as the full review.
 // Never return chat IDs, message IDs, payloads or media URLs on the polling path.
 export async function readDeliveryProgress(db:Database,id:number,user:PermissionAccount) {
@@ -85,7 +93,7 @@ export async function readDeliveryProgress(db:Database,id:number,user:Permission
     notice_id:row.notice_id,status:row.status,delivery_message_count:row.delivery_message_count,
     delivery_updated_at:telegramTimestamp(row.step?.at) || telegramTimestamp(row.created_at) || null,
     delivery_retry_at:row.status==='pending' && row.step?.outcome==='delivery_retry_scheduled' ? telegramTimestamp(row.step.retry_at) : null,
-    delivery_batch_count:row.step?.outcome==='media_sending' ? Number(row.step.media_count)||0 : 0,
+    ...deliveryBatch(row.step),
   }))};
 }
 
@@ -210,7 +218,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
       ...(updateSummary?{can_update_summary:true}:{}),
       ...(!writable?{permission_error:telegramBranchError}:{}),
       delivery_contract_code:latest?.payload?.code,
-      delivery_batch_count:progress?.outcome==='media_sending'?Number(progress.media_count)||0:0,
+      ...deliveryBatch(progress),
       delivery_started_at:latest?.delivery_target?.started_at||telegramTimestamp(latest?.created_at)||null,delivery_updated_at:progress?.at||latest?.delivery_target?.started_at||null,
       delivery_retry_at:latest?.status==='pending'&&progress?.outcome==='delivery_retry_scheduled'?progress.retry_at:null,
       can_resume:writable&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&Boolean(latest&&canResumeNotice(latest)),

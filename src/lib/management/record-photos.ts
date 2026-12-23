@@ -23,6 +23,16 @@ import { MAX_VIDEO_BYTES, normalizeVideoFile } from './video-media';
 export const isVideoSlot = (slot:string) => /-video-[1-3]$/.test(slot);
 export interface CloudUploadReceipt { public_id: string; version: number; signature: string; resource_type?: 'video' }
 const uploads = new WeakMap<File, { id: string; promise: Promise<CloudUploadReceipt> }>();
+// Bind draft operations to the actual File, never a slot that a user can replace.
+const draftCleanup=new WeakMap<File,()=>Promise<void>>();
+export function trackDraftPhoto(file:File,cleanup:()=>Promise<void>,receipt?:CloudUploadReceipt){
+  draftCleanup.set(file,cleanup);
+  if(receipt)uploads.set(file,{id:receipt.public_id.split('/').at(-1)!,promise:Promise.resolve(receipt)});
+}
+export async function releaseDraftPhoto(file:File){
+  const cleanup=draftCleanup.get(file);
+  if(cleanup){draftCleanup.delete(file);await cleanup().catch(()=>{});}
+}
 let cachedCloudFlyPhotoProvider = false;
 const PHOTO_UPLOAD_LIMIT = 2;
 let activePhotoUploads = 0;
@@ -145,6 +155,7 @@ export async function saveRecordPhotos(entity: PhotoEntity, id: number, photos: 
     const saved: SavedPhoto[] = Array.isArray(result?.data) ? result.data : [];
     if (!response.ok || result?.status !== 'success' || entries.some(([slot]) => !saved.some(photo => photo.slot === slot))) throw new Error(retry);
   }, 30_000, retry);
+  await Promise.all(entries.map(([,file])=>releaseDraftPhoto(file)));
 }
 
 export async function prepareRecordVideo(file:File):Promise<File> {

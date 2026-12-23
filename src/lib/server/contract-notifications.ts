@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { ownerDatabase } from './himoto-database';
 import { openIntegrationSecret } from './integration-secrets';
-import { telegramCall, telegramMediaBatches, canUploadRejectedTelegramMedia, canReplaceRejectedTelegramFile, requireTelegramTime, TelegramContinuation, TelegramDeliveryError, TELEGRAM_DISPATCH_BUDGET_MS, TELEGRAM_MEDIA_TIMEOUT_MS, TELEGRAM_TEXT_TIMEOUT_MS, TELEGRAM_VIDEO_TIMEOUT_MS, type Media,type TelegramMediaReceipt } from './telegram-delivery';
+import { telegramCall, telegramMediaBatches, remainingAlbums, canUploadRejectedTelegramMedia, canReplaceRejectedTelegramFile, requireTelegramTime, TelegramContinuation, TelegramDeliveryError, TELEGRAM_DISPATCH_BUDGET_MS, TELEGRAM_MEDIA_TIMEOUT_MS, TELEGRAM_TEXT_TIMEOUT_MS, TELEGRAM_VIDEO_TIMEOUT_MS, type Media,type TelegramMediaReceipt } from './telegram-delivery';
 import { cachedTelegramMedia,rememberTelegramMedia,forgetTelegramMedia } from './telegram-media-cache';
 import { copyContractCustomerPhotos } from './contract-customer-photos';
 import { CONTRACT_TELEGRAM_ROUTE_SQL } from './contract-telegram-routing';
@@ -95,7 +95,13 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
       // The footer clock is when this message is delivered, not when the row was queued.
       const text=contractNotificationText(row.event_type,payload,new Date().toISOString());
       const upload=Array.isArray(row.delivery_review)&&row.delivery_review.some((review: {outcome?:string}) => ['media_upload_fallback','media_file_fallback','resume_remaining'].includes(review.outcome||''));
-      const sendBatch=async(batch:Media[])=>{
+      let albums=Array.isArray(row.delivery_review) ? row.delivery_review.filter((step:{outcome?:string;media_count?:number})=>
+        step.outcome==='media_received' && Number(step.media_count)>1).length : 0;
+      const sendBatch=async(batch:Media[],fallback=false)=>{
+        const album=row.order_id!=null && batch.length>1 ? {
+          album_index:albums+1,
+          album_total:albums+1+remainingAlbums(photos,ids.length+batch.length,upload||fallback),
+        } : {};
         const video=batch.length===1&&batch[0].type==='video/mp4';
         const started=Date.now(),offset=ids.length,bytes=batch.reduce((sum,file)=>sum+(file.data?.length||0),0);
         requireTelegramTime(deadline,video?TELEGRAM_VIDEO_TIMEOUT_MS:TELEGRAM_MEDIA_TIMEOUT_MS);
@@ -105,7 +111,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         await database.query(targetSaved
           ?"UPDATE himoto.management_contract_notifications SET error_code='DELIVERY_IN_FLIGHT',delivery_review=delivery_review||$2::jsonb WHERE id=$1"
           :"UPDATE himoto.management_contract_notifications SET delivery_target=COALESCE(delivery_target,$3::jsonb),error_code='DELIVERY_IN_FLIGHT',delivery_review=delivery_review||$2::jsonb WHERE id=$1",
-          targetSaved?[row.id,JSON.stringify([{outcome:'media_sending',at:new Date().toISOString(),media_offset:offset,media_count:batch.length,upload_bytes:bytes}])]:[row.id,JSON.stringify([{outcome:'media_sending',at:new Date().toISOString(),media_offset:offset,media_count:batch.length,upload_bytes:bytes}]),initialTarget]);
+          targetSaved?[row.id,JSON.stringify([{outcome:'media_sending',at:new Date().toISOString(),media_offset:offset,media_count:batch.length,upload_bytes:bytes,...album}])]:[row.id,JSON.stringify([{outcome:'media_sending',at:new Date().toISOString(),media_offset:offset,media_count:batch.length,upload_bytes:bytes,...album}]),initialTarget]);
         targetSaved=true;
         contacted=true;
         const acceptedMedia:(TelegramMediaReceipt|null)[]=[];
@@ -126,6 +132,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         await database.query("UPDATE himoto.management_contract_notifications SET message_ids=$2,error_code='DELIVERY_CONTINUE',delivery_review=delivery_review||$3::jsonb WHERE id=$1",
           [row.id,JSON.stringify(ids),JSON.stringify([{outcome:'media_received',at:new Date().toISOString(),media_offset:offset,media_count:batch.length,
             duration_ms:Date.now()-started,source_bytes:preparedBytes,upload_bytes:bytes,cached_media:batch.filter(file=>file.file_id).length}])]);
+        if(batch.length>1)albums++;
         reusedMedia+=batch.filter(file=>file.file_id).length;
         sourceBytes+=preparedBytes;uploadedBytes+=bytes;
         // Persist acknowledged IDs first. Cache bookkeeping never makes a successful POST replayable.
@@ -144,7 +151,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
             [row.id,JSON.stringify([{outcome:replaceFiles?'media_file_fallback':'media_upload_fallback',at:new Date().toISOString(),error_code:failure.message,description:failure.description,method:failure.method,media_offset:ids.length,media_count:batch.length}])]);
           const remaining=photos.slice(ids.length,ids.length+batch.length);
           // Download the rejected batch, split uploads by bytes, checkpoint each accepted part.
-          for await(const files of telegramMediaBatches(remaining,0,deadline,true,row.order_id!=null))await sendBatch(files);
+          for await(const files of telegramMediaBatches(remaining,0,deadline,true,row.order_id!=null))await sendBatch(files,true);
         }
       }
       // One closing message follows every photo/video, never between albums.

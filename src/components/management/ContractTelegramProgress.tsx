@@ -1,4 +1,4 @@
-import type { ContractTelegramEvent } from '@/lib/management/contract-telegram';
+import { deliveryAlbumLabel, type ContractTelegramEvent } from '@/lib/management/contract-telegram';
 
 function clock(value?:string|null) {
   const date=value?new Date(value):null;
@@ -22,6 +22,7 @@ export function ContractTelegramProgress({event}:{event:ContractTelegramEvent}) 
     <strong>{title}{time?` · ${time}`:''}</strong>
     <p>{active||sent||stopped?`${received}/${total} tệp đã được Telegram xác nhận`:`${total} ảnh/video đã lưu trong hồ sơ`}{sent?' · Nội dung đã gửi':active&&received===total?' · Đang chờ xác nhận nội dung':''}.</p>
     {(active||sent||stopped)&&<progress aria-label="Tiến độ gửi tệp và nội dung Telegram" max={total+1} value={sent?total+1:received}/>}
+    {!retry&&deliveryAlbumLabel(event)&&<p>{deliveryAlbumLabel(event)}</p>}
     {active&&!retry&&!!event.delivery_batch_count&&<p>Đang chờ Telegram xác nhận {event.delivery_batch_count} tệp tiếp theo.</p>}
     {retry&&<p>Tự gửi tiếp sau {clock(event.delivery_retry_at)}. Anh/chị có thể đóng cửa sổ này.</p>}
     {event.status==='unknown'&&<p>Lượt gửi đã dừng do mất phản hồi. Chờ thêm sẽ không tự gửi lại. Hồ sơ và ảnh vẫn được giữ đầy đủ; đối chiếu nhóm trước khi xử lý bên dưới.</p>}

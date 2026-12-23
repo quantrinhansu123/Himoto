@@ -20,6 +20,7 @@ export interface ContractTelegramEvent {
   can_update_summary?:boolean;
   delivery_contract_code?:string;
   delivery_batch_count?:number;
+  delivery_album_index?:number;delivery_album_total?:number;
   delivery_started_at?:string|null;delivery_updated_at?:string|null;delivery_retry_at?:string|null;
   destination_label?:string;
   renewal_receipt_ids?:number[];
@@ -39,14 +40,21 @@ export interface DeliveryUpdate {
   delivery_updated_at: string | null;
   delivery_retry_at: string | null;
   delivery_batch_count: number;
+  delivery_album_index?:number;delivery_album_total?:number;
 }
 export interface DeliverySnapshot { active: DeliveryUpdate[] }
 export function isDeliverySnapshot(value: unknown): value is DeliverySnapshot {
   const active = (value as DeliverySnapshot | null)?.active;
   return Array.isArray(active) && active.every(item => item && typeof item.notice_id === 'string'
     && ['pending','sending'].includes(item.status)
-    && [item.delivery_message_count,item.delivery_batch_count].every(n => Number.isSafeInteger(n) && n >= 0)
+    && [item.delivery_message_count,item.delivery_batch_count,item.delivery_album_index??0,item.delivery_album_total??0].every(n => Number.isSafeInteger(n) && n >= 0)
     && [item.delivery_updated_at,item.delivery_retry_at].every(s => s === null || typeof s === 'string' && Number.isFinite(Date.parse(s))));
+}
+export function deliveryAlbumLabel(event:ContractTelegramEvent) {
+  const index=event.delivery_album_index,total=event.delivery_album_total;
+  if(event.status!=='sending' || !index || !total || index>total || (event.delivery_batch_count??0)<2)return '';
+  // The remaining plan can change if a large album splits by bytes or a cached file is rejected.
+  return `Đang gửi album ${index}/${total}${index<total?' (dự kiến)':''}`;
 }
 export function trackingDelivery(state?: ContractTelegramState | null) {
   return !!state?.events.some(e => e.notice_id && (e.status === 'pending' || e.status === 'sending'))

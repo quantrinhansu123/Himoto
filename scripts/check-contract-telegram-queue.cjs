@@ -31,7 +31,7 @@ async function run(){
     const initial=await progress();
     assert(shared.isDeliverySnapshot(initial));
     assert.equal(initial.active[0].notice_id,noticeId);
-    assert.deepEqual(Object.keys(initial.active[0]).sort(),['delivery_batch_count','delivery_message_count','delivery_retry_at','delivery_updated_at','notice_id','status']);
+    assert.deepEqual(Object.keys(initial.active[0]).sort(),['delivery_album_index','delivery_album_total','delivery_batch_count','delivery_message_count','delivery_retry_at','delivery_updated_at','notice_id','status']);
     await assert.rejects(()=>progress(2),e=>e.status===404);
     const pending=()=>server('contract-telegram-pending').readPendingContractTelegram(db,7);
     assert.equal((await pending()).total,1);
@@ -56,6 +56,10 @@ async function run(){
     };
     delivery.telegramCall=async(token,method,body,send,count=1)=>{
       if(method==='sendMediaGroup' && failure!=='uncertain'){
+        const current=(await progress()).active[0],album=calls.length+1;
+        assert.equal(current.delivery_album_index,album);
+        assert.equal(current.delivery_album_total,4);
+        assert(shared.deliveryAlbumLabel(current).includes(`album ${album}/4`));
         for(let i=0;i<count;i++)assert.equal(Buffer.from(await body.get(`photo${i}`).arrayBuffer()).at(-1),next+1+i);
       }
       calls.push([method,count]);

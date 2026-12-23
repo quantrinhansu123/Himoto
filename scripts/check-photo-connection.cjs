@@ -44,6 +44,12 @@ async function run(){
     await assert.rejects(cancelled);
     t+=92000;
     assert.equal(u.initialPhotoWindow(240000),2);
+    const buffered=helpers.transferPhoto('https://fixture.invalid',{method:'PUT'},65536,s=>samples.push(s));
+    x.upload.onprogress({loaded:65536,total:65536});
+    t+=29000;
+    x.status=200;x.responseText='{}';x.onload();
+    assert((await buffered).ok);
+    assert.equal(u.initialPhotoWindow(240000),1);
   }finally{Date.now=oldNow;delete global.XMLHttpRequest;}
   const ctrl=new AbortController();
   let release,delivered=0;

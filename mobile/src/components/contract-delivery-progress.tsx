@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { View, Text } from 'react-native';
+import { deliveryAlbumLabel } from '../../../shared/contract-telegram';
 import type { ContractTelegramEvent } from '../../../shared/mobile-telegram';
 import { dateTime, useTheme } from '@/theme';
 
@@ -35,6 +36,7 @@ export function ContractDeliveryProgress({event}:{event:ContractTelegramEvent}) 
     <Text accessibilityLiveRegion="polite" style={{color:slow?theme.warning:theme.muted,fontSize:13.5,lineHeight:20}}>
     {total?`Telegram đã nhận ${done}/${total} tệp · ${label}`:label}
   </Text>
+    {!retry&&!!deliveryAlbumLabel(event)&&<Text style={{color:theme.text,fontSize:14,fontWeight:'600'}}>{deliveryAlbumLabel(event)}</Text>}
     {active&&<Text style={{color:theme.muted,fontSize:13}}>Máy chủ tiếp tục gửi khi bạn đóng màn hình. Không cần bấm làm mới.</Text>}
   </View>;
 }

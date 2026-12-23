@@ -108,7 +108,7 @@ export function ContractPhotoSave({
   const remainingVideos = documents.videos.filter((v) => v.savedTo !== contractId);
 
   const [busy, setBusy] = useState(true);
-  const [meter,setMeter]=useState<{done:number;total:number;transfer?:TransferSample}>({done:0,total:0});
+  const [meter,setMeter]=useState<{done:number;total:number;transfer?:TransferSample;bytePercent?:number}>({done:0,total:0});
   const [progress, setProgress] = useState('Đang lưu ảnh & video vào hợp đồng…');
   const [error, setError] = useState('');
   const [retryNotice,setRetryNotice]=useState('');
@@ -181,15 +181,18 @@ export function ContractPhotoSave({
       const totalFiles = pendingPhotos.length + pendingVideos.length;
       let doneCount = 0;
       let concurrency=initialPhotoWindow(pendingPhotos[0]?.photo.size || 0);
-      const report=(sample:TransferSample)=>{
-        if(current())setMeter({done:doneCount,total:pendingPhotos.length,transfer:sample});
+      const totalBytes=pendingPhotos.reduce((sum,row)=>sum+row.photo.size,0);
+      let storedBytes=0;
+      const report=(sample?:TransferSample)=>{
+        const bytes=storedBytes+(sample?.loaded??0);
+        if(current())setMeter({done:doneCount,total:pendingPhotos.length,transfer:sample,
+          bytePercent:totalBytes>0 ? Math.min(100,Math.floor(100*bytes/totalBytes)) : undefined});
       };
-      setMeter({done:0,total:pendingPhotos.length});
       const deferred:string[]=[];
       const showProgress=(active:number)=>{
         if(!current())return;
         const waiting=Math.max(0,pendingPhotos.length-doneCount-active-deferred.length);
-        if(!active)setMeter({done:doneCount,total:pendingPhotos.length});
+        if(!active)report();
         setProgress(`Đã lưu ${doneCount}/${pendingPhotos.length} ảnh${active ? ` · Đang tải ${active}` : ''}${waiting ? ` · Chờ ${waiting}` : ''}${deferred.length?` · Thử lại ${deferred.length}`:''}`);
       };
       showProgress(0);
@@ -230,7 +233,7 @@ export function ContractPhotoSave({
           if(work&&local&&receipt?.current&&receipt.sha256===local.sha256&&receipt.bytes===local.bytes){
             await work.recoverPhoto(row.id,info,receipt,deferred);
             if(current())docs.current.markSaved(row.id,contractId);
-            index++;doneCount++;showProgress(0);
+            storedBytes+=row.photo.size;index++;doneCount++;showProgress(0);
             continue;
           }
           if(info.photo&&(approvedReplacement.current?.photoId!==row.id||approvedReplacement.current.revision!==info.photo.revision)){
@@ -245,7 +248,7 @@ export function ContractPhotoSave({
               if(!file)break;
               group.push({row:batch[i],review:reviews[i].review,...file});
             }
-            const staged=await stagePhotoWindow(group,scope.userId,controller.signal,showProgress,undefined,report);
+            const staged=await stagePhotoWindow(group,scope.userId,controller.signal,active=>{if(active)showProgress(active);},undefined,report);
             if(!current())return;
             concurrency=staged.window;
             // On a failed PUT, still commit successful neighbours. Put the
@@ -286,6 +289,7 @@ export function ContractPhotoSave({
               if(!current())return;
               for(const entry of part)docs.current.markSaved(entry.row.id,contractId);
               attempt.current=null;
+              storedBytes+=part.reduce((sum,item)=>sum+item.file.bytes,0);
               doneCount+=part.length;
               showProgress(0);
             }
@@ -326,7 +330,7 @@ export function ContractPhotoSave({
           if(!current())return;
           await acceptPhoto(proof,reserved.key);
           approvedReplacement.current=null;
-          doneCount++;index++;showProgress(0);
+          storedBytes+=row.photo.size;doneCount++;index++;showProgress(0);
         }
       }
       if(deferred.length)throw lastFailure;
