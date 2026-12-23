@@ -204,6 +204,9 @@ async function main() {
   pathname = '/contracts';
   drawer = openSection('HCNS'); drawer.find(n => n.key === 'staff').props.onPress(); assert.equal(pushed.pop(), '/directory/staff');
   drawer = openSection('VẬN HÀNH'); drawer.find(n => n.key === 'stores').props.onPress(); assert.equal(pushed.pop(), '/directory/stores');
+  assert(!drawer.some(n => n.key === 'fleet-inventory'));
+  drawer.find(n => n.key === 'vehicles').props.onPress();
+  assert.equal(pushed.pop(), '/(tabs)/vehicles');
   const files = fs.readdirSync(path.join(root,'mobile/src/app'), { recursive: true }).filter(file => /\.tsx$/.test(file));
   const routes = files.map(file => file.replaceAll('\\','/').replace(/\.tsx$/,'').replace(/(^|\/)index$/,'').replace(/(^|\/)\([^/]+\)(?=\/|$)/g,'').replace(/^\//,''));
   function exists(route) { const clean = typeof route === 'string' ? route : route.pathname; return routes.some(pattern => new RegExp('^/' + pattern.replace(/\[[^\]]+\]/g,'[^/]+') + '/?$').test(clean.replace(/\/\([^/]+\)/g,'') || '/')); }
@@ -327,6 +330,16 @@ async function main() {
   tree = CatalogueScreen({ kind: 'customers' });
   assert(text(tree).includes('Blacklist (khách nợ xấu) (2)'));
   checks.push('Customer blacklist tab counts the web bad_debt status instead of showing a false zero for its filter alias');
+  reset();
+  const vehicleHeader = () => {
+    hookIndex = 0;
+    const list = nodes(CatalogueScreen({ kind: 'vehicles' })).find(n => n.type === 'FlatList');
+    return nodes(list.props.ListHeaderComponent);
+  };
+  vehicleHeader().find(n => n.props.label === 'Tác vụ').props.onPress();
+  vehicleHeader().find(n => n.props.label === 'Kho xe toàn hệ thống').props.onPress();
+  assert.equal(pushed.pop(), '/fleet-inventory');
+  checks.push('Fleet inventory is absent from the drawer and remains accessible through vehicle list actions');
   reset(); listPage = { ...listPage, rows: [record], total: 418, pages: 21 };
   infiniteState = { hasNextPage: true, isFetching: false, isFetchNextPageError: false };
   tree = CatalogueScreen({ kind: 'vehicles' });

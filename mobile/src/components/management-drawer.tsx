@@ -146,7 +146,6 @@ export function ManagementDrawer({
           { id: "customers", label: "Khách hàng", route: "/(tabs)/customers", icon: UsersRound, permission: "customers.read" },
           { id: "stores", label: "Cơ sở", route: "/directory/stores", icon: Building2, permission: "contracts.read" },
           { id: "vehicles", label: "Danh sách xe", route: "/(tabs)/vehicles", icon: CarFront, permission: "vehicles.read" },
-          { id: "fleet-inventory", label: "Kho xe toàn hệ thống", route: "/fleet-inventory", icon: CarFront, permission: "vehicles.read" },
           { id: "vehicle-transfers", label: "Lịch sử luân chuyển", route: "/vehicle-transfers", icon: History, permission: "vehicles.read" },
           { id: "gps", label: "Định vị GPS", route: "/gps", icon: MapPin, permission: "vehicles.read" },
         ],
