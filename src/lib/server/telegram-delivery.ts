@@ -1,5 +1,7 @@
 import 'server-only';
 import sharp from 'sharp';
+import { isTelegramVehicleView } from './telegram-media-cache';
+import { preparedVideoUrl } from './telegram-video-cache';
 import { cloudinaryPhotoUrl, readCloudinaryPhoto } from './cloudinary-photos';
 import { objectMediaUrl, readObjectMedia, boundedObjectBytes, legacyMediaObject } from './object-media';
 import { objectVideoByteLength, objectVideoUrl, readObjectVideo } from './cloudfly-videos';
@@ -87,14 +89,20 @@ export async function telegramCall(token: string, method: string, body: FormData
 }
 
 export interface TelegramAttachment extends Attachment {telegram_file_id?:string;telegram_cache_key?:string}
-export interface Media { data?: Buffer; url?: string; file_id?:string; cache_key?:string; type: string; source_bytes?:number }
+export interface Media { data?: Buffer; url?: string; file_id?:string; cache_key?:string; type: string; source_bytes?:number; url_bytes?:number; compact_video?:boolean }
 const mediaBytes = (file: Media) => file.data?.length || 0;
-async function videoByUrl(photo: Attachment): Promise<Media | null> {
+async function videoByUrl(photo: Attachment, contract: boolean): Promise<Media | null> {
   try {
     if (photo.object_key && photo.object_bucket && photo.object_etag) {
-      const size = await objectVideoByteLength({ object_bucket: photo.object_bucket, object_key: photo.object_key, object_etag: photo.object_etag });
+      const ref = { object_bucket: photo.object_bucket, object_key: photo.object_key, object_etag: photo.object_etag };
+      const size = await objectVideoByteLength(ref);
+      // Validate the original and its ETag before using a temporary derivative.
+      if (contract) {
+        const copy = await preparedVideoUrl(ref, size).catch(() => null);
+        if (copy) return {url:copy.url,type:'video/mp4',url_bytes:copy.size,source_bytes:size,compact_video:true};
+      }
       if (size > TELEGRAM_URL_VIDEO_BYTES) return null;
-      return { url: await objectVideoUrl({ object_bucket: photo.object_bucket, object_key: photo.object_key, object_etag: photo.object_etag }), type: 'video/mp4' };
+      return { url: await objectVideoUrl(ref), type: 'video/mp4', url_bytes:size, source_bytes:size };
     }
     if (photo.cloudinary_public_id && photo.cloudinary_cloud_name) {
       const source={cloudinary_public_id:photo.cloudinary_public_id,cloudinary_cloud_name:photo.cloudinary_cloud_name,cloudinary_version:Number(photo.cloudinary_version),mime_type:'video/mp4'};
@@ -115,7 +123,7 @@ async function loadMedia(photo: TelegramAttachment, upload: boolean, lighter = f
   // New photos use bounded multipart uploads. Telegram no longer has to fetch
   // private photo URLs; acknowledged file IDs still avoid reading the source.
   if (!upload && photo.mime_type === 'video/mp4') {
-    const remote = await videoByUrl(photo);
+    const remote = await videoByUrl(photo,lighter);
     if (remote) return remote;
   }
   let data: Buffer | undefined;
@@ -134,26 +142,31 @@ async function loadMedia(photo: TelegramAttachment, upload: boolean, lighter = f
   if (!data.length || data.length > (photo.mime_type === 'video/mp4' ? MAX_VIDEO_BYTES : 2 * 1024 * 1024)) throw new TelegramDeliveryError('PHOTO_SIZE', true);
   const sourceBytes = data.length;
   // Only known vehicle views may be reduced further. Never change a document or its stored original.
-  const vehicleCopy = lighter && /^(?:rental|handover|return-\d+|vehicle-swap-\d+)-\d+(?:-extra-\d+)?$/.test(photo.slot)
-    && data.length > 320 * 1024 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
+  const vehicleCopy = lighter && isTelegramVehicleView(photo)
+    && data.length > 70 * 1024 && (photo.mime_type !== 'image/jpeg' ||
+      (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff));
   if (photo.mime_type !== 'video/mp4' && (vehicleCopy || photo.mime_type !== 'image/jpeg' || data.length > TELEGRAM_PHOTO_PASSTHROUGH_BYTES)) {
     // Preserve document resolution and colour detail. Originals are never modified.
     const document = /identity|passport|license|registration|document|receipt|bill/i.test(photo.slot);
-    const maxEdge = document ? 1800 : vehicleCopy ? 1280 : 1600;
+    const maxEdge = document ? 1800 : vehicleCopy ? 960 : 1600;
     try {
-      const meta = photo.mime_type === 'image/jpeg' && data.length <= 1_400_000
+      const meta = !vehicleCopy && photo.mime_type === 'image/jpeg' && data.length <= 1_400_000
         ? await sharp(data, { limitInputPixels: 40_000_000, animated: false }).metadata()
         : null;
       const alreadySized = meta?.format === 'jpeg' && (meta.orientation || 1) === 1
         && (meta.width || 0) > 0 && (meta.height || 0) > 0
         && (meta.width || 0) <= maxEdge && (meta.height || 0) <= maxEdge;
-      if (!alreadySized || vehicleCopy) {
+      if (!alreadySized) {
         const prepared = await sharp(data, { limitInputPixels: 40_000_000, animated: false }).rotate()
           .resize({ width: maxEdge, height: maxEdge, fit: 'inside', withoutEnlargement: true })
-          .flatten({ background: '#fff' }).jpeg({ quality: document ? 84 : vehicleCopy ? 76 : 80, chromaSubsampling: document ? '4:4:4' : '4:2:0' }).toBuffer();
+          .flatten({ background: '#fff' }).jpeg({ quality: document ? 84 : vehicleCopy ? 63 : 80, chromaSubsampling: document ? '4:4:4' : '4:2:0' }).toBuffer();
         if (photo.mime_type !== 'image/jpeg' || prepared.length < data.length) data = prepared;
       }
-    } catch { throw new TelegramDeliveryError('MEDIA_FETCH_FAILED', true); }
+    } catch {
+      // The optional smaller copy must not block a previously pass-through JPEG.
+      if (!vehicleCopy || photo.mime_type !== 'image/jpeg' || data.length > TELEGRAM_PHOTO_PASSTHROUGH_BYTES)
+        throw new TelegramDeliveryError('MEDIA_FETCH_FAILED', true);
+    }
   }
   if (photo.mime_type !== 'video/mp4' && data.length > TELEGRAM_ALBUM_BYTES) throw new TelegramDeliveryError('PHOTO_SIZE', true);
   return { data, type: photo.mime_type === 'video/mp4' ? 'video/mp4' : 'image/jpeg', source_bytes: sourceBytes };
@@ -177,6 +190,12 @@ export function remainingAlbums(photos:TelegramAttachment[],offset:number,upload
 }
 /** Preserve attachment order, cap uploaded photo albums by bytes/count and upload each video separately. */
 export async function* telegramMediaBatches(photos: TelegramAttachment[], offset: number, deadline: number, upload = false, contract = false): AsyncGenerator<Media[]> {
+  const videoBatch = async (photo: TelegramAttachment) => {
+    requireTelegramTime(deadline, TELEGRAM_MEDIA_TIMEOUT_MS + 5_000);
+    const media = await loadMedia(photo, upload, contract);
+    requireTelegramTime(deadline, TELEGRAM_VIDEO_TIMEOUT_MS);
+    return [{ ...media, cache_key: photo.telegram_cache_key }];
+  };
   if (contract && process.env.HIMOTO_SMALL_ALBUMS !== '0') {
     // Prepare one bounded group ahead, never a video. Only the consumer issues
     // Telegram POSTs, in order, after persisting each preceding acknowledgement.
@@ -194,7 +213,7 @@ export async function* telegramMediaBatches(photos: TelegramAttachment[], offset
     while(offset<photos.length){
       const count=sizeAt(offset);
       if(!count){
-        yield* telegramMediaBatches([photos[offset++]],0,deadline,upload);
+        yield await videoBatch(photos[offset++]);
         continue;
       }
       const result=await (next ?? prepare(offset,count));
@@ -219,12 +238,7 @@ export async function* telegramMediaBatches(photos: TelegramAttachment[], offset
     const video = photos[offset].mime_type === 'video/mp4';
     if (video) {
       if (batch.length) { yield batch; batch = []; bytes = 0; }
-      requireTelegramTime(deadline, TELEGRAM_MEDIA_TIMEOUT_MS + 5_000);
-      const media = {...await loadMedia(photos[offset], upload),cache_key:photos[offset].telegram_cache_key};
-      // Source media is already loaded; only reserve time for the outbound Telegram POST.
-      requireTelegramTime(deadline, TELEGRAM_VIDEO_TIMEOUT_MS);
-      yield [media];
-      offset += 1;
+      yield await videoBatch(photos[offset++]);
       continue;
     }
     if (batch.length === 10) { yield batch; batch = []; bytes = 0; }
@@ -238,7 +252,7 @@ export async function* telegramMediaBatches(photos: TelegramAttachment[], offset
       if (batch.length) yield batch;
       throw error;
     }
-    for (const file of await Promise.all(chunk.map(async photo => ({...await loadMedia(photo, upload),cache_key:photo.telegram_cache_key})))) {
+    for (const file of await Promise.all(chunk.map(async photo => ({...await loadMedia(photo, upload,contract),cache_key:photo.telegram_cache_key})))) {
       if (batch.length && bytes + mediaBytes(file) > TELEGRAM_ALBUM_BYTES) { yield batch; batch = []; bytes = 0; }
       batch.push(file); bytes += mediaBytes(file);
       if (batch.length === 10) { yield batch; batch = []; bytes = 0; }

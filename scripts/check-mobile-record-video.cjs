@@ -7,9 +7,12 @@ const {load,root}=require('./lib/load-typescript.cjs');
 async function run(){
   const at=process.argv.indexOf('--pglite-path');assert(at>=0&&process.argv[at+1]);
   const {PGlite}=require(path.resolve(process.argv[at+1])),pg=new PGlite();let failReceipt=false,loseCommit=false;
+  const scheduled=[];let committed=false;
   const raw={release(){},async query(sql,values){
+    if(sql.startsWith('BEGIN'))committed=false;
     if(failReceipt&&sql.includes('UPDATE himoto.management_mobile_requests SET resource_id')){failReceipt=false;throw Error('QA receipt failure');}
     const r=!values&&sql.includes(';')?(await pg.exec(sql)).at(-1):await pg.query(sql,values);
+    if(sql==='COMMIT')committed=true;
     if(sql==='COMMIT'&&loseCommit){loseCommit=false;throw Error('QA lost after commit');}
     return{...r,rowCount:r.rows.length||r.affectedRows||0};
   }};
@@ -34,7 +37,9 @@ async function run(){
   const prepare=()=>media.readMobileMediaSlotInfo(user,target,'rental-video-1',request('GET'));
   const headers=(info,key)=>({'Content-Type':'application/json','Idempotency-Key':key,'X-Record-Revision':info.target.revision,'X-Reference-Revision':info.target.referenceRevision,'X-Media-Snapshot':info.target.snapshot,'X-Photo-Revision':info.photo?.revision??'0'});
   const cloud=key=>{const public_id=`himoto/management-video/7/${key}`;return{public_id,version:1,resource_type:'video',signature:cloudinary.utils.api_sign_request({public_id,version:1},'qa-only-secret')};};
-  const write=(info,key=randomUUID(),actor=user,receipt=cloud(key))=>writer.uploadMobileRecordVideo(actor,target,'rental-video-1',request('PUT',receipt,headers(info,key)));
+  const write=(info,key=randomUUID(),actor=user,receipt=cloud(key))=>writer.uploadMobileRecordVideo(actor,target,'rental-video-1',request('PUT',receipt,headers(info,key)),video=>{
+    assert(committed);scheduled.push(video);
+  });
   const resolve=(key,actor=user)=>recovery.resolveMobileWrite(actor,key,request('POST',{operation:'video.record:101'},{'Content-Type':'application/json'}));
   const play=(proof,range=null,actor=user)=>reader.readMobileVideo(actor,target,proof.slot,request('GET',null,range?{Range:range}:{},'?revision='+proof.photoRevision));
   const state=async()=>({orders:(await pg.query('SELECT *,xmin::text AS revision FROM himoto.orders ORDER BY id')).rows,photos:(await pg.query('SELECT *,xmin::text AS revision FROM himoto.management_record_photos ORDER BY entity_id,slot')).rows,requests:(await pg.query('SELECT * FROM himoto.management_mobile_requests ORDER BY request_id')).rows,proofs:(await pg.query('SELECT * FROM himoto.management_mobile_record_media ORDER BY request_id')).rows});
@@ -73,8 +78,12 @@ async function run(){
     brokenStream=true;const truncated=await play(recovered);await assert.rejects(()=>truncated.arrayBuffer(),/incomplete/);brokenStream=false;
     checks.push('Branch/actor/grant checks protect original receipts; authenticated streaming preserves exact range, private headers and bounded length, rejects invalid ranges/truncation and never redirects Himoto bearer to storage');
     process.env.VIDEO_STORAGE_PROVIDER='cloudfly';const objectKey=randomUUID(),objectInfo=await prepare(),objectProof=await write(objectInfo,objectKey);assert(objectProof.current);assert(objects.size===1);assert.equal(cleanup,1);
+    assert.equal(scheduled.length,1);assert.equal(scheduled[0].bytes,mp4.length);assert(objects.has(scheduled[0].object_key));
+    assert((await write(objectInfo,objectKey)).replayed);assert.equal(scheduled.length,1);
     const objectPlayback=await play(objectProof,'bytes=-8');assert.equal(objectPlayback.status,206);assert.deepEqual(Buffer.from(await objectPlayback.arrayBuffer()),mp4.subarray(-8));
     const failed=await state();failStorage=true;await assert.rejects(async()=>write(await prepare()),/QA storage failed/);failStorage=false;assert.deepEqual(await state(),failed);
+    assert.equal(scheduled.length,1);
+    checks.push('Telegram video work starts only after a successful object commit and is skipped on replay or rollback');
     const original=(await writer.readMobileVideoReceipt(user,objectKey)).receipt;assert(original.current);await pg.exec('UPDATE himoto.orders SET deleted_at=now() WHERE id=101');assert(!(await writer.readMobileVideoReceipt(user,objectKey)).receipt.parentCurrent);assert.equal((await resolve(objectKey)).status,'committed');
     checks.push('Actual CloudFly conversion/archive writer verifies stored duration/bytes/ETag, cleans temporary conversion only after commit and serves suffix ranges; storage failure rolls DB back and archived parent keeps original receipt recoverable');
     const oldFetch=global.fetch;global.fetch=async(url,options)=>{assert.equal(new URL(url).origin,'https://fixture.invalid');assert.equal(options.redirect,'error');return Response.json({receipt:original});};assert.equal((await client.videoReceipt(objectKey)).receipt.assetHash,objectProof.assetHash);

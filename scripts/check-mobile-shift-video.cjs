@@ -49,11 +49,11 @@ async function main(){
   try{
     await pg.exec(`CREATE SCHEMA himoto;CREATE ROLE himoto_scoped;CREATE ROLE anon;CREATE ROLE authenticated;
       CREATE TABLE himoto.stores(id bigint PRIMARY KEY,store_name text,kind text);CREATE TABLE himoto.users(id bigint PRIMARY KEY,name text);
-      CREATE TABLE himoto.management_shift_reports(id bigserial PRIMARY KEY,store_id bigint,report_date date,payload jsonb,created_by bigint,status text,revision int DEFAULT 1,updated_at timestamptz DEFAULT now(),app_snapshot jsonb);
+      CREATE TABLE himoto.management_shift_reports(id bigserial PRIMARY KEY,store_id bigint,report_date date,payload jsonb,created_by bigint,status text,revision int DEFAULT 1,updated_at timestamptz DEFAULT now(),app_snapshot jsonb,reopen_request jsonb);
       CREATE TABLE himoto.management_shift_requests(request_id uuid PRIMARY KEY,store_id bigint,created_by bigint,request_hash text,response jsonb);
       CREATE TABLE himoto.management_mobile_requests(user_id bigint,request_id uuid,operation varchar(64),fingerprint text,resource_id bigint,resource_revision text,PRIMARY KEY(user_id,request_id));
       CREATE TABLE himoto.management_shift_photos(report_id bigint,store_id bigint,slot text,mime_type text,data bytea);
-      CREATE TABLE himoto.management_shift_media(id uuid PRIMARY KEY,report_id bigint,store_id bigint,category text,stage text,filename text,mime_type text,data bytea,cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version text,created_by bigint,created_at timestamptz DEFAULT now(),object_bucket text,object_key text,object_etag text);
+      CREATE TABLE himoto.management_shift_media(id uuid PRIMARY KEY,report_id bigint,store_id bigint,category text,stage text,filename text,mime_type text,data bytea,cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version text,created_by bigint,created_at timestamptz DEFAULT now(),object_bucket text,object_key text,object_etag text,storage_sha256 text,storage_bytes bigint);
       CREATE TABLE himoto.management_shift_audits(report_id bigint PRIMARY KEY,store_id bigint,input jsonb,app_snapshot jsonb,status text,result text,revision int DEFAULT 1,reviewer_id bigint,reviewer_name text,updated_at timestamptz,confirmed_at timestamptz);
       CREATE TABLE himoto.management_report_deliveries(delivery_key text PRIMARY KEY,status text,message_id bigint,error_code text);
       CREATE FUNCTION himoto.access_store(v bigint) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT current_setting('himoto.scope_all',true)='true' OR v=NULLIF(current_setting('himoto.store_id',true),'')::bigint$$;

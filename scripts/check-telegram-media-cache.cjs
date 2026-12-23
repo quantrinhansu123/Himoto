@@ -24,6 +24,7 @@ async function main(){
       object_bucket:'qa-private',object_key:`photo-${index}`,object_etag:`etag-${index}`});
     const photos=[...Array.from({length:32},(_,index)=>photo(index+1)),{...photo(33),mime_type:'video/mp4'}];
     assert.equal(cache.telegramMediaKey({...photo(1)}),cache.telegramMediaKey(photo(1)));
+    assert.notEqual(cache.telegramMediaKey({...photo(1),slot:'rental-signed-1'}),cache.telegramMediaKey(photo(1)));
     assert.notEqual(cache.telegramMediaKey({...photo(1),object_etag:'changed'}),cache.telegramMediaKey(photo(1)));
     assert.notEqual(cache.telegramMediaKey({...photo(1),mime_type:'video/mp4'}),cache.telegramMediaKey(photo(1)));
     assert.equal(cache.telegramMediaKey({...photo(1),object_etag:null}),null);

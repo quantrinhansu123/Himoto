@@ -109,8 +109,14 @@ async function main() {
   assert.equal((await media.readyBrowserVideo(completed.receipt,actor,60)).object_key,key);
   delete process.env.BROWSER_VIDEO_PROCESSING;
   checks.push('Rollback disables new direct uploads while verified previously saved objects remain readable');
-  let visible=true, writes=0;
+  let visible=true, writes=0, committed=false;
+  const prepared=[];
+  load(path.join(root,'lib/server/telegram-video-prepare')).scheduleTelegramVideo=video=>{
+    assert(committed);prepared.push(video.object_key);
+  };
   const client={release(){},query:async(sql,values)=>{
+    if(sql==='BEGIN')committed=false;
+    if(sql==='COMMIT')committed=true;
     if(/SELECT id FROM himoto.orders/.test(sql))return{rows:visible?[{id:123}]:[],rowCount:visible?1:0};
     if(/INSERT INTO himoto.management_record_photos/.test(sql)){writes++;assert.equal(values[5],key);return{rows:[],rowCount:1};}
     return{rows:[],rowCount:0};
@@ -119,7 +125,9 @@ async function main() {
   const route=load(path.join(root,'app/api/auth/record-photos/[entity]/[id]/[slot]/route'));
   const attach=()=>route.PUT(new NextRequest('http://localhost/api/auth/record-photos/contracts/123/rental-video-1',{method:'PUT',headers:{Origin:'http://localhost','Content-Type':'application/json'},body:JSON.stringify(completed.receipt)}),{params:Promise.resolve({entity:'contracts',id:'123',slot:'rental-video-1'})});
   assert.equal((await attach()).status,200);assert.equal(writes,1);
+  assert.deepEqual(prepared,[key]);
   visible=false;assert.equal((await attach()).status,404);assert.equal(writes,1);
+  assert.deepEqual(prepared,[key]);
   checks.push('Actual contract attachment writes only a verified object and enforces record visibility before storage lookup');
   console.log(JSON.stringify({passed:checks.length,checks,realBusinessWrites:0,realTelegramRequests:0},null,2));
 }

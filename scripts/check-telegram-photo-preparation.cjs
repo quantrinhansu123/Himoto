@@ -38,9 +38,31 @@ async function main(){
       return result;
     };
     const small=await contract([photo(1),{...photo(2),slot:'rental-document-1'}]);
-    assert.equal((await sharp(small[0][0].data).metadata()).width,1280);
+    assert.equal((await sharp(small[0][0].data).metadata()).width,960);
     assert.equal((await sharp(small[0][1].data).metadata()).width,1800);
+    const previous=await sharp(jpeg).rotate().resize({width:1280,height:1280,fit:'inside',withoutEnlargement:true})
+      .flatten({background:'#fff'}).jpeg({quality:76,chromaSubsampling:'4:2:0'}).toBuffer();
+    const compactBytes=small[0][0].data.length;
+    assert(compactBytes<previous.length);
+    assert.deepEqual(small[0][1].data,document.data);
+    assert.equal(createHash('sha256').update(jpeg).digest('hex'),hash);
     const originalRead=objects.readObjectMedia;
+    const medium=await sharp(jpeg).resize({width:1100}).jpeg({quality:46}).toBuffer();
+    assert(medium.length>70*1024&&medium.length<=320*1024);
+    objects.readObjectMedia=async()=>new Response(medium);
+    const bySlot=async slots=>(await contract(slots.map((slot,i)=>({...photo(i+1),slot})))).flat();
+    const views=await bySlot(['rental-1','handover-21','return-3-2-extra-4','vehicle-swap-2-3']);
+    for(const file of views){
+      assert(file.data.length<medium.length);assert.equal((await sharp(file.data).metadata()).width,960);
+    }
+    const papers=await bySlot(['customer-id-front','customer-id-back-extra-1','driver-license','customer-driver-license',
+      'rental-signed-1','rental-document-2','return-1-document-1','renewal-receipt-1-2','plate-42','bill-4','other']);
+    for(const file of papers)assert.deepEqual(file.data,medium);
+    const tiny=await sharp(jpeg).resize({width:300}).jpeg().toBuffer();
+    objects.readObjectMedia=async()=>new Response(tiny);
+    assert.deepEqual((await bySlot(['rental-1']))[0].data,tiny);
+    checks.push('Vehicle views only, both small JPEGs and document slots retain their exact previous bytes');
+    const fixtureBytes={large:{previous:previous.length,current:compactBytes},medium:{previous:medium.length,current:views[0].data.length}};
     objects.readObjectMedia=async()=>new Response(Buffer.from([255,216,255,1]));
     const ordered=Array.from({length:17},(_,i)=>photo(i+1));
     const compact=await contract(ordered);
@@ -78,7 +100,7 @@ async function main(){
     await assert.rejects(()=>delivery.telegramCall('fixture-only','sendPhoto',{},async()=>{posts++;const error=Error('Synthetic timeout');error.name='TimeoutError';throw error;}),error=>!error.definiteFailure&&error.message==='TELEGRAM_TIMEOUT');
     assert.equal(posts,2);
     checks.push('Flood rejections retain Telegram retry_after while a lost POST is never retried inside the transport');
-    console.log(JSON.stringify({passed:checks.length,checks,realTelegramRequests:0,externalMediaRequests:0,operationalWrites:0},null,2));
+    console.log(JSON.stringify({passed:checks.length,checks,fixtureBytes,realTelegramRequests:0,externalMediaRequests:0,operationalWrites:0},null,2));
   }finally{objects.readObjectMedia=original.read;global.fetch=original.fetch;Date.now=original.now;}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

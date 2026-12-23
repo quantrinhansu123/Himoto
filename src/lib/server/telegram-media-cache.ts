@@ -5,6 +5,9 @@ import type { Attachment } from './contract-notification-content';
 import type { Media,TelegramAttachment,TelegramMediaReceipt } from './telegram-delivery';
 
 type Database=Pick<PoolClient,'query'>;
+export function isTelegramVehicleView(photo: Attachment) {
+  return photo.mime_type !== 'video/mp4' && /^(?:rental|handover|return-\d+|vehicle-swap-\d+)-\d+(?:-extra-\d+)?$/.test(photo.slot);
+}
 /** A cache hit must identify the exact stored version and the receiving bot. */
 export function telegramMediaKey(photo:Attachment):string|null {
   const identity=photo.object_bucket&&photo.object_key&&photo.object_etag
@@ -12,6 +15,8 @@ export function telegramMediaKey(photo:Attachment):string|null {
     :photo.cloudinary_cloud_name&&photo.cloudinary_public_id&&Number.isSafeInteger(photo.cloudinary_version)&&Number(photo.cloudinary_version)>0
       ?['cloudinary',photo.mime_type,photo.cloudinary_cloud_name,photo.cloudinary_public_id,photo.cloudinary_version]
       :photo.bytes?['bytes',photo.mime_type,createHash('sha256').update(Buffer.from(photo.bytes,'base64')).digest('hex')]:null;
+  // A document must never reuse a low-resolution vehicle file_id, even for identical source bytes.
+  if (identity && isTelegramVehicleView(photo)) identity.push('vehicle-960-v1');
   return identity?createHash('sha256').update(JSON.stringify(identity)).digest('hex'):null;
 }
 export async function cachedTelegramMedia(db:Database,botId:string,photos:Attachment[]):Promise<TelegramAttachment[]> {

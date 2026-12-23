@@ -131,7 +131,8 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         const preparedBytes=batch.reduce((sum,file)=>sum+(file.source_bytes||0),0);
         await database.query("UPDATE himoto.management_contract_notifications SET message_ids=$2,error_code='DELIVERY_CONTINUE',delivery_review=delivery_review||$3::jsonb WHERE id=$1",
           [row.id,JSON.stringify(ids),JSON.stringify([{outcome:'media_received',at:new Date().toISOString(),media_offset:offset,media_count:batch.length,
-            duration_ms:Date.now()-started,source_bytes:preparedBytes,upload_bytes:bytes,cached_media:batch.filter(file=>file.file_id).length}])]);
+            duration_ms:Date.now()-started,source_bytes:preparedBytes,upload_bytes:bytes,
+            ...(video&&batch[0].url_bytes?{url_bytes:batch[0].url_bytes,compact_video:!!batch[0].compact_video}:{}),cached_media:batch.filter(file=>file.file_id).length}])]);
         if(batch.length>1)albums++;
         reusedMedia+=batch.filter(file=>file.file_id).length;
         sourceBytes+=preparedBytes;uploadedBytes+=bytes;

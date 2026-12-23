@@ -8,6 +8,12 @@ import type { CloudPhotoReceipt } from './cloudinary-photos';
 import { readCloudflyObjectConfig } from './cloudfly-object-config';
 
 export interface ObjectVideoRef { object_bucket: string; object_key: string; object_etag: string }
+export type SavedVideo = ObjectVideoRef & { bytes: number; duration: number };
+export function isSavedVideo(value?: { bytes: number; duration: number }): value is SavedVideo {
+  return !!value && 'object_key' in value && typeof value.object_key === 'string' &&
+    'object_bucket' in value && typeof value.object_bucket === 'string' &&
+    'object_etag' in value && typeof value.object_etag === 'string';
+}
 export interface VideoMetadata {
   resource_type?: string; format?: string; version?: number; bytes?: number; duration?: number;
   codec?: string;

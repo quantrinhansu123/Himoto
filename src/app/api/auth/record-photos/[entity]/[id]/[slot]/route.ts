@@ -5,7 +5,8 @@ import { protectDatabaseRequest, SESSION_COOKIE, userFromSession } from '@/lib/s
 import { RecordPhotoError, parsePhotoTarget, requirePhotoRecord,requireContractPhotoSlot, writeRecordPhoto, deleteRecordPhoto } from '@/lib/server/record-photos';
 import { MAX_PHOTO_BYTES } from '@/lib/management/record-photos';
 import { verifyPhotoReceipt, writeCloudinaryPhoto, readCloudinaryPhoto, cleanupConvertedVideo, prepareCloudPhoto, type CloudPhotoReceipt } from '@/lib/server/cloudinary-photos';
-import { objectVideoUrl } from '@/lib/server/cloudfly-videos';
+import { scheduleTelegramVideo } from '@/lib/server/telegram-video-prepare';
+import { isSavedVideo, objectVideoUrl, type SavedVideo } from '@/lib/server/cloudfly-videos';
 import { isBrowserVideoReceipt, verifyBrowserVideoReceipt, writeBrowserVideoPhoto } from '@/lib/server/browser-videos';
 import { failureResponse } from '@/lib/server/public-failure';
 import { objectMediaUrl, cloudflyPhotosEnabled, storeObjectPhoto, objectPhotoPreviewUrl, photoPreviewUrl, boundedObjectBytes, legacyMediaObject } from '@/lib/server/object-media';
@@ -51,11 +52,16 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
     await client.query('BEGIN');
     if(writing)await requireContractPhotoSlot(client,target.entity,target.id,raw.slot);
     let response: NextResponse;
+    let savedVideo: SavedVideo | undefined;
     if (user && (data || receipt || direct)) {
       if (direct) {
-        await writeBrowserVideoPhoto(client,target.entity,target.id,raw.slot,user.id,direct);
+        savedVideo = await writeBrowserVideoPhoto(client,target.entity,target.id,raw.slot,user.id,direct);
       }
-      else if (receipt) { await requirePhotoRecord(client, target.entity, target.id); await writeCloudinaryPhoto(client, target.entity, target.id, raw.slot, user.id, receipt, prepared); }
+      else if (receipt) {
+        await requirePhotoRecord(client, target.entity, target.id);
+        const details = await writeCloudinaryPhoto(client, target.entity, target.id, raw.slot, user.id, receipt, prepared);
+        if (isSavedVideo(details)) savedVideo = details;
+      }
       else await writeRecordPhoto(client, target.entity, target.id, raw.slot, request.headers.get('content-type') || '', data!, user.id, prepared);
       response = NextResponse.json({ status: 'success' });
     } else {
@@ -83,6 +89,7 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
       } else response = new NextResponse(new Uint8Array(photo.data), { headers: { 'Content-Type': photo.mime_type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline; filename="anh-ho-so"' } });
     }
     if (client) { await client.query('COMMIT'); client.release(); client = undefined; }
+    if (savedVideo) scheduleTelegramVideo(savedVideo);
     if (direct) {
       const attachMs = Math.round(performance.now() - attachStarted);
       console.info(JSON.stringify({ event: 'web_video_attached', upload_id: direct.upload_id, attach_ms: attachMs }));

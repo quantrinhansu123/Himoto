@@ -18,7 +18,7 @@ async function run({saveError,readError,writing=true,retracting=false}={}) {
   };
   const module={exports:{}};
   new Function('require','module','exports',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert(name in mocks,name);return mocks[name];},module,module.exports);
-  const response=await module.exports[writing?'POST':'GET']({text:async()=>JSON.stringify({action:'send'})},{params:Promise.resolve({id:'11404'})});
+  const response=await module.exports[writing?'POST':'GET']({nextUrl:new URL('https://fixture.invalid/telegram'),text:async()=>JSON.stringify({action:'send'})},{params:Promise.resolve({id:'11404'})});
   for(const job of jobs)await job();
   return {response,calls};
 }

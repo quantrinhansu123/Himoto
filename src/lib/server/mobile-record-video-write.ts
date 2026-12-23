@@ -11,7 +11,7 @@ import { parseMobileMediaTarget, requireMobileMediaWrite, readMediaTarget, readM
 import { requireContractPhotoSlot, RecordPhotoError } from './record-photos';
 import { signPhotoUpload, verifyPhotoReceipt, writeCloudinaryPhoto, cleanupConvertedVideo, type CloudPhotoReceipt } from './cloudinary-photos';
 import { browserVideosEnabled, signBrowserVideo, completeBrowserVideo, verifyBrowserVideoReceipt, writeBrowserVideoPhoto, BrowserVideoCompatibilityError } from './browser-videos';
-import { cloudflyVideosEnabled } from './cloudfly-videos';
+import { cloudflyVideosEnabled, isSavedVideo, type SavedVideo } from './cloudfly-videos';
 import { isMediaRevision, isMobileMediaSlot } from '../../../shared/mobile-record-media';
 import { isMobileVideoReceipt, isMobileVideoCloudReceipt, isMobileVideoSignature, videoOperation, type MobileVideoReceipt } from '../../../shared/mobile-video';
 import { isMobileVideoBrowserReceipt, isMobileVideoDirectResult, validMobileDirectVideoBytes, type MobileVideoBrowserReceipt } from '../../../shared/mobile-video-upload';
@@ -100,7 +100,8 @@ export async function readMobileVideoReceipt(user: SessionUser, key: string) {
   });
   return target ? withMobileMedia(user,target,async db => ({ receipt:await original(db,user,key) })) : { receipt:null };
 }
-export async function uploadMobileRecordVideo(user: SessionUser, raw: Params, slot: string, request: NextRequest): Promise<MobileVideoReceipt> {
+export async function uploadMobileRecordVideo(user: SessionUser, raw: Params, slot: string, request: NextRequest, onCommitted?: (video: SavedVideo) => void): Promise<MobileVideoReceipt> {
+  let savedVideo: SavedVideo | undefined;
   const target = videoTarget(user,raw,slot), review = reviewed(request), key = mobileRequestKey(request.headers.get('idempotency-key')), body = await mobileBody(request,2048);
   if (!isMobileVideoCloudReceipt(body)&&!isMobileVideoBrowserReceipt(body)) throw new MobileError('Cần kết quả tải video có chữ ký hợp lệ.',400,'INVALID_VIDEO');
   let cloud:CloudPhotoReceipt|MobileVideoBrowserReceipt;
@@ -121,7 +122,10 @@ export async function uploadMobileRecordVideo(user: SessionUser, raw: Params, sl
       if (!details) throw invalid();
       const stored = (await db.query(`SELECT ${columns} FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2 AND slot=$3`,[target.entity,target.id,slot])).rows[0];
       if (!stored || stored.mime_type !== 'video/mp4') throw invalid();
-      if('object_key' in details&&'object_bucket' in details&&'object_etag' in details) { if(stored.object_key!==details.object_key||stored.object_bucket!==details.object_bucket||stored.object_etag!==details.object_etag)throw invalid(); }
+      if (isSavedVideo(details)) {
+        if (stored.object_key !== details.object_key || stored.object_bucket !== details.object_bucket || stored.object_etag !== details.object_etag) throw invalid();
+        savedVideo = details;
+      }
       else if(isMobileVideoBrowserReceipt(cloud)||stored.cloudinary_public_id!==cloud.public_id||Number(stored.cloudinary_version)!==cloud.version)throw invalid();
       const proof: MobileVideoReceipt = { kind:'video',id:target.id,revision:review.revision,requestId:key,replayed:false,target:prepared,slot,label:mediaPhotoLabel(target,slot),photoRevision:stored.revision,assetHash:videoAssetHash(stored),bytes:details.bytes,duration:details.duration,actorId:user.id,actorName:String(user.name ?? '').slice(0,4000),recordedAt:new Date(stored.updated_at).toISOString(),parentCurrent:true,referenceCurrent:true,photoCurrent:true,current:true };
       if (!isMobileVideoReceipt(proof)) throw invalid();
@@ -130,6 +134,7 @@ export async function uploadMobileRecordVideo(user: SessionUser, raw: Params, sl
     });
     const result = await original(db,user,key); if (!result || result.id !== saved.id || result.revision !== saved.revision) throw invalid(); return { ...result,replayed:saved.replayed };
   },true);
+  if (savedVideo && !receipt.replayed) onCommitted?.(savedVideo);
   if(!isMobileVideoBrowserReceipt(cloud))await cleanupConvertedVideo(cloud); // Only after COMMIT; direct uploads have no conversion to remove.
   return receipt;
 }

@@ -1,5 +1,6 @@
 node_modules/
 .next/
+/server-assets/telegram-ffmpeg.gz
 *.tsbuildinfo
 next-env.d.ts
 .env*
