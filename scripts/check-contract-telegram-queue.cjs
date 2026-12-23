@@ -8,34 +8,35 @@ async function run(){
   const arg=process.argv.indexOf('--pglite-path');assert(arg>0);
   const {PGlite}=require(path.resolve(process.argv[arg+1])),db=new PGlite();
   try{
+    const noticeId=require('node:crypto').randomUUID();
     await db.exec(`
       CREATE SCHEMA himoto;
-      CREATE TABLE himoto.orders(id bigint primary key,customer_id bigint,store_id bigint,order_status text,order_type text,draft_payload jsonb,deleted_at timestamptz,contract_number text,draft_reference text,customer_name text);
+      CREATE TABLE himoto.orders(id bigint primary key,customer_id bigint,store_id bigint,order_status text,order_type text,draft_payload jsonb,deleted_at timestamptz,contract_number text,draft_reference text,customer_name text,customer_phone text,total text,pid text);
       CREATE TABLE himoto.customers(id bigint,name text);
       CREATE TABLE himoto.stores(id bigint,store_name text,kind text);
       CREATE TABLE himoto.management_telegram_settings(singleton boolean,bot_cipher text);
       CREATE TABLE himoto.management_store_telegram(store_id bigint,chat_id text,thread_id integer,enabled boolean);
       CREATE TABLE himoto.management_ownership_telegram(route text,chat_id text,thread_id integer,enabled boolean);
-      CREATE TABLE himoto.management_telegram_delivery_leases(chat_id text,thread_id integer,lease_id uuid,notice_id integer,expires_at timestamptz,PRIMARY KEY(chat_id,thread_id));
-      CREATE TABLE himoto.management_contract_notifications(id integer PRIMARY KEY,order_id bigint,store_id bigint,event_key text,root_event_key text,event_type text,payload jsonb,status text,error_code text,created_at timestamptz,sent_at timestamptz,delivery_review jsonb DEFAULT '[]',message_ids jsonb,delivery_mode text DEFAULT 'manual',retraction jsonb,delivery_target jsonb,vehicle_event_id bigint,battery_contract_id bigint);
+      CREATE TABLE himoto.management_telegram_delivery_leases(chat_id text,thread_id integer,lease_id uuid,notice_id uuid,expires_at timestamptz,PRIMARY KEY(chat_id,thread_id));
+      CREATE TABLE himoto.management_contract_notifications(id uuid PRIMARY KEY,order_id bigint,store_id bigint,event_key text,root_event_key text,event_type text,payload jsonb,status text,error_code text,created_at timestamptz,sent_at timestamptz,delivery_review jsonb DEFAULT '[]',message_ids jsonb,delivery_mode text DEFAULT 'manual',retraction jsonb,delivery_target jsonb,vehicle_event_id bigint,battery_contract_id bigint);
       INSERT INTO himoto.management_telegram_settings VALUES(true,'fixture');
       INSERT INTO himoto.management_store_telegram VALUES(7,'qa',1,true);
       INSERT INTO himoto.stores VALUES(7,'QA','rental');
       INSERT INTO himoto.orders(id,store_id,order_status) VALUES(1,7,'rented');
       INSERT INTO himoto.management_contract_notifications(id,order_id,store_id,event_key,event_type,status,created_at,delivery_review)
-      VALUES(1,1,7,'QA','rental','pending',now()-interval '4 minutes','[{"at":"legacy"}]');
+      VALUES('${noticeId}',1,7,'QA','rental','pending',now()-interval '4 minutes','[{"at":"legacy"}]');
     `);
     const progress=async(id=1)=>server('contract-telegram').readDeliveryProgress(db,id,{id:1,store_id:7});
     const shared=load(path.resolve('shared/contract-telegram'));
     const initial=await progress();
     assert(shared.isDeliverySnapshot(initial));
-    assert.equal(initial.active[0].notice_id,'1');
+    assert.equal(initial.active[0].notice_id,noticeId);
     assert.deepEqual(Object.keys(initial.active[0]).sort(),['delivery_batch_count','delivery_message_count','delivery_retry_at','delivery_updated_at','notice_id','status']);
     await assert.rejects(()=>progress(2),e=>e.status===404);
     const pending=()=>server('contract-telegram-pending').readPendingContractTelegram(db,7);
     assert.equal((await pending()).total,1);
     assert.equal((await server('contract-telegram-pending').readPendingContractTelegram(db,8)).total,0);
-    const photos=Array.from({length:17},(_,i)=>({slot:'rental-'+(i+1)}));
+    const photos=Array.from({length:17},(_,i)=>({slot:'rental-'+(i+1),mime_type:'image/jpeg',bytes:Buffer.from([255,216,255,i+1]).toString('base64')}));
     await db.query('UPDATE himoto.management_contract_notifications SET payload=$1',[JSON.stringify({photos})]);
     const worker=server('contract-notifications'),delivery=server('telegram-delivery');
     server('integration-secrets').openIntegrationSecret=()=>({token:'123:qa'});
@@ -44,24 +45,30 @@ async function run(){
     Object.assign(server('telegram-media-cache'),{cachedTelegramMedia:async(_,id,p)=>p,rememberTelegramMedia:async()=>{}});
     let failure='source',next=0;
     const calls=[];
-    delivery.telegramMediaBatches=async function*(items,start){
-      for(let i=start;i<items.length;i+=10){
-        if(i===10&&failure==='source')throw new delivery.TelegramDeliveryError('MEDIA_FETCH_FAILED',true);
-        yield items.slice(i,i+10).map(p=>({file_id:p.slot,type:'image/jpeg'}));
+    const batches=delivery.telegramMediaBatches,call=delivery.telegramCall;
+    delivery.telegramMediaBatches=async function*(items,start,...options){
+      let cursor=start;
+      for await(const batch of batches(items,start,...options)){
+        if(cursor===10&&failure==='source')throw new delivery.TelegramDeliveryError('MEDIA_FETCH_FAILED',true);
+        cursor+=batch.length;
+        yield batch;
       }
     };
     delivery.telegramCall=async(token,method,body,send,count=1)=>{
+      if(method==='sendMediaGroup' && failure!=='uncertain'){
+        for(let i=0;i<count;i++)assert.equal(Buffer.from(await body.get(`photo${i}`).arrayBuffer()).at(-1),next+1+i);
+      }
       calls.push([method,count]);
       if(failure==='uncertain')throw new delivery.TelegramDeliveryError('SEND_UNCERTAIN');
       return Array.from({length:count},()=>++next);
     };
     const dispatch=()=>worker.dispatchContractNotifications(global.fetch,1,db,[1]);
-    const read=async()=>(await db.query('SELECT * FROM himoto.management_contract_notifications WHERE id=1')).rows[0];
+    const read=async()=>(await db.query('SELECT * FROM himoto.management_contract_notifications WHERE id=$1',[noticeId])).rows[0];
     const expire=()=>db.query("UPDATE himoto.management_telegram_delivery_leases SET expires_at=now()-interval '1 second'");
     await dispatch();
     let row=await read();
     assert.equal(row.status,'pending');assert.equal(row.message_ids.length,10);
-    const state={events:[{notice_id:'1',status:'pending',delivery_attachment_count:17}]};
+    const state={events:[{notice_id:noticeId,status:'pending',delivery_attachment_count:17}]};
     assert.equal(shared.mergeDelivery(state,await progress()).events[0].delivery_message_count,10);
     assert.equal(shared.mergeDelivery({events:[{notice_id:'2',status:'sending'}]},await progress()),null);
     assert.equal(row.delivery_review.at(-1).retry_after,5);
@@ -71,17 +78,28 @@ async function run(){
     await expire();await dispatch();row=await read();
     assert.equal(row.delivery_review.at(-1).retry_after,20);
     failure=null;await expire();assert.equal((await dispatch()).sent,1);
-    assert.deepEqual(calls,[['sendMediaGroup',10],['sendMediaGroup',7],['sendMessage',1]]);
+    assert.deepEqual(calls,[['sendMediaGroup',5],['sendMediaGroup',5],['sendMediaGroup',4],['sendMediaGroup',3],['sendMessage',1]]);
     assert.equal(shared.mergeDelivery(state,await progress()),null);
     row=await read();assert.equal(row.message_ids.length,18);assert.equal(row.delivery_review.at(-1).media_count,17);
     assert.equal((await pending()).total,0);
     await db.query("UPDATE himoto.management_contract_notifications SET status='pending',error_code=NULL,message_ids=NULL,delivery_review='[]'");
     failure='uncertain';await dispatch();await dispatch();
-    assert.equal((await read()).status,'unknown');assert.equal(calls.length,4);
+    assert.equal((await read()).status,'unknown');assert.equal(calls.length,6);
     await db.query("UPDATE himoto.management_contract_notifications SET status='sending',error_code='DELIVERY_IN_FLIGHT'");
     server('contract-notification-content').hydrateNotificationPhotos=async()=>{throw new delivery.TelegramDeliveryError('MEDIA_FETCH_FAILED',true);};
-    await dispatch();assert.equal((await read()).status,'unknown');assert.equal(calls.length,4);
-    console.log('PASS stalled queue, store scope, lease, retries, 10 + 7 media, summary, ambiguous POST and interrupted worker');
+    await dispatch();assert.equal((await read()).status,'unknown');assert.equal(calls.length,6);
+    console.log('PASS stalled queue, store scope, lease, retries, 5 + 5 + 4 + 3 media, summary, ambiguous POST and interrupted worker');
+    // Exercise the real multipart transport against local Telegram responses.
+    delivery.telegramMediaBatches=batches;
+    delivery.telegramCall=call;
+    Object.assign(server('contract-notification-content'),{contractNotificationText:(_,p)=>p.code,hydrateNotificationPhotos:async(_,id,p)=>p});
+    await db.exec(`
+      INSERT INTO himoto.management_store_telegram VALUES(31,'-100123',null,true),(23,'-100456',null,true);
+      INSERT INTO himoto.stores VALUES(31,'QA','rental'),(23,'Other','rental');
+      INSERT INTO himoto.orders(id,store_id,order_status) VALUES(2,31,'renting');
+    `);
+    const mixed=await require('./lib/check-telegram-media-first.cjs')(db,db,'himoto',worker);
+    console.log('PASS',mixed.length,'media-first checks, independent topics and continued delivery');
   }finally{await db.close();}
 }
 run().catch(e=>{console.error(e.message,e.stack?.slice(0,650));process.exitCode=1;});

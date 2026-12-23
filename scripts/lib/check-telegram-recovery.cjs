@@ -17,7 +17,7 @@ module.exports=async function checkRecovery(db,c,schema,notices){
   const row=async id=>(await c.query(`SELECT * FROM ${schema}.management_contract_notifications WHERE id=$1`,[id])).rows[0];
   const rejected=description=>Response.json({ok:false,error_code:400,description},{status:400});
   const first=await queue();let calls=0;
-  await notices.dispatchContractNotifications(async()=>++calls===1?Response.json({ok:true,result:photos.slice(0,10).map((_,i)=>({message_id:100+i}))}):rejected('Bad Request: invalid photo'),1,db,[3]);
+  await notices.dispatchContractNotifications(async()=>++calls<=2?Response.json({ok:true,result:photos.slice(0,5).map((_,i)=>({message_id:100+(calls-1)*5+i}))}):rejected('Bad Request: invalid photo'),1,db,[3]);
   let failed=await row(first);assert.equal(failed.status,'failed');assert.equal(failed.message_ids.length,10);assert.equal(failed.delivery_review.at(-1).method,'sendMediaGroup');
   await c.query(`UPDATE ${schema}.orders SET customer_name='CORRECTED CUSTOMER QA' WHERE id=3`);
   let event=await read();assert(event.can_resume);assert(!event.can_send);assert.equal(event.delivery_attachment_count,17);assert.equal(event.delivery_message_count,10);assert.equal(event.delivery_error_description,'Bad Request: invalid photo');
@@ -29,15 +29,15 @@ module.exports=async function checkRecovery(db,c,schema,notices){
   await service.saveContractTelegram(db,3,143,admin,command);await service.saveContractTelegram(db,3,143,admin,command);
   let queued=await row(first);assert.equal(queued.status,'pending');assert.equal(queued.error_code,'DELIVERY_CONTINUE');assert.deepEqual(queued.payload,failed.payload);assert.deepEqual(queued.message_ids,failed.message_ids);assert.deepEqual(queued.delivery_target,failed.delivery_target);assert.equal(queued.delivery_review.filter(r=>r.outcome==='resume_remaining').length,1);
   assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${schema}.management_contract_notifications WHERE order_id=3`)).rows[0].n,1);
-  const resumed=[];
+  const resumed=[];let expectedPhoto=11;
   await notices.dispatchContractNotifications(async(url,options)=>{
     const method=new URL(url).pathname.split('/').at(-1);resumed.push(method);
     if(method==='sendMessage'){assert(JSON.parse(options.body).text.includes('ORIGINAL CUSTOMER QA'));return rejected('Bad Request: text rejected');}
-    assert.equal(method,'sendMediaGroup');const media=JSON.parse(options.body.get('media'));assert.equal(media.length,7);
-    for(let i=0;i<7;i++)assert.equal(Buffer.from(await options.body.get(`photo${i}`).arrayBuffer()).at(-1),i+11);
-    return Response.json({ok:true,result:media.map((_,i)=>({message_id:200+i}))});
+    assert.equal(method,'sendMediaGroup');const media=JSON.parse(options.body.get('media'));assert.equal(media.length,resumed.length===1?4:3);
+    for(let i=0;i<media.length;i++)assert.equal(Buffer.from(await options.body.get(`photo${i}`).arrayBuffer()).at(-1),expectedPhoto++);
+    return Response.json({ok:true,result:media.map((_,i)=>({message_id:200+expectedPhoto-media.length+i}))});
   },1,db,[3]);
-  assert.deepEqual(resumed,['sendMediaGroup','sendMessage']);failed=await row(first);assert.equal(failed.message_ids.length,17);assert.equal(failed.status,'failed');
+  assert.deepEqual(resumed,['sendMediaGroup','sendMediaGroup','sendMessage']);assert.equal(expectedPhoto,18);failed=await row(first);assert.equal(failed.message_ids.length,17);assert.equal(failed.status,'failed');
   event=await read();assert(event.can_resume);await service.saveContractTelegram(db,3,143,admin,{...command,hash:event.hash,request_id:randomUUID()});
   await notices.dispatchContractNotifications(async url=>{assert(new URL(url).pathname.endsWith('/sendMessage'));return Response.json({ok:true,result:{message_id:300}});},1,db,[3]);
   const sent=await row(first);assert.equal(sent.status,'sent');assert.equal(sent.message_ids.length,18);assert(!(await read()).can_resume);
@@ -67,13 +67,13 @@ module.exports=async function checkRecovery(db,c,schema,notices){
       const files=media?media.map((_,i)=>options.body.get(`photo${i}`)):[options.body.get('photo')];uploaded.push(files.length);assert(files.reduce((n,f)=>n+f.size,0)<=2*1024*1024);
       const ids=Array.from({length:media?.length||1},()=>({message_id:seq++}));return Response.json({ok:true,result:media?ids:ids[0]});
     },1,db,[3]);
-    const complete=await row(automatic);assert.equal(complete.status,'sent');assert.equal(complete.message_ids.length,18);assert.deepEqual(uploaded,[10,7]);assert.equal(reads,17);assert.equal(methods.at(-1),'sendMessage');
-    assert(complete.delivery_review.some(r=>r.outcome==='media_received'&&r.media_offset===10&&r.media_count===7));
+    const complete=await row(automatic);assert.equal(complete.status,'sent');assert.equal(complete.message_ids.length,18);assert.deepEqual(uploaded,[5,5,4,3]);assert.equal(reads,17);assert.equal(methods.at(-1),'sendMessage');
+    assert(complete.delivery_review.some(r=>r.outcome==='media_received'&&r.media_offset===14&&r.media_count===3));
     const interrupted=await queue({...payload,photos:remote});let uploadCalls=0;
     await notices.dispatchContractNotifications(async(url,options)=>{
       const media=JSON.parse(options.body.get('media'));
       assert(media.every(item=>item.media.startsWith('attach://')));
-      if(++uploadCalls===2)return rejected('Bad Request: invalid photo https://private.invalid/photo?signature=secret 123456789:qa-only-bot-token-123456789');
+      if(++uploadCalls===3)return rejected('Bad Request: invalid photo https://private.invalid/photo?signature=secret 123456789:qa-only-bot-token-123456789');
       return Response.json({ok:true,result:media.map(()=>({message_id:seq++}))});
     },1,db,[3]);
     const checkpoint=await row(interrupted);assert.equal(checkpoint.status,'failed');assert.equal(checkpoint.message_ids.length,10);
@@ -115,11 +115,11 @@ module.exports=async function checkRecovery(db,c,schema,notices){
     assert.equal((await c.query(`SELECT chat_id FROM ${schema}.management_store_telegram WHERE store_id=23`)).rows[0].chat_id,newChat);
     const partialMigration=await queue({...payload,photos:photos.slice(0,11)});let partialCalls=0;
     await notices.dispatchContractNotifications(async()=>{
-      if(++partialCalls===1)return Response.json({ok:true,result:photos.slice(0,10).map(()=>({message_id:seq++}))});
+      if(++partialCalls===1)return Response.json({ok:true,result:photos.slice(0,5).map(()=>({message_id:seq++}))});
       return Response.json({ok:false,error_code:400,parameters:{migrate_to_chat_id:-100000000100}},{status:400});
     },1,db,[3]);
     assert.equal((await row(partialMigration)).status,'failed');
-    assert.equal((await row(partialMigration)).message_ids.length,10);
+    assert.equal((await row(partialMigration)).message_ids.length,5);
     assert.equal((await c.query(`SELECT chat_id FROM ${schema}.management_store_telegram WHERE store_id=23`)).rows[0].chat_id,newChat);
     await c.query(`UPDATE ${schema}.management_store_telegram SET chat_id=$1 WHERE store_id=23`,[oldChat]);
     const flood=await queue({...payload,photos:[photos[0]]});let floodCalls=0;

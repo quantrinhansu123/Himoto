@@ -18,10 +18,10 @@ module.exports=async function checkMediaFirst(db,c,schema,notices){
     return Response.json({ok:true,result:method==='sendVideo'?messages[0]:messages});
   };
   assert.equal((await notices.dispatchContractNotifications(send,1,db,[2])).sent,1);
-  assert.deepEqual(methods,['sendMediaGroup','sendMediaGroup','sendVideo','sendMediaGroup','sendMessage']);
+  assert.deepEqual(methods,['sendMediaGroup','sendMediaGroup','sendMediaGroup','sendVideo','sendMediaGroup','sendMediaGroup','sendMessage']);
   assert.equal((await c.query(`SELECT status FROM ${schema}.management_contract_notifications WHERE id=$1`,[first])).rows[0].status,'sent');
   assert.equal((await c.query(`SELECT status FROM ${schema}.management_contract_notifications WHERE id=$1`,[second])).rows[0].status,'pending');
-  await notices.dispatchContractNotifications(send,1,db,[2]);assert.equal(methods.at(-1),'sendMessage');assert.equal(methods.length,6);
+  await notices.dispatchContractNotifications(send,1,db,[2]);assert.equal(methods.at(-1),'sendMessage');assert.equal(methods.length,8);
   const partial=await enqueue(),partialMethods=[];
   await notices.dispatchContractNotifications(async(url,options)=>{
     const method=new URL(url).pathname.split('/').at(-1);partialMethods.push(method);
@@ -30,7 +30,7 @@ module.exports=async function checkMediaFirst(db,c,schema,notices){
   },1,db,[2]);
   assert.deepEqual(partialMethods,['sendMediaGroup','sendMediaGroup']);
   const uncertain=(await c.query(`SELECT status,message_ids FROM ${schema}.management_contract_notifications WHERE id=$1`,[partial])).rows[0];
-  assert.equal(uncertain.status,'unknown');assert.equal(uncertain.message_ids.length,10);
+  assert.equal(uncertain.status,'unknown');assert.equal(uncertain.message_ids.length,5);
   assert.equal((await c.query(`SELECT count(*)::int AS n FROM ${schema}.management_telegram_delivery_leases`)).rows[0].n,0);
   assert.equal((await notices.dispatchContractNotifications(async()=>{throw Error('Partial send must never retry');},1,db,[2])).sent,0);
   const continuation=await enqueue({...payload,photos:Array.from({length:12},(_,i)=>({...photo(i),mime_type:'image/jpeg'}))}),originalNow=Date.now;
@@ -43,18 +43,19 @@ module.exports=async function checkMediaFirst(db,c,schema,notices){
     },1,db,[2])).sent,0);
   }finally{Date.now=originalNow;}
   const checkpoint=(await c.query(`SELECT status,error_code,message_ids FROM ${schema}.management_contract_notifications WHERE id=$1`,[continuation])).rows[0];
-  assert.equal(attempts,1);assert.equal(checkpoint.status,'pending');assert.equal(checkpoint.error_code,'DELIVERY_CONTINUE');assert.equal(checkpoint.message_ids.length,10);
+  assert.equal(attempts,1);assert.equal(checkpoint.status,'pending');assert.equal(checkpoint.error_code,'DELIVERY_CONTINUE');assert.equal(checkpoint.message_ids.length,5);
   await c.query(`UPDATE ${schema}.management_telegram_delivery_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE notice_id=$1`,[continuation]);
   await c.query(`UPDATE ${schema}.management_contract_notifications SET created_at=clock_timestamp()+interval '1 hour' WHERE id=$1`,[continuation]);
   const later=await enqueue({...payload,code:'WAIT-UNTIL-CONTINUATION-FINISHES',photos:[]}),resume=[];
   assert.equal((await notices.dispatchContractNotifications(async(url,options)=>{
     const method=new URL(url).pathname.split('/').at(-1);resume.push(method);
     if(method==='sendMessage')return Response.json({ok:true,result:{message_id:600}});
-    const media=JSON.parse(options.body.get('media'));assert.equal(media.length,2);
-    assert.deepEqual(Buffer.from(await options.body.get('photo0').arrayBuffer()),Buffer.from([255,216,255,11]));
-    return Response.json({ok:true,result:[{message_id:510},{message_id:511}]});
+    const media=JSON.parse(options.body.get('media'));assert.equal(media.length,resume.length===1?4:3);
+    const start=resume.length===1?6:10;
+    for(let i=0;i<media.length;i++)assert.deepEqual(Buffer.from(await options.body.get(`photo${i}`).arrayBuffer()),Buffer.from([255,216,255,start+i]));
+    return Response.json({ok:true,result:media.map((_,i)=>({message_id:500+start+i}))});
   },1,db,[2])).sent,1);
-  assert.deepEqual(resume,['sendMediaGroup','sendMessage']);
+  assert.deepEqual(resume,['sendMediaGroup','sendMediaGroup','sendMessage']);
   const completed=(await c.query(`SELECT status,message_ids FROM ${schema}.management_contract_notifications WHERE id=$1`,[continuation])).rows[0];
   assert.equal(completed.status,'sent');assert.equal(completed.message_ids.length,13);
   assert.equal((await c.query(`SELECT status FROM ${schema}.management_contract_notifications WHERE id=$1`,[later])).rows[0].status,'pending');
@@ -68,6 +69,7 @@ module.exports=async function checkMediaFirst(db,c,schema,notices){
     },1,db,[2]);
   }finally{Date.now=originalNow;}
   assert.equal((await c.query(`SELECT status FROM ${schema}.management_contract_notifications WHERE id=$1`,[summaryOnly])).rows[0].status,'pending');
+  await c.query(`UPDATE ${schema}.management_telegram_delivery_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE notice_id=$1`,[summaryOnly]);
   await notices.dispatchContractNotifications(async(url)=>{assert.equal(new URL(url).pathname.split('/').at(-1),'sendMessage');return Response.json({ok:true,result:{message_id:801}});},1,db,[2]);
   assert.deepEqual((await c.query(`SELECT message_ids FROM ${schema}.management_contract_notifications WHERE id=$1`,[summaryOnly])).rows[0].message_ids,[800,801]);
   const timeoutId=await enqueue({...payload,photos:[photo(0)]});let timeoutCalls=0;
