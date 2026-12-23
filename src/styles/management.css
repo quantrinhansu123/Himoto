@@ -3886,6 +3886,9 @@
 .mg-transfer-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; font-size: 13px; }
 .mg-transfer-pagination > div { display: flex; gap: 8px; }
 .mg-vehicle-flow-actions { display: flex; gap: 8px; }
+.mg-photo-transfer { display:grid; gap:6px; grid-column:1/-1; padding:12px; border:1px solid currentColor; border-radius:10px; font-size:13px; }
+.mg-photo-transfer progress { width:100%; height:10px; accent-color:#17835e; }
+.mg-photo-transfer [role="alert"] { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .mg-vehicle-stock-summary { display:flex; align-items:stretch; gap:8px; margin-top:12px; }
 .mg-vehicle-stock-summary > .mg-record-total { margin-top:0; }
 .mg-vehicle-stock-summary > .mg-button { justify-content:center; text-align:center; }

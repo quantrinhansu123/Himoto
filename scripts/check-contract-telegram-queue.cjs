@@ -25,6 +25,13 @@ async function run(){
       INSERT INTO himoto.management_contract_notifications(id,order_id,store_id,event_key,event_type,status,created_at,delivery_review)
       VALUES(1,1,7,'QA','rental','pending',now()-interval '4 minutes','[{"at":"legacy"}]');
     `);
+    const progress=async(id=1)=>server('contract-telegram').readDeliveryProgress(db,id,{id:1,store_id:7});
+    const shared=load(path.resolve('shared/contract-telegram'));
+    const initial=await progress();
+    assert(shared.isDeliverySnapshot(initial));
+    assert.equal(initial.active[0].notice_id,'1');
+    assert.deepEqual(Object.keys(initial.active[0]).sort(),['delivery_batch_count','delivery_message_count','delivery_retry_at','delivery_updated_at','notice_id','status']);
+    await assert.rejects(()=>progress(2),e=>e.status===404);
     const pending=()=>server('contract-telegram-pending').readPendingContractTelegram(db,7);
     assert.equal((await pending()).total,1);
     assert.equal((await server('contract-telegram-pending').readPendingContractTelegram(db,8)).total,0);
@@ -54,6 +61,9 @@ async function run(){
     await dispatch();
     let row=await read();
     assert.equal(row.status,'pending');assert.equal(row.message_ids.length,10);
+    const state={events:[{notice_id:'1',status:'pending',delivery_attachment_count:17}]};
+    assert.equal(shared.mergeDelivery(state,await progress()).events[0].delivery_message_count,10);
+    assert.equal(shared.mergeDelivery({events:[{notice_id:'2',status:'sending'}]},await progress()),null);
     assert.equal(row.delivery_review.at(-1).retry_after,5);
     assert.equal(row.delivery_review.at(-1).error_code,'MEDIA_FETCH_FAILED');
     assert.equal((await pending()).total,0);
@@ -62,6 +72,7 @@ async function run(){
     assert.equal(row.delivery_review.at(-1).retry_after,20);
     failure=null;await expire();assert.equal((await dispatch()).sent,1);
     assert.deepEqual(calls,[['sendMediaGroup',10],['sendMediaGroup',7],['sendMessage',1]]);
+    assert.equal(shared.mergeDelivery(state,await progress()),null);
     row=await read();assert.equal(row.message_ids.length,18);assert.equal(row.delivery_review.at(-1).media_count,17);
     assert.equal((await pending()).total,0);
     await db.query("UPDATE himoto.management_contract_notifications SET status='pending',error_code=NULL,message_ids=NULL,delivery_review='[]'");

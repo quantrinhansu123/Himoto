@@ -10,6 +10,7 @@ async function main(){
     '@/lib/server/mobile-session':{requireMobileSession:async()=>{if(!authorized)throw new MobileError('QA expired',401);return{user:{id:7}};}},
     '@/lib/server/mobile-response':response,
     '@/lib/server/mobile-telegram':{
+      readMobileDeliveryProgress:async(_user,id)=>{assert.equal(id,'9301');return{active:[step]};},
       readMobileContractTelegram:async(_user,id)=>{reads++;assert.equal(id,'9301');return{events:[]};},
       readMobileTransferTelegram:async(_user,id,event)=>{reads++;assert.equal(id,'19303');assert.equal(event,'501');return{status:'pending'};},
       writeMobileContractTelegram:async(_user,id)=>{writes++;assert.equal(id,'9301');if(fail)throw new MobileError('QA rejected',409);committed=true;return{action};},
@@ -29,6 +30,20 @@ async function main(){
     writes=0;
   }
   assert.equal(reads,2);assert.equal(dispatches,4);assert.equal(retractions,1);
+  const step={notice_id:'12',status:'sending',delivery_updated_at:new Date().toISOString(),delivery_retry_at:null,delivery_batch_count:4,delivery_message_count:5};
+  const progress=()=>contract.GET(new NextRequest('https://qa.invalid/telegram?progress=1'),{params:Promise.resolve({id:'9301'})});
+  authorized=false;assert.equal((await progress()).status,401);authorized=true;
+  const current=await progress();
+  assert.equal(current.status,200);
+  assert.equal((await current.json()).active[0].delivery_message_count,5);
+  assert.equal(callbacks.length,0);
+  step.delivery_updated_at=new Date(Date.now()-301000).toISOString();
+  await progress();assert.equal(callbacks.length,1);await callbacks.shift()();
+  step.status='pending';step.delivery_retry_at=new Date(Date.now()+60000).toISOString();
+  await progress();assert.equal(callbacks.length,0);
+  step.delivery_retry_at=null;
+  await progress();assert.equal(callbacks.length,1);await callbacks.shift()();
+  assert.equal(reads,2);
   const {readContractTelegram}=load(path.join(root,'lib/server/contract-telegram'));
   const notices=[3,4].map(version=>({
     id:String(version),event_key:`manual:9301:${version}`,root_event_key:`renewal:9301:${version}`,

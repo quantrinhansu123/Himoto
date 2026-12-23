@@ -1,3 +1,4 @@
+import { PhotoProgress } from './photo-progress';
 import { useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -198,6 +199,10 @@ export function ContractPhotoFields({
       </View>
       {!!(savedError || saved.error) && <InlineError message={savedError || saved.error!.message} />}
 
+      {photos.picking&&<View style={{gap:8}}>
+        <PhotoProgress {...photos.pickStage}/>
+        {(photos.pickStage.phase==='library'||photos.pickStage.phase==='check')&&<Button secondary size="sm" label="Dừng chờ ảnh" onPress={photos.stopWaiting}/>}
+      </View>}
       {hasBulkPhotos && (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

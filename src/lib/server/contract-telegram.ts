@@ -69,6 +69,26 @@ function editableSummary(notice:{event_type:ContractEventType;payload:Notificati
   const text=contractNotificationText(notice.event_type,snapshot,telegramTimestamp(notice.sent_at));
   return text!==historyText(notice)?{text,snapshot,target,messageId:ids.at(-1)!}:null;
 }
+// Same scoped session, vehicle contract filter and cross-store grant as the full review.
+// Never return chat IDs, message IDs, payloads or media URLs on the polling path.
+export async function readDeliveryProgress(db:Database,id:number,user:PermissionAccount) {
+  const order = (await db.query(`SELECT o.store_id,${OWNERSHIP_ORDER_SQL} AS ownership
+    FROM himoto.orders o LEFT JOIN himoto.stores s ON s.id=o.store_id WHERE o.id=$1 AND o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}`,[id])).rows[0];
+  if (!order) throw new ContractTelegramError('Không tìm thấy hợp đồng.',404);
+  await canWriteTelegram(db,id,user,order);
+  const {rows} = await db.query(`SELECT id::text AS notice_id,status,
+    COALESCE(jsonb_array_length(message_ids),0) AS delivery_message_count,
+    delivery_review->-1 AS step, created_at
+    FROM himoto.management_contract_notifications
+    WHERE order_id=$1 AND status IN ('pending','sending') AND retraction IS NULL`,[id]);
+  return {active:rows.map(row=>({
+    notice_id:row.notice_id,status:row.status,delivery_message_count:row.delivery_message_count,
+    delivery_updated_at:telegramTimestamp(row.step?.at) || telegramTimestamp(row.created_at) || null,
+    delivery_retry_at:row.status==='pending' && row.step?.outcome==='delivery_retry_scheduled' ? telegramTimestamp(row.step.retry_at) : null,
+    delivery_batch_count:row.step?.outcome==='media_sending' ? Number(row.step.media_count)||0 : 0,
+  }))};
+}
+
 export async function readContractTelegram(db:Database,id:number,actorId:number,user:PermissionAccount,eventKey?:string) {
   const o=await readTelegramOrder(db,id);
   const writable=await canWriteTelegram(db,id,user,{store_id:o.store_id,ownership:o.ownership});
@@ -190,6 +210,7 @@ export async function readContractTelegram(db:Database,id:number,actorId:number,
       ...(updateSummary?{can_update_summary:true}:{}),
       ...(!writable?{permission_error:telegramBranchError}:{}),
       delivery_contract_code:latest?.payload?.code,
+      delivery_batch_count:progress?.outcome==='media_sending'?Number(progress.media_count)||0:0,
       delivery_started_at:latest?.delivery_target?.started_at||telegramTimestamp(latest?.created_at)||null,delivery_updated_at:progress?.at||latest?.delivery_target?.started_at||null,
       delivery_retry_at:latest?.status==='pending'&&progress?.outcome==='delivery_retry_scheduled'?progress.retry_at:null,
       can_resume:writable&&!cancelledReceipts&&canSendContractEvent(user,event.kind)&&Boolean(latest&&canResumeNotice(latest)),

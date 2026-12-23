@@ -41,6 +41,9 @@ import { ConfirmEdit } from "./editor-sheet";
 import { toast } from "./toast";
 import { CollapsibleList } from "./collapsible-list";
 
+import { PhotoProgress } from './photo-progress';
+import { slowUplink, type TransferSample } from '../../../shared/photo-transfer';
+
 type TransactionMediaGroup = "vehicle" | "evidence" | "documents";
 
 type QueuedMedia = {
@@ -128,6 +131,7 @@ export function InlineRecordMedia({
   const [savedExpanded, setSavedExpanded] = useState(rentalTransaction);
   const [pending, setPending] = useState<QueuedMedia[]>([]);
   const [busySlot, setBusySlot] = useState<string | null>(null);
+  const [meter,setMeter]=useState<{done:number;total:number;transfer?:TransferSample}|null>(null);
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState("");
   const [expandedVideo, setExpandedVideo] = useState<string | null>(null);
@@ -288,7 +292,8 @@ export function InlineRecordMedia({
     if (!api || !session || running.current || disabled || !canWrite) return;
     running.current = true;
     setBusySlot(baseSlot?.slot ?? "quick");
-    setStatusText("Đang chuẩn bị ảnh…");
+    setStatusText("Đang lấy ảnh từ thư viện hoặc máy ảnh…");
+    setMeter({done:0,total:0});
     setError("");
     const controller = new AbortController();
     abortRef.current = controller;
@@ -325,11 +330,12 @@ export function InlineRecordMedia({
         try {
           if (!alive.current || controller.signal.aborted) return;
           setStatusText(`Đang tải ảnh ${index + 1}/${total}…`);
+          const report=(transfer:TransferSample)=>{if(alive.current)setMeter({done:index,total,transfer});};
           if (!baseSlot && savedTarget) {
             const slot = nextQuickSlot();
             const bytes = await photo.bytes();
             if (!alive.current || controller.signal.aborted) return;
-            await api.uploadRecordMedia(savedTarget, slot, null, bytes, uuid.v4().toLowerCase());
+            await api.uploadRecordMedia(savedTarget, slot, null, bytes, uuid.v4().toLowerCase(),report);
             uploadedCount += 1;
             return;
           }
@@ -341,13 +347,18 @@ export function InlineRecordMedia({
           }
           const bytes = await photo.bytes();
           if (!alive.current || controller.signal.aborted) return;
-          await api.uploadRecordMedia(info.target, info.slot, null, bytes, uuid.v4().toLowerCase());
+          await api.uploadRecordMedia(info.target, info.slot, null, bytes, uuid.v4().toLowerCase(),report);
           occupied.add(info.slot);
           uploadedCount += 1;
         } finally {
           photo.dispose();
         }
-      });
+      },{limit:100,budget:slowUplink() && group==='vehicle' ? 512*1024 : 2*1024*1024,preparing:(index,total)=>{
+        if(alive.current && !controller.signal.aborted && (deferred || index===0)){
+          setMeter({done:index,total});
+          setStatusText(`Đang chuẩn bị ảnh ${index+1}/${total}…`);
+        }
+      }});
       if (alive.current && uploadedCount > 0) {
         haptics.success();
         toast.success(`Đã lưu ${uploadedCount} ảnh.`);
@@ -362,6 +373,7 @@ export function InlineRecordMedia({
         if (uploadedCount > 0) invalidateAll();
         else if (!baseSlot) void query.refetch();
         setBusySlot(null);
+        setMeter(null);
         setStatusText("");
       }
     }
@@ -479,6 +491,7 @@ export function InlineRecordMedia({
       running.current = false;
       if (alive.current) {
         setBusySlot(null);
+        setMeter(null);
         setStatusText("");
       }
     }
@@ -510,6 +523,7 @@ export function InlineRecordMedia({
     } finally {
       running.current = false;
       if (alive.current) {
+        setMeter(null);
         setStatusText("");
         setBusySlot(null);
       }
@@ -530,6 +544,7 @@ export function InlineRecordMedia({
     try {
       for (const [index,item] of items.entries()) {
         if (!alive.current || controller.signal.aborted) break;
+        setMeter({done:index,total:items.length});
         setStatusText(`Đang lưu tệp ${index + 1}/${items.length}…`);
         if (item.kind === "image") {
           const bytes = await item.file.bytes();
@@ -545,7 +560,7 @@ export function InlineRecordMedia({
           item.bound ??= photoTarget(item.slot);
           if (!item.bound) throw Error('Chưa đối chiếu được ô ảnh. Làm mới trước khi lưu lại.');
           item.attempted = true;
-          await api.uploadRecordMedia(item.bound, item.slot, null, bytes, item.key);
+          await api.uploadRecordMedia(item.bound, item.slot, null, bytes, item.key,transfer=>{if(alive.current)setMeter({done:index,total:items.length,transfer});});
         } else {
           const info = item.info ?? await api.mediaSlotInfo(target,item.slot,controller.signal);
           if (!alive.current || controller.signal.aborted) break;
@@ -576,6 +591,7 @@ export function InlineRecordMedia({
       running.current = false;
       if (alive.current) {
         invalidateAll();
+        setMeter(null);
         setStatusText("");
         setBusySlot(null);
       }
@@ -697,7 +713,9 @@ export function InlineRecordMedia({
           </PhotoGrid>}
         </View>;
       })}
-      {!!statusText && <Text accessibilityLiveRegion="polite" style={text}>{statusText}</Text>}
+      {meter&&!!statusText&&<PhotoProgress {...meter} label={statusText} phase={!meter.total?'library':meter.transfer?undefined:busySlot==='save'?'check':'prepare'}/>}
+      {meter?.total===0&&<Button secondary label="Dừng chờ thư viện" onPress={()=>abortRef.current?.abort()}/>}
+      {!meter&&!!statusText && <Text accessibilityLiveRegion="polite" style={text}>{statusText}</Text>}
       {!!error && <InlineError message={error} />}
       {pending.length > 0 && <View style={{ alignItems: 'flex-start', gap: 6 }}>
         <Text style={text}>Còn {pending.length} tệp mới chưa lưu. Bấm Lưu ảnh để gắn vào hồ sơ.</Text>
@@ -819,7 +837,9 @@ export function InlineRecordMedia({
         <InlineError message={(query.error as Error).message} />
         <Button size="sm" secondary label="Thử lại" onPress={() => void query.refetch()} />
       </View>}
-      {!!statusText && <Text accessibilityLiveRegion="polite" style={{ color: theme.primary }}>{statusText}</Text>}
+      {meter&&!!statusText&&<PhotoProgress {...meter} label={statusText} phase={!meter.total?'library':meter.transfer?undefined:busySlot==='save'?'check':'prepare'}/>}
+      {meter?.total===0&&<Button secondary label="Dừng chờ thư viện" onPress={()=>abortRef.current?.abort()}/>}
+      {!meter&&!!statusText && <Text accessibilityLiveRegion="polite" style={{ color: theme.primary }}>{statusText}</Text>}
       {!!error && <InlineError message={error} />}
       <Card style={{ gap: 10, padding: 10 }}>
         {heading(swapTransaction ? "Ảnh và video đổi xe" : "Ảnh và video của lượt này")}
@@ -917,7 +937,9 @@ export function InlineRecordMedia({
               />
             </View>
           )}
-          {!!statusText && (
+          {meter&&!!statusText&&<PhotoProgress {...meter} label={statusText} phase={!meter.total?'library':meter.transfer?undefined:busySlot==='save'?'check':'prepare'}/>}
+      {meter?.total===0&&<Button secondary label="Dừng chờ thư viện" onPress={()=>abortRef.current?.abort()}/>}
+      {!meter&&!!statusText && (
             <Text
               accessibilityLiveRegion="polite"
               style={{ color: theme.primary, fontSize: 13, fontWeight: "600" }}

@@ -19,6 +19,7 @@ export interface ContractTelegramEvent {
   can_resume?:boolean;delivery_attachment_count?:number;delivery_error_description?:string;
   can_update_summary?:boolean;
   delivery_contract_code?:string;
+  delivery_batch_count?:number;
   delivery_started_at?:string|null;delivery_updated_at?:string|null;delivery_retry_at?:string|null;
   destination_label?:string;
   renewal_receipt_ids?:number[];
@@ -31,4 +32,36 @@ export interface ContractTelegramDelivery {
   id:string;sent_at:string|null;message_count:number;text:string;can_retract:boolean;blocked_reason:string;
   expires_at:string|null;retraction_state:string|null;retraction_reason?:string;retracted_at?:string;
 }
+export interface DeliveryUpdate {
+  notice_id: string;
+  status: 'pending' | 'sending';
+  delivery_message_count: number;
+  delivery_updated_at: string | null;
+  delivery_retry_at: string | null;
+  delivery_batch_count: number;
+}
+export interface DeliverySnapshot { active: DeliveryUpdate[] }
+export function isDeliverySnapshot(value: unknown): value is DeliverySnapshot {
+  const active = (value as DeliverySnapshot | null)?.active;
+  return Array.isArray(active) && active.every(item => item && typeof item.notice_id === 'string'
+    && ['pending','sending'].includes(item.status)
+    && [item.delivery_message_count,item.delivery_batch_count].every(n => Number.isSafeInteger(n) && n >= 0)
+    && [item.delivery_updated_at,item.delivery_retry_at].every(s => s === null || typeof s === 'string' && Number.isFinite(Date.parse(s))));
+}
+export function trackingDelivery(state?: ContractTelegramState | null) {
+  return !!state?.events.some(e => e.notice_id && (e.status === 'pending' || e.status === 'sending'))
+    && !state.events.some(e => e.status === 'retracting' || e.deliveries?.some(d => ['pending','processing'].includes(d.retraction_state || '')));
+}
+// Keep the original preview during an active send. A new or completed notice
+// needs a fresh full review, including the current permissions and actions.
+export function mergeDelivery(state: ContractTelegramState, snapshot: DeliverySnapshot): ContractTelegramState | null {
+  const active = new Map(snapshot.active.map(item => [item.notice_id,item]));
+  const pending = state.events.filter(e => e.status === 'pending' || e.status === 'sending');
+  if (!pending.length || pending.length !== active.size || pending.some(e => !active.has(e.notice_id || ''))) return null;
+  return { ...state, events: state.events.map(e => {
+    const update = active.get(e.notice_id || '');
+    return update && (e.status === 'pending' || e.status === 'sending') ? { ...e, ...update } : e;
+  }) };
+}
+
 export interface ContractTelegramState {auto_enabled:boolean;events:ContractTelegramEvent[];next_renewal_version:number}

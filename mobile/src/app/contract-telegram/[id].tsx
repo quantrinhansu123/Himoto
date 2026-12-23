@@ -20,7 +20,7 @@ import {TelegramAttachments} from '@/components/telegram-attachments';
 function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:string;initialEvent:string;preferredKind?:string;returnItemId?:string;onlyEvent:boolean}){
   const {api,session}=useSession(),theme=useTheme(),write=useTelegramWrite(`telegram.contract:${id}`),[selected,setSelected]=useState(initialEvent),[focused,setFocused]=useState(false),[confirm,setConfirm]=useState<{command:MobileTelegramCommand;message:string}|null>(null),[resolving,setResolving]=useState(false);
   useFocusEffect(useCallback(()=>{setFocused(true);return()=>setFocused(false);},[]));
-  const query=useQuery({queryKey:['telegram','contract',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,id],queryFn:({signal})=>api!.contractTelegram(id,signal),enabled:write.checked&&!write.key&&focused,retry:false,refetchInterval:q=>!write.busy&&q.state.data?.events.some(e=>['pending','sending','retracting'].includes(e.status||'')||e.deliveries?.some(d=>['pending','retracting','processing'].includes(d.retraction_state||'')))?2000:false,refetchIntervalInBackground:false});
+  const query=useQuery({queryKey:['telegram','contract',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,id],queryFn:({signal,client,queryKey})=>api!.contractTelegram(id,signal,client.getQueryData(queryKey)),enabled:write.checked&&!write.key&&focused,retry:false,refetchInterval:q=>!write.busy&&q.state.data?.events.some(e=>['pending','sending','retracting'].includes(e.status||'')||e.deliveries?.some(d=>['pending','retracting','processing'].includes(d.retraction_state||'')))?2000:false,refetchIntervalInBackground:false});
   const available=query.data?.events||[];
   const events=onlyEvent?available.filter(e=>e.key===initialEvent)
     :returnItemId?available.filter(e=>e.kind==='return'&&e.phases.includes(`return-${returnItemId}`)):available;
@@ -37,13 +37,14 @@ function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:str
     {!!write.error&&<InlineError message={write.error}/>}
     {!!write.notice&&<Text style={muted}>{write.notice}</Text>}
     {write.key?<Card style={{gap:14}}><Text style={{color:theme.text,fontSize:18,fontWeight:'700'}}>Thao tác Telegram cần đối chiếu</Text><Text style={muted}>Giữ mã gốc để biết máy chủ đã nhận yêu cầu hay chưa. Chưa gửi lại trong lúc chưa rõ kết quả.</Text><Button label="Đối chiếu thao tác Telegram" loading={write.busy} onPress={()=>setResolving(true)}/><Button secondary label="Mở xác nhận Telegram" disabled={write.busy} onPress={write.openResult}/></Card>:<>
-      {query.isPending?<StateView title="Đang đọc nội dung Telegram" loading/>:query.isError?<StateView title="Chưa đọc được nội dung Telegram" message={query.error.message} retry={()=>void query.refetch()}/>:<>
+      {query.isPending?<StateView title="Đang đọc nội dung Telegram" loading/>:query.isError&&!query.data?<StateView title="Chưa đọc được nội dung Telegram" message={query.error.message} retry={()=>void query.refetch()}/>:<>
         {!!events.length&&<ChoiceField label="Giao dịch cần gửi Telegram" value={event?.key||''} choices={events.map(e=>({value:e.key,label:`${e.label} · ${e.photo_count} ảnh · ${e.video_count||0} video · ${e.can_resume?'Gửi chưa hoàn tất':e.status?NOTICE_STATUS_LABELS[e.status]||e.status:'Chưa gửi'}`}))} searchable disabled={locked} onChange={setSelected}/>}
         {event?<Event key={`${event.key}:${event.notice_id||''}`} id={id} event={event} locked={locked||query.isFetching||query.isError} onDirect={submitCommand} onReview={(command,message)=>setConfirm({command,message})} onRefresh={()=>void query.refetch()}/>:<Text style={muted}>{returnItemId
           ? 'Chưa có nội dung Telegram cho lượt trả xe này. Kiểm tra lượt trả và minh chứng đã lưu.'
           : 'Chưa có giao dịch hoàn tất để gửi. Hoàn tất giao dịch và lưu minh chứng trong hồ sơ trước.'}</Text>}
       </>}
-      <Button secondary label="Làm mới nội dung và ảnh Telegram" loading={query.isFetching} disabled={locked} onPress={()=>void query.refetch()}/>
+      {query.isError && !!query.data && <Text style={muted}>Chưa đọc được tiến độ mới. Đang giữ kết quả gần nhất, không cần gửi lại.</Text>}
+      <Button secondary label="Làm mới nội dung và ảnh Telegram" loading={query.isPending} disabled={locked || query.isFetching} onPress={()=>void query.refetch()}/>
       {!write.checked&&<Button secondary label="Đọc lại mã Telegram" loading={write.busy} onPress={()=>void write.check()}/>}
     </>}
     {confirm&&<ConfirmEdit title={confirm.command.action==='retract'?'Thu hồi lần gửi Telegram?':'Xác nhận thao tác Telegram?'} message={confirm.message} confirmLabel={confirm.command.action==='retract'?'Xác nhận thu hồi Telegram':'Xác nhận xếp gửi Telegram'} onCancel={()=>setConfirm(null)} onConfirm={()=>{const command=confirm.command;setConfirm(null);submitCommand(command);}}/>}

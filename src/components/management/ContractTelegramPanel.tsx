@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Pencil, Send } from 'lucide-react';
 import { contractTelegramRequest, NOTICE_STATUS_LABELS, type ContractTelegramState } from '@/lib/management/contract-telegram';
 import { ContractTelegramRetraction } from './ContractTelegramRetraction';
@@ -19,21 +19,24 @@ export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyE
   const busy=actionBusy||photoBusy||paymentBusy;
   const returnItems=returnItemIds?.join(',')||'';
   const [confirmedAbsent,setConfirmedAbsent]=useState(false);
-  const refresh=useCallback(async(signal?:AbortSignal)=>{
-    setLoading(true);setError('');
+  const latest=useRef<ContractTelegramState|null>(null);
+  const refresh=useCallback(async(signal?:AbortSignal,background=false)=>{
+    if(!background)setLoading(true);
     try {
-      const state=await contractTelegramRequest(id,undefined,signal);
+      const state=await contractTelegramRequest(id,undefined,signal,background?latest.current:null);
       if(returnItems)state.events=state.events.filter(e=>e.kind==='return'&&e.phases.some(phase=>returnItems.split(',').some(item=>phase===`return-${item}`)));
       if(!signal?.aborted){
+        setError('');
         setData(state);
         setSelected(old=>state.events.some(e=>e.key===old)?old:
           (eventKey?state.events.find(e=>e.key===eventKey):eventKind?state.events.find(e=>e.kind===eventKind):state.events[0])?.key||'');
       }
     }
     catch(cause){if(!signal?.aborted)setError(cause instanceof Error?cause.message:'Không tải được thông báo.');}
-    finally{if(!signal?.aborted)setLoading(false);}
+    finally{if(!background&&!signal?.aborted)setLoading(false);}
   },[id,eventKind,eventKey,returnItems]);
   useEffect(()=>{const controller=new AbortController();void refresh(controller.signal);return()=>controller.abort();},[refresh]);
+  useEffect(()=>{latest.current=data;},[data]);
   const events=data?.events.filter(e=>(!onlyEventKey||e.key===eventKey)&&(!returnItems||e.kind==='return'&&e.phases.some(phase=>returnItems.split(',').some(item=>phase===`return-${item}`))))||[];
   const event=events.find(e=>e.key===selected);
   const swapId=event?.kind==='vehicle_swap'?Number(event.phases[0]?.match(/^vehicle-swap-([1-9]\d{0,14})$/)?.[1]):NaN;
@@ -42,13 +45,13 @@ export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyE
   const ambiguous=['TELEGRAM_TIMEOUT','TELEGRAM_NETWORK','TELEGRAM_INVALID_RESPONSE','SEND_UNCERTAIN'].includes(event?.delivery_error||'');
   const active=Boolean(event&&(event.status==='pending'||event.status==='sending'||event.deliveries?.some(delivery=>['pending','processing'].includes(delivery.retraction_state||''))));
   useEffect(()=>{
-    if(!active||busy)return;
+    if(!active||busy||loading)return;
     const controller=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
-    const poll=async()=>{await refresh(controller.signal);if(!controller.signal.aborted)timer=setTimeout(()=>void poll(),2500);};
+    const poll=async()=>{await refresh(controller.signal,true);if(!controller.signal.aborted)timer=setTimeout(()=>void poll(),2500);};
     timer=setTimeout(()=>void poll(),1500);
     return()=>{clearTimeout(timer);controller.abort();};
-  },[active,busy,refresh]);
+  },[active,busy,loading,refresh]);
   return <section className="mg-contract-telegram">
     <p>Bước cuối · Kiểm tra nội dung, ảnh và video đã lưu trước khi gửi vào nhóm nhận của giao dịch.</p>
     <div className="mg-contract-history-toolbar"><button className="mg-button" type="button" disabled={loading||busy} onClick={()=>void refresh()}>{loading?<LoaderCircle size={15} className="mg-spin"/>:null}Làm mới nội dung và ảnh</button>{onEdit&&<button className="mg-button" type="button" disabled={busy||loading} onClick={onEdit}><Pencil size={15}/>Sửa</button>}</div>

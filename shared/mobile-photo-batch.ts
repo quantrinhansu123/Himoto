@@ -1,5 +1,6 @@
 import { isMediaRevision, isMobileMediaReceipt, type MobileMediaReceipt } from './mobile-record-media';
 
+export { photoDeadline, slowUplink, transferPhoto, type ReportTransfer } from './photo-transfer';
 export const MAX_DIRECT_PHOTOS = 3;
 export interface DraftPhotoUpload {
   photoId: string;

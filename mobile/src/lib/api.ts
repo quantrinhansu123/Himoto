@@ -109,6 +109,8 @@ import { isShiftChangeRequestList, type ShiftChangeRequestList, isRegistrationMo
 import { isMobileStaffAccounts, type MobileStaffAccount } from '../../../shared/mobile-staff-accounts';
 import { isMobileAttendanceLocations, type MobileAttendanceLocation } from '../../../shared/mobile-attendance-locations';
 import { isExplanationOptions, isExplanationReceipt, isExplanationResolution } from '../../../shared/attendance-explanations';
+import { isDeliverySnapshot, mergeDelivery, trackingDelivery } from '../../../shared/contract-telegram';
+import { transferPhoto, photoDeadline, type ReportTransfer } from '../../../shared/photo-transfer';
 import { explanationPage, uploadExplanation } from '../../../shared/explanation-delivery';
 import { isReminderHistory,isReminderOptions,isReminderContext,isReminderResult,isReminderStatus,type MobileReminderHistory,type MobileReminderOptions,type DebtReminderContext,type MobileReminderResult,type DebtReminderInput,type ReminderStatus } from "../../../shared/mobile-debt-reminders";
 import { isVoucherDeleteSelection, isVoucherDeletion, type VoucherDeleteSelection, type VoucherDeletion } from "../../../shared/mobile-cashbook-delete";
@@ -221,7 +223,7 @@ export function createApi(
     const current = access?.current() || token;
     return current ? { Authorization: `Bearer ${current}`,...(access?.storeId?{"X-Himoto-Store-Id":String(access.storeId)}:{}) } : undefined;
   };
-  function request<T>(path: string, validate: (value: unknown) => value is T, options: RequestInit = {}, timeoutMs = 25000, progress?: (text: string) => void): Promise<T> {
+  function request<T>(path: string, validate: (value: unknown) => value is T, options: RequestInit = {}, timeoutMs = 25000, progress?: ((text: string) => void) | { photo: ReportTransfer; bytes:number }): Promise<T> {
     const timeout = timeoutMs;
     const send = () => networkRequest(path, validate, options, timeout, false, progress);
     return offline ? offline.execute(path, validate, options, send, timeout) : send();
@@ -232,7 +234,7 @@ export function createApi(
     options: RequestInit = {},
     timeoutMs = 25000,
     refreshed = false,
-    progress?: (text: string) => void,
+    progress?: ((text: string) => void) | { photo: ReportTransfer; bytes:number },
   ): Promise<T> {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -246,7 +248,9 @@ export function createApi(
     try {
       if (access) token = await access.token();
       if (controller.signal.aborted) throw new DOMException('Aborted','AbortError');
-      const transport = progress ? uploadExplanation(progress) : fetch;
+      const transport = typeof progress==='function' ? uploadExplanation(progress) : progress
+        ? (url:string,init:RequestInit)=>transferPhoto(url,init,progress.bytes,progress.photo)
+        : fetch;
       const response = await transport(`${origin}/api/mobile/v1${path}`, {
         ...options,
         signal: controller.signal,
@@ -312,6 +316,12 @@ export function createApi(
       options.signal?.removeEventListener("abort", abort);
     }
   }
+  async function activeContract(id:string,previous:ContractTelegramState,signal?:AbortSignal) {
+    const snapshot=await request(`/contracts/${id}/telegram?progress=1`,
+      (v):v is ContractTelegramState|import('../../../shared/contract-telegram').DeliverySnapshot =>
+        isDeliverySnapshot(v)||isMobileContractTelegram(v),{signal},15000);
+    return isDeliverySnapshot(snapshot) ? mergeDelivery(previous,snapshot) : snapshot;
+  }
   return {
     attendance:(params:string,signal?:AbortSignal)=>request(`/attendance?${params}`,isAttendanceSummary,{signal}),
     attendanceOverview:(signal?:AbortSignal)=>request('/attendance?view=summary',isAttendanceOverview,{signal}),
@@ -328,7 +338,13 @@ export function createApi(
     saveGuideFaq:(body:FormData)=>request<{success:true}>('/guide-faq',(v):v is {success:true}=>!!v&&typeof v==='object'&&'success'in v&&v.success===true,{method:'POST',body},60000),
     supportPhoto:(kind:'attendance'|'guide-faq',id:string,side?:'in'|'out')=>({uri:`${origin}/api/mobile/v1/${kind}?photo=${encodeURIComponent(id)}${side?'&side='+side:''}`,headers:authorization()}),
     refundQr:(id:string,bytes:ArrayBuffer,decodeOnly=false,signal?:AbortSignal)=>request<{fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}>(`/contracts/${id}/refund-qr${decodeOnly?"?decode=1":""}`,(v):v is {fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}=>!!v&&typeof v==='object'&&'fields'in v&&!!v.fields&&typeof v.fields==='object'&&Object.entries(v.fields).every(([key,value])=>['recipient_bank','recipient_account','recipient_name'].includes(key)&&typeof value==='string'&&value.length<=150)&&'warnings'in v&&Array.isArray(v.warnings)&&v.warnings.every(w=>typeof w==='string'),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:bytes,signal},decodeOnly?4000:60000),
-    contractTelegram:(id:string,signal?:AbortSignal)=>request<ContractTelegramState>(`/contracts/${id}/telegram`,isMobileContractTelegram,{signal},60000),
+    contractTelegram:async(id:string,signal?:AbortSignal,previous?:ContractTelegramState)=>{
+      if (previous && trackingDelivery(previous)) {
+        const merged=await activeContract(id,previous,signal);
+        if (merged) return merged;
+      }
+      return request<ContractTelegramState>(`/contracts/${id}/telegram`,isMobileContractTelegram,{signal},60000);
+    },
     pendingTelegram:(params:string,signal?:AbortSignal)=>request<MobilePendingTelegram>(`/telegram/pending?${params}`,isMobilePendingTelegram,{signal}),
     queueContractTelegram:(id:string,event:string,hash:string,key:string)=>request<{key:string;action:'send'}>(`/contracts/${id}/telegram`,
       (v):v is {key:string;action:'send'}=>!!v&&typeof v==='object'&&'key'in v&&v.key===key&&'action'in v&&v.action==='send'&&
@@ -338,7 +354,13 @@ export function createApi(
     saveContractTelegram:(id:string,input:MobileTelegramCommand,key:string)=>request<MobileTelegramResult>(`/contracts/${id}/telegram`,(v):v is MobileTelegramResult=>isMobileTelegramResult(v)&&v.key===key&&v.operation===`telegram.contract:${id}`&&v.action===input.action,{method:'POST',body:JSON.stringify(input),headers:{'Idempotency-Key':key}},90000),
     transferTelegram:(id:string,eventId:string,signal?:AbortSignal)=>request<MobileTransferTelegram>(`/vehicles/${id}/transfers/${eventId}/telegram`,(v):v is MobileTransferTelegram=>isMobileTransferTelegram(v)&&String(v.vehicle_id)===id&&String(v.event_id)===eventId,{signal},60000),
     saveTransferTelegram:(id:string,eventId:string,review:string,key:string)=>request<MobileTelegramResult>(`/vehicles/${id}/transfers/${eventId}/telegram`,(v):v is MobileTelegramResult=>isMobileTelegramResult(v)&&v.key===key&&v.operation===`telegram.transfer:${eventId}`&&String(v.id)===id,{method:'POST',body:JSON.stringify({action:'send',review}),headers:{'Idempotency-Key':key}},90000),
-    telegramResult:(key:string,signal?:AbortSignal)=>request<{result:MobileTelegramResult|null}>(`/telegram/requests/${key}`,(v):v is {result:MobileTelegramResult|null}=>!!v&&typeof v==='object'&&'result'in v&&(v.result===null||isMobileTelegramResult(v.result)&&v.result.key===key),{signal},60000),
+    telegramResult:async(key:string,signal?:AbortSignal,previous?:MobileTelegramResult|null)=>{
+      if (previous?.key===key && previous.contract && trackingDelivery(previous.contract)) {
+        const contract=await activeContract(String(previous.id),previous.contract,signal);
+        if (contract && trackingDelivery(contract)) return {result:{...previous,contract}};
+      }
+      return request<{result:MobileTelegramResult|null}>(`/telegram/requests/${key}`,(v):v is {result:MobileTelegramResult|null}=>!!v&&typeof v==='object'&&'result'in v&&(v.result===null||isMobileTelegramResult(v.result)&&v.result.key===key),{signal},60000);
+    },
     contractImportOptions:(signal?:AbortSignal)=>request<{namespace:string;stores:{id:number;name:string}[]}>('/contract-import/options',(v):v is {namespace:string;stores:{id:number;name:string}[]}=>!!v&&typeof v==='object'&&'namespace'in v&&v.namespace==='himoto-customer-workbooks-v1'&&'stores'in v&&Array.isArray(v.stores)&&v.stores.every(s=>!!s&&Number.isSafeInteger(s.id)&&s.id>0&&typeof s.name==='string'),{signal}),
     contractImportTemplate:(signal?:AbortSignal)=>request<MobileWorkbookExport>('/contract-import/template',(v):v is MobileWorkbookExport=>isMobileFileExport(v)&&v.mimeType==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',{signal}),
     contractImportWorkbook:(file:{name:string;bytes:Uint8Array<ArrayBuffer>},storeId:number,signal?:AbortSignal)=>request<MobileContractWorkbook>('/contract-import/workbook',isMobileContractWorkbook,{method:'POST',body:file.bytes.buffer,headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','x-file-name':encodeURIComponent(file.name),'x-source-store':String(storeId)},signal},90000),
@@ -871,11 +893,11 @@ export function createApi(
       {method:'POST',body:JSON.stringify({slots})}),
     mediaSlotInfo:(target:MobileMediaIdentity,slot:string,signal?:AbortSignal)=>request<MobileMediaSlotInfo>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(slot)}`,
       (value):value is MobileMediaSlotInfo=>isMobileMediaSlotInfo(value)&&matchesMobileMediaTarget(value.target,target)&&value.slot===slot,{signal}),
-    uploadRecordMedia:(target:MobileMediaTarget,slot:string,expectedPhotoRevision:string|null,bytes:ArrayBuffer,key:string)=>
+    uploadRecordMedia:(target:MobileMediaTarget,slot:string,expectedPhotoRevision:string|null,bytes:ArrayBuffer,key:string,report?:ReportTransfer)=>
       request<MobileMediaReceipt>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(slot)}`,
         (value):value is MobileMediaReceipt=>isMobileMediaReceipt(value)&&value.requestId===key&&matchesMobileMediaTarget(value.target,target)&&value.slot===slot&&
           value.target.revision===target.revision&&value.target.referenceRevision===target.referenceRevision&&value.target.snapshot===target.snapshot&&value.bytes===bytes.byteLength,
-        {method:'PUT',body:bytes,headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':target.revision,'X-Reference-Revision':target.referenceRevision,'X-Photo-Revision':expectedPhotoRevision??'0','X-Media-Snapshot':target.snapshot??''}},90000),
+        {method:'PUT',body:bytes,headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':target.revision,'X-Reference-Revision':target.referenceRevision,'X-Photo-Revision':expectedPhotoRevision??'0','X-Media-Snapshot':target.snapshot??''}},photoDeadline(bytes.byteLength),report?{photo:report,bytes:bytes.byteLength}:undefined),
     recordVideoSource:(target:MobileMediaIdentity,photo:MobileMediaPhoto)=>{
       if(!isMobileMediaIdentity(target)||!isMobileMediaPhoto(photo,target)||!photo.readable||photo.kind!=='video')throw new ApiError('Video không thuộc hồ sơ hoặc chưa hỗ trợ xem.',400,'INVALID_MEDIA_TARGET');
       return{uri:`${origin}/api/mobile/v1/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(photo.slot)}/video?revision=${encodeURIComponent(photo.revision)}`,headers:authorization(),useCaching:false};

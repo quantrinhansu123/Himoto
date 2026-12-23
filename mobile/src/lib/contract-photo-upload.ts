@@ -3,7 +3,7 @@ import type { MobileApi } from './api';
 import type { DraftWorkController } from './draft-work-controller';
 import type { ContractPendingPhoto } from '../hooks/use-contract-photos';
 import type { MobileMediaReceipt, MobileMediaSlotInfo } from '../../../shared/mobile-record-media';
-import { MAX_DIRECT_PHOTOS, validPhotoTicket, type DraftPhotoTicket, type DraftPhotoUpload } from '../../../shared/mobile-photo-batch';
+import { MAX_DIRECT_PHOTOS, photoDeadline, slowUplink, transferPhoto, type ReportTransfer, validPhotoTicket, type DraftPhotoTicket, type DraftPhotoUpload } from '../../../shared/mobile-photo-batch';
 
 export type PhotoReview = {review:MobileMediaSlotInfo;receipt:MobileMediaReceipt|null};
 export function temporaryPhotoError(error: unknown) {
@@ -12,18 +12,20 @@ export function temporaryPhotoError(error: unknown) {
 }
 
 export async function putDraftPhoto(file:DraftPhotoUpload,ticket:DraftPhotoTicket,actor:number,
-  row:ContractPendingPhoto,signal:AbortSignal) {
+  row:ContractPendingPhoto,signal:AbortSignal,report?:ReportTransfer) {
   if(!validPhotoTicket(ticket,actor,file)||signal.aborted)return false;
   const bytes=await row.photo.bytes();
   if(bytes.byteLength!==file.bytes||signal.aborted)return false;
   const controller=new AbortController();
   const stop=()=>controller.abort();
   signal.addEventListener('abort',stop,{once:true});
-  const timer=setTimeout(stop,45000);
+  const timer=setTimeout(stop,photoDeadline(file.bytes));
   try {
     // No session/cookies. A conditional PUT may already have completed on a prior attempt.
-    const response=await fetch(ticket.url,{method:'PUT',headers:ticket.headers,body:bytes,
-      credentials:'omit',redirect:'error',signal:controller.signal});
+    const init:RequestInit={method:'PUT',headers:ticket.headers,body:bytes,
+      credentials:'omit',redirect:'error',signal:controller.signal};
+    const response=report && typeof XMLHttpRequest!=='undefined'
+      ?await transferPhoto(ticket.url,init,file.bytes,report):await fetch(ticket.url,init);
     await response.body?.cancel().catch(()=>{});
     return response.ok||response.status===412;
   } finally { clearTimeout(timer); signal.removeEventListener('abort',stop); }
@@ -50,23 +52,36 @@ export async function prepareDirectPhotos(api:MobileApi,work:DraftWorkController
   return ready;
 }
 
+export function initialPhotoWindow(bytes:number){
+  return slowUplink() || bytes>=512*1024 ? 1 : 2;
+}
+
 export function photoWindow(ms:number,success:boolean) {
-  return !success||ms>8000?1:ms>3000?2:MAX_DIRECT_PHOTOS;
+  return slowUplink()||!success||ms>8000?1:ms>3000?2:MAX_DIRECT_PHOTOS;
 }
 
 export async function stagePhotoWindow(
   items:{row:ContractPendingPhoto;file:DraftPhotoUpload;ticket:DraftPhotoTicket}[],
-  actor:number,signal:AbortSignal,progress:(active:number)=>void,put=putDraftPhoto
+  actor:number,signal:AbortSignal,progress:(active:number)=>void,put=putDraftPhoto,report?:ReportTransfer
 ) {
   const start=Date.now();
+  const loaded=new Map<string,number>();
+  const total=items.reduce((sum,item)=>sum+item.file.bytes,0);
   let active=items.length;
   progress(active);
   const sent=await Promise.all(items.map(async ({file,ticket,row})=>{
     try {
       for(let n=0;n<2&&!signal.aborted;n++){
         if(n)await new Promise(resolve=>setTimeout(resolve,600));
-        try { if(await put(file,ticket,actor,row,signal))return true; }
+        try {
+          if(await put(file,ticket,actor,row,signal,report ? sample=>{
+            loaded.set(file.photoId,sample.loaded);
+            const bytes=[...loaded.values()].reduce((n,v)=>n+v,0);
+            report({...sample,total,loaded:bytes,waiting:bytes>=total});
+          }:undefined))return true;
+        }
         catch { /* Safe to retry the same immutable private object. */ }
+        if(items.length>1 && slowUplink())break;
       }
       return false;
     } finally { progress(--active); }

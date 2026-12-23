@@ -108,7 +108,7 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
 
   const query = useQuery({
     queryKey: ["telegram-inline", api?.origin, session?.user.id, id],
-    queryFn: ({ signal }) => api!.contractTelegram(id, signal),
+    queryFn: ({ signal, client, queryKey }) => api!.contractTelegram(id, signal, client.getQueryData(queryKey)),
     enabled: !isDraft && Boolean(api && typeof api.contractTelegram === "function"),
     staleTime: 10_000,
     retry: false,
@@ -189,7 +189,7 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
           {contractIssuedEditBlockReason(session?.user) === null && (
             <Button size="sm" secondary label="Sửa" onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })} />
           )}
-          <Button size="sm" secondary label="Làm mới" loading={query.isFetching} onPress={() => void query.refetch()} />
+          <Button size="sm" secondary label="Làm mới" loading={query.isPending} disabled={query.isFetching} onPress={() => void query.refetch()} />
         </View>
       </View>
 
@@ -291,7 +291,7 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
               label="Cập nhật nội dung tin đã gửi"
               icon={<Send size={15} color={theme.primaryText} />}
               loading={sending}
-              disabled={sending || query.isFetching}
+              disabled={sending || query.isError || query.isFetching}
               onPress={() => void sendDirect("update_summary")}
             />
           ) : activeEvent.can_resume || activeEvent.status === "unknown" ? (
@@ -312,8 +312,8 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
                       : `Gửi toàn bộ Telegram · ${activeEvent.photo_count} ảnh · ${activeEvent.video_count || 0} video`
               }
               icon={<Send size={15} color={theme.primaryText} />}
-              loading={sending || activeEvent.status === "pending" || activeEvent.status === "sending"}
-              disabled={sending || query.isFetching || !activeEvent.can_send}
+              loading={sending}
+              disabled={sending || query.isError || query.isFetching || !activeEvent.can_send}
               onPress={() => void sendDirect("send")}
             />
           ) : null}

@@ -132,7 +132,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         await rememberTelegramMedia(database,botId,batch,acceptedMedia).catch(()=>console.error('Telegram media cache write failed.'));
       };
       // Only acknowledged media is skipped when the worker resumes a deliberate continuation.
-      for await(const batch of telegramMediaBatches(photos,ids.length,deadline,upload)) {
+      for await(const batch of telegramMediaBatches(photos,ids.length,deadline,upload,row.order_id!=null)) {
         try { await sendBatch(batch); }
         catch(error) {
           const replaceFiles=batch.some(file=>file.file_id)&&canReplaceRejectedTelegramFile(error);
@@ -144,7 +144,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
             [row.id,JSON.stringify([{outcome:replaceFiles?'media_file_fallback':'media_upload_fallback',at:new Date().toISOString(),error_code:failure.message,description:failure.description,method:failure.method,media_offset:ids.length,media_count:batch.length}])]);
           const remaining=photos.slice(ids.length,ids.length+batch.length);
           // Download the rejected batch, split uploads by bytes, checkpoint each accepted part.
-          for await(const files of telegramMediaBatches(remaining,0,deadline,true))await sendBatch(files);
+          for await(const files of telegramMediaBatches(remaining,0,deadline,true,row.order_id!=null))await sendBatch(files);
         }
       }
       // One closing message follows every photo/video, never between albums.

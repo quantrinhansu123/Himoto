@@ -60,12 +60,12 @@ async function run(n,fault='none'){
  const ref=current=>({current}),noop=()=>{},retryTimer=ref(null),runUploadRef=ref(null);
  const bindings={api,ApiError,session:{user:{id:scope.userId,storeId:scope.storeId,allStores:false}},
    ...load(path.resolve('shared/mobile-contract-photo-order')),...load(path.resolve('shared/mobile-media-delete')),
-   ...load(path.resolve('shared/mobile-record-media')),...upload,stagePhotoWindow:(...args)=>upload.stagePhotoWindow(...args,put),
+   ...load(path.resolve('shared/mobile-record-media')),...upload,stagePhotoWindow:(items,actor,signal,progress)=>upload.stagePhotoWindow(items,actor,signal,progress,put),
    offlineStatus:{get:()=>({connected:true})},pendingWrites,contractId:2001,vehicles:[{id:'303'}],copyAfter:false,
    docs:ref({work,getPhotos:()=>rows,getVideos:()=>[],markSaved:(id,savedTo)=>{rows.find(p=>p.id===id).savedTo=savedTo;}}),
    retryTimer,runUploadRef,running:ref(false),alive:ref(true),token:ref('qa'),retryCount:ref(0),attempt:ref(null),
    useProxy:ref(false),transfer:ref(null),approvedReplacement:ref(null),waitingForConnection:ref(false),
-   photoPlan:{},completeRef:ref(async()=>{completed++;}),setError:m=>{problem=m;},setBusy:noop,setProgress:noop,setRetryNotice:noop,
+   photoPlan:{},completeRef:ref(async()=>{completed++;}),setError:m=>{problem=m;},setBusy:noop,setMeter:noop,setProgress:noop,setRetryNotice:noop,
    toast:{success:noop},haptics:{success:noop}};
  const component=fs.readFileSync('mobile/src/components/contract-photo-save.tsx','utf8');
  const loop=component.slice(component.indexOf('  async function runUpload('),component.indexOf('  const runUploadRef'));

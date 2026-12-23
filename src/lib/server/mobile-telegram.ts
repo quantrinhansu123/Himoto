@@ -4,7 +4,7 @@ import type {NextRequest} from 'next/server';
 import type {PoolClient} from 'pg';
 import type {SessionUser} from './management-session';
 import {hasPermission} from '@/lib/management/permissions';
-import {readContractTelegram,saveContractTelegram,ContractTelegramError} from './contract-telegram';
+import {readContractTelegram,readDeliveryProgress,saveContractTelegram,ContractTelegramError} from './contract-telegram';
 import {readVehicleTransferTelegram,saveVehicleTransferTelegram,VehicleTransferTelegramError} from './vehicle-transfer-telegram';
 import {TelegramRetractionError} from './telegram-retractions';
 import {readPendingContractTelegram} from './contract-telegram-pending';
@@ -24,6 +24,10 @@ async function transaction<T>(user:SessionUser,transfer:boolean,write:boolean,ta
 }
 async function contract(db:PoolClient,user:SessionUser,target:number){const state=(await readContractTelegram(db,target,user.id,user)).state;if(!isMobileContractTelegram(state))throw new MobileError('Nội dung Telegram cần cập nhật ứng dụng trước khi xem.',503,'INVALID_TELEGRAM');return state;}
 async function transfer(db:PoolClient,user:SessionUser,vehicleId:number,eventId:number):Promise<MobileTransferTelegram>{const read=await readVehicleTransferTelegram(db,vehicleId,eventId,user),value={...read.state,kind:read.kind==='vehicle_receive'?'receive' as const:'transfer' as const,review:digest({payload:read.payload,destinations:read.destinations})};if(!isMobileTransferTelegram(value))throw new MobileError('Thông báo điều chuyển chưa đầy đủ.',503,'INVALID_TELEGRAM');return value;}
+export function readMobileDeliveryProgress(user:SessionUser,rawId:string){
+  const target=id(rawId);
+  return transaction(user,false,false,db=>readDeliveryProgress(db,target,user));
+}
 export function readMobileContractTelegram(user:SessionUser,rawId:string){permission(user);const target=id(rawId);return transaction(user,false,false,db=>contract(db,user,target));}
 export function readMobilePendingTelegram(user:SessionUser,params:URLSearchParams){permission(user);const store=params.get('store')||'all',page=params.get('page')||'1';if([...params.keys()].some(k=>!['store','page'].includes(k)||params.getAll(k).length!==1)||store!=='all'&&!/^[1-9]\d{0,14}$/.test(store)||!/^[1-9]\d{0,3}$/.test(page))throw new MobileError('Bộ lọc Telegram chưa hợp lệ.');return transaction(user,false,false,async db=>{let data=await readPendingContractTelegram(db,store==='all'?null:Number(store),Number(page));const pages=Math.max(1,Math.ceil(data.total/30));if(data.page>pages)data=await readPendingContractTelegram(db,store==='all'?null:Number(store),pages);return{...data,pages};});}
 export function readMobileTransferTelegram(user:SessionUser,rawId:string,rawEvent:string){permission(user,true);const vehicleId=id(rawId),eventId=id(rawEvent);return transaction(user,true,false,db=>transfer(db,user,vehicleId,eventId));}

@@ -1,3 +1,4 @@
+import { ContractDeliveryProgress } from '@/components/contract-delivery-progress';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ScrollView,Text,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -17,8 +18,9 @@ function Result({requestKey}:{requestKey:string}){
   const scope=useMemo(()=>({origin:api!.origin,userId:session!.user.id,storeId:session!.user.allStores?null:session!.user.storeId,allStores:session!.user.allStores}),[api,session]);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[confirm,setConfirm]=useState(false),alive=useRef(true),running=useRef(false);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);const disable=usePreventRemove(busy,()=>{});
-  const query=useQuery<{pending:PendingItem|undefined;result:MobileTelegramResult|null}>({queryKey:['telegram-result',scope,requestKey],retry:false,staleTime:1500,gcTime:60_000,queryFn:async({signal})=>{
-    const pending=(await pendingWrites.list(scope,true)).find(p=>p.key===requestKey),value=(await api!.telegramResult(requestKey,signal)).result;
+  const query=useQuery<{pending:PendingItem|undefined;result:MobileTelegramResult|null}>({queryKey:['telegram-result',scope,requestKey],retry:false,staleTime:1500,gcTime:60_000,queryFn:async({signal,client,queryKey})=>{
+    const previous=client.getQueryData<{result:MobileTelegramResult|null}>(queryKey)?.result;
+    const pending=(await pendingWrites.list(scope,true)).find(p=>p.key===requestKey),value=(await api!.telegramResult(requestKey,signal,previous)).result;
     if(pending&&!isTelegramOperation(pending.operation)||value&&pending&&value.operation!==pending.operation)throw Error('Xác nhận Telegram không khớp mã gốc.');return{pending,result:value};
   },refetchInterval:q=>{
     if(busy)return false;
@@ -33,7 +35,8 @@ function Result({requestKey}:{requestKey:string}){
     <ScrollView contentContainerStyle={{padding:16,paddingBottom:36,gap:12,maxWidth:760,width:'100%',alignSelf:'center'}}>
       {!!error&&<InlineError message={error}/>}
       {!!notice&&<InfoBanner tone="info" message={notice}/>}
-      {query.isPending?<StateView title="Đang đọc xác nhận Telegram" loading/>:query.isError?<StateView title="Chưa đọc được xác nhận Telegram" message={query.error.message} retry={()=>void query.refetch()}/>:value?<>
+      {query.isError&&!!value&&<InlineError message="Chưa cập nhật được tiến độ. Đang giữ xác nhận gần nhất, không cần gửi lại."/>}
+      {query.isPending?<StateView title="Đang đọc xác nhận Telegram" loading/>:query.isError&&!value?<StateView title="Chưa đọc được xác nhận Telegram" message={query.error.message} retry={()=>void query.refetch()}/>:value?<>
         <Card style={{gap:10}}>
           <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
             <Text accessibilityRole="header" style={{color:theme.success,fontSize:20,fontWeight:'800',flexShrink:1}}>Máy chủ đã ghi nhận yêu cầu Telegram</Text>
@@ -56,11 +59,12 @@ function Result({requestKey}:{requestKey:string}){
             <StatusBadge label={e.status?NOTICE_STATUS_LABELS[e.status]||e.status:'Chưa gửi'} tone={e.status==='sent'?'success':e.status==='failed'?'danger':'info'}/>
           </View>
           <KeyValueRow label="Đích nhận" value={e.destination_label}/>
+          <ContractDeliveryProgress event={e}/>
           <KeyValueRow label="Tệp đính kèm" value={`${e.photo_count} ảnh · ${e.video_count||0} video`}/>
         </Card>)}
         <Button label="Đã kiểm tra xác nhận Telegram" loading={busy} onPress={()=>void acknowledge()}/>
       </>:query.data?.pending?<Card style={{gap:10}}><Text style={text}>Chưa đọc được xác nhận. Giữ mã gốc và đối chiếu trước khi gửi thêm.</Text><Button label="Đối chiếu thao tác Telegram" loading={busy} onPress={()=>setConfirm(true)}/></Card>:<Card><Text style={muted}>Chưa có xác nhận hoặc mã chờ trên thiết bị. Không tự gửi thêm từ màn này.</Text></Card>}
-      <Button secondary label="Tải lại xác nhận Telegram" loading={query.isFetching} disabled={busy} onPress={()=>void query.refetch()}/>
+      <Button secondary label="Tải lại xác nhận Telegram" loading={query.isPending} disabled={busy||query.isFetching} onPress={()=>void query.refetch()}/>
     </ScrollView>
     {confirm&&<ConfirmEdit title="Đối chiếu thao tác Telegram?" message="Nếu đã ghi, đọc xác nhận gốc. Nếu chưa ghi, khóa mã cũ. Không tự tạo lượt gửi mới." confirmLabel="Đối chiếu với máy chủ" busy={busy} onCancel={()=>setConfirm(false)} onConfirm={()=>void resolve()}/>}
   </SafeAreaView>;

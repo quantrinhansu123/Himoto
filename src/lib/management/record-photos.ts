@@ -1,3 +1,4 @@
+import { photoDeadline, slowUplink, transferPhoto, transferLabel, type ReportTransfer } from '../../../shared/photo-transfer';
 import type { BrowserVideoReceipt, VideoProgressCallback } from './video-media';
 import { abortTimeout } from '@/lib/abort-signal';
 import { withRequestDeadline } from '@/lib/request-deadline';
@@ -28,51 +29,60 @@ let activePhotoUploads = 0;
 const waitingPhotoUploads: (() => void)[] = [];
 
 async function withPhotoUploadSlot<T>(upload: () => Promise<T>): Promise<T> {
-  if (activePhotoUploads < PHOTO_UPLOAD_LIMIT) activePhotoUploads++;
+  if (activePhotoUploads < (slowUplink()?1:PHOTO_UPLOAD_LIMIT)) activePhotoUploads++;
   else await new Promise<void>(resolve => waitingPhotoUploads.push(resolve));
   try { return await upload(); }
   finally {
-    const next = waitingPhotoUploads.shift();
-    if (next) next();
-    else activePhotoUploads--;
+    activePhotoUploads--;
+    while(waitingPhotoUploads.length && activePhotoUploads<(slowUplink()?1:PHOTO_UPLOAD_LIMIT)){
+      activePhotoUploads++;
+      waitingPhotoUploads.shift()!();
+    }
   }
 }
 
-async function postCloudFlyImage(file: File, id: string): Promise<CloudUploadReceipt> {
+async function postCloudFlyImage(file: File, id: string, report:ReportTransfer): Promise<CloudUploadReceipt> {
   return withRequestDeadline(async signal=>{
-    const response=await fetch('/api/auth/photo-uploads/image',{method:'POST',credentials:'same-origin',signal,
-      headers:{'Content-Type':file.type,'x-upload-id':id},body:file});
+    const response=await transferPhoto('/api/auth/photo-uploads/image',{method:'POST',credentials:'same-origin',signal,
+      headers:{'Content-Type':file.type,'x-upload-id':id},body:file},file.size,report);
     if(response.status===503)cachedCloudFlyPhotoProvider=false;
     const result=await response.json().catch(()=>null);
     if(!response.ok||result?.status!=='success'||result.data?.public_id?.split('/').at(-1)!==id||result.data?.version!==1||!/^[a-f0-9]{64}$/.test(result.data?.signature||''))throw new Error(result?.message||'Chưa tải được ảnh lên CloudFly. Ảnh vẫn được giữ trong form.');
     return result.data as CloudUploadReceipt;
-  },60000,'Tải ảnh quá lâu. Giữ form và thử tải lại.');
+  },photoDeadline(file.size),'Tải ảnh quá lâu. Giữ form và thử tải lại.');
 }
 
-export function uploadRecordPhoto(file: File, retry = false): Promise<CloudUploadReceipt> {
+export function uploadRecordPhoto(file: File, retry = false, progress?: VideoProgressCallback): Promise<CloudUploadReceipt> {
   const previous = uploads.get(file);
   if (previous && !retry) return previous.promise;
   const id = retry ? crypto.randomUUID() : previous?.id || crypto.randomUUID();
   const video = file.type.startsWith('video/');
+  const report:ReportTransfer=sample=>progress?.({
+    message:transferLabel(sample),percent:Math.floor(100*sample.loaded/sample.total)
+  });
   const upload = async () => {
     if (!video && cachedCloudFlyPhotoProvider && !retry) {
-      return postCloudFlyImage(file, id);
+      return postCloudFlyImage(file, id, report);
     }
+    if(!video)progress?.({message:'Đang kết nối kho ảnh'});
+    const waiting=!video && progress ? setTimeout(()=>progress({message:'Kho ảnh phản hồi chậm. Kiểm tra kết nối mạng.'}),8000) : null;
     const {signed,envelope}=await withRequestDeadline(async signal=>{
       const signed = await fetch('/api/auth/photo-uploads/sign', { method: 'POST', credentials: 'same-origin',signal, headers: { 'Content-Type': 'application/json',...(!video?{'x-photo-storage':'cloudfly'}:{}) }, body: JSON.stringify({ upload_id: id, ...(video?{resource_type:'video'}:{}) }) });
       return {signed,envelope:await signed.json().catch(() => null)};
-    },45000,'Khởi tạo tải ảnh quá lâu. Ảnh vẫn được giữ trong form.');
+    },45000,'Khởi tạo tải ảnh quá lâu. Ảnh vẫn được giữ trong form.').finally(()=>{if(waiting!==null)clearTimeout(waiting);});
     if (!signed.ok || envelope?.status !== 'success') throw new Error(envelope?.message || 'Không khởi tạo được tải ảnh.');
     const settings = envelope.data;
     if (!video && settings?.provider === 'cloudfly') {
       cachedCloudFlyPhotoProvider = true;
-      return postCloudFlyImage(file, id);
+      return postCloudFlyImage(file, id, report);
     }
     if (!/^[a-z0-9_-]+$/i.test(settings?.cloud_name || '') || !settings.api_key || !settings.signature || !settings.params) throw new Error('Cấu hình tải ảnh chưa hợp lệ.');
     const body = new FormData(); body.append('file', file);
     for (const [key, value] of Object.entries(settings.params)) body.append(key, String(value));
     body.append('api_key', settings.api_key); body.append('signature', settings.signature);
-    const response = await fetch(`https://api.cloudinary.com/v1_1/${settings.cloud_name}/${video?'video':'image'}/upload`, { method: 'POST', body, signal: abortTimeout(video?180_000:60_000) });
+    const url=`https://api.cloudinary.com/v1_1/${settings.cloud_name}/${video?'video':'image'}/upload`;
+    const init={method:'POST',body,signal:abortTimeout(video?180_000:photoDeadline(file.size))};
+    const response=video?await fetch(url,init):await transferPhoto(url,init,file.size,report);
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.public_id !== settings.params.public_id || !Number.isSafeInteger(result?.version) || typeof result?.signature !== 'string') throw new Error('Chưa tải được ảnh lên Cloudinary. Ảnh vẫn được giữ trong form để thử lại.');
     return { public_id: result.public_id, version: result.version, signature: result.signature, ...(video?{resource_type:'video' as const}:{}) };
@@ -82,7 +92,7 @@ export function uploadRecordPhoto(file: File, retry = false): Promise<CloudUploa
   return promise;
 }
 export function uploadRecordMedia(file: File, retry = false, options: { maxDuration?: number; onProgress?: VideoProgressCallback } = {}): Promise<MediaUploadReceipt> {
-  if (!file.type.startsWith('video/')) return uploadRecordPhoto(file, retry);
+  if (!file.type.startsWith('video/')) return uploadRecordPhoto(file, retry, options.onProgress);
   return import('./video-upload').then(module => module.uploadBrowserVideo(file, retry, options.maxDuration || 60, options.onProgress));
 }
 export function photoEndpoint(entity: PhotoEntity, id: number, slot?: string) {

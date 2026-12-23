@@ -32,6 +32,24 @@ async function main(){
     assert(albums.every(batch=>batch.length<=10&&batch.reduce((n,file)=>n+file.data.length,0)<=delivery.TELEGRAM_ALBUM_BYTES));
     checks.push('All twenty photos remain in order and every multipart album respects the byte and file limits');
 
+    const contract=async (files,start=0)=>{
+      const result=[];
+      for await(const part of delivery.telegramMediaBatches(files,start,Date.now()+240000,false,true))result.push(part);
+      return result;
+    };
+    const small=await contract([photo(1),{...photo(2),slot:'rental-document-1'}]);
+    assert.equal((await sharp(small[0][0].data).metadata()).width,1280);
+    assert.equal((await sharp(small[0][1].data).metadata()).width,1800);
+    const originalRead=objects.readObjectMedia;
+    objects.readObjectMedia=async()=>new Response(Buffer.from([255,216,255,1]));
+    const ordered=Array.from({length:17},(_,i)=>photo(i+1));
+    const compact=await contract(ordered);
+    assert.deepEqual(compact.map(p=>p.length),[5,5,4,3]);
+    assert.deepEqual((await contract(ordered,5)).flat().map(f=>f.cache_key),compact.flat().slice(5).map(f=>f.cache_key));
+    assert.deepEqual((await contract([...ordered.slice(0,6),{mime_type:'video/mp4',slot:'v',telegram_file_id:'cached-v'},...ordered.slice(0,5)])).map(p=>p.length),[3,3,1,5]);
+    assert.deepEqual((await contract(ordered.map((p,i)=>({...p,telegram_file_id:'known-'+i})))).map(p=>p.length),[10,7]);
+    objects.readObjectMedia=originalRead;
+    checks.push('Compact contract albums preserve checkpoints, documents, cached IDs and video boundaries');
     const before=reads,warm=await batches(Array.from({length:20},(_,i)=>({...photo(i+1),telegram_file_id:`cached-${i+1}`})));
     assert.equal(reads,before);assert.deepEqual(warm.map(b=>b.length),[10,10]);
     assert.deepEqual(warm.flat().map(file=>file.file_id),Array.from({length:20},(_,i)=>`cached-${i+1}`));

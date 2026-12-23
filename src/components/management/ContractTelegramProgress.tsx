@@ -10,7 +10,7 @@ export function ContractTelegramProgress({event}:{event:ContractTelegramEvent}) 
     <strong>Chưa chuẩn bị được thông báo</strong><p>{event.preparation_error}</p>
     <p>Kiểm tra hồ sơ, rồi bấm Kiểm tra trạng thái Telegram để tải lại. Các giao dịch hợp lệ khác vẫn có thể gửi.</p>
   </div>;
-  const total=event.delivery_attachment_count||event.photo_count+(event.video_count||0);
+  const total=event.notice_id && event.delivery_attachment_count!=null ? event.delivery_attachment_count : event.photo_count+(event.video_count||0);
   const sent=event.status==='sent',stopped=event.status==='unknown'||event.status==='failed';
   const active=event.status==='pending'||event.status==='sending';
   const received=sent?total:Math.min(event.delivery_message_count||0,total);
@@ -22,6 +22,7 @@ export function ContractTelegramProgress({event}:{event:ContractTelegramEvent}) 
     <strong>{title}{time?` · ${time}`:''}</strong>
     <p>{active||sent||stopped?`${received}/${total} tệp đã được Telegram xác nhận`:`${total} ảnh/video đã lưu trong hồ sơ`}{sent?' · Nội dung đã gửi':active&&received===total?' · Đang chờ xác nhận nội dung':''}.</p>
     {(active||sent||stopped)&&<progress aria-label="Tiến độ gửi tệp và nội dung Telegram" max={total+1} value={sent?total+1:received}/>}
+    {active&&!retry&&!!event.delivery_batch_count&&<p>Đang chờ Telegram xác nhận {event.delivery_batch_count} tệp tiếp theo.</p>}
     {retry&&<p>Tự gửi tiếp sau {clock(event.delivery_retry_at)}. Anh/chị có thể đóng cửa sổ này.</p>}
     {event.status==='unknown'&&<p>Lượt gửi đã dừng do mất phản hồi. Chờ thêm sẽ không tự gửi lại. Hồ sơ và ảnh vẫn được giữ đầy đủ; đối chiếu nhóm trước khi xử lý bên dưới.</p>}
     {active&&!retry&&<p>Hệ thống tiếp tục gửi khi đóng cửa sổ. Các tệp đã xác nhận được giữ lại nếu cần gửi tiếp.</p>}

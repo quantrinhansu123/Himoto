@@ -12,6 +12,8 @@ import { prepareDraftWorkTransition } from '@/lib/draft-work-transition';
 import { plateKey } from '../../../shared/mobile-plate-ocr';
 import type { CustomerOcrFields, CustomerOcrKind } from '../../../shared/mobile-customer-ocr';
 
+import { slowUplink } from '../../../shared/photo-transfer';
+
 export interface ContractPendingPhoto {
   id: string;
   slot: string;
@@ -22,6 +24,7 @@ export interface ContractPendingPhoto {
 
 export type ContractPendingVideo = WorkLocalVideo;
 
+type PickingStage = {phase:'local'|'check'|'library'|'prepare';label:string;done:number;total:number};
 export function useContractPhotos({
   getVehicleIds,
   onVehicle,
@@ -48,6 +51,7 @@ export function useContractPhotos({
   const { api, session } = useSession();
   const [photos, setPhotos] = useState<ContractPendingPhoto[]>(initialPhotos);
   const [videos, setVideos] = useState<ContractPendingVideo[]>(initialVideos);
+  const [pickStage,setPickStage]=useState<PickingStage>({phase:'local',label:'Đang giữ bản nháp trên máy…',done:0,total:0});
   const [picking, setPicking] = useState(false);
   const [pickingVideo, setPickingVideo] = useState(false);
   const [reading, setReading] = useState(false);
@@ -277,8 +281,10 @@ export function useContractPhotos({
   }
 
   async function pick(base: string, camera = false) {
+    const vehicleOnly=/^rental-\d+$/.test(base);
     if (busy.current) return;
     busy.current = true;
+    setPickStage({phase:'local',label:'Đang giữ bản nháp trên máy…',done:0,total:0});
     setPicking(true);
     setError('');
     reader.current?.abort();
@@ -290,7 +296,10 @@ export function useContractPhotos({
     try {
       await prepareTransition();
       if (controller.signal.aborted || !alive.current || at !== token.current) return;
+      setPickStage({phase:'check',label:'Đang đối chiếu ảnh đã lưu…',done:0,total:0});
       const occupied = await savedSlots(controller.signal);
+      if(controller.signal.aborted || !alive.current || at!==token.current)return;
+      setPickStage({phase:'library',label:camera?'Đang chờ máy ảnh…':'Đang lấy ảnh từ thư viện…',done:0,total:0});
       const added: ContractPendingPhoto[] = [];
       await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
         if (!alive.current || at !== token.current) {
@@ -307,6 +316,12 @@ export function useContractPhotos({
         added.push(row);
         setNotice(`Đang giữ ảnh ${index + 1}/${total} trên thiết bị…`);
         await ensurePersistent();
+        if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đã xử lý ${index+1}/${total} ảnh`,done:index+1,total});
+      }, {
+        limit:100,budget:slowUplink() && vehicleOnly ? 512*1024 : 2*1024*1024,
+        preparing:(index,total)=>{
+          if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đang xử lý ảnh ${index+1}/${total}`,done:index,total});
+        },
       });
       if (!alive.current || at !== token.current) return;
       if (added.length) {
@@ -337,8 +352,10 @@ export function useContractPhotos({
   }
 
   async function pickMany(slotKeys: string[], camera = false) {
+    const vehicleOnly=slotKeys.every(slot=>/^rental-\d+$/.test(slot));
     if (busy.current || !slotKeys.length) return;
     busy.current = true;
+    setPickStage({phase:'local',label:'Đang giữ bản nháp trên máy…',done:0,total:0});
     setPicking(true);
     setError('');
     reader.current?.abort();
@@ -350,7 +367,10 @@ export function useContractPhotos({
     try {
       await prepareTransition();
       if (controller.signal.aborted || !alive.current || at !== token.current) return;
+      setPickStage({phase:'check',label:'Đang đối chiếu ảnh đã lưu…',done:0,total:0});
       const occupied = await savedSlots(controller.signal);
+      if(controller.signal.aborted || !alive.current || at!==token.current)return;
+      setPickStage({phase:'library',label:camera?'Đang chờ máy ảnh…':'Đang lấy ảnh từ thư viện…',done:0,total:0});
       const added: ContractPendingPhoto[] = [];
       await selectRecordMediaPhotos(camera, controller.signal, async (photo, index, total) => {
         if (!alive.current || at !== token.current) {
@@ -369,6 +389,12 @@ export function useContractPhotos({
         added.push(row);
         setNotice(`Đang giữ ảnh ${index + 1}/${total} trên thiết bị…`);
         await ensurePersistent();
+        if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đã xử lý ${index+1}/${total} ảnh`,done:index+1,total});
+      }, {
+        limit:100,budget:slowUplink() && vehicleOnly ? 512*1024 : 2*1024*1024,
+        preparing:(index,total)=>{
+          if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đang xử lý ảnh ${index+1}/${total}`,done:index,total});
+        },
       });
       if (!alive.current || at !== token.current) return;
       if (added.length) {
@@ -500,6 +526,7 @@ export function useContractPhotos({
       remaining.map((p) => p.slot),
     );
     const at = token.current;
+    setPickStage({phase:'local',label:'Đang giữ bản nháp trên máy…',done:0,total:0});
     setPicking(true);
     try {
       await ensurePersistent();
@@ -519,6 +546,7 @@ export function useContractPhotos({
     skip();
     const old = current.current.find((p) => p.id === id);
     const at = token.current;
+    setPickStage({phase:'local',label:'Đang giữ bản nháp trên máy…',done:0,total:0});
     setPicking(true);
     try {
       if (work && old?.durable) await work.removePhoto(id);
@@ -563,6 +591,8 @@ export function useContractPhotos({
     getPhotos: () => current.current,
     getVideos: () => currentVideos.current,
     picking,
+    pickStage,
+    stopWaiting:()=>{if(pickStage.phase==='library'||pickStage.phase==='check')picker.current?.abort();},
     pickingVideo,
     reading,
     error,

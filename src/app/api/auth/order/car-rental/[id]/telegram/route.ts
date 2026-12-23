@@ -2,7 +2,7 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { withAccessRequest } from '@/lib/server/access-request';
 import { dataAccess } from '@/lib/server/access-context';
 import { himotoPool } from '@/lib/server/himoto-database';
-import { ContractTelegramError, readContractTelegram, saveContractTelegram } from '@/lib/server/contract-telegram';
+import { ContractTelegramError, readContractTelegram, readDeliveryProgress, saveContractTelegram } from '@/lib/server/contract-telegram';
 import { dispatchContractNotifications } from '@/lib/server/contract-notifications';
 import { dispatchTelegramRetractions,TelegramRetractionError } from '@/lib/server/telegram-retractions';
 import { failureResponse } from '@/lib/server/public-failure';
@@ -19,6 +19,15 @@ async function handle(request:NextRequest,{params}:Params,writing:boolean) {
     await client.query(writing?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query("SET LOCAL statement_timeout='15s'");
     await client.query("SET LOCAL lock_timeout='3s'");
+    if(!writing && request.nextUrl.searchParams.get('progress')==='1') {
+      const data=await readDeliveryProgress(client,Number(id),user);
+      await client.query('COMMIT');
+      if(data.active.some(e=>e.status==='pending'
+        ? !(Date.parse(e.delivery_retry_at||'')>Date.now())
+        : !e.delivery_updated_at || Date.now()-Date.parse(e.delivery_updated_at)>300000))
+        after(async()=>{await dispatchContractNotifications(undefined,1,undefined,[Number(id)]);});
+      return NextResponse.json({status:'success',data},{headers:{'Cache-Control':'private, no-store'}});
+    }
     if(writing) {
       const body=await request.text();if(body.length>2048)throw new ContractTelegramError('Yêu cầu quá lớn.',413);
       const input=JSON.parse(body);action=input?.action||'';

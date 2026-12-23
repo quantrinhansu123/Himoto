@@ -14,7 +14,9 @@ import { useSession } from '@/providers/session';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { uploadSignedRecordVideo } from '@/lib/record-video';
 import { isDirectVideoCandidate, putDirectRecordVideo } from '@/lib/direct-record-video';
-import { prepareDirectPhotos, stagePhotoWindow, temporaryPhotoError } from '@/lib/contract-photo-upload';
+import { PhotoProgress } from './photo-progress';
+import type { TransferSample } from '../../../shared/photo-transfer';
+import { initialPhotoWindow, prepareDirectPhotos, stagePhotoWindow, temporaryPhotoError } from '@/lib/contract-photo-upload';
 import { offlineStatus } from '@/lib/offline-status';
 import { ApiError } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
@@ -106,6 +108,7 @@ export function ContractPhotoSave({
   const remainingVideos = documents.videos.filter((v) => v.savedTo !== contractId);
 
   const [busy, setBusy] = useState(true);
+  const [meter,setMeter]=useState<{done:number;total:number;transfer?:TransferSample}>({done:0,total:0});
   const [progress, setProgress] = useState('Đang lưu ảnh & video vào hợp đồng…');
   const [error, setError] = useState('');
   const [retryNotice,setRetryNotice]=useState('');
@@ -134,6 +137,7 @@ export function ContractPhotoSave({
     const conflicts = mediaMutationOperations('contracts', contractId);
     const work = docs.current.work;
     running.current = true;
+    setMeter({done:0,total:0});
     setBusy(true);
     setError('');
     try {
@@ -176,13 +180,19 @@ export function ContractPhotoSave({
       const pendingVideos = docs.current.getVideos().filter((v) => v.savedTo !== contractId);
       const totalFiles = pendingPhotos.length + pendingVideos.length;
       let doneCount = 0;
-      let concurrency=2;
+      let concurrency=initialPhotoWindow(pendingPhotos[0]?.photo.size || 0);
+      const report=(sample:TransferSample)=>{
+        if(current())setMeter({done:doneCount,total:pendingPhotos.length,transfer:sample});
+      };
+      setMeter({done:0,total:pendingPhotos.length});
       const deferred:string[]=[];
       const showProgress=(active:number)=>{
         if(!current())return;
         const waiting=Math.max(0,pendingPhotos.length-doneCount-active-deferred.length);
-        setProgress(`Đã lưu ${doneCount}/${pendingPhotos.length} ảnh · Đang tải ${active} · Chờ ${waiting}${deferred.length?` · Thử lại ${deferred.length}`:''}`);
+        if(!active)setMeter({done:doneCount,total:pendingPhotos.length});
+        setProgress(`Đã lưu ${doneCount}/${pendingPhotos.length} ảnh${active ? ` · Đang tải ${active}` : ''}${waiting ? ` · Chờ ${waiting}` : ''}${deferred.length?` · Thử lại ${deferred.length}`:''}`);
       };
+      showProgress(0);
       let lastFailure:unknown;
       const defer=(id:string,cause:unknown)=>{deferred.push(id);lastFailure=cause;};
 
@@ -235,7 +245,7 @@ export function ContractPhotoSave({
               if(!file)break;
               group.push({row:batch[i],review:reviews[i].review,...file});
             }
-            const staged=await stagePhotoWindow(group,scope.userId,controller.signal,showProgress);
+            const staged=await stagePhotoWindow(group,scope.userId,controller.signal,showProgress,undefined,report);
             if(!current())return;
             concurrency=staged.window;
             // On a failed PUT, still commit successful neighbours. Put the
@@ -295,7 +305,7 @@ export function ContractPhotoSave({
           attempt.current={key:reserved.key,photoId:row.id};
           let proof:MobileMediaReceipt;
           try {
-            proof=await api.uploadRecordMedia(info.target,info.slot,info.photo?.revision??null,bytes,reserved.key);
+            proof=await api.uploadRecordMedia(info.target,info.slot,info.photo?.revision??null,bytes,reserved.key,report);
           }catch(cause){
             if(!current())return;
             if(!temporaryPhotoError(cause)&&!(cause instanceof ApiError&&[413,415,422].includes(cause.status)))throw cause;
@@ -321,10 +331,12 @@ export function ContractPhotoSave({
       }
       if(deferred.length)throw lastFailure;
       uploadingPhotos=false;
+      setMeter({done:0,total:0});
 
       for (const item of pendingVideos) {
         if (!alive.current || token.current !== at) return;
         doneCount += 1;
+        setMeter({done:doneCount-1,total:totalFiles});
         setProgress(`Đang lưu video ${doneCount}/${totalFiles}…`);
         const vidTarget = {
           entity: 'contracts' as const,
@@ -495,7 +507,7 @@ export function ContractPhotoSave({
             {busy && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 }}>
                 <ActivityIndicator size="small" color={theme.primary} />
-                <Text style={{ color: theme.primary, fontSize: 14, fontWeight: '700' }}>{progress}</Text>
+                <View style={{flex:1}}><PhotoProgress {...meter} label={progress} phase={meter.transfer?undefined:'check'}/></View>
               </View>
             )}
             {!!retryNotice && <Text accessibilityLiveRegion="polite" style={{color:theme.muted,fontSize:14,lineHeight:21}}>{retryNotice}</Text>}
