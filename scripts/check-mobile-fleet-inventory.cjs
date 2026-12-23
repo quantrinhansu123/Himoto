@@ -10,14 +10,19 @@ async function main(){
   const user={id:7,name:'QA',role:'staff',access_role:'custom',store_id:23,scope_all:false,permissions:['vehicles.read']};
   let calls=0;
   const inventory=Array.from({length:28},(_,i)=>({id:i+1,name:i===0?'Xe đỏ QA':`Xe QA ${i+1}`,license:i===0?'29-X1.00001':`QA-${i+1}`,type:'xega',status:i===2?'in_transit':'ready',store_id:i%2?24:23,store_name:i%2?'Cơ sở B':'Cơ sở Đỏ',from_store_name:i===2?'Cơ sở B':'',to_store_name:i===2?'Cơ sở Đỏ':'',available:i!==1&&i!==2}));
-  await database.exec(`CREATE SCHEMA himoto;CREATE TABLE qa_inventory(id bigint,name text,license text,type text,status text,store_id bigint,store_name text,from_store_name text,to_store_name text,available boolean);CREATE FUNCTION himoto.vehicle_inventory() RETURNS SETOF qa_inventory LANGUAGE sql AS 'SELECT * FROM qa_inventory ORDER BY id';`);
+  await database.exec(`CREATE SCHEMA himoto;
+    CREATE TABLE himoto.stores(id bigint PRIMARY KEY, code text);
+    INSERT INTO himoto.stores VALUES (23,'QA-A'),(24,'QA-B');
+    CREATE TABLE qa_inventory(id bigint,name text,license text,type text,status text,store_id bigint,store_name text,from_store_name text,to_store_name text,available boolean);
+    CREATE FUNCTION himoto.vehicle_inventory() RETURNS SETOF qa_inventory LANGUAGE sql AS 'SELECT * FROM qa_inventory ORDER BY id';`);
   for(const row of [...inventory,{...inventory[0],id:99,status:'sold',available:false}])await database.query('INSERT INTO qa_inventory VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',Object.values(row));
   const descriptor=Object.getOwnPropertyDescriptor(db.himotoPool,'query');
   Object.defineProperty(db.himotoPool,'query',{configurable:true,value:async(sql,values)=>{
     const actor=context.getStore();assert.equal(actor.id,7);assert.equal(actor.store_id,23);assert.equal(actor.scope_all,false);assert.equal(actor.operation,'fleet_read');calls++;
     assert(!/\b(INSERT|UPDATE|DELETE)\b/i.test(sql));
     if(sql.includes('vehicle_inventory()'))return database.query(sql,values);
-    assert.deepEqual(values,[inventory.map(row=>row.id)]);
+    // The store exclusion join can change the order of the web reader's rows.
+    assert.deepEqual(values.map(ids=>[...ids].sort((a,b)=>a-b)),[inventory.map(row=>row.id)]);
     if(sql.includes('vehicle_rental_blockers('))return{rows:[{vehicle_id:2,order_id:101,code:'QA-OPEN',status:'renting',store_name:'Cơ sở B',rent_at:null,return_at:null}]};
     assert(sql.includes("o.order_status='draft'"));
     return{rows:[{vehicle_id:1,order_id:102,code:'QA-DRAFT',customer:'Khách QA',store_name:'Cơ sở Đỏ',rent_at:null,return_at:null}]};
@@ -25,7 +30,8 @@ async function main(){
   const checks=[];
   try{
     const web=await context.run({...user,operation:'fleet_read'},()=>common.readVehicleInventory(db.himotoPool));
-    assert.equal(web[0].draft_rentals[0].order_id,102);assert.equal(web[1].rental_blockers[0].code,'QA-OPEN');assert.equal(web[0].available,true);
+    const draft=web.find(row=>row.id===1),rented=web.find(row=>row.id===2);
+    assert.equal(draft.draft_rentals[0].order_id,102);assert.equal(rented.rental_blockers[0].code,'QA-OPEN');assert.equal(draft.available,true);
     checks.push('Shared web reader preserves blocker/draft snapshots and soft holds do not change SQL availability');
     const first=await reader.readMobileFleetInventory(user,new URLSearchParams());
     assert(dto.isFleetInventory(first));assert.equal(first.rows.length,25);assert.equal(first.scopeCount,28);assert.equal(first.pages,2);assert.equal(first.stores.length,2);
