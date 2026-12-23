@@ -33,6 +33,20 @@ async function run(){
   assert.deepEqual(dto.parseGpsQuery(new URLSearchParams(dto.gpsQueryString(query))),query);
   checks.push('Web GPS rules: exact 10-minute/72-hour boundaries, multi-device agreement, unavailable devices, ignition-independent stop evidence, valid zero coordinates and complete pagination');
 
+  const dual={...row,license:'11Q2-731.84',provider_device_name:'11Q2-731.84'};
+  for(const term of ['11q2-731.84','11Q273184','73184','11q2 731 84','QA001','QA A'])assert(domain.matchesGpsSearch(dual,term));
+  for(const term of ['.!','%','73187','_'])assert(!domain.matchesGpsSearch(dual,term));
+  assert(!domain.gpsMappingWarning(dual));
+  assert(domain.gpsMappingWarning({...dual,provider_device_name:'GPS 11Q2-731.85'}));
+  assert(!domain.gpsMappingWarning({...dual,provider_device_name:'GPS 11Q2 73184'}));
+  assert(!domain.gpsMappingWarning({...dual,provider_device_name:'QA 123456789012345'}));
+  assert(domain.gpsMappingWarning({...dual,license:null,mapping_status:'ambiguous'}));
+  assert(domain.gpsPositionOld(iso(now-600001),now));assert(!domain.gpsPositionOld(iso(now-600000),now));
+  const inactive=Array.from({length:27},(_,i)=>({...dual,id:10+i,management_status:'offline',sync_received_at:iso(now)}));
+  const older={...dual,sync_received_at:iso(now-10000)};
+  assert.equal(dto.projectGpsRows([...inactive,older],query,now).rows[0].id,older.id);
+  checks.push('Compact plate search, multiple devices before pagination, stale position and conflicting plate warnings');
+
   const client=load(path.resolve(root,'../mobile/src/lib/api')).createApi('https://fixture.invalid','hm1_'+'a'.repeat(43));
   const sample={query,...projected,stores:[{id:23,name:'QA A'}],eventDevices:[{id:1,label:'QA GPS'},{id:2,label:'QA GPS 2'}],events:[],canMap:false,observedAt:iso(now)};
   assert(dto.isMobileGpsWorkspace(sample,query));assert(!dto.isMobileGpsWorkspace({...sample,query:{...query,store:'24'}},query));
@@ -42,6 +56,10 @@ async function run(){
     global.fetch=async(url,options)=>{assert.equal(new URL(url).pathname,'/api/mobile/v1/gps');assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');return Response.json({...sample,query:{...query,search:'other'}});};
     await assert.rejects(()=>client.gps(query),e=>e.code==='INVALID_RESPONSE');
     global.fetch=async()=>Response.json(sample);assert.deepEqual(await client.gps(query),sample);
+    const compact={...query,search:'73184'};
+    const reply={...sample,query:compact,...dto.projectGpsRows([dual],compact,now),eventDevices:[]};
+    global.fetch=async(url,options)=>{assert.equal(new Headers(options.headers).get('x-himoto-gps-search'),'plate');return Response.json(reply);};
+    assert.deepEqual(await client.gpsDevices(compact),reply);
   }finally{global.fetch=oldFetch;}
   checks.push('Native transport binds GPS response to every requested filter and rejects substituted queries and duplicate devices');
 
@@ -123,6 +141,26 @@ async function run(){
       const ordinary=await context.withMobileData(staff,'',()=>load(path.join(root,'lib/server/himoto-database')).himotoPool.query('SELECT id FROM himoto.vehicles ORDER BY id'));
       assert(ordinary.rows.every(v=>Number(v.id)%2===1));
       checks.push('Isolated PostgreSQL: full fleet/missing/unmapped rows paginate without truncation; scoped actor remains branch-scoped outside fleet_read; store/event filters, provider event times and safe projection match web');
+      // Old clients check literal substrings. Only a capable bundle can request punctuation-free matching.
+      await pg.exec("UPDATE himoto.vehicles SET license='11Q2-731.84' WHERE id IN (101,105)");
+      await pg.query("UPDATE himoto.gps_devices SET management_status='offline',sync_received_at=$1 WHERE id=2",[iso(now+500)]);
+      const compactQuery={...query,search:'11q273184'};
+      assert.equal((await read(compactQuery)).total,0);
+      const compactRequest=new NextRequest('https://fixture.invalid/api/mobile/v1/gps/devices?'+dto.gpsQueryString(compactQuery),{headers:{'X-Himoto-Gps-Search':'plate'}});
+      const compactData=await service.readMobileGps(staff,compactRequest,true);
+      assert.deepEqual(compactData.rows.map(r=>r.id),[1,2]);
+      assert.deepEqual((await service.readMobileGpsExportRows(staff,compactRequest)).map(r=>r.id),[1,2]);
+      assert.deepEqual((await mapping.readMobileGpsMappingCandidates(admin,'1',new NextRequest('https://fixture.invalid/candidates?search=73184'))).rows.map(r=>r.id),[101]);
+      const sync=load(path.join(root,'lib/server/gps-sync'));
+      let incoming;
+      await sync.persistGpsObservations({query:async(sql,values)=>{
+        if(sql.startsWith('SELECT id,license'))return pg.query(sql,values);
+        incoming=JSON.parse(values[1]);return {rows:[]};
+      }},'protrack',[{external_id:'QA09',name:'11Q2-731.84',license:'',state:'stopped'}]);
+      assert.equal(incoming[0].vehicle_id,101);assert.equal(incoming[0].mapping_status,'auto');
+      await pg.exec("UPDATE himoto.vehicles SET license='QA-'||id WHERE id IN (101,105)");
+      await pg.query("UPDATE himoto.gps_devices SET management_status='stopped',sync_received_at=$1 WHERE id=2",[iso(now)]);
+      checks.push('SQL and export put connected first, legacy reads remain literal, mapping and sync ignore deleted duplicates');
       const beforeConnections=connections;
       for(const who of [staff,{...staff,permissions:['settings.write']},{...staff,role:'admin',access_role:'branch_staff'}])await assert.rejects(()=>mapping.readMobileGpsMapping(who,'1'),e=>e.code==='FORBIDDEN');
       assert.equal(connections,beforeConnections);assert((await mapping.readMobileGpsMapping({...admin,access_role:null,role:'admin'},'1')).snapshot);

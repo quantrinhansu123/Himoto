@@ -9,6 +9,7 @@ import {MobileError} from './mobile-session';
 import {requireMobileGps} from './mobile-gps';
 import {writeGpsMapping} from './gps-workspace';
 import {mobileBody,mobileRequestKey,idempotentMobileWrite} from './mobile-writes';
+import {gpsPlateSearchKey} from '../../../shared/gps';
 import {gpsId} from '../../../shared/mobile-gps';
 import {gpsMappingOperation,isGpsMappingInput,isGpsMappingPreparation,isGpsMappingCandidates,isGpsMappingReceipt,
   type MobileGpsMappingDevice,type MobileGpsMappingVehicle,type MobileGpsMappingReceipt} from '../../../shared/mobile-gps-mapping';
@@ -53,7 +54,7 @@ export async function readMobileGpsMappingCandidates(user:SessionUser,raw:string
     throw new MobileError('Bộ lọc xe không hợp lệ.',400,'INVALID_GPS_QUERY');
   return transaction(user,false,async db=>{
     await device(db,id);
-    const rows=(await db.query(vehicleSql+" WHERE v.deleted_at IS NULL AND ($1::text='' OR POSITION(lower($1) IN lower(COALESCE(v.license,'')||' '||COALESCE(v.name,'')||' '||COALESCE(s.store_name,'')))>0) ORDER BY v.license,v.id LIMIT 26 OFFSET $2",[search,(page-1)*25])).rows;
+    const rows=(await db.query(vehicleSql+" WHERE v.deleted_at IS NULL AND ($1::text='' OR POSITION(lower($1) IN lower(COALESCE(v.license,'')||' '||COALESCE(v.name,'')||' '||COALESCE(s.store_name,'')))>0 OR ($3::text<>'' AND position($3 in upper(regexp_replace(COALESCE(v.license,''),'[^A-Za-z0-9]','','g')))>0)) ORDER BY v.license,v.id LIMIT 26 OFFSET $2",[search,(page-1)*25,gpsPlateSearchKey(search)])).rows;
     const result={deviceId:id,search,page,hasMore:rows.length>25,rows:rows.slice(0,25).map(mapVehicle)};
     if(!isGpsMappingCandidates(result))throw invalid();return result;
   });

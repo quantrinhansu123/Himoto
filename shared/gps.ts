@@ -22,6 +22,39 @@ export interface GpsVehicle {
   provider_stopped_since?:string|null;
 }
 export const normalizeGpsPlate=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+// Keep the search key identical to the SQL expression in mobile-gps-page.
+// Store names and IMEIs still use a literal substring match.
+const compactPlate=(value:string)=>value.replace(/[^a-z0-9]/gi,'').toUpperCase();
+export function gpsPlateSearchKey(value:string) {
+  return /\d/.test(value)?compactPlate(value):'';
+}
+export function matchesGpsSearch(row:Pick<GpsVehicle,'license'|'provider_device_name'|'external_device_id'|'store_name'>,search:string) {
+  const literal=search.toLowerCase();
+  if([row.license,row.provider_device_name,row.external_device_id,row.store_name].some(v=>(v||'').toLowerCase().includes(literal)))return true;
+  const key=gpsPlateSearchKey(search);
+  return !!key && [row.license,row.provider_device_name].some(v=>compactPlate(v||'').includes(key));
+}
+export function gpsMappingWarning(row:Pick<GpsVehicle,'license'|'provider_device_name'|'mapping_status'|'management_status'>) {
+  if(row.management_status==='unavailable'||row.management_status==='none')return '';
+  if(!row.license)return row.mapping_status==='ambiguous'?'Có nhiều hồ sơ trùng biển số. Cần đối chiếu IMEI trước khi ghép.':'';
+  const license=normalizeGpsPlate(row.license);
+  const plates=row.provider_device_name?.toUpperCase().match(/\b\d{2}[A-Z]{1,2}\d?[- .]?\d{3}[. ,-]?\d{2}\b/g);
+  return plates?.length && !plates.some(p=>normalizeGpsPlate(p)===license)
+    ? 'Biển số trên thiết bị khác hồ sơ xe. Cần đối chiếu IMEI trước khi dùng vị trí.' : '';
+}
+export function gpsPositionOld(at:string|null|undefined,now=Date.now()){
+  return !!at && Number.isFinite(Date.parse(at)) && now-Date.parse(at)>GPS_SYNC_STALE_MS;
+}
+// Sort before pagination. A disconnected tracker must not hide a connected
+// tracker just because its account completed a later poll.
+export function compareGpsDevices(a:GpsVehicle,b:GpsVehicle,now:number) {
+  const rank=(r:GpsVehicle)=>{
+    const state=displayedGpsState(r.management_status,r.sync_received_at,now);
+    return state==='online'||state==='stopped'?0:state==='unavailable'?2:state==='none'?3:1;
+  };
+  const time=(at:string|null)=>Date.parse(at||'')||0;
+  return rank(a)-rank(b)||time(b.sync_received_at)-time(a.sync_received_at)||time(b.heartbeat_at)-time(a.heartbeat_at)||b.id-a.id;
+}
 export function matchingGpsVehicles(name:string,license:string,vehicles:{id:number;license:string}[]) {
   const keys=new Set([normalizeGpsPlate(name),normalizeGpsPlate(license),...(name.toUpperCase().match(/\b\d{2}[A-Z]{1,2}\d?[- .]?\d{3}[. -]?\d{2}\b/g)||[]).map(normalizeGpsPlate)]);
   return vehicles.filter(vehicle=>vehicle.license&&keys.has(normalizeGpsPlate(vehicle.license)));

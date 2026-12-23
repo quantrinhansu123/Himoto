@@ -15,7 +15,7 @@ import { useGps, useGpsHistory, useGpsEventOptions, useGpsSyncState } from '@/ho
 import { useSession } from '@/providers/session';
 import { useTheme, statuses } from '@/theme';
 import { gpsStopDurationLabel } from '@/lib/gps-stop-duration';
-import { defaultGpsQuery, GPS_FILTER_STATES, GPS_STATE_LABELS, GPS_SYNC_STALE_MS, displayedGpsState, gpsMapLink, gpsStopEvidence, gpsStoppedDurationMs, isMobileGpsSyncState, type MobileGpsQuery, type MobileGpsRow, type MobileGpsEvent } from '../../../shared/mobile-gps';
+import { defaultGpsQuery, GPS_FILTER_STATES, GPS_STATE_LABELS, gpsMappingWarning, gpsPositionOld, displayedGpsState, gpsMapLink, gpsStopEvidence, gpsStoppedDurationMs, isMobileGpsSyncState, type MobileGpsQuery, type MobileGpsRow, type MobileGpsEvent } from '../../../shared/mobile-gps';
 
 const date = (value: string | null | undefined) => value ? new Date(value).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa có';
 const eventLabels: Record<string, string> = { connection_online: 'Kết nối trở lại', connection_offline: 'Mất kết nối', ignition_on: 'Bật khóa điện', ignition_off: 'Tắt khóa điện' };
@@ -92,7 +92,8 @@ export default function GpsScreen() {
   function device(row: MobileGpsRow) {
     // A successful list read does not make an old provider observation fresh.
     const current = displayedGpsState(row.management_status, row.sync_received_at, now), state = current === 'stopped' && row.displayState === 'long_stopped' ? 'long_stopped' : current;
-    const duration = gpsStoppedDurationMs(row, now), evidence = gpsStopEvidence(row, now), positionOld = !!row.position_recorded_at && now - Date.parse(row.position_recorded_at) > GPS_SYNC_STALE_MS;
+    const duration = gpsStoppedDurationMs(row, now), evidence = gpsStopEvidence(row, now), positionOld = gpsPositionOld(row.position_recorded_at, now);
+    const warning = gpsMappingWarning(row);
     const mapUrl = gpsMapLink(row.last_latitude, row.last_longitude);
     const deviceTitle = row.license && row.provider_device_name && row.provider_device_name !== row.license
       ? `${row.license} · ${row.provider_device_name}`
@@ -102,15 +103,17 @@ export default function GpsScreen() {
         <Text style={[titleStyle, { flex: 1 }]}>{deviceTitle}</Text>
         <StatusBadge status={state} label={GPS_STATE_LABELS[state] || state} />
       </View>
+      {!!warning && <Text style={[muted, { color: theme.warning, fontWeight: '700' }]}>{warning}</Text>}
       <View style={{ gap: 2 }}>
         <KeyValueRow label="Xe / Cơ sở" value={`${row.vehicle_status ? statuses[row.vehicle_status] || row.vehicle_status : 'Chưa ghép xe'} · ${row.store_name || 'Chưa có CS'}`} />
         {duration !== null && evidence ? <KeyValueRow label="Thời gian dừng" strong value={`${gpsStopDurationLabel(duration)} (${evidence.source === 'protrack' ? 'Protrack' : 'Himoto'})${evidence.since ? ` · từ ${date(evidence.since)}` : ''}`} /> : current === 'stopped' ? <KeyValueRow label="Thời gian dừng" value="Chưa đủ dữ liệu" /> : <KeyValueRow label="Tốc độ" value={current === 'online' && row.last_speed !== null ? `${row.last_speed} km/h` : '—'} />}
         {!!row.external_device_id && <KeyValueRow label="Thiết bị / IMEI" selectable value={`${row.provider ? `${row.provider} · ` : ''}${row.external_device_id}`} />}
         <KeyValueRow label="Vị trí gần nhất" valueColor={positionOld ? theme.warning : undefined} value={`${date(row.position_recorded_at)}${positionOld ? ' (Cũ)' : ''}`} />
-        <KeyValueRow label="Đọc / Tín hiệu" value={`${date(row.sync_received_at)} · ${date(row.heartbeat_at)}`} />
+        <KeyValueRow label="Tín hiệu thiết bị" value={date(row.heartbeat_at)} />
+        <KeyValueRow label="Himoto đồng bộ" value={date(row.sync_received_at)} />
       </View>
       <View style={{ flexDirection: 'row', gap: 8, paddingTop: 2 }}>
-        {mapUrl ? <Button size="sm" equalWidth secondary icon={<MapPin size={14} color={theme.text} />} label="Mở bản đồ" onPress={() => void map(row)} /> : <Text style={muted}>Chưa có tọa độ hợp lệ</Text>}
+        {mapUrl ? <Button size="sm" equalWidth secondary icon={<MapPin size={14} color={theme.text} />} label={positionOld ? "Mở vị trí cũ" : "Mở bản đồ"} onPress={() => void map(row)} /> : <Text style={muted}>Chưa có tọa độ hợp lệ</Text>}
         {data?.canMap && row.id > 0 && <Button size="sm" equalWidth secondary label="Ghép GPS" onPress={() => router.push({ pathname: '/gps-mapping/[id]', params: { id: String(row.id) } })} />}
       </View>
     </Card>;
@@ -159,7 +162,7 @@ export default function GpsScreen() {
               <Chip label="Xóa lọc" onPress={() => { setSearch(''); setSearchPaging({ search: '', page: 1 }); setFilters({ ...defaultGpsQuery, store: defaultStore }); }} />
             )}
           </ScrollView>
-          {helpOpen && <InfoBanner tone="info" title="Cách đọc trạng thái GPS" message="GPS tự cập nhật mỗi phút khi mở màn hình. ON/OFF là kết nối thiết bị, độc lập với khóa điện. Dữ liệu quá 10 phút hiện “Chưa cập nhật”. Dừng trên 3 ngày: hơn 72 giờ và tất cả thiết bị còn khả dụng của xe xác nhận." />}
+          {helpOpen && <InfoBanner tone="info" title="Cách đọc trạng thái GPS" message="Mỗi dòng là một thiết bị. Thiết bị ON hiện trước. Tìm biển số có thể bỏ dấu chấm và gạch ngang. GPS tự cập nhật mỗi phút khi mở màn hình. ON/OFF là kết nối thiết bị, độc lập với khóa điện. Dữ liệu quá 10 phút hiện “Chưa cập nhật”. Dừng trên 3 ngày: hơn 72 giờ và tất cả thiết bị còn khả dụng của xe xác nhận." />}
           <FilteredListExport kind="gps" filters={new URLSearchParams({ ...activeFilters, page: String(activeFilters.page) }).toString()} disabled={query.isFetching || query.isError || !data?.total || search.trim() !== activeFilters.search.trim()} />
           {filtersOpen && <Card style={{ gap: 10 }}>
             <ChoiceField label="Cơ sở GPS" value={filters.store} choices={storeChoices} onChange={store => filter({ store, event_device: '' })} searchable />

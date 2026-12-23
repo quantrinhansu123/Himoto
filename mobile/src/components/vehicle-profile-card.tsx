@@ -1,7 +1,7 @@
 import React from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import type { MobileVehicleProfile } from "../../../shared/mobile-vehicles";
-import { GPS_STATE_LABELS, gpsMapLink } from "../../../shared/mobile-gps";
+import { GPS_STATE_LABELS, gpsMapLink, gpsPositionOld } from "../../../shared/mobile-gps";
 import { dateTime, money, useTheme } from "@/theme";
 import { useTextLayout } from "@/hooks/use-text-layout";
 import { Button, Card, StatusBadge } from "./ui";
@@ -13,6 +13,7 @@ export function VehicleProfileCard({ profile }: { profile: MobileVehicleProfile 
   const stackOverview = textWidth < 400;
   const stackSpecs = textWidth < 340;
   const row = profile.values;
+  const positionOld = gpsPositionOld(profile.gps?.positionRecordedAt);
   const specItem = [styles.specItem, stackSpecs && styles.stackedSpecItem, { borderBottomColor: theme.border }];
   const specLabel = [styles.specLabelCol, stackSpecs && styles.stackedSpecLabel];
   const specValue = [styles.specValue, stackSpecs && styles.stackedSpecValue, { color: theme.text }];
@@ -101,18 +102,18 @@ export function VehicleProfileCard({ profile }: { profile: MobileVehicleProfile 
           <View style={styles.gpsDetails}>
             <Text style={[styles.gpsDetail, { color: theme.muted }]}>Nền tảng: {profile.gps.provider || "—"}</Text>
             <Text style={[styles.gpsDetail, { color: theme.muted }]}>IMEI: {profile.gps.externalDeviceId || "—"}</Text>
-            {profile.gps.lastSpeed != null && <Text style={[styles.gpsDetail, { color: theme.muted }]}>Tốc độ: {profile.gps.lastSpeed} km/h</Text>}
+            {profile.gps.status === "online" && profile.gps.lastSpeed != null && <Text style={[styles.gpsDetail, { color: theme.muted }]}>Tốc độ: {profile.gps.lastSpeed} km/h</Text>}
             {profile.gps.lastIgnition != null && <Text style={[styles.gpsDetail, { color: theme.muted }]}>Khóa điện: {profile.gps.lastIgnition ? "Bật" : "Tắt"}</Text>}
           </View>
           <View style={{ gap: 2 }}>
             {!!profile.gps.syncReceivedAt && <Text style={{ color: theme.muted, fontSize: 12 }}>Đồng bộ Himoto: {dateTime(profile.gps.syncReceivedAt)}</Text>}
             {!!profile.gps.heartbeatAt && <Text style={{ color: theme.muted, fontSize: 12 }}>Tín hiệu thiết bị: {dateTime(profile.gps.heartbeatAt)}</Text>}
-            {!!profile.gps.positionRecordedAt && <Text style={{ color: theme.muted, fontSize: 12 }}>Vị trí ghi nhận: {dateTime(profile.gps.positionRecordedAt)}</Text>}
+            <Text style={{ color: positionOld ? theme.warning : theme.muted, fontSize: 12 }}>{profile.gps.positionRecordedAt ? `${positionOld ? "Vị trí GPS cũ" : "Vị trí ghi nhận"}: ${dateTime(profile.gps.positionRecordedAt)}` : "Chưa có thời điểm ghi nhận vị trí"}</Text>
           </View>
           {gpsMapLink(profile.gps.lastLatitude, profile.gps.lastLongitude) && (
             <Button
               secondary
-              label={stackOverview ? "Mở Google Maps" : "Mở vị trí GPS trên Google Maps"}
+              label={positionOld ? "Mở vị trí cũ trên Google Maps" : stackOverview ? "Mở Google Maps" : "Mở vị trí GPS trên Google Maps"}
               onPress={() => {
                 const url = gpsMapLink(profile.gps!.lastLatitude, profile.gps!.lastLongitude);
                 if (url) void Linking.openURL(url);

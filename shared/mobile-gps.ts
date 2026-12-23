@@ -1,5 +1,5 @@
-import {displayedGpsState,longStoppedVehicleIds,gpsStoppedDurationMs,GPS_LONG_STOP_MS,type GpsVehicle} from './gps';
-export {GPS_POLL_INTERVAL_MS,GPS_SYNC_STALE_MS,GPS_STATE_LABELS,gpsMapLink,gpsStopEvidence,gpsStoppedDurationMs,displayedGpsState} from './gps';
+import {compareGpsDevices,matchesGpsSearch,displayedGpsState,longStoppedVehicleIds,gpsStoppedDurationMs,GPS_LONG_STOP_MS,type GpsVehicle} from './gps';
+export {gpsMappingWarning,gpsPositionOld,GPS_POLL_INTERVAL_MS,GPS_SYNC_STALE_MS,GPS_STATE_LABELS,gpsMapLink,gpsStopEvidence,gpsStoppedDurationMs,displayedGpsState} from './gps';
 
 export const GPS_FILTER_STATES=['all','online','stopped','long_stopped','offline','warning','stale','none','unavailable'] as const;
 export const GPS_VEHICLE_STATUSES=['all','ready','using','repairing','pending','sold','bad_debt','broken','in_transit'] as const;
@@ -68,9 +68,8 @@ export function projectGpsRows(rows:GpsVehicle[],query:MobileGpsQuery,now:number
   const long=longStoppedVehicleIds(rows,now);
   const projected=rows.map(row=>({...row,displayState:(displayedGpsState(row.management_status,row.sync_received_at,now)==='stopped'&&row.vehicle_id!==null&&long.has(row.vehicle_id)?'long_stopped':displayedGpsState(row.management_status,row.sync_received_at,now)) as MobileGpsState}));
   const states=Object.fromEntries(GPS_FILTER_STATES.filter(v=>v!=='all').map(v=>[v,v==='long_stopped'?long.size:projected.filter(r=>r.displayState===v).length])) as Record<MobileGpsState,number>;
-  const search=query.search.toLowerCase();
   const filtered=projected.filter(r=>(query.provider==='all'||r.provider===query.provider)&&(query.state==='all'||r.displayState===query.state)&&(query.vehicle_status==='all'||r.vehicle_status===query.vehicle_status)&&
-    [r.license,r.provider_device_name,r.external_device_id,r.store_name].some(v=>(v||'').toLowerCase().includes(search)));
+    matchesGpsSearch(r,query.search)).sort((a,b)=>compareGpsDevices(a,b,now));
   const page=Math.min(query.page,Math.max(1,Math.ceil(filtered.length/25)));
   return {page,pageSize:25 as const,total:filtered.length,hasMore:page*25<filtered.length,rows:allRows?filtered:filtered.slice((page-1)*25,page*25),
     summary:{fleet:new Set(rows.map(r=>r.vehicle_id).filter(v=>v!==null)).size,unmapped:rows.filter(r=>r.vehicle_id===null).length,devices:rows.length,states}};
@@ -98,11 +97,11 @@ export function isMobileGpsWorkspace(v:unknown,expected?:MobileGpsQuery):v is Mo
     !Array.isArray(v.eventDevices)||!v.eventDevices.every(s=>object(s)&&gpsId(s.id)&&text(s.label))||new Set(v.eventDevices.map(s=>s.id)).size!==v.eventDevices.length||
     !Array.isArray(v.events)||v.events.length>100||!v.events.every(isMobileGpsEvent)||
     new Set(v.events.map(e=>e.id)).size!==v.events.length||typeof v.canMap!=='boolean'||!date(v.observedAt))return false;
-  const observed=Date.parse(v.observedAt),search=query.search.toLowerCase();
+  const observed=Date.parse(v.observedAt);
   return v.rows.every(r=>{
     const base=displayedGpsState(r.management_status,r.sync_received_at,observed);
     return (r.displayState==='long_stopped'?base==='stopped'&&(gpsStoppedDurationMs(r,observed)??0)>GPS_LONG_STOP_MS:r.displayState===base)&&
       (query.store==='all'||String(r.store_id)===query.store)&&(query.provider==='all'||r.provider===query.provider)&&(query.state==='all'||r.displayState===query.state)&&(query.vehicle_status==='all'||r.vehicle_status===query.vehicle_status)&&
-      [r.license,r.provider_device_name,r.external_device_id,r.store_name].some(t=>(t||'').toLowerCase().includes(search));
+      matchesGpsSearch(r,query.search);
   });
 }

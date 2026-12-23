@@ -11,7 +11,7 @@ import { gpsBudgetFetch } from './gps-budget-fetch';
 type Database=Pick<PoolClient,'query'>;
 export async function persistGpsObservations(client:Database,provider:GpsProvider,observations:GpsObservation[],accountId:string|null=null) {
   if(observations.length>10000)throw new Error('Dữ liệu GPS vượt giới hạn.');
-  const vehicles=(await client.query('SELECT id,license FROM himoto.vehicles WHERE license IS NOT NULL')).rows.map(row=>({id:Number(row.id),license:String(row.license)}));
+  const vehicles=(await client.query('SELECT id,license FROM himoto.vehicles WHERE license IS NOT NULL AND deleted_at IS NULL')).rows.map(row=>({id:Number(row.id),license:String(row.license)}));
   const unique=new Map<string,GpsObservation>();
   for(const row of observations)if(row.external_id&&row.external_id.length<=191)unique.set(row.external_id,row);
   const rows=[...unique.values()].map(row=>{
