@@ -504,7 +504,7 @@ export function createApi(
         Array.isArray(value) && value.length <= ids.length && value.every(row => row && ids.includes(String(row.vehicle_id)) &&
           typeof row.status === 'string' && [row.synced_at,row.heartbeat_at,row.position_at].every(at => at === null || typeof at === 'string' && Number.isFinite(Date.parse(at)))),
       {signal}),
-    gpsDevices:(query:MobileGpsQuery,signal?:AbortSignal)=>request<MobileGpsWorkspace>(`/gps/devices?${gpsQueryString(query)}`,(v):v is MobileGpsWorkspace=>isMobileGpsWorkspace(v,query)&&v.events.length===0&&v.eventDevices.length===0,{signal,headers:{'X-Himoto-Gps-Search':'plate'}}),
+    gpsDevices:(query:MobileGpsQuery,signal?:AbortSignal)=>request<MobileGpsWorkspace>(`/gps/devices?${gpsQueryString(query)}`,(v):v is MobileGpsWorkspace=>isMobileGpsWorkspace(v,query)&&v.events.length===0&&v.eventDevices.length===0,{signal,headers:{'X-Himoto-Gps-Search':'plate','X-Himoto-Gps-Group':'vehicle'}}),
     gpsHistory:(query:MobileGpsHistoryQuery,signal?:AbortSignal)=>request<MobileGpsHistory>(`/gps/history?${new URLSearchParams(query)}`,(v):v is MobileGpsHistory=>isMobileGpsHistory(v,query),{signal}),
     gpsEventOptions:(store:string,signal?:AbortSignal)=>request<MobileGpsEventOptions>(`/gps/event-options?${new URLSearchParams({store})}`,(v):v is MobileGpsEventOptions=>isMobileGpsEventOptions(v,store),{signal}),
     gpsSyncState:(signal?:AbortSignal)=>request<MobileGpsSyncState>('/gps/sync-state',isMobileGpsSyncState,{signal},10000),

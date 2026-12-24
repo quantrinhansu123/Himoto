@@ -45,6 +45,29 @@ export function gpsMappingWarning(row:Pick<GpsVehicle,'license'|'provider_device
 export function gpsPositionOld(at:string|null|undefined,now=Date.now()){
   return !!at && Number.isFinite(Date.parse(at)) && now-Date.parse(at)>GPS_SYNC_STALE_MS;
 }
+export function gpsPositionAge(at:string|null|undefined,now=Date.now()){
+  const elapsed=now-Date.parse(at||'');
+  if(!Number.isFinite(elapsed)||elapsed < -60_000)return '';
+  const minutes=Math.floor(elapsed/60_000);
+  if(minutes<1)return 'Vừa cập nhật';
+  if(minutes<60)return `${minutes} phút trước`;
+  const hours=Math.floor(minutes/60);
+  if(hours>=24)return `${Math.floor(hours/24)} ngày trước`;
+  return `${hours} giờ${minutes%60?` ${minutes%60} phút`:''} trước`;
+}
+// Unassigned devices are independent, even when their provider labels match.
+export function gpsGroupId(row:Pick<GpsVehicle,'vehicle_id'|'id'>){
+  return row.vehicle_id??-row.id;
+}
+export function groupGpsDevices<T extends GpsVehicle>(rows:T[],now:number) {
+  const groups=new Map<number,T[]>();
+  for(const row of [...rows].sort((a,b)=>compareGpsDevices(a,b,now))){
+    const key=gpsGroupId(row),group=groups.get(key);
+    if(group)group.push(row);
+    else groups.set(key,[row]);
+  }
+  return [...groups.values()];
+}
 // Sort before pagination. A disconnected tracker must not hide a connected
 // tracker just because its account completed a later poll.
 export function compareGpsDevices(a:GpsVehicle,b:GpsVehicle,now:number) {

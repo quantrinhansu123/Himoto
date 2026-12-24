@@ -4294,6 +4294,10 @@
 .mg-reminder-pagination { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
 .mg-transaction-photos { margin: 16px 0; padding: 14px; border: 1px solid var(--mg-line); border-radius: 8px; }
 .mg-gps-evidence { display:block;margin-top:6px;color:var(--mg-muted);font-size:12px;line-height:1.6;white-space:normal;overflow-wrap:anywhere; }
+.mg-gps-evidence strong { display:block;color:var(--mg-ink); }
+.mg-gps-evidence strong.mg-gps-old { color:var(--mg-amber-text); }
+.mg-gps-toggle { display:block;cursor:pointer;margin-top:4px;min-height:36px;padding:3px 0;border:none;background:none;color:var(--mg-brand-700);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px; }
+.mg-gps-secondary > td:first-child,.mg-reminder-card.mg-gps-secondary { border-left:3px solid var(--mg-line);padding-left:16px; }
 .mg-transaction-photos > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; min-height: 36px; }
 .mg-transaction-photos > p { font-size: 13px; line-height: 1.6; color: var(--mg-muted); }
 .mg-transaction-photos > h3 { display:flex;align-items:center;gap:8px;font-size:16px; }

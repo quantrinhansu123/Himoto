@@ -56,7 +56,8 @@ export async function readMobileGps(user:SessionUser,request:NextRequest,devices
       await db.query("SET LOCAL statement_timeout='20s'");
       // Earlier OTA clients reject rows without a literal match in the original fields.
       const plateSearch=request.headers.get('X-Himoto-Gps-Search')==='plate';
-      const result={...await readMobileGpsPage(db,query,Date.now(),devicesOnly,plateSearch),canMap:isAdminAccount(user)};
+      const groupVehicles=devicesOnly&&request.headers.get('X-Himoto-Gps-Group')==='vehicle';
+      const result={...await readMobileGpsPage(db,query,Date.now(),devicesOnly,plateSearch,groupVehicles),canMap:isAdminAccount(user)};
       if(!isMobileGpsWorkspace(result,query))throw new MobileError('Dữ liệu GPS cần được kiểm tra. Giữ nguyên bộ lọc và tải lại.',503,'INVALID_GPS_DATA');
       await db.query('COMMIT');return result;
     }catch(error){await db.query('ROLLBACK').catch(()=>{});throw error;}finally{db.release();}

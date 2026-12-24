@@ -6,8 +6,20 @@ import { readGpsEvents } from './gps-events';
 import { nonDemoStoreAliasSql } from './demo-store';
 
 /** Same device/evidence rules as shared/gps; page in PostgreSQL, not Node memory. */
-export async function readMobileGpsPage(db: Pick<PoolClient, 'query'>, query: MobileGpsQuery, now: number, devicesOnly = false, plateSearch = true) {
+export async function readMobileGpsPage(db: Pick<PoolClient, 'query'>, query: MobileGpsQuery, now: number, devicesOnly = false, plateSearch = true, groupVehicles = false) {
   const demoFilter = nonDemoStoreAliasSql('s', query.store);
+  // Only the new devices client opts in. Filter first so IMEI, OFF and provider
+  // searches still bring the matching tracker to the front, even on later pages.
+  const order = 'priority,sync_received_at DESC NULLS LAST,heartbeat_at DESC NULLS LAST,id DESC';
+  const key = 'COALESCE(vehicle_id,-id)';
+  const stateCount = groupVehicles ? `count(DISTINCT ${key})` : 'count(*)';
+  const primary = groupVehicles
+    ? `SELECT DISTINCT ON (${key}) * FROM filtered ORDER BY ${key},${order}`
+    : 'SELECT * FROM filtered';
+  const others = groupVehicles ? ` || jsonb_build_object('otherDevices',COALESCE((
+    SELECT jsonb_agg(to_jsonb(f)-'base_state'-'stop_evidence'-'priority' ORDER BY ${order})
+    FROM filtered f WHERE f.vehicle_id=p.vehicle_id AND f.id<>p.id
+  ),'[]'::jsonb))` : '';
   const result = await db.query(`WITH devices AS (
     SELECT d.id,d.vehicle_id,d.provider,d.external_device_id,d.provider_device_name,d.mapping_status,
       CASE WHEN d.provider_status='not_visible_in_account' THEN 'unavailable' ELSE d.management_status END AS management_status,
@@ -50,16 +62,16 @@ export async function readMobileGpsPage(db: Pick<PoolClient, 'query'>, query: Mo
         OR position($7::text in lower(COALESCE(external_device_id,'')))>0 OR position($7::text in lower(COALESCE(store_name,'')))>0
         OR ($10::text<>'' AND (position($10 in upper(regexp_replace(COALESCE(license,''),'[^A-Za-z0-9]','','g')))>0
           OR position($10 in upper(regexp_replace(COALESCE(provider_device_name,''),'[^A-Za-z0-9]','','g')))>0)))
-  ), bounds AS (
-    SELECT count(*)::integer AS total,LEAST($8::integer,GREATEST(1,CEIL(count(*)/25.0)::integer)) AS page FROM filtered
+  ), representatives AS (${primary}), bounds AS (
+    SELECT count(*)::integer AS total,LEAST($8::integer,GREATEST(1,CEIL(count(*)/25.0)::integer)) AS page FROM representatives
   ) SELECT (SELECT total FROM bounds) AS total,(SELECT page FROM bounds) AS page,
-    COALESCE((SELECT jsonb_agg(to_jsonb(p)-'base_state'-'stop_evidence'-'priority' ORDER BY p.priority,p.sync_received_at DESC NULLS LAST,p.heartbeat_at DESC NULLS LAST,p.id DESC)
-      FROM (SELECT * FROM filtered ORDER BY priority,sync_received_at DESC NULLS LAST,heartbeat_at DESC NULLS LAST,id DESC LIMIT 25 OFFSET (SELECT (page-1)*25 FROM bounds)) p),'[]'::jsonb) AS rows,
+    COALESCE((SELECT jsonb_agg((to_jsonb(p)-'base_state'-'stop_evidence'-'priority')${others} ORDER BY ${order})
+      FROM (SELECT * FROM representatives ORDER BY ${order} LIMIT 25 OFFSET (SELECT (page-1)*25 FROM bounds)) p),'[]'::jsonb) AS rows,
     (SELECT jsonb_build_object('fleet',count(DISTINCT vehicle_id),'unmapped',count(*) FILTER(WHERE vehicle_id IS NULL),'devices',count(*),
-      'states',jsonb_build_object('online',count(*) FILTER(WHERE "displayState"='online'),'stopped',count(*) FILTER(WHERE "displayState"='stopped'),
-        'long_stopped',(SELECT count(*) FROM long_vehicles),'offline',count(*) FILTER(WHERE "displayState"='offline'),
-        'warning',count(*) FILTER(WHERE "displayState"='warning'),'stale',count(*) FILTER(WHERE "displayState"='stale'),
-        'none',count(*) FILTER(WHERE "displayState"='none'),'unavailable',count(*) FILTER(WHERE "displayState"='unavailable'))) FROM projected) AS summary,
+      'states',jsonb_build_object('online',${stateCount} FILTER(WHERE "displayState"='online'),'stopped',${stateCount} FILTER(WHERE "displayState"='stopped'),
+        'long_stopped',(SELECT count(*) FROM long_vehicles),'offline',${stateCount} FILTER(WHERE "displayState"='offline'),
+        'warning',${stateCount} FILTER(WHERE "displayState"='warning'),'stale',${stateCount} FILTER(WHERE "displayState"='stale'),
+        'none',${stateCount} FILTER(WHERE "displayState"='none'),'unavailable',${stateCount} FILTER(WHERE "displayState"='unavailable'))) FROM projected) AS summary,
     ${devicesOnly ? `'[]'::jsonb` : `COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'label',COALESCE(NULLIF(license,''),NULLIF(provider_device_name,''),external_device_id))
       ORDER BY sync_received_at DESC NULLS LAST,id DESC) FROM devices WHERE id>0),'[]'::jsonb)`} AS "eventDevices"`,
   [query.store === 'all' ? null : Number(query.store), new Date(now).toISOString(), GPS_SYNC_STALE_MS, GPS_LONG_STOP_MS,
@@ -69,9 +81,15 @@ export async function readMobileGpsPage(db: Pick<PoolClient, 'query'>, query: Mo
   const stores = await db.query(`SELECT s.id,s.store_name FROM himoto.stores s WHERE ${nonDemoStoreAliasSql('s', 'all')} ORDER BY s.store_name,s.id`);
   const iso = (value: unknown) => value == null ? null : value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
   const dates = ['sync_received_at','heartbeat_at','provider_reported_at','position_recorded_at','stopped_since','provider_stopped_since'];
+  function device(item: Record<string, unknown>): Record<string, unknown> {
+    const normalized = Object.fromEntries(dates.map(key => [key, iso(item[key])]));
+    return Array.isArray(item.otherDevices)
+      ? { ...item, ...normalized, otherDevices: item.otherDevices.map(device) }
+      : { ...item, ...normalized };
+  }
   return {
     query, page: row.page, pageSize: 25 as const, total: row.total, hasMore: row.page * 25 < row.total,
-    rows: row.rows.map((item: Record<string, unknown>) => ({ ...item, ...Object.fromEntries(dates.map(key => [key, iso(item[key])])) })),
+    rows: row.rows.map(device),
     summary: row.summary, eventDevices: row.eventDevices,
     stores: stores.rows.map(s => ({ id: Number(s.id), name: String(s.store_name || '') })),
     events: events.rows.map(e => ({ id: Number(e.id), vehicleId: e.vehicle_id == null ? null : Number(e.vehicle_id), fromStatus: e.from_status ?? null,

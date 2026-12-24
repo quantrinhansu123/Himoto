@@ -45,6 +45,14 @@ async function run(){
   const inactive=Array.from({length:27},(_,i)=>({...dual,id:10+i,management_status:'offline',sync_received_at:iso(now)}));
   const older={...dual,sync_received_at:iso(now-10000)};
   assert.equal(dto.projectGpsRows([...inactive,older],query,now).rows[0].id,older.id);
+  const grouped=domain.groupGpsDevices([...inactive,older,{...older,id:80,vehicle_id:null},{...older,id:81,vehicle_id:null}],now);
+  assert.equal(grouped.length,3);
+  assert.equal(grouped.find(g=>g.length===28)[0].id,older.id);
+  for(const [ms,label] of [[0,'Vừa cập nhật'],[59999,'Vừa cập nhật'],[60000,'1 phút trước'],[3599999,'59 phút trước'],[3660000,'1 giờ 1 phút trước'],[86400000,'1 ngày trước'],[-120000,'']]){
+    assert.equal(domain.gpsPositionAge(iso(now-ms),now),label);
+  }
+  for(const bad of [null,undefined,'not-a-time'])assert.equal(domain.gpsPositionAge(bad,now),'');
+  checks.push('Group before paging, separate unassigned trackers and derive relative time only from the GPS fix');
   checks.push('Compact plate search, multiple devices before pagination, stale position and conflicting plate warnings');
 
   const client=load(path.resolve(root,'../mobile/src/lib/api')).createApi('https://fixture.invalid','hm1_'+'a'.repeat(43));
@@ -58,7 +66,7 @@ async function run(){
     global.fetch=async()=>Response.json(sample);assert.deepEqual(await client.gps(query),sample);
     const compact={...query,search:'73184'};
     const reply={...sample,query:compact,...dto.projectGpsRows([dual],compact,now),eventDevices:[]};
-    global.fetch=async(url,options)=>{assert.equal(new Headers(options.headers).get('x-himoto-gps-search'),'plate');return Response.json(reply);};
+    global.fetch=async(url,options)=>{assert.equal(new Headers(options.headers).get('x-himoto-gps-search'),'plate');assert.equal(new Headers(options.headers).get('x-himoto-gps-group'),'vehicle');return Response.json(reply);};
     assert.deepEqual(await client.gpsDevices(compact),reply);
   }finally{global.fetch=oldFetch;}
   checks.push('Native transport binds GPS response to every requested filter and rejects substituted queries and duplicate devices');
@@ -149,6 +157,29 @@ async function run(){
       const compactRequest=new NextRequest('https://fixture.invalid/api/mobile/v1/gps/devices?'+dto.gpsQueryString(compactQuery),{headers:{'X-Himoto-Gps-Search':'plate'}});
       const compactData=await service.readMobileGps(staff,compactRequest,true);
       assert.deepEqual(compactData.rows.map(r=>r.id),[1,2]);
+      assert(!('otherDevices' in compactData.rows[0]));
+      const groupedRead=q=>service.readMobileGps(staff,new NextRequest('https://fixture.invalid/api/mobile/v1/gps/devices?'+dto.gpsQueryString(q),
+        {headers:{'X-Himoto-Gps-Search':'plate','X-Himoto-Gps-Group':'vehicle'}}),true);
+      const byVehicle=await groupedRead(compactQuery);
+      assert.equal(byVehicle.total,1);
+      assert.equal(byVehicle.rows[0].id,1);
+      assert.deepEqual(byVehicle.rows[0].otherDevices.map(d=>d.id),[2]);
+      assert.equal(byVehicle.rows[0].otherDevices[0].displayState,'offline');
+      for(const bad of [{id:1},{store_id:24},{vehicle_id:102},{otherDevices:[]},{displayState:'online'}]){
+        const invalid=structuredClone(byVehicle);
+        Object.assign(invalid.rows[0].otherDevices[0],bad);
+        assert(!dto.isMobileGpsWorkspace(invalid,compactQuery));
+      }
+      for(const q of [{...compactQuery,state:'offline'},{...query,search:'QA002'}]){
+        const only=await groupedRead(q);
+        assert.deepEqual(only.rows.map(r=>[r.id,r.otherDevices.length]),[[2,0]]);
+      }
+      const groupedPages=[await groupedRead(query),await groupedRead({...query,page:2})];
+      assert.deepEqual(groupedPages.map(p=>[p.total,p.rows.length,p.hasMore]),[[34,25,true],[34,9,false]]);
+      const expanded=groupedPages.flatMap(p=>p.rows.flatMap(r=>[r,...r.otherDevices]));
+      assert.equal(new Set(expanded.map(r=>r.id)).size,35);
+      assert.equal(expanded.length,35);
+      checks.push('Grouped devices keep ON first, preserve every matching device and legacy pages, and reject invalid nested rows');
       assert.deepEqual((await service.readMobileGpsExportRows(staff,compactRequest)).map(r=>r.id),[1,2]);
       assert.deepEqual((await mapping.readMobileGpsMappingCandidates(admin,'1',new NextRequest('https://fixture.invalid/candidates?search=73184'))).rows.map(r=>r.id),[101]);
       const sync=load(path.join(root,'lib/server/gps-sync'));

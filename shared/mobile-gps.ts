@@ -6,7 +6,7 @@ export const GPS_VEHICLE_STATUSES=['all','ready','using','repairing','pending','
 export type MobileGpsState=Exclude<typeof GPS_FILTER_STATES[number],'all'>;
 export interface MobileGpsQuery {store:string;provider:'all'|'protrack'|'iopgps';state:typeof GPS_FILTER_STATES[number];vehicle_status:typeof GPS_VEHICLE_STATUSES[number];search:string;page:number;event_source:'all'|'poll'|'history'|'webhook';event_device:string}
 export const defaultGpsQuery:MobileGpsQuery={store:'all',provider:'all',state:'all',vehicle_status:'all',search:'',page:1,event_source:'all',event_device:''};
-export interface MobileGpsRow extends GpsVehicle {displayState:MobileGpsState}
+export interface MobileGpsRow extends GpsVehicle {displayState:MobileGpsState;otherDevices?:MobileGpsRow[]}
 export interface MobileGpsEvent {id:number;vehicleId:number|null;fromStatus:string|null;toStatus:string;kind:string;source:'poll'|'history'|'webhook';eventAt:string;observedAt:string;label:string}
 export type MobileGpsHistoryQuery=Pick<MobileGpsQuery,'store'|'event_source'|'event_device'>;
 export interface MobileGpsHistory {query:MobileGpsHistoryQuery;events:MobileGpsEvent[];observedAt:string}
@@ -98,10 +98,17 @@ export function isMobileGpsWorkspace(v:unknown,expected?:MobileGpsQuery):v is Mo
     !Array.isArray(v.events)||v.events.length>100||!v.events.every(isMobileGpsEvent)||
     new Set(v.events.map(e=>e.id)).size!==v.events.length||typeof v.canMap!=='boolean'||!date(v.observedAt))return false;
   const observed=Date.parse(v.observedAt);
-  return v.rows.every(r=>{
+  const seen=new Set<number>();
+  const matches=(r:MobileGpsRow)=>{
+    if(seen.has(r.id))return false;
+    seen.add(r.id);
     const base=displayedGpsState(r.management_status,r.sync_received_at,observed);
     return (r.displayState==='long_stopped'?base==='stopped'&&(gpsStoppedDurationMs(r,observed)??0)>GPS_LONG_STOP_MS:r.displayState===base)&&
       (query.store==='all'||String(r.store_id)===query.store)&&(query.provider==='all'||r.provider===query.provider)&&(query.state==='all'||r.displayState===query.state)&&(query.vehicle_status==='all'||r.vehicle_status===query.vehicle_status)&&
       matchesGpsSearch(r,query.search);
-  });
+  };
+  return v.rows.every(r=>matches(r)&&(r.otherDevices===undefined||(
+    Array.isArray(r.otherDevices)&&r.otherDevices.every((other:unknown)=>isGpsRow(other)&&other.otherDevices===undefined&&
+      r.vehicle_id!==null&&r.vehicle_id===other.vehicle_id&&r.store_id===other.store_id&&other.id>0&&matches(other))
+  )));
 }
