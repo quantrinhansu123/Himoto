@@ -55,6 +55,7 @@ async function main(){
       INSERT INTO himoto.stores VALUES(41),(42);
       INSERT INTO himoto.users VALUES(101,'QA staff'),(102,'QA finance');`);
     await db.query(fs.readFileSync('docs/sql/2026-11-22-shift-report-reopen.sql','utf8').replace(/^BEGIN;|^COMMIT;/gm,''));
+    await db.query(fs.readFileSync('docs/sql/2026-12-24-telegram-pacing.sql','utf8').replace(/^BEGIN;|^COMMIT;/gm,''));
     await db.query('INSERT INTO himoto.management_telegram_settings VALUES(true,$1,now()-interval \'1 day\')',[sealIntegrationSecret({token})]);
     await db.query("INSERT INTO himoto.management_store_telegram VALUES(41,'-123456',4,true,now()-interval '1 day')");
     const capture={vehicle:{id:17,name:'QA FELIZ',license:'00AA-000.00'},plate:'00AA-000.00',

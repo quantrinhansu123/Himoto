@@ -12,6 +12,8 @@ async function main(){
       CREATE TABLE himoto.management_telegram_settings(singleton boolean,bot_cipher text,updated_at timestamptz DEFAULT now());CREATE TABLE himoto.management_store_telegram(store_id bigint,chat_id text,thread_id bigint,enabled boolean,updated_at timestamptz DEFAULT now());CREATE TABLE himoto.management_ownership_telegram(route text,chat_id text,thread_id bigint,enabled boolean,updated_at timestamptz DEFAULT now());
       INSERT INTO himoto.management_store_telegram(store_id,chat_id,thread_id,enabled) VALUES(23,'fixture-chat',5,true);
       INSERT INTO himoto.management_ownership_telegram(route,chat_id,thread_id,enabled) VALUES('ownership_new','fixture-ownership',7,true),('ownership_renewal','fixture-ownership-report',8,true);`);
+    await pg.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE himoto_scoped;');
+    await pg.exec(require('node:fs').readFileSync('docs/sql/2026-12-24-telegram-pacing.sql','utf8'));
     await db.query('INSERT INTO himoto.management_telegram_settings(singleton,bot_cipher) VALUES(true,$1)',[sealIntegrationSecret({token:'fixture-token-only'})]);
     const photos=Array.from({length:25},(_,i)=>({slot:'shift-'+i,mime_type:'image/jpeg',bytes:Buffer.from([255,216,255]).toString('base64'),cloudinary_public_id:null,cloudinary_cloud_name:null,cloudinary_version:null}));
     photos.push({...photos[0],slot:'video-1',mime_type:'video/mp4',bytes:Buffer.from('fixture-video').toString('base64')});
@@ -23,7 +25,8 @@ async function main(){
     await deliverReportTelegram('shift:1',db,transport);
     let row=(await db.query("SELECT * FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0];assert.equal(row.status,'pending');assert.equal(row.error_code,'DELIVERY_RATE_LIMIT');assert.equal(row.media_ids.length,10);
     assert.equal((await dispatchPendingReportTelegram(db,transport,2)).attempted,0);
-    await db.query("UPDATE himoto.management_report_deliveries SET updated_at=now()-interval '31 seconds' WHERE delivery_key='shift:1'");
+    assert(row.telegram_retry_at);
+    await db.query("UPDATE himoto.management_report_deliveries SET telegram_retry_at=now()-interval '1 second' WHERE delivery_key='shift:1'");
     assert.equal((await dispatchPendingReportTelegram(db,transport,2)).attempted,1);
     row=(await db.query("SELECT * FROM himoto.management_report_deliveries WHERE delivery_key='shift:1'")).rows[0];assert.equal(row.status,'sent');assert.equal(row.media_ids.length,26);assert.equal(row.text_sent,true);assert.equal(new Set(sent).size,27);assert.equal(methods.filter(m=>m==='sendMessage').length,1);assert.equal(methods.filter(m=>m==='sendVideo').length,1);
     const before=methods.length;await deliverReportTelegram('shift:1',db,transport);assert.equal(methods.length,before);

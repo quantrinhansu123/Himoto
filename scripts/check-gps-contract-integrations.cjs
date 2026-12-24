@@ -12,6 +12,10 @@ const {validIntegrationWorker,integrationWorkerToken}=load(path.join(root,'lib/s
 const pool=load(path.join(root,'lib/server/himoto-database')).ownerDatabase;
 const checks=[];
 async function main(){
+  // These historical recovery fixtures assume a fixed 5/5/4/3 boundary and
+  // replay many minutes in one transaction. The paced path runs in the queue suite.
+  process.env.HIMOTO_ADAPTIVE_ALBUMS='0';
+  process.env.HIMOTO_TELEGRAM_PACING='0';
   const now=Date.now(),raw={imei:'QA-GPS-1',devicename:'29B1-123.45',carnumber:'',hearttime:now,gpstime:now,lat:21,lng:105,speed:30,accstatus:1};
   assert.equal(shared.GPS_POLL_INTERVAL_MS,60000);
   assert(providers.shouldRefreshGpsSession(new providers.GpsProviderError('HTTP_401')));assert(providers.shouldRefreshGpsSession(new providers.GpsProviderError('INVALID_RESPONSE')));assert(!providers.shouldRefreshGpsSession(new providers.GpsProviderError('HTTP_429')));assert(!providers.shouldRefreshGpsSession(new providers.GpsProviderError('PROTRACK_READ_10009')));

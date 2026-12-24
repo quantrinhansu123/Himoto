@@ -88,7 +88,7 @@ export async function telegramCall(token: string, method: string, body: FormData
   }
 }
 
-export interface TelegramAttachment extends Attachment {telegram_file_id?:string;telegram_cache_key?:string}
+export interface TelegramAttachment extends Attachment {telegram_file_id?:string;telegram_cache_key?:string;shift_category?:string|null}
 export interface Media { data?: Buffer; url?: string; file_id?:string; cache_key?:string; type: string; source_bytes?:number; url_bytes?:number; compact_video?:boolean }
 const mediaBytes = (file: Media) => file.data?.length || 0;
 async function videoByUrl(photo: Attachment, contract: boolean): Promise<Media | null> {
@@ -141,6 +141,19 @@ async function loadMedia(photo: TelegramAttachment, upload: boolean, lighter = f
   if (!data) throw new TelegramDeliveryError('MEDIA_FETCH_FAILED', true);
   if (!data.length || data.length > (photo.mime_type === 'video/mp4' ? MAX_VIDEO_BYTES : 2 * 1024 * 1024)) throw new TelegramDeliveryError('PHOTO_SIZE', true);
   const sourceBytes = data.length;
+  // Only server-classified shift photos get a smaller derivative. Inventory
+  // evidence keeps its original pixel dimensions, including plate detail.
+  const stock = photo.shift_category === 'vehicle_stock';
+  const scene = photo.shift_category === 'vehicles' || photo.shift_category === 'door';
+  if ((stock || scene) && photo.mime_type === 'image/jpeg' && data.length > 256 * 1024) {
+    try {
+      const image = sharp(data, {limitInputPixels: 40_000_000, animated: false}).rotate();
+      if (scene) image.resize({width:1440,height:1440,fit:'inside',withoutEnlargement:true});
+      const copy = await image.jpeg({quality:stock ? 85 : 76,chromaSubsampling:stock ? '4:4:4' : '4:2:0'}).toBuffer();
+      if (copy.length < data.length) data = copy;
+    } catch { /* Optional preparation must never drop an attachment. */ }
+    return {data,type:'image/jpeg',source_bytes:sourceBytes};
+  }
   // Only known vehicle views may be reduced further. Never change a document or its stored original.
   const vehicleCopy = lighter && isTelegramVehicleView(photo)
     && data.length > 70 * 1024 && (photo.mime_type !== 'image/jpeg' ||
@@ -172,64 +185,96 @@ async function loadMedia(photo: TelegramAttachment, upload: boolean, lighter = f
   return { data, type: photo.mime_type === 'video/mp4' ? 'video/mp4' : 'image/jpeg', source_bytes: sourceBytes };
 }
 // Count albums only. Videos and one-photo messages are independent sends.
-function photoGroupSize(photos:TelegramAttachment[],start:number,upload:boolean) {
+const LIGHT_ALBUM_BYTES = 1536 * 1024;
+
+export class TelegramAlbumPace {
+  limit = 5;
+  record(count:number, bytes:number, ms:number) {
+    if (count < 2) return;
+    this.limit = ms >= 12000 ? 4 : ms <= 8000 && bytes <= LIGHT_ALBUM_BYTES ? 7 : 5;
+  }
+}
+
+function photoGroupSize(photos:TelegramAttachment[],start:number,upload:boolean,pace?:TelegramAlbumPace) {
   let n=0;
   while(n<10 && start+n<photos.length && photos[start+n].mime_type!=='video/mp4') n++;
+  if(!upload && n>0 && photos.slice(start,start+n).every(p=>p.telegram_file_id))return n;
+  if (pace && !upload && process.env.HIMOTO_SMALL_ALBUMS!=='0') {
+    const limit = pace.limit;
+    return n<=limit ? n : n===limit+1 ? n-2 : limit;
+  }
   if(n<=5 || process.env.HIMOTO_SMALL_ALBUMS==='0')return n;
-  if(!upload && photos.slice(start,start+n).every(p=>p.telegram_file_id))return n;
   return Math.ceil(n/2);
 }
-export function remainingAlbums(photos:TelegramAttachment[],offset:number,upload:boolean) {
+export function remainingAlbums(photos:TelegramAttachment[],offset:number,upload:boolean,pace?:TelegramAlbumPace) {
   let albums=0;
   while(offset<photos.length){
-    const size=photoGroupSize(photos,offset,upload);
+    const size=photoGroupSize(photos,offset,upload,pace);
     if(size>1)albums++;
     offset+=size||1;
   }
   return albums;
 }
 /** Preserve attachment order, cap uploaded photo albums by bytes/count and upload each video separately. */
-export async function* telegramMediaBatches(photos: TelegramAttachment[], offset: number, deadline: number, upload = false, contract = false): AsyncGenerator<Media[]> {
+export async function* telegramMediaBatches(photos: TelegramAttachment[], offset: number, deadline: number, upload = false, contract = false, pace?: TelegramAlbumPace): AsyncGenerator<Media[]> {
   const videoBatch = async (photo: TelegramAttachment) => {
     requireTelegramTime(deadline, TELEGRAM_MEDIA_TIMEOUT_MS + 5_000);
     const media = await loadMedia(photo, upload, contract);
     requireTelegramTime(deadline, TELEGRAM_VIDEO_TIMEOUT_MS);
     return [{ ...media, cache_key: photo.telegram_cache_key }];
   };
-  if (contract && process.env.HIMOTO_SMALL_ALBUMS !== '0') {
+  if ((contract || pace) && process.env.HIMOTO_SMALL_ALBUMS !== '0') {
     // Prepare one bounded group ahead, never a video. Only the consumer issues
     // Telegram POSTs, in order, after persisting each preceding acknowledgement.
-    const sizeAt = (start:number) => photoGroupSize(photos,start,upload);
+    const sizeAt = (start:number) => photoGroupSize(photos,start,upload,pace);
     const prepare = async (start:number,count:number) => {
       try {
         requireTelegramTime(deadline,TELEGRAM_MEDIA_TIMEOUT_MS+25_000);
         const media=await Promise.all(photos.slice(start,start+count).map(async photo=>({
-          ...await loadMedia(photo,upload,true),cache_key:photo.telegram_cache_key
+          ...await loadMedia(photo,upload,contract),cache_key:photo.telegram_cache_key
         })));
         return {media} as const;
       } catch(error) { return {error} as const; }
     };
+    // Fetch at most one group ahead. Decide its actual size only after the
+    // previous POST is acknowledged. Keep any surplus in order without re-reading.
     let next: ReturnType<typeof prepare>|undefined;
+    const ready: Media[] = [];
+    const prefetch = () => {
+      const start = offset + ready.length;
+      if (!pace || upload) {
+        const count = sizeAt(offset)-ready.length;
+        return count>0 ? prepare(start,count) : undefined;
+      }
+      // A fully cached run needs no source fetch and can still fit ten IDs.
+      const capacity = Math.max(7,sizeAt(offset));
+      let count = 0;
+      while (count+ready.length<capacity && start+count<photos.length && photos[start+count].mime_type!=='video/mp4') count++;
+      return count ? prepare(start,count) : undefined;
+    };
     while(offset<photos.length){
-      const count=sizeAt(offset);
+      let count=sizeAt(offset);
       if(!count){
         yield await videoBatch(photos[offset++]);
         continue;
       }
-      const result=await (next ?? prepare(offset,count));
-      if('error' in result) throw result.error;
-      offset+=count;
-      const following=sizeAt(offset);
-      next=following ? prepare(offset,following) : undefined;
-      let part:Media[]=[],size=0;
-      for(const file of result.media){
-        if(part.length && size+mediaBytes(file)>TELEGRAM_ALBUM_BYTES){
-          yield part;
-          part=[];size=0;
-        }
-        part.push(file);size+=mediaBytes(file);
+      if (next || ready.length<count) {
+        const result=await (next ?? prepare(offset+ready.length,count-ready.length));
+        if('error' in result) throw result.error;
+        ready.push(...result.media);
       }
-      if(part.length)yield part;
+      if (pace && count>5 && ready.slice(0,count).reduce((sum,file)=>sum+mediaBytes(file),0)>LIGHT_ALBUM_BYTES) {
+        count=count===6 ? 4 : 5;
+      }
+      let bytes=0, take=0;
+      for (const file of ready.slice(0,count)) {
+        if (take && bytes+mediaBytes(file)>TELEGRAM_ALBUM_BYTES) break;
+        bytes+=mediaBytes(file); take++;
+      }
+      const part=ready.splice(0,take);
+      offset+=take;
+      next=prefetch();
+      yield part;
     }
     return;
   }

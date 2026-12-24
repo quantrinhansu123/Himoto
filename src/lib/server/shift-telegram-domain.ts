@@ -6,7 +6,8 @@ export async function readShiftTelegram(client:Pick<PoolClient,"query">,id:strin
   return(await client.query(`SELECT CASE WHEN status='sending' AND updated_at<now()-interval '3 minutes' THEN 'unknown' ELSE status END AS status,
     message_id,text,error_code,jsonb_array_length(attachments) AS attachment_count,jsonb_array_length(media_ids) AS media_count,
     suppressed_at IS NOT NULL AS suppressed,
-    (status='pending' AND suppressed_at IS NULL AND (error_code IS DISTINCT FROM 'DELIVERY_RATE_LIMIT' OR updated_at<=now()-interval '30 seconds')) AS resume_ready
+    (status='pending' AND suppressed_at IS NULL AND (telegram_retry_at<=now() OR (telegram_retry_at IS NULL AND
+      (error_code IS DISTINCT FROM 'DELIVERY_RATE_LIMIT' OR updated_at<=now()-interval '30 seconds')))) AS resume_ready
     FROM himoto.management_report_deliveries WHERE delivery_key=$1`,[shiftTelegramKey(id,stage)])).rows[0]||null;
 }
 export async function retryShiftTelegram(client:Pick<PoolClient,"query">,id:string,stage='pgd',confirmUnknown=false,resend=false){

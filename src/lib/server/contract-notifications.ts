@@ -10,6 +10,8 @@ import { CONTRACT_TELEGRAM_ROUTE_SQL } from './contract-telegram-routing';
 import { VEHICLE_ORDER_SQL } from './contract-classification';
 import { dispatchTelegramRetractions,telegramBotIdentity } from './telegram-retractions';
 import { TelegramPreparationError } from './telegram-time';
+import { TelegramAlbumPace } from './telegram-delivery';
+import { reserveTelegramMessages, shareTelegramCooldown, TelegramGroupWait } from './telegram-pacing';
 
 import type { ContractEventType } from '@/lib/management/contract-telegram';
 import { contractNotificationText, hydrateNotificationPhotos, notificationHash, notificationPayload, type NotificationPayload, type RenewalNotice } from './contract-notification-content';
@@ -97,14 +99,16 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
       const upload=Array.isArray(row.delivery_review)&&row.delivery_review.some((review: {outcome?:string}) => ['media_upload_fallback','media_file_fallback','resume_remaining'].includes(review.outcome||''));
       let albums=Array.isArray(row.delivery_review) ? row.delivery_review.filter((step:{outcome?:string;media_count?:number})=>
         step.outcome==='media_received' && Number(step.media_count)>1).length : 0;
+      const pace = row.order_id!=null && !upload && process.env.HIMOTO_ADAPTIVE_ALBUMS!=='0' ? new TelegramAlbumPace() : undefined;
       const sendBatch=async(batch:Media[],fallback=false)=>{
         const album=row.order_id!=null && batch.length>1 ? {
           album_index:albums+1,
-          album_total:albums+1+remainingAlbums(photos,ids.length+batch.length,upload||fallback),
+          album_total:albums+1+remainingAlbums(photos,ids.length+batch.length,upload||fallback,pace),
         } : {};
         const video=batch.length===1&&batch[0].type==='video/mp4';
         const started=Date.now(),offset=ids.length,bytes=batch.reduce((sum,file)=>sum+(file.data?.length||0),0);
         requireTelegramTime(deadline,video?TELEGRAM_VIDEO_TIMEOUT_MS:TELEGRAM_MEDIA_TIMEOUT_MS);
+        await reserveTelegramMessages(database,row.chat_id,batch.length);
         if(mediaRequests>0)await database.query("UPDATE himoto.management_telegram_delivery_leases SET expires_at=clock_timestamp()+interval '5 minutes' WHERE lease_id=$1",[leaseId]);
         const form=new FormData();form.append('chat_id',row.chat_id);if(row.thread_id)form.append('message_thread_id',String(row.thread_id));
         // Persist before the POST: a killed worker cannot turn an in-flight send into a replay.
@@ -128,6 +132,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
           ids.push(...await telegramCall(token,'sendMediaGroup',form,send,batch.length,acceptedMedia));
         }
         contacted=false;
+        pace?.record(batch.length,bytes,Date.now()-started);
         const preparedBytes=batch.reduce((sum,file)=>sum+(file.source_bytes||0),0);
         await database.query("UPDATE himoto.management_contract_notifications SET message_ids=$2,error_code='DELIVERY_CONTINUE',delivery_review=delivery_review||$3::jsonb WHERE id=$1",
           [row.id,JSON.stringify(ids),JSON.stringify([{outcome:'media_received',at:new Date().toISOString(),media_offset:offset,media_count:batch.length,
@@ -140,7 +145,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         await rememberTelegramMedia(database,botId,batch,acceptedMedia).catch(()=>console.error('Telegram media cache write failed.'));
       };
       // Only acknowledged media is skipped when the worker resumes a deliberate continuation.
-      for await(const batch of telegramMediaBatches(photos,ids.length,deadline,upload,row.order_id!=null)) {
+      for await(const batch of telegramMediaBatches(photos,ids.length,deadline,upload,row.order_id!=null,pace)) {
         try { await sendBatch(batch); }
         catch(error) {
           const replaceFiles=batch.some(file=>file.file_id)&&canReplaceRejectedTelegramFile(error);
@@ -157,6 +162,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
       }
       // One closing message follows every photo/video, never between albums.
       requireTelegramTime(deadline,TELEGRAM_TEXT_TIMEOUT_MS);
+      await reserveTelegramMessages(database,row.chat_id,1);
       await database.query(targetSaved
         ?"UPDATE himoto.management_contract_notifications SET error_code='DELIVERY_IN_FLIGHT',delivery_review=delivery_review||$2::jsonb WHERE id=$1"
         :"UPDATE himoto.management_contract_notifications SET delivery_target=COALESCE(delivery_target,$3::jsonb),error_code='DELIVERY_IN_FLIGHT',delivery_review=delivery_review||$2::jsonb WHERE id=$1",
@@ -192,8 +198,12 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         const known=error instanceof TelegramDeliveryError&&error.definiteFailure||error instanceof TelegramPreparationError;
         // A confirmed flood rejection sent nothing. Honour Telegram's retry_after
         // through the existing topic lease; never replay a timed-out POST.
-        const rateRetries=Array.isArray(row.delivery_review)?row.delivery_review.filter((review:{outcome?:string;media_offset?:number})=>review.outcome==='delivery_retry_scheduled'&&review.media_offset===ids.length).length:0;
-        if(error instanceof TelegramDeliveryError&&error.definiteFailure&&error.message==='TELEGRAM_429'&&rateRetries<3){retrySeconds=error.retryAfterSeconds||30;contacted=false;}
+        const rateRetries=Array.isArray(row.delivery_review)?row.delivery_review.filter((review:{outcome?:string;media_offset?:number;error_code?:string})=>review.outcome==='delivery_retry_scheduled'&&review.error_code!=='GROUP_PACING'&&review.media_offset===ids.length).length:0;
+        if (error instanceof TelegramGroupWait) retrySeconds=error.seconds;
+        if(error instanceof TelegramDeliveryError&&error.definiteFailure&&error.message==='TELEGRAM_429'){
+          await shareTelegramCooldown(database,row.chat_id,error.retryAfterSeconds||30);
+          if(rateRetries<3){retrySeconds=error.retryAfterSeconds||30;contacted=false;}
+        }
         // Only a failed source read is safe to retry without a delivery
         // receipt. Never replay a Telegram POST whose outcome is uncertain.
         const sourceFailure=!contacted && error instanceof TelegramDeliveryError &&
@@ -201,7 +211,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
         if(sourceFailure && rateRetries<2)retrySeconds=rateRetries===0?5:20;
         continued=error instanceof TelegramContinuation&&!contacted||retrySeconds>0;
         const code=continued?'DELIVERY_CONTINUE':error instanceof TelegramPreparationError?error.code:error instanceof TelegramDeliveryError?error.message:contacted?'SEND_UNCERTAIN':'MEDIA_FETCH_FAILED';
-        const review=retrySeconds?[{outcome:'delivery_retry_scheduled',at:new Date().toISOString(),error_code:sourceFailure?'MEDIA_FETCH_FAILED':'TELEGRAM_429',retry_after:retrySeconds,
+        const review=retrySeconds?[{outcome:'delivery_retry_scheduled',at:new Date().toISOString(),error_code:error instanceof TelegramGroupWait?'GROUP_PACING':sourceFailure?'MEDIA_FETCH_FAILED':'TELEGRAM_429',retry_after:retrySeconds,
           retry_at:new Date(Date.now()+retrySeconds*1000).toISOString(),media_offset:ids.length}]:continued?[]:[{outcome:'delivery_failed',at:new Date().toISOString(),error_code:code,
           ...(error instanceof TelegramDeliveryError?{description:error.description,method:error.method,duration_ms:error.durationMs}:error instanceof TelegramPreparationError?{description:error.message}:{}),media_offset:Math.min(ids.length,payload.photos?.length||0)}];
         await database.query(targetSaved

@@ -37,7 +37,7 @@ async function main(){
       CREATE TABLE himoto.management_shift_photos(report_id bigint,store_id bigint,slot text,mime_type text,data bytea,PRIMARY KEY(report_id,slot));
       CREATE TABLE himoto.management_shift_media(id uuid PRIMARY KEY,report_id bigint,store_id bigint,category text,stage text,filename text,mime_type text,data bytea,cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version text,created_by bigint,created_at timestamptz DEFAULT now(),object_bucket text,object_key text,object_etag text);
       CREATE TABLE himoto.management_shift_audits(report_id bigint PRIMARY KEY,store_id bigint,input jsonb,app_snapshot jsonb,status text,result text,revision int DEFAULT 1,reviewer_id bigint,reviewer_name text,updated_at timestamptz DEFAULT now(),confirmed_at timestamptz);
-      CREATE TABLE himoto.management_report_deliveries(delivery_key text PRIMARY KEY,store_id bigint,route text,text text,status text DEFAULT 'pending',message_id bigint,error_code text);
+      CREATE TABLE himoto.management_report_deliveries(delivery_key text PRIMARY KEY,store_id bigint,route text,text text,status text DEFAULT 'pending',message_id bigint,error_code text,telegram_retry_at timestamptz,delivery_review jsonb DEFAULT '[]');
       CREATE TABLE himoto.vehicle_location_events(id bigint PRIMARY KEY,vehicle_id bigint,event_type text,ref_type text,ref_id bigint,from_store_id bigint,to_store_id bigint,created_at timestamp,audit_snapshot jsonb);
       CREATE TABLE himoto.vehicles(id bigint PRIMARY KEY,name text,license text,store_id bigint,current_store_id bigint,status text,deleted_at timestamptz);
       INSERT INTO himoto.stores VALUES(23,'Cơ sở ca QA','rental'),(24,'Cơ sở khác QA','rental');INSERT INTO himoto.users VALUES(7,'KTNB QA');`);

@@ -36,6 +36,9 @@ async function run(){
     const pending=()=>server('contract-telegram-pending').readPendingContractTelegram(db,7);
     assert.equal((await pending()).total,1);
     assert.equal((await server('contract-telegram-pending').readPendingContractTelegram(db,8)).total,0);
+    // Fixed-boundary recovery fixtures exercise the original fallback first.
+    process.env.HIMOTO_ADAPTIVE_ALBUMS='0';
+    process.env.HIMOTO_TELEGRAM_PACING='0';
     const photos=Array.from({length:17},(_,i)=>({slot:'rental-'+(i+1),mime_type:'image/jpeg',bytes:Buffer.from([255,216,255,i+1]).toString('base64')}));
     await db.query('UPDATE himoto.management_contract_notifications SET payload=$1',[JSON.stringify({photos})]);
     const worker=server('contract-notifications'),delivery=server('telegram-delivery');
@@ -104,6 +107,9 @@ async function run(){
     `);
     const mixed=await require('./lib/check-telegram-media-first.cjs')(db,db,'himoto',worker);
     console.log('PASS',mixed.length,'media-first checks, independent topics and continued delivery');
+    delete process.env.HIMOTO_ADAPTIVE_ALBUMS;
+    delete process.env.HIMOTO_TELEGRAM_PACING;
+    await require('./lib/check-telegram-adaptive.cjs')(db,server);
   }finally{await db.close();}
 }
 run().catch(e=>{console.error(e.message,e.stack?.slice(0,650));process.exitCode=1;});

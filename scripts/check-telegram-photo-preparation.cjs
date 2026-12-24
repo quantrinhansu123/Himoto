@@ -47,6 +47,22 @@ async function main(){
     assert.deepEqual(small[0][1].data,document.data);
     assert.equal(createHash('sha256').update(jpeg).digest('hex'),hash);
     const originalRead=objects.readObjectMedia;
+    const reportFiles=['vehicle_stock','door','vehicles','personal','company','cash','batteries'].map((category,i)=>({
+      ...photo(i+1),slot:'shift-pgd-'+i,shift_category:category,
+    }));
+    const report=[];
+    for await(const part of delivery.telegramMediaBatches(reportFiles,0,Date.now()+240000,false,false,new delivery.TelegramAlbumPace())) report.push(...part);
+    const stock=await sharp(report[0].data).metadata();
+    assert.deepEqual([stock.width,stock.height],[1800,1350]);
+    assert(report[0].data.length<=jpeg.length);
+    for(const view of report.slice(1,3)){
+      assert(view.data.length<jpeg.length);
+      assert.equal((await sharp(view.data).metadata()).width,1440);
+    }
+    const oldFiles=(await batches(reportFiles.slice(3).map(({shift_category,...p})=>p))).flat();
+    for(const [i,file] of oldFiles.entries())assert.deepEqual(file.data,report[i+3].data);
+    assert.equal(createHash('sha256').update(jpeg).digest('hex'),hash);
+    checks.push('Shift inventory retains original dimensions, scene copies shrink, finance proof uses the exact earlier path and originals are unchanged');
     const medium=await sharp(jpeg).resize({width:1100}).jpeg({quality:46}).toBuffer();
     assert(medium.length>70*1024&&medium.length<=320*1024);
     objects.readObjectMedia=async()=>new Response(medium);
