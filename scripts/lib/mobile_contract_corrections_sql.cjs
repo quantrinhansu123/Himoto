@@ -82,6 +82,9 @@ module.exports=async function({pg,raw,load,root,user}){
  assert.equal(audit.receipt_corrections.at(-1).before_pending,3000000);
  assert.equal(audit.receipt_corrections.at(-1).before[0].value,3000000);
  checks.push('An explicit partial deposit stays at 3M. Correcting a legacy receipt to 4M updates held and pending, preserves rent, creates no payout and is safe to retry.');
+ await require('./receipt_store_corrections_sql.cjs')({
+  pg,raw,api,web,service:load(path.join(root,'lib/server/receipt-corrections')),drafter,request,checks,
+ });
  const out=process.argv.indexOf('--fixture-output');if(out>=0){
   const target=path.resolve(process.argv[out+1]);assert(target.startsWith(path.resolve('.backups')+path.sep)&&!fs.existsSync(target));
   await pg.exec("INSERT INTO himoto.orders(id,contract_number,order_status,store_id,total,pid,first_deposit_amount,additional_deposit_amount,total_rental_fees,rent_at,return_at,draft_payload)VALUES(9405,'CORRECT9405','renting',23,'300000',250000,200000,0,300000,'2026-10-01T01:00Z','2026-10-03T01:00Z','{}');INSERT INTO himoto.vehicles VALUES(29405,'Xe sửa tiền QA','CORRECT29405');INSERT INTO himoto.order_vehicle_details(id,order_id,vehicle_id,type,rent_at,return_at,hiring_fee,total_renewal_amount)VALUES(19405,9405,29405,'day','2026-10-01T01:00Z','2026-10-03T01:00Z',100000,100000)");

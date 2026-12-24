@@ -6,6 +6,7 @@ export const RECEIPT_KIND_LABEL: Record<ReceiptKind, string> = {deposit: 'Tiền
 export interface ReceiptCorrectionState {
  revision:string;code:string;deposit_amount:string;receipts:EditableReceipt[];accounts:PaymentAccount[];
  reclassifiable_receipt_ids:number[];
+ other_store_receipt_ids?:number[];
  balances:{deposit_held:number;rental_paid:number|null;remaining:number|null};
 }
 export interface ReceiptCorrectionInput {request_id:string;revision:string;deposit_amount:string;confirmed_deposit_paid?:string;reason:string;receipts:EditableReceipt[]}

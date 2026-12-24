@@ -87,12 +87,18 @@ export function ReceiptCorrectionsEditor({id,proposedDeposit,onClose,onSaved}:{i
   {partialKey&&<label className="mg-checkbox"><input type="checkbox" checked={confirmedPartial===partialKey} onChange={e=>{setConfirmedPartial(e.target.checked?partialKey:'');setError('');}}/>Xác nhận thực thu {formatMoney(sums.deposit)}, còn thiếu {formatMoney(Number(state.deposit_amount)-sums.deposit)} so với hợp đồng.</label>}
  </div>}
  {state.receipts.map((r,index)=><section className="mg-field-wide mg-receipt-correction" key={r.id}><h3>Phiếu #{r.id} · {RECEIPT_KIND_LABEL[r.deposit?'deposit':'rental']}</h3>
+ {state.other_store_receipt_ids?.includes(r.id)&&<p>Phiếu này được thu ở cơ sở khác. Khi tách, giữ nguyên tổng tiền trên phiếu. Khoản chuyển vào tài khoản công ty vẫn thuộc cơ sở thu ban đầu. Khoản vào tài khoản cá nhân hoặc két được ghi nhận tại cơ sở của tài khoản hoặc két đã chọn.</p>}
  {state.reclassifiable_receipt_ids?.includes(r.id)&&<button type="button" className="mg-button" disabled={hasEdits} onClick={()=>{setError('');setReclassifying({id:r.id,reason:''});requestAnimationFrame(()=>reasonRef.current?.focus());}}>Đổi loại phiếu</button>}
  <label>Ngày giờ thu (giờ Việt Nam)<input type="datetime-local" value={r.paid_at.includes('Z')||/[+-]\d\d:\d\d$/.test(r.paid_at)?vietnamPaymentTime(new Date(r.paid_at)):r.paid_at} onChange={e=>changePaidAt(r.id,e.target.value)}/></label>
  {r.parts.map((p,i)=><div className="mg-receipt-split" key={i}>
  <label>Số tiền (VNĐ)<input aria-label={`Số tiền phiếu ${r.id} khoản ${i+1}`} inputMode="numeric" value={p.amount} onChange={e=>parts(index,r.parts.map((v,j)=>j===i?{...v,amount:e.target.value.replace(/\D/g,'')}:v))}/></label>
  <label>Hình thức<select aria-label={`Hình thức phiếu ${r.id} khoản ${i+1}`} value={p.method} onChange={e=>parts(index,r.parts.map((v,j)=>j===i?{...v,method:e.target.value as PaymentMethod,account_id:0}:v))}>{PAYMENT_METHODS.map(m=><option value={m.value} key={m.value}>{m.label}</option>)}</select></label>
- <label className="mg-field-wide">Tài khoản / két nhận<select aria-label={`Tài khoản phiếu ${r.id} khoản ${i+1}`} value={p.account_id||''} onChange={e=>parts(index,r.parts.map((v,j)=>j===i?{...v,account_id:Number(e.target.value)}:v))}><option value="">Chưa phân bổ tài khoản / két</option>{state.accounts.filter(a=>paymentAccountMatchesMethod(a,p.method)).map(a=><option key={`${a.kind}:${a.id}`} value={a.id}>{a.label}</option>)}</select><small>Có thể lưu khi chưa chọn tài khoản. Khoản này được ghi là chưa phân bổ; dòng tách trống hoặc bằng 0 không cộng vào tổng.</small></label>
+ <label className="mg-field-wide">Tài khoản / két nhận<select aria-label={`Tài khoản phiếu ${r.id} khoản ${i+1}`} value={p.account_id||''} onChange={e=>parts(index,r.parts.map((v,j)=>j===i?{...v,account_id:Number(e.target.value)}:v))}>
+ <option value="">Chưa phân bổ tài khoản / két</option>
+ {p.account_id>0&&!state.accounts.some(a=>a.id===p.account_id&&paymentAccountMatchesMethod(a,p.method))&&
+  <option value={p.account_id}>{p.method==='cash'?'Két':'Tài khoản'} đã lưu #{p.account_id} (cần đối chiếu)</option>}
+ {state.accounts.filter(a=>paymentAccountMatchesMethod(a,p.method)).map(a=><option key={`${a.kind}:${a.id}`} value={a.id}>{a.label}</option>)}
+ </select><small>Có thể lưu khi chưa chọn tài khoản. Khoản này được ghi là chưa phân bổ. Dòng tách trống hoặc bằng 0 không cộng vào tổng.</small></label>
  {r.parts.length>1&&<button className="mg-button" type="button" onClick={()=>parts(index,r.parts.filter((_,j)=>j!==i))}>Bỏ khoản {i+1}</button>}
  </div>)}
  <button type="button" className="mg-button" onClick={()=>parts(index,[...r.parts,{amount:'',method:'cash',account_id:0}])}>Tách thêm khoản tiền mặt / chuyển khoản</button></section>)}

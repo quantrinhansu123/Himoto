@@ -2,9 +2,9 @@ import 'server-only';
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {canEditIssuedContract} from '@/lib/management/contract-profile';
-import {canAdjustIssuedRentalWindow,hasPermission,type PermissionAccount} from '@/lib/management/permissions';
-import {findPaymentAccount,paymentAccountMatchesMethod} from '@/lib/management/contract-payments';
-import type {ReceiptCorrectionInput,ReceiptCorrectionState,ReceiptReclassificationInput} from '@/lib/management/receipt-corrections';
+import {canAdjustIssuedRentalWindow,hasPermission,isAdminAccount,type PermissionAccount} from '@/lib/management/permissions';
+import {findPaymentAccount,type PaymentContext} from '@/lib/management/contract-payments';
+import type {ReceiptCorrectionInput,ReceiptCorrectionState,ReceiptReclassificationInput,ReceiptSplit} from '@/lib/management/receipt-corrections';
 import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {depositReceiptSql} from './contract-deposits';
 import {ContractPaymentError,readPaymentContext} from './contract-payments';
@@ -71,8 +71,29 @@ export async function readReceiptCorrections(db:DB,id:number,user:PermissionAcco
   ? rows.filter(r => Number(r.store_id) === Number(o.store_id) && Number(r.value) > 0 && !linked.has(Number(r.id))).map(r => Number(r.id))
   : [];
  return {revision:o.revision,code:context.code,deposit_amount:String(Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0)),accounts:context.accounts,receipts:rows.map(r=>{const h=context.history.find(h=>h.id===Number(r.id))!;return {id:Number(r.id),revision:r.revision,deposit:h.deposit,paid_at:h.paid_at,parts:[{amount:String(h.amount),method:h.payment_method||'cash',account_id:h.account_id||0}]};}),
+  other_store_receipt_ids: rows.filter(r => Number(r.store_id) > 0 && Number(r.store_id) !== context.store_id).map(r => Number(r.id)),
   reclassifiable_receipt_ids: reclassifiable, balances: {deposit_held: context.deposit_held, rental_paid: context.paid_amount, remaining: context.remaining}};
 }
+// Company accounts can be used across branches. Their display branch does not
+// identify where payment was collected. Only a local bank or till identifies it.
+async function receiptPartStore(db: DB, context: PaymentContext, source: number, original: ReceiptSplit, part: ReceiptSplit) {
+ if (!part.account_id) return source;
+ const account = findPaymentAccount(context, part.method, part.account_id);
+ if (account) return part.method === 'company_transfer' ? source : account.store_id;
+
+ // A transferred contract no longer lists its former branch's private accounts.
+ // Allow retaining the exact original account, never picking a different one there.
+ if (source !== context.store_id && original.method === part.method && original.account_id === part.account_id &&
+     part.method !== 'company_transfer') {
+  const cash = part.method === 'cash';
+  const retained = await db.query(`SELECT id FROM himoto.${cash ? 'cash' : 'banks'}
+   WHERE id=$1 AND store_id=$2 AND lower(status)='active' ${cash ? '' : "AND owner_type IS DISTINCT FROM 'company'"} FOR SHARE`,
+   [part.account_id, source]);
+  if (retained.rowCount === 1) return source;
+ }
+ throw new ContractPaymentError('Tài khoản nhận không hoạt động hoặc không đúng hình thức / cơ sở hợp đồng.',409);
+}
+
 export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAccount&{id:number},body:unknown){
  const input=parseReceiptCorrection(body);await db.query("SET LOCAL lock_timeout='5s'");await db.query("SET LOCAL statement_timeout='20s'");
  const o=await order(db,id,user,true),payload=structuredClone(o.draft_payload||{}),composer=payload.management_composer||{},history=Array.isArray(composer.receipt_corrections)?composer.receipt_corrections:[];
@@ -88,22 +109,46 @@ export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAc
  const context=await readPaymentContext(db,id);let delta=0,deposit=context.deposit_paid;const inserted:number[]=[],before:unknown[]=[],after:unknown[]=[];
  for(const t of rows){
   const r=requested.get(Number(t.id))!,old=context.history.find(h=>h.id===r.id)!;
-  if(r.deposit!==old.deposit||Number(t.store_id)!==Number(o.store_id))throw new ContractPaymentError('Phiếu phải giữ đúng loại và cơ sở của hợp đồng.',409);
+  if(r.deposit!==old.deposit)throw new ContractPaymentError('Phiếu phải giữ đúng loại khoản thu.',409);
   const dateChanged=r.paid_at!==old.paid_at;
   const paidAt=dateChanged?new Date(r.paid_at+':00+07:00'):t.created_at;
   if(dateChanged&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(r.paid_at)||!Number.isFinite(paidAt.getTime())||
     new Date(paidAt.getTime()+7*3600000).toISOString().slice(0,16)!==r.paid_at))throw new ContractPaymentError(`Phiếu #${r.id}: ngày giờ thu không hợp lệ.`);
   const amount=r.parts.reduce((n,p)=>n+Number(p.amount),0);delta+=amount-Number(t.value);if(old.deposit)deposit+=amount-Number(t.value);
-  const original={amount:String(t.value),method:old.payment_method||'cash',account_id:old.account_id||0};
+  const original:ReceiptSplit={amount:String(t.value),method:old.payment_method||'cash',account_id:old.account_id||0};
   if(!dateChanged&&r.parts.length===1&&r.parts[0].amount===original.amount&&r.parts[0].method===original.method&&r.parts[0].account_id===original.account_id)continue;
-  before.push(t);
-  for(const [index,p] of r.parts.entries()){
-   const account=p.account_id?findPaymentAccount(context,p.method,p.account_id):undefined;if(p.account_id&&(!account||!paymentAccountMatchesMethod(account,p.method)))throw new ContractPaymentError('Tài khoản nhận không hoạt động hoặc không đúng hình thức / cơ sở hợp đồng.',409);
-   const values=[p.amount,p.method==='cash'?null:account?.id??null,p.method==='cash'?account?.id??null:null,p.method==='cash'?1:2,p.method==='cash'?null:p.method==='company_transfer'?'company':'personal'];
-   if(index===0){const changed=await db.query('UPDATE himoto.transactions SET value=$1,bank_id=$2,cash_id=$3,payment_method=$4,bank_owner_type=$5,created_at=$8,updated_at=now() WHERE id=$6 AND order_id=$7 RETURNING id',[...values,t.id,id,paidAt]);if(changed.rowCount!==1)throw new ContractPaymentError('Không đủ quyền sửa phiếu thu.',409);}
-   else {const result=await db.query(`INSERT INTO himoto.transactions(value,bank_id,cash_id,payment_method,bank_owner_type,order_id,created_at,updated_at,name,type,note,status,user_id,store_id,object_type,object_id,order_item_id) VALUES($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10,'approved',$11,$12,$13,$14,$15) RETURNING id`,[...values,id,paidAt,t.name,t.type,t.note,user.id,t.store_id,t.object_type,t.object_id,t.order_item_id]);inserted.push(Number(result.rows[0].id));}
+  const source = Number(t.store_id);
+  if (!Number.isSafeInteger(source) || source <= 0 || !Number.isSafeInteger(context.store_id) || context.store_id <= 0) {
+   throw new ContractPaymentError(`Phiếu #${r.id}: cần đối chiếu cơ sở thu tiền trước khi sửa.`,409);
   }
-  after.push(r);
+  if (source !== context.store_id) {
+   if (!isAdminAccount(user) && user.scope_all !== true) {
+    throw new ContractPaymentError(`Phiếu #${r.id}: cần quyền sửa ở cả cơ sở thu tiền và cơ sở quản lý hợp đồng.`,403);
+   }
+   if (r.parts.length > 1 && amount !== Number(t.value)) {
+    throw new ContractPaymentError(`Phiếu #${r.id}: khi tách khoản thu khác cơ sở, tổng các khoản phải bằng số tiền trên phiếu gốc.`,409);
+   }
+  }
+  before.push(t);
+  const parts = [];
+  for(const [index,p] of r.parts.entries()){
+   const storeId = await receiptPartStore(db,context,source,original,p);
+   const accountId = p.account_id || null;
+   const values=[p.amount,p.method==='cash'?null:accountId,p.method==='cash'?accountId:null,p.method==='cash'?1:2,p.method==='cash'?null:p.method==='company_transfer'?'company':'personal'];
+   let transactionId = r.id;
+   if(index===0){
+    const changed=await db.query(`UPDATE himoto.transactions SET value=$1,bank_id=$2,cash_id=$3,payment_method=$4,bank_owner_type=$5,
+     created_at=$8,store_id=$9,updated_at=now() WHERE id=$6 AND order_id=$7 RETURNING id`,[...values,t.id,id,paidAt,storeId]);
+    if(changed.rowCount!==1)throw new ContractPaymentError('Không đủ quyền sửa phiếu thu.',409);
+   } else {
+    const result=await db.query(`INSERT INTO himoto.transactions(value,bank_id,cash_id,payment_method,bank_owner_type,order_id,created_at,updated_at,name,type,note,status,user_id,store_id,object_type,object_id,order_item_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10,'approved',$11,$12,$13,$14,$15) RETURNING id`,[...values,id,paidAt,t.name,t.type,t.note,user.id,storeId,t.object_type,t.object_id,t.order_item_id]);
+    transactionId = Number(result.rows[0].id);
+    inserted.push(transactionId);
+   }
+   parts.push({...p,transaction_id:transactionId,store_id:storeId});
+  }
+  after.push({...r,parts});
  }
  if(deposit>Number(input.deposit_amount)||deposit<context.deposit_refunded+(context.deposit_offset??0))throw new ContractPaymentError('Cọc đã thu không được vượt cọc hợp đồng hoặc thấp hơn cọc đã hoàn / đã khấu trừ.',409);
  const agreementChanged=Number(input.deposit_amount)!==Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0);
@@ -119,7 +164,9 @@ export async function updateReceiptCorrections(db:DB,id:number,user:PermissionAc
   before_paid:context.deposit_paid,after_paid:deposit,confirmed_deposit_paid:input.confirmed_deposit_paid,
   ...(refreshPending?{before_pending:last.refund_pending_amount}:{}),before,after,inserted_transaction_ids:inserted};
  payload.management_composer={...composer,draft:{...composer.draft,deposit_amount:input.deposit_amount},receipt_corrections:[...history,audit]};
- const result=await db.query(`UPDATE himoto.orders SET first_deposit_amount=$2,additional_deposit_amount=0,pid=pid+$3,draft_payload=$4::json,contract_snapshot=NULL,updated_at=now() WHERE id=$1 RETURNING id`,[id,input.deposit_amount,delta,JSON.stringify(payload)]);
+ const result=await db.query(`UPDATE himoto.orders SET first_deposit_amount=CASE WHEN $5 THEN $2 ELSE first_deposit_amount END,
+  additional_deposit_amount=CASE WHEN $5 THEN 0 ELSE additional_deposit_amount END,
+  pid=pid+$3,draft_payload=$4::json,contract_snapshot=NULL,updated_at=now() WHERE id=$1 RETURNING id`,[id,input.deposit_amount,delta,JSON.stringify(payload),agreementChanged]);
  if(result.rowCount!==1)throw new ContractPaymentError('Không đủ quyền sửa hợp đồng.',409);
  if(refreshPending){
   // Re-read after pid and receipts have both changed. A simultaneous rental
