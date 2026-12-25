@@ -197,7 +197,8 @@ export function CashbookScreen({ initialStore }: { initialStore?: string }) {
           ))}
         </View>}
         {summaryOpen && expanded && <View style={{ gap: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: theme.border }}><Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18, marginBottom: 4 }}>Ba số tổng tính theo khoản thuê xe đã thu / hoàn thực tế. Tiền cọc chưa trả và khoản chưa thu chưa tính vào chi.</Text>
-          {details.map(([key, label]) => <KeyValueRow key={key} label={label} value={data ? money(data.breakdown[key]) : "—"} />)}
+          {!!data?.breakdown.outside_expense && <KeyValueRow label="Chi ngoài hợp đồng (trong chi khác)" value={money(data.breakdown.outside_expense)} />}
+          {details.map(([key, label]) => <KeyValueRow key={key} label={label} value={data ? money(data.breakdown[key]??0) : "—"} />)}
           <KeyValueRow label="Tổng tất cả phiếu thu" strong valueColor={theme.success} value={data ? money(data.income.amount) : "—"} />
           <KeyValueRow label="Tổng tất cả phiếu chi" strong valueColor={theme.danger} value={data ? money(data.expense.amount) : "—"} />
         </View>}

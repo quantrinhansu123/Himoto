@@ -19,6 +19,8 @@ async function run(){
         CREATE TABLE himoto.orders(id bigint PRIMARY KEY,customer_id bigint,store_id bigint,deleted_at timestamptz);
         INSERT INTO himoto.orders VALUES(101,201,23,NULL),(102,202,24,NULL),(103,NULL,23,NULL),(104,201,23,NULL);
         CREATE TABLE himoto.customers(id bigint PRIMARY KEY,store_id bigint);INSERT INTO himoto.customers VALUES(201,23),(202,24);
+        ALTER TABLE himoto.orders ADD COLUMN order_status text, ADD COLUMN customer_idnumber text;
+        ALTER TABLE himoto.customers ADD COLUMN id_card text;
         CREATE TABLE himoto.management_record_photos(entity_type text,entity_id bigint,slot text,mime_type text,data bytea,updated_by bigint,updated_at timestamptz DEFAULT now(),
           cloudinary_public_id text,cloudinary_cloud_name text,cloudinary_version bigint,object_bucket text,object_key text,object_etag text,storage_sha256 text,storage_bytes bigint,PRIMARY KEY(entity_type,entity_id,slot));
         INSERT INTO himoto.management_record_photos(entity_type,entity_id,slot,mime_type,data,updated_by,cloudinary_public_id,cloudinary_cloud_name,cloudinary_version) VALUES
@@ -74,6 +76,32 @@ async function run(){
         }
         global.fetch=async()=>Response.json({receipt:{...proof,requestId:randomUUID()}});await assert.rejects(()=>api.customerPhotoCopyReceipt(101,key),e=>e.code==='INVALID_RESPONSE');
       }finally{global.fetch=savedFetch;}
+      const reuse=load(path.join(root,'lib/server/customer-reuse'));
+      const {dataAccess}=load(path.join(root,'lib/server/access-context'));
+      const editor={...user,permissions:['customers.write','contracts.read']};
+      const contact={name:'Relative QA',relationship:'Parent',phone:'0900000001'};
+      await pg.exec(`ALTER TABLE himoto.customers ADD relatives jsonb, ADD updated_at timestamptz;
+        ALTER TABLE himoto.orders ADD draft_payload jsonb, ADD updated_at timestamptz DEFAULT now();
+        INSERT INTO himoto.customers(id,store_id,id_card) VALUES(203,23,'QA-203');
+        INSERT INTO himoto.orders(id,customer_id,store_id,order_status,customer_idnumber) VALUES
+          (108,203,23,'completed','QA-203'),(109,203,23,'draft','QA-203'),(110,203,23,'completed','DIFFERENT');
+        INSERT INTO himoto.management_record_photos(entity_type,entity_id,slot,mime_type,data,updated_by) VALUES
+          ('contracts',108,'customer-id-front','image/jpeg',decode('ffd8ff06','hex'),7),
+          ('contracts',108,'driver-license','image/jpeg',decode('ffd8ff07','hex'),7),
+          ('contracts',110,'customer-id-back','image/jpeg',decode('ffd8ff08','hex'),7);`);
+      await pg.query('UPDATE himoto.orders SET draft_payload=$1 WHERE id=108',[JSON.stringify({management_composer:{profile:{relatives:[contact]}}})]);
+      const found=[{id:203,relatives:[]}];await reuse.fillSavedRelatives(raw,found);assert.deepEqual(found[0].relatives,[contact]);
+      const historical=await read(109);assert.equal(historical.missingCount,2);assert.equal((await copy(historical)).copied,2);
+      const saved=await pg.query("SELECT slot FROM himoto.management_record_photos WHERE entity_type='contracts' AND entity_id=109 ORDER BY slot");
+      assert.deepEqual(saved.rows.map(r=>r.slot),['customer-driver-license','customer-id-front']);
+      await dataAccess.run(editor,async()=>{
+        await reuse.rememberRelatives(raw,108,[contact]);await reuse.rememberRelatives(raw,108,[]);
+        await reuse.rememberRelatives(raw,110,[{...contact,name:'Wrong'}]);
+        await reuse.rememberDocument(raw,108,'driver-license');await reuse.rememberDocument(raw,110,'customer-id-back');
+      });
+      assert.deepEqual((await pg.query('SELECT relatives FROM himoto.customers WHERE id=203')).rows[0].relatives,[contact]);
+      assert.deepEqual((await pg.query("SELECT slot FROM himoto.management_record_photos WHERE entity_type='customers' AND entity_id=203")).rows,[{slot:'driver_license'}]);
+      checks.push('Relatives and historical CCCD/licence files survive a new rental. Empty edits and a different ID cannot overwrite or supply documents');
       checks.push('Client rejects substituted contract/customer/request/counts and cannot acknowledge a different copy proof');
     }finally{await pg.close();delete global.himotoPool;}
   }

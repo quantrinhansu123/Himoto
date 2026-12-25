@@ -24,7 +24,7 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
     if (writing && user && !(swapId !== null ? hasPermission(user, 'contracts.return') : canRecordContractPayment(user))) {
       return NextResponse.json({ status: 'error', message: 'Chỉ kế toán hoặc quản trị viên mới thanh toán được hợp đồng.' }, { status: 403 });
     }
-    const collection = input && input.purpose !== 'deposit_refund' && input.purpose !== 'rental_refund';
+    const collection = input && input.purpose !== 'deposit_refund' && input.purpose !== 'rental_refund' && input.purpose !== 'outside_expense';
     return await withCrossStoreOperation(collection ? 'finance.write' : undefined, async () => {
       const client = await himotoPool.connect();
       try {

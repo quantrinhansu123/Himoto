@@ -66,11 +66,11 @@ function connect() {
       if (input.purpose === "deposit") { c.deposit_paid += amount; c.deposit_held += amount; c.deposit_remaining -= amount; }
       else if (input.purpose === "deposit_refund") { c.deposit_refunded += amount; c.deposit_held -= amount; }
       else if (input.purpose === "rental_refund") { c.paid_amount -= amount; c.rental_refundable -= amount; }
-      else { if (input.purpose === "extra") c.total_amount += amount; else if (c.remaining > 0 && amount > c.remaining) c.total_amount += amount - c.remaining; c.paid_amount += amount; }
+      else if (input.purpose !== "outside_expense") { if (input.purpose === "extra") c.total_amount += amount; else if (c.remaining > 0 && amount > c.remaining) c.total_amount += amount - c.remaining; c.paid_amount += amount; }
       c.remaining = Math.max(c.total_amount - c.paid_amount, 0); c.revision = String(Number(c.revision) + 1);
       const transaction_id = 8001 + current.writes++;
       current.payments.set(actor + ":" + input.request_id, { transaction_id });
-      c.history.unshift({ id: transaction_id, type: input.purpose?.endsWith("refund") ? "out" : "in", deposit: ["deposit", "deposit_refund"].includes(input.purpose), amount, paid_at: input.paid_at + ":00+07:00", note: input.note, actor: "QA", method: input.method, account: qualified.label, status: "approved", renewal: null });
+      c.history.unshift({ id: transaction_id, type: input.purpose?.endsWith("refund") || input.purpose === "outside_expense" ? "out" : "in", deposit: ["deposit", "deposit_refund"].includes(input.purpose), amount, paid_at: input.paid_at + ":00+07:00", note: input.note, actor: "QA", method: input.method, account: qualified.label, status: "approved", renewal: null });
       return rows([{ context: clone(c), transaction_id, replayed: false, company_transfer: input.method === "company_transfer" }]);
     }
     throw Error("Unexpected synthetic query: " + sql);
@@ -88,6 +88,10 @@ async function run() {
   seed();
   const prep = await api.readMobileFinance(user, "101", request(null, null, "/contracts/101/finance?page=1"));
   assert(wire.isMobileFinanceContext(prep));
+  assert(!prep.purposes.includes("outside_expense")); // pre-OTA clients validate a closed list
+  const expense = await api.readMobileFinance(user, "101", request(null, null, "/contracts/101/finance?page=1&outside_expense=1"));
+  assert(expense.purposes.includes("outside_expense"));
+  assert.equal(wire.paymentImpact(expense,"outside_expense",10000).totalIncrease,0);
   assert.equal(prep.canWrite, true); assert.equal(prep.accounts.length, 3);
   assert.equal(prep.accounts.filter((a) => a.id === 1).length, 3);
   assert(!JSON.stringify(prep).includes("owner_type"));
@@ -123,10 +127,10 @@ async function run() {
   assert.deepEqual(wire.paymentImpact({ totalAmount: 500000, rentalRemaining: 0 }, "debt", 100000), { overpayment: true, totalIncrease: 0, totalAfter: 500000 });
   checks.push("Over-collection requires explicit acknowledgement and preserves the shared domain total-increase rule; already-paid contracts do not invent a second total increase");
 
-  for (const [index, purpose] of ["deposit", "extra", "deposit_refund", "rental_refund"].entries()) {
+  for (const [index, purpose] of ["deposit", "extra", "deposit_refund", "rental_refund", "outside_expense"].entries()) {
     seed(); await save({ ...input, purpose, amount: "10000", method: "cash" }, keys[index + 1]);
     assert.equal(calls.at(-1).input.purpose, purpose); assert.equal(state.writes, 1);
-    assert.equal(state.context.history[0].type, purpose.endsWith("refund") ? "out" : "in");
+    assert.equal(state.context.history[0].type, purpose.endsWith("refund") || purpose==="outside_expense" ? "out" : "in");
     if (purpose === "extra") assert.equal(state.context.total_amount, 510000);
     if (purpose === "deposit_refund") assert.equal(state.context.deposit_held, 90000);
   }

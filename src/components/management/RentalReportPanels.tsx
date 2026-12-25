@@ -28,9 +28,9 @@ function ReportState({ loading, error, reload }: { loading: boolean; error: stri
 const OVERVIEW_COLUMNS = [
   ['revenue', 'Doanh thu thuê xe'], ['income', 'Tổng thu thực tế'], ['expense', 'Tổng chi thực tế'],
   ['deposit_income', 'Thu cọc'], ['renewal_income', 'Thu gia hạn'], ['rental_income', 'Thu phí thuê'],
-  ['late_fee_income', 'Thu trả muộn'], ['deposit_refund_expense', 'Trả cọc'], ['rental_refund_expense', 'Hoàn trả sớm'],
+  ['late_fee_income', 'Thu trả muộn'], ['deposit_refund_expense', 'Trả cọc'], ['rental_refund_expense', 'Hoàn trả sớm'], ['outside_expense', 'Chi ngoài hợp đồng'],
 ] as const;
-const overviewValue = (row: RentalOverviewRow, key: typeof OVERVIEW_COLUMNS[number][0]) => key === 'revenue' || key === 'income' || key === 'expense' ? row[key] : row.breakdown[key];
+const overviewValue = (row: RentalOverviewRow, key: typeof OVERVIEW_COLUMNS[number][0]) => key === 'revenue' || key === 'income' || key === 'expense' ? row[key] : row.breakdown[key]??0;
 function OverviewTable({ report, days, onStore }: { report: RentalOverviewReport; days: boolean; onStore?: (row: RentalOverviewRow) => void }) {
   const label = (row: RentalOverviewRow) => days ? row.name.split('-').reverse().join('/') : row.name;
   return <><div className="mg-mobile-records mg-report-mobile" role="region" aria-label={days ? 'Thẻ thu chi theo ngày' : 'Thẻ thu chi theo cơ sở'}>
@@ -43,7 +43,7 @@ function OverviewTable({ report, days, onStore }: { report: RentalOverviewReport
   </div><div className="mg-table-scroll mg-desktop-records" tabIndex={0} role="region" aria-label={days ? 'Thu chi theo ngày' : 'Thu chi theo cơ sở'}><table className="mg-table mg-rental-overview-table">
     <thead><tr><th scope="col">{days ? 'Ngày thu / chi' : 'Cơ sở'}</th>{OVERVIEW_COLUMNS.map(([key, title]) => <th key={key} scope="col" className="mg-align-right">{title}</th>)}</tr></thead>
     <tbody>{report.rows.map(row => <tr key={row.key}><th scope="row">{onStore && /^[1-9]\d*$/.test(row.key) ? <button type="button" className="mg-report-store-button" aria-label={`Xem theo ngày ${row.name}`} onClick={() => onStore(row)}>{label(row)}</button> : label(row)}</th>{OVERVIEW_COLUMNS.map(([key]) => <td key={key} className="mg-align-right">{formatMoney(overviewValue(row, key))}</td>)}</tr>)}
-      {!report.rows.length && <tr><td colSpan={10}>Chưa có thu / chi thuê xe trong kỳ.</td></tr>}</tbody>
+      {!report.rows.length && <tr><td colSpan={11}>Chưa có thu / chi thuê xe trong kỳ.</td></tr>}</tbody>
     <tfoot><tr><th scope="row">Tổng</th>{OVERVIEW_COLUMNS.map(([key]) => <td key={key} className="mg-align-right">{formatMoney(overviewValue(report.total, key))}</td>)}</tr></tfoot>
   </table></div></>;
 }
@@ -73,7 +73,7 @@ export function RentalOverviewPanel({ from, to, store, retry }: RentalReportScop
     </div>
     <div className="mg-report-totals">{OVERVIEW_COLUMNS.slice(0, 3).map(([key, title]) => <div key={key}><span>{title}</span><strong data-overview={key}>{ready ? formatMoney(overviewValue(report.total, key)) : '—'}</strong></div>)}</div>
     <ReportState {...state}/>{ready && <>
-      {(otherIncome !== 0 || report.total.breakdown.other_expense !== 0) && <p className="mg-rental-revenue-note">Phí khác của Công ty (không tính doanh số cơ sở): {formatMoney(otherIncome)} thu sửa chữa / thu khác và {formatMoney(report.total.breakdown.other_expense)} chi khác. Xem Sổ quỹ để đối chiếu các khoản này.</p>}
+      {(otherIncome !== 0 || report.total.breakdown.other_expense !== (report.total.breakdown.outside_expense??0)) && <p className="mg-rental-revenue-note">Phí khác của Công ty (không tính doanh số cơ sở): {formatMoney(otherIncome)} thu sửa chữa / thu khác và {formatMoney(report.total.breakdown.other_expense-(report.total.breakdown.outside_expense??0))} chi khác. Xem Sổ quỹ để đối chiếu các khoản này.</p>}
       <OverviewTable report={report} days={view === 'days'} onStore={view === 'stores' ? setSelected : undefined}/>
     </>}
     {selected && <StoreOverview scope={{ from, to, store }} row={selected} onClose={() => setSelected(null)}/>}

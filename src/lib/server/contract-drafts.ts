@@ -1,5 +1,6 @@
 import { CONTRACT_CUSTOMER_NAME_SQL, CONTRACT_CUSTOMER_PHONE_SQL, CONTRACT_DRIVER_CUSTOMER_SQL } from './contract-customer-read';
 import 'server-only';
+import {rememberRelatives} from './customer-reuse';
 import {CONTRACT_WAREHOUSE_JOIN_SQL} from './contract-warehouses';
 import { validDocumentRequirements } from '@/lib/management/contract-requirements';
 import type { PoolClient } from 'pg';
@@ -404,6 +405,7 @@ export async function saveDatabaseDraft(client: PoolClient, id: number | null, i
       created_at=CASE WHEN NULLIF($19,'') IS NULL THEN created_at ELSE ($19::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') END,
       updated_at=now() WHERE id=$20 AND order_status='draft'`, [...values, id]);
   }
+  if(savedId && edits.draft.customer_id)await rememberRelatives(client,savedId,edits.draft.relatives);
   const result = await client.query(contractVehicleDetailsSql(`${CONTRACT_LIST_SQL} AND o.id = $1`,'ARRAY[$1::bigint]'), [savedId]);
   return result.rows[0];
 }

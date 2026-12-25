@@ -14,7 +14,7 @@ import { TelegramAlbumPace } from './telegram-delivery';
 import { reserveTelegramMessages, shareTelegramCooldown, TelegramGroupWait } from './telegram-pacing';
 
 import type { ContractEventType } from '@/lib/management/contract-telegram';
-import { contractNotificationText, hydrateNotificationPhotos, notificationHash, notificationPayload, type NotificationPayload, type RenewalNotice } from './contract-notification-content';
+import { contractNotificationText, hydrateNotificationPhotos, notificationHash, notificationPayload, vehicleSwapFees, type NotificationPayload, type RenewalNotice } from './contract-notification-content';
 export { contractNotificationText } from './contract-notification-content';
 type Database=Pick<PoolClient,'query'>;
 export async function queueContractNotification(client:Database,orderId:number,kind:ContractEventType,eventKey:string,actorId:number,phase:string|string[],renewal?:RenewalNotice) {
@@ -95,7 +95,7 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
       const photos=await cachedTelegramMedia(database,botId,originalPhotos).catch(()=>{console.error('Telegram media cache read failed.');return originalPhotos;});
       if(ids.length>photos.length)throw new TelegramDeliveryError('SEND_UNCERTAIN');
       // The footer clock is when this message is delivered, not when the row was queued.
-      const text=contractNotificationText(row.event_type,payload,new Date().toISOString());
+      let text=contractNotificationText(row.event_type,payload,new Date().toISOString());
       const upload=Array.isArray(row.delivery_review)&&row.delivery_review.some((review: {outcome?:string}) => ['media_upload_fallback','media_file_fallback','resume_remaining'].includes(review.outcome||''));
       let albums=Array.isArray(row.delivery_review) ? row.delivery_review.filter((step:{outcome?:string;media_count?:number})=>
         step.outcome==='media_received' && Number(step.media_count)>1).length : 0;
@@ -163,6 +163,22 @@ export async function dispatchContractNotifications(send:typeof fetch=fetch,limi
       // One closing message follows every photo/video, never between albums.
       requireTelegramTime(deadline,TELEGRAM_TEXT_TIMEOUT_MS);
       await reserveTelegramMessages(database,row.chat_id,1);
+      // A swap receipt may be approved or cancelled while the albums are uploading.
+      // Freeze the exact fee breakdown and hash before posting the closing text.
+      if(row.event_type==='vehicle_swap'){
+        const swapId=Number(/^vehicle-swap-([1-9]\d{0,14})$/.exec(row.photo_phases?.[0]||'')?.[1]);
+        if(!payload.vehicle_swap||!row.order_id||!swapId||row.photo_phases.length!==1||row.root_event_key!==`vehicle-swap:${row.order_id}:${swapId}`)
+          throw new TelegramPreparationError('Không xác định được lượt đổi xe để đối chiếu phí.');
+        const fees=await vehicleSwapFees(database,Number(row.order_id),swapId);
+        if(fees.length)payload.vehicle_swap.fees=fees;
+        else delete payload.vehicle_swap.fees;
+        text=contractNotificationText('vehicle_swap',payload,new Date().toISOString());
+        const saved=await database.query(`UPDATE himoto.management_contract_notifications
+          SET payload=jsonb_set(payload,'{vehicle_swap}',$2::jsonb),content_hash=$3
+          WHERE id=$1 AND status='sending' AND EXISTS(SELECT 1 FROM himoto.management_telegram_delivery_leases WHERE lease_id=$4 AND notice_id=$1)
+          RETURNING id`,[row.id,JSON.stringify(payload.vehicle_swap),notificationHash('vehicle_swap',payload),leaseId]);
+        if(!saved.rows.length)throw new TelegramDeliveryError('SEND_UNCERTAIN');
+      }
       await database.query(targetSaved
         ?"UPDATE himoto.management_contract_notifications SET error_code='DELIVERY_IN_FLIGHT',delivery_review=delivery_review||$2::jsonb WHERE id=$1"
         :"UPDATE himoto.management_contract_notifications SET delivery_target=COALESCE(delivery_target,$3::jsonb),error_code='DELIVERY_IN_FLIGHT',delivery_review=delivery_review||$2::jsonb WHERE id=$1",

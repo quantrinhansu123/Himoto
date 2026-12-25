@@ -27,7 +27,7 @@ import { canEditIssuedContract } from '@/lib/management/contract-profile';
 import { ContractSettlementDialog } from './ContractSettlementDialog';
 
 const groupAmount = (value: string) => value.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-const defaultNote = (purpose: PaymentPurpose, code: string) => purpose==='deposit'?`Thu cọc hợp đồng_${code}`:purpose==='rental_refund'?`Hoàn tiền thuê trả sớm_${code}`:purpose === 'extra' ? `Thu thêm hợp đồng_${code}` : purpose === 'deposit_refund' ? `Trả cọc hợp đồng_${code}` : purpose === 'debt' ? contractTransferMemo(code) : `Gia hạn hợp đồng_${code}`;
+const defaultNote = (purpose: PaymentPurpose, code: string) => purpose==='outside_expense'?`Chi ngoài hợp đồng_${code}`:purpose==='deposit'?`Thu cọc hợp đồng_${code}`:purpose==='rental_refund'?`Hoàn tiền thuê trả sớm_${code}`:purpose === 'extra' ? `Thu thêm hợp đồng_${code}` : purpose === 'deposit_refund' ? `Trả cọc hợp đồng_${code}` : purpose === 'debt' ? contractTransferMemo(code) : `Gia hạn hợp đồng_${code}`;
 const vietnamText = (value: string) => formatDateTime(value);
 
 export function ContractPaymentDialog({ id, initialPurpose = 'debt', backfill=false, swapId, onClose, onPaymentSaved }: { id: number; initialPurpose?: PaymentPurpose;backfill?:boolean; swapId?:number; onClose: () => void; onPaymentSaved?: () => void }) {
@@ -77,7 +77,7 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
       if (saved && typeof saved.request_id === 'string' && typeof saved.amount === 'string' && PAYMENT_METHODS.some(item => item.value === saved.method)) {
         restored = true;
         setPending(saved); setAmount(saved.amount); setMethod(saved.method); setAccountId(paymentAccountKey({ kind: saved.method === 'cash' ? 'cash' : 'bank', id: saved.account_id })); setPaidAt(saved.paid_at); setNote(saved.note);
-        setPurpose(saved.purpose === 'renewal' || saved.purpose === 'extra' || saved.purpose==='deposit' || saved.purpose === 'deposit_refund' || saved.purpose==='rental_refund' ? saved.purpose : 'debt');
+        setPurpose(saved.purpose === 'renewal' || saved.purpose === 'extra' || saved.purpose==='deposit' || saved.purpose === 'deposit_refund' || saved.purpose==='rental_refund' || saved.purpose==='outside_expense' ? saved.purpose : 'debt');
         setPicks(Object.fromEntries((saved.items || (saved.item_id ? [{ item_id: saved.item_id, amount: saved.amount }] : [])).map(item => [String(item.item_id), item.amount])));
         setError('Có lần thu chưa xác nhận. Thử lại lần thu này để kiểm tra và tránh ghi trùng.');
       }
@@ -90,7 +90,7 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
       const renewableNow = !fresh.billing && RENEWABLE_STATUSES.includes(fresh.status) && fresh.items.length > 0;
       let next = initialPurpose;
       if (next === 'debt' && !payableNow && !fresh.billing&&!backfill) next = renewableNow && fresh.remaining === 0 ? 'renewal' : !fresh.hold_active&&!fresh.completed_from_hold&&canAddExtraReceipt(fresh.status) && fresh.remaining !== null ? 'extra' : next;
-      if (fresh.completed_from_hold && next!=='rental_refund' && fresh.deposit_held>0 && (!collectionAllStores || accessStoreId===fresh.store_id)) next='deposit_refund';
+      if (fresh.completed_from_hold && next!=='rental_refund' && next!=='outside_expense' && fresh.deposit_held>0 && (!collectionAllStores || accessStoreId===fresh.store_id)) next='deposit_refund';
       if (next === 'deposit_refund' && !(canAddExtraReceipt(fresh.status) && fresh.deposit_held > 0)) next = payableNow ? 'debt' : renewableNow ? 'renewal' : next;
       setPurpose(next); setNote(backfill?'':defaultNote(next, fresh.code));
       if (next === 'debt' && fresh.remaining !== null && fresh.remaining > 0) setAmount(String(fresh.remaining));
@@ -143,11 +143,12 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
   const refundAllowed = Boolean(refundInScope && context && canAddExtraReceipt(context.status) && context.deposit_held > 0);
   const rentalRefund=purpose==='rental_refund';
   const rentalRefundAllowed=Boolean(refundInScope&&context&&canAddExtraReceipt(context.status));
-  const refund = purpose === 'deposit_refund'||rentalRefund;
+  const outsideExpense=purpose==='outside_expense';
+  const refund = purpose === 'deposit_refund'||rentalRefund||outsideExpense;
   const refundLimit=rentalRefund?context?.rental_refundable||0:context?.deposit_held||0;
   const depositWarning=context?depositDifference(context.deposit_amount,context.deposit_paid):'';
   const depositAllowed=Boolean(context&&!context.completed_from_hold&&canAddExtraReceipt(context.status)&&(context.deposit_remaining??0)>0);
-  const canCollect = purpose === 'deposit'?depositAllowed:purpose === 'renewal' ? renewable : purpose === 'extra' ? extraAllowed : rentalRefund?rentalRefundAllowed:refund ? refundAllowed : payable;
+  const canCollect = purpose === 'deposit'?depositAllowed:purpose === 'renewal' ? renewable : purpose === 'extra' ? extraAllowed : (rentalRefund||outsideExpense)?rentalRefundAllowed:refund ? refundAllowed : payable;
   const effectiveAmount = purpose === 'renewal' ? String(renewalTotal || '') : amount;
   function choosePurpose(next: PaymentPurpose) {
     if (swapId !== undefined && next !== 'extra') return;
@@ -156,8 +157,8 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
     if(next==='rental_refund'&&context)setAmount(String(context.rental_refundable||''));
     else if (next === 'deposit_refund' && context) setAmount(String(context.deposit_held));
     else if (next === 'debt' && context && context.remaining !== null && context.remaining > 0) setAmount(String(context.remaining));
-    else if (next === 'extra' || next === 'renewal') setAmount('');
-    if(!backfill&&(context && (['debt', 'extra','deposit', 'deposit_refund', 'rental_refund', 'renewal'] as const).some(kind => note === defaultNote(kind, context.code)) || !note.trim())) setNote(defaultNote(next, context?.code || ''));
+    else if (next === 'extra' || next === 'renewal' || next==='outside_expense') setAmount('');
+    if(!backfill&&(context && (['debt', 'extra','deposit', 'deposit_refund', 'rental_refund', 'outside_expense', 'renewal'] as const).some(kind => note === defaultNote(kind, context.code)) || !note.trim())) setNote(defaultNote(next, context?.code || ''));
   }
   const locked = saving || Boolean(pending) || Boolean(transferReview);
   const money = (value: number | null) => value === null ? 'Chưa đối chiếu' : formatMoney(value);
@@ -201,11 +202,11 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
     if(backfill&&!pending&&(!backfillConfirmed||!validBackfillTime(paidAt))){setError('Nhập ngày giờ giao dịch thực tế và xác nhận khoản tiền đã phát sinh.');return;}
     const input: PaymentInput = pending || transferReview?.input || { request_id: crypto.randomUUID(), revision: context.revision, amount: effectiveAmount, method, account_id: effectiveAccountId, paid_at: paidAt, note: note.trim(),
       ...(purpose === 'renewal' ? { purpose: 'renewal', items: renewalLines.map(line => ({ item_id: line.item.id, item_revision: line.item.revision, return_at: line.return_at, amount: line.amount || '0' })) }
-        : purpose==='deposit'?{purpose:'deposit'}:purpose === 'extra' ? { purpose: 'extra' } : rentalRefund?{purpose:'rental_refund'}:refund ? { purpose: 'deposit_refund' } : {}) };
+        : purpose==='deposit'?{purpose:'deposit'}:purpose === 'extra' ? { purpose: 'extra' } : outsideExpense?{purpose:'outside_expense'}:rentalRefund?{purpose:'rental_refund'}:refund ? { purpose: 'deposit_refund' } : {}) };
     if (!pending && purpose === 'renewal' && (!renewalLines.length || !days || renewalLines.some(line => !line.return_at || !/^\d{1,13}$/.test(line.amount || '0')))) { setError('Chọn ít nhất một xe, số ngày gia hạn và tiền gia hạn từng xe.'); return; }
     if (!pending && (!canCollect || !/^[1-9]\d{0,12}$/.test(effectiveAmount) || (purpose === 'debt' && (context.remaining === null || Number(effectiveAmount) > context.remaining))
-        || (purpose==='deposit'&&Number(effectiveAmount)>(context.deposit_remaining??0)) || (refund && !rentalRefund && Number(effectiveAmount) > refundLimit) || !accounts.some(account => account.id === input.account_id))) {
-      setError(rentalRefund?'Kiểm tra số tiền hoàn và tài khoản chi.':refund ? 'Số tiền trả cọc không được vượt tiền cọc đang giữ; chọn tài khoản chi.' : 'Kiểm tra số tiền còn thiếu và tài khoản nhận.'); return;
+        || (purpose==='deposit'&&Number(effectiveAmount)>(context.deposit_remaining??0)) || (purpose==='deposit_refund' && Number(effectiveAmount) > refundLimit) || !accounts.some(account => account.id === input.account_id))) {
+      setError(outsideExpense?'Kiểm tra số tiền và tài khoản chi.':rentalRefund?'Kiểm tra số tiền hoàn và tài khoản chi.':refund ? 'Số tiền trả cọc không được vượt tiền cọc đang giữ; chọn tài khoản chi.' : 'Kiểm tra số tiền còn thiếu và tài khoản nhận.'); return;
     }
     if (!pending && !refund && input.method !== 'cash' && !transferReview&&!backfill) {
       try {
@@ -226,11 +227,11 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
       const result = await saveContractPayment(id, input, swapId);
       sessionStorage.removeItem(storageKey); setPending(null); setTransferReview(null); setTransferConfirmed(false); setContext(result.context); acceptContractPayment(result.context);
       setAmount(''); setNote(defaultNote(purpose, result.context.code)); setPaidAt(vietnamPaymentTime());
-      const message = `Đã xác nhận ${input.purpose === 'renewal' ? 'gia hạn và ' : ''}phiếu ${input.purpose==='rental_refund'?'Chi (hoàn tiền thuê)':input.purpose === 'deposit_refund' ? 'Chi (trả cọc)' : 'Thu'} #${result.transaction_id} · ${formatMoney(Number(input.amount))}. Đã ghi vào Sổ quỹ / Sổ két.`;
+      const message = `Đã xác nhận ${input.purpose === 'renewal' ? 'gia hạn và ' : ''}phiếu ${input.purpose==='outside_expense'?'Chi ngoài':input.purpose==='rental_refund'?'Chi (hoàn tiền thuê)':input.purpose === 'deposit_refund' ? 'Chi (trả cọc)' : 'Thu'} #${result.transaction_id} · ${formatMoney(Number(input.amount))}. Đã ghi vào Sổ quỹ / Sổ két.`;
       if (input.purpose === 'renewal') { setPicks({}); setRenewalDays('1'); }
       setSuccess(message); notify(message);
       onPaymentSaved?.();
-      if (result.company_transfer && input.purpose !== 'deposit_refund' && input.purpose!=='rental_refund') { selectStore('all'); onClose(); router.push(`/contracts/vat?contract_id=${id}`); }
+      if (result.company_transfer && input.purpose !== 'deposit_refund' && input.purpose!=='rental_refund' && input.purpose!=='outside_expense') { selectStore('all'); onClose(); router.push(`/contracts/vat?contract_id=${id}`); }
     } catch (cause) {
       const definite = cause instanceof PaymentRequestError && cause.status >= 400 && cause.status < 500;
       if (definite) {
@@ -250,14 +251,14 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
           {(!transferReview || pending) && <dl className="mg-payment-totals"><div><dt>{context.billing ? 'Tiền thuê và phí đã đến hạn' : 'Tiền thuê hợp đồng'}</dt><dd>{money(context.total_amount)}</dd></div><div><dt>Đã thu tiền thuê</dt><dd>{money(context.paid_amount)}</dd></div><div><dt>Còn thiếu (không trừ cọc)</dt><dd>{money(context.remaining)}</dd></div>
             <div><dt>Tiền cọc đã thu</dt><dd>{formatMoney(context.deposit_paid)}</dd></div><div><dt>Đã trả cọc</dt><dd>{formatMoney(context.deposit_refunded)}</dd></div><div><dt>Cọc đang giữ</dt><dd>{formatMoney(context.deposit_held)}</dd></div></dl>}
           {transferReview && !pending ? <><TransferQrPanel account={transferReview.account} input={transferReview.input} qr={transferReview.qr} confirmed={transferConfirmed} onConfirm={setTransferConfirmed} />{purpose==='debt'&&<ContractPaymentQr id={id} statusOnly accountNumber={transferReview.account.account_number} onUpdated={()=>{setTransferReview(null);setTransferConfirmed(false);void refresh();onPaymentSaved?.();}}/>}</> : <>
-          {swapId === undefined && (payable || renewable || extraAllowed || depositAllowed || refundAllowed || rentalRefundAllowed || pending) && <label className="mg-payment-purpose">Nghiệp vụ<select aria-label="Nghiệp vụ" value={purpose} disabled={locked || loading} onChange={event => choosePurpose(event.target.value as PaymentPurpose)}><option value="debt" disabled={!payable}>Thu công nợ còn thiếu</option><option value="deposit" disabled={!depositAllowed}>Thu tiền cọc còn thiếu</option><option value="renewal" disabled={!renewable||backfill}>Thu tiền gia hạn</option><option value="extra" disabled={!extraAllowed}>Thêm phiếu thu (thu khác)</option><option value="deposit_refund" disabled={!refundAllowed}>Phiếu chi: Trả cọc cho khách</option><option value="rental_refund" disabled={!rentalRefundAllowed}>Phiếu chi: Hoàn tiền thuê trả sớm</option></select></label>}
+          {swapId === undefined && (payable || renewable || extraAllowed || depositAllowed || refundAllowed || rentalRefundAllowed || pending) && <label className="mg-payment-purpose">Nghiệp vụ<select aria-label="Nghiệp vụ" value={purpose} disabled={locked || loading} onChange={event => choosePurpose(event.target.value as PaymentPurpose)}><option value="debt" disabled={!payable}>Thu công nợ còn thiếu</option><option value="deposit" disabled={!depositAllowed}>Thu tiền cọc còn thiếu</option><option value="renewal" disabled={!renewable||backfill}>Thu tiền gia hạn</option><option value="extra" disabled={!extraAllowed}>Thêm phiếu thu (thu khác)</option><option value="deposit_refund" disabled={!refundAllowed}>Phiếu chi: Trả cọc cho khách</option><option value="rental_refund" disabled={!rentalRefundAllowed}>Phiếu chi: Hoàn tiền thuê trả sớm</option><option value="outside_expense" disabled={!rentalRefundAllowed}>Phiếu chi ngoài hợp đồng</option></select></label>}
           {(canCollect || pending) ? <fieldset className="mg-payment-fields" disabled={locked || loading}>
             <label className="mg-field-wide">Loại phiếu<select aria-label="Loại phiếu" value={refund ? 'out' : 'in'} disabled={locked || loading}
               onChange={event => choosePurpose(event.target.value === 'out' ? refundAllowed?'deposit_refund':'rental_refund' : payable ? 'debt' : renewable ? 'renewal' : 'extra')}>
               <option value="in" disabled={!payable && !renewable && !extraAllowed}>Phiếu thu</option>
-              <option value="out" disabled={!refundAllowed&&!rentalRefundAllowed}>{rentalRefund?'Phiếu chi (Hoàn tiền thuê)':refundAllowed ? 'Phiếu chi (Trả cọc)' : 'Phiếu chi'}</option>
+              <option value="out" disabled={!refundAllowed&&!rentalRefundAllowed}>{outsideExpense?'Phiếu chi ngoài':rentalRefund?'Phiếu chi (Hoàn tiền thuê)':refundAllowed ? 'Phiếu chi (Trả cọc)' : 'Phiếu chi'}</option>
             </select></label>
-            <legend>{rentalRefund?'Ghi nhận hoàn tiền thuê trả sớm':refund ? 'Ghi nhận trả cọc' : 'Ghi nhận lần thanh toán'}</legend>
+            <legend>{outsideExpense?'Ghi phiếu chi ngoài hợp đồng':rentalRefund?'Ghi nhận hoàn tiền thuê trả sớm':refund ? 'Ghi nhận trả cọc' : 'Ghi nhận lần thanh toán'}</legend>
             {purpose === 'renewal' && <>
               <label className="mg-field-wide">Số ngày gia hạn<input aria-label="Số ngày gia hạn" type="number" min={1} max={365} required value={renewalDays} onChange={event => changeDays(event.target.value)} /></label>
               <div className="mg-field-wide mg-renewal-picks" role="group" aria-label="Xe cần gia hạn"><strong>Xe cần gia hạn (chọn 1 hoặc nhiều xe)</strong>
@@ -275,8 +276,9 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
             </>}
             {purpose === 'extra' && <p className="mg-field-wide">Khoản thu thêm (phụ thu, phí phát sinh…) được cộng vào tiền hợp đồng và tổng đã thu, ghi thành phiếu Thu trong Sổ quỹ / Sổ két. Công nợ còn thiếu không đổi.</p>}
             {purpose==='deposit'&&<p className="mg-field-wide">Thu phần cọc còn thiếu theo hợp đồng, tối đa {formatMoney(context.deposit_remaining||0)}. Tiền cọc được tách riêng, không làm giảm nợ tiền thuê.</p>}
-            {refund && !rentalRefund && depositWarning && <p role="alert" className="mg-field-wide mg-composer-hint">{depositWarning} Kiểm tra phiếu thu trước khi chi trả.</p>}
-            {refund && !rentalRefund && <p className="mg-field-wide">Trả lại tiền cọc cho khách: ghi phiếu Chi trong Sổ quỹ / Sổ két, không làm thay đổi tiền thuê và công nợ. Tối đa {formatMoney(context.deposit_held)}.</p>}
+            {purpose==='deposit_refund' && depositWarning && <p role="alert" className="mg-field-wide mg-composer-hint">{depositWarning} Kiểm tra phiếu thu trước khi chi trả.</p>}
+            {purpose==='deposit_refund' && <p className="mg-field-wide">Trả lại tiền cọc cho khách: ghi phiếu Chi trong Sổ quỹ / Sổ két, không làm thay đổi tiền thuê và công nợ. Tối đa {formatMoney(context.deposit_held)}.</p>}
+            {outsideExpense&&<p className="mg-field-wide">Khoản chi chỉ trừ doanh thu tổng toàn hệ thống. Cơ sở và người lập phiếu được lưu để đối soát. Tiền cọc, công nợ và doanh thu cơ sở, cá nhân giữ nguyên.</p>}
             {rentalRefund&&<p className="mg-field-wide">Chỉ ghi nhận sau khi đã hoàn tiền thuê cho khách. Khoản này trừ doanh thu vào ngày giờ chi, không trừ tiền cọc. Mức đối chiếu {formatMoney(refundLimit)}. Khoản vượt mức được lưu vào Bất thường HĐ.</p>}
             {purpose === 'renewal' ? <label>Tổng tiền gia hạn (VNĐ)<input aria-label="Số tiền thu (VNĐ)" value={groupAmount(effectiveAmount)} readOnly placeholder="Chọn xe và nhập tiền" /></label>
             : <label>{refund ? 'Số tiền chi (VNĐ)' : 'Số tiền thu (VNĐ)'}<input aria-label="Số tiền thu (VNĐ)" inputMode="numeric" pattern="[1-9][0-9.]{0,16}" maxLength={17} required value={groupAmount(amount)} onChange={event => changeAmount(event.currentTarget)} onKeyDown={event => {
@@ -336,7 +338,7 @@ function LegacyContractPaymentDialog({ id, initialPurpose = 'debt', backfill=fal
       <div className="mg-dialog-footer"><button type="button" className="mg-button" disabled={saving} onClick={onClose}>Đóng</button>
         {onOpenSettlement&&context&&context.store_id===accessStoreId&&<button type="button" className="mg-button" disabled={locked} onClick={onOpenSettlement}>Thanh toán &amp; đóng hợp đồng</button>}
         {transferReview && !pending && <button type="button" className="mg-button" disabled={saving} onClick={() => { setTransferReview(null); setTransferConfirmed(false); setError(''); }}>Quay lại</button>}
-        {(canCollect || pending || transferReview) && <button type="submit" className="mg-button mg-button-primary" disabled={saving || loading || !context || (!pending && (!accounts.length || Boolean(transferReview && !transferConfirmed) || (backfill&&!backfillConfirmed)))}>{saving ? <LoaderCircle className="mg-spin" size={16} /> : <Wallet size={16} />}{saving ? 'Đang ghi nhận…' : pending ? 'Thử lại lần thu này' : backfill?'Ghi nhận giao dịch đã phát sinh':transferReview ? 'Xác nhận đã nhận tiền' : rentalRefund?'Ghi nhận đã hoàn tiền thuê':refund ? 'Ghi phiếu chi trả cọc' : method !== 'cash' ? 'Hiện mã QR chuyển khoản' : purpose === 'renewal' ? 'Thu tiền và gia hạn' : purpose === 'extra' ? 'Ghi phiếu thu vào Sổ quỹ' : 'Ghi nhận thanh toán'}</button>}
+        {(canCollect || pending || transferReview) && <button type="submit" className="mg-button mg-button-primary" disabled={saving || loading || !context || (!pending && (!accounts.length || Boolean(transferReview && !transferConfirmed) || (backfill&&!backfillConfirmed)))}>{saving ? <LoaderCircle className="mg-spin" size={16} /> : <Wallet size={16} />}{saving ? 'Đang ghi nhận…' : pending ? 'Thử lại lần thu này' : backfill?'Ghi nhận giao dịch đã phát sinh':transferReview ? 'Xác nhận đã nhận tiền' : outsideExpense?'Ghi phiếu chi ngoài':rentalRefund?'Ghi nhận đã hoàn tiền thuê':refund ? 'Ghi phiếu chi trả cọc' : method !== 'cash' ? 'Hiện mã QR chuyển khoản' : purpose === 'renewal' ? 'Thu tiền và gia hạn' : purpose === 'extra' ? 'Ghi phiếu thu vào Sổ quỹ' : 'Ghi nhận thanh toán'}</button>}
       </div>
     </form>
   </Dialog>;

@@ -44,6 +44,7 @@ export function ContractPhotoFields({
   canOcr,
   hint,
   composerId,
+  customerId,
 }: {
   photos: ReturnType<typeof useContractPhotos>;
   vehicles: MobileDraftVehicle[];
@@ -54,16 +55,19 @@ export function ContractPhotoFields({
   canOcr: boolean;
   hint?: string;
   composerId?: number;
+  customerId?: number;
 }) {
   const theme = useTheme();
   const { api, session } = useSession();
   const cache = useQueryClient();
   const [removing, setRemoving] = useState<MobileMediaPhoto | null>(null), [deleting, setDeleting] = useState(false);
   const [viewingVideo, setViewingVideo] = useState(''), [savedError, setSavedError] = useState('');
-  const target: MobileMediaIdentity = { entity: 'contracts', id: composerId || 0, kind: 'rental', referenceId: composerId || 0 };
+  const target: MobileMediaIdentity = customerId
+    ? { entity: 'customers', id: customerId, kind: 'customer', referenceId: customerId }
+    : { entity: 'contracts', id: composerId || 0, kind: 'rental', referenceId: composerId || 0 };
   const saved = useQuery({
-    queryKey: ['composer-media', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, composerId],
-    enabled: !!composerId && !!api, retry: false, staleTime: 30000,
+    queryKey: ['composer-media', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, composerId, customerId],
+    enabled: !!(composerId || customerId) && !!api, retry: false, staleTime: customerId ? 0 : 30000, gcTime: customerId ? 0 : undefined,
     queryFn: async ({ signal }) => {
       const first = await api!.recordMedia(target, 1, signal);
       const rows = [...first.rows];
@@ -79,7 +83,7 @@ export function ContractPhotoFields({
   });
   const savedRows = saved.data || [];
   async function deleteSaved() {
-    if (!removing || deleting || !api) return;
+    if (customerId || !removing || deleting || !api) return;
     setDeleting(true);
     setSavedError('');
     try {
@@ -139,7 +143,9 @@ export function ContractPhotoFields({
     if (slotKey === 'rental-document-1') {
       return isSignedContractPhoto(photoSlot) || photoBaseSlot(photoSlot) === 'rental-document-1';
     }
-    return photoBaseSlot(photoSlot) === slotKey;
+    const base = photoBaseSlot(photoSlot);
+    if (customerId && base !== slotKey) return base === slotKey.replace(/^customer-/, '').replace('-', '_');
+    return base === slotKey;
   };
 
   const sectionPhotos = photos.photos.filter((p) =>
@@ -247,6 +253,8 @@ export function ContractPhotoFields({
         </View>
       )}
 
+      {!!customerId && savedImages.length>0 && <Text style={{ color: theme.muted }}>Ảnh đã lưu trong hồ sơ khách. Khi lưu hợp đồng, hệ thống tự bổ sung giấy tờ còn thiếu.</Text>}
+      {!!customerId && saved.isError && <InlineError message="Chưa tải được ảnh giấy tờ đã lưu của khách." />}
       {showOcrFeedback && (
         <>
           {!!photos.error && <InlineError message={photos.error} />}
@@ -285,7 +293,7 @@ export function ContractPhotoFields({
             </Text>
             {savedImages.filter(row => row.readable && matchesSlot(row.slot, slot.key)).map(row => <BillPhoto key={row.slot}
               compact context="hợp đồng" source={api!.recordMediaImageSource(target, row)} label={slot.label}
-              onDelete={disabled ? undefined : () => setRemoving(row)} deleteDisabled={locked || deleting} />)}
+              onDelete={disabled || customerId ? undefined : () => setRemoving(row)} deleteDisabled={locked || deleting} />)}
             {scanBlocked && (
               <Text style={{ color: theme.warning, fontSize: 12.5, lineHeight: 18 }}>
                 Bấm “Thêm xe” tạo dòng trống trước khi quét biển số mới, hoặc chọn ô biển số của xe đã chọn bên dưới.

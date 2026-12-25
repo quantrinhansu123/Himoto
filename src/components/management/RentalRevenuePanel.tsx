@@ -5,7 +5,7 @@ import { loadEstimatedSales, type EstimatedSalesReport } from '@/lib/management/
 import { formatMoney } from '@/lib/formatters';
 import { FilteredExcelButton } from './FilteredExcelButton';
 
-const labels = [['rental', 'Phí thuê đã thu'], ['renewal', 'Gia hạn đã thu'], ['late', 'Phí quá hạn đã thu'], ['early', 'Đã hoàn do trả sớm']] as const;
+const labels = [['rental', 'Phí thuê đã thu'], ['renewal', 'Gia hạn đã thu'], ['late', 'Phí quá hạn đã thu'], ['early', 'Đã hoàn do trả sớm'], ['outside_expense','Chi ngoài hợp đồng']] as const;
 const staffColumns = [['rental','Tiền thuê đã thu'], ['renewal','Gia hạn đã thu'], ['late','Phí quá hạn đã thu'], ['early','Tiền thuê đã hoàn'], ['revenue','Doanh thu thực thu']] as const;
 
 export function RentalRevenuePanel({
@@ -97,14 +97,14 @@ export function RentalRevenuePanel({
           <dl className="mg-rental-revenue-formula">
             {labels.map(([key, label]) => (
               <div key={key}>
-                <dt>{key === 'early' ? '− ' : '+ '}{label}</dt>
+                <dt>{key === 'early' || key === 'outside_expense' ? '− ' : '+ '}{label}</dt>
                 <dd data-revenue={key}>{ready ? formatMoney(report!.total[key]) : '—'}</dd>
               </div>
             ))}
           </dl>
           {loading ? <p className="mg-rental-revenue-note" role="status">Đang tải doanh thu…</p>
             : error ? <p className="mg-field-error" role="alert" style={{ margin: '0 16px 12px' }}>{error}</p>
-            : <p className="mg-rental-revenue-note">Doanh thu thuê xe = tiền thuê + gia hạn + phí quá hạn − tiền thuê đã hoàn, theo ngày thu/hoàn thực tế. Gia hạn được ghi cho người gia hạn khi xác định được từ hồ sơ. Phí quá hạn trừ vào cọc được ghi cho người xác nhận khoản thu.</p>}
+            : <p className="mg-rental-revenue-note">Doanh thu thuê xe = tiền thuê + gia hạn + phí quá hạn − tiền thuê đã hoàn, theo ngày thu/hoàn thực tế. Chi ngoài hợp đồng chỉ trừ ở tổng toàn hệ thống. Gia hạn được ghi cho người gia hạn khi xác định được từ hồ sơ. Phí quá hạn trừ vào cọc được ghi cho người xác nhận khoản thu.</p>}
         </article>
 
         <article className="mg-data-panel mg-revenue-card" aria-label="Phí khác của Công ty">

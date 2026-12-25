@@ -76,7 +76,11 @@ export async function loadCashbookPage(filters: CashbookFilters, storeId: string
     const raw = object(data.breakdown);
     if (CASHBOOK_BREAKDOWN_KEYS.some(key => typeof raw[key] !== 'number' || !Number.isFinite(raw[key]))) throw new Error('API sổ quỹ trả về tổng chi tiết không hợp lệ.');
     breakdown = Object.fromEntries(CASHBOOK_BREAKDOWN_KEYS.map(key => [key, raw[key]])) as CashbookBreakdown;
-    const sum = (keys: (keyof CashbookBreakdown)[]) => keys.reduce((total, key) => total + breakdown![key], 0);
+    if (raw.outside_expense !== undefined) {
+      if (typeof raw.outside_expense !== 'number' || !Number.isSafeInteger(raw.outside_expense) || raw.outside_expense<0 || raw.outside_expense>breakdown.other_expense) throw new Error('Chi ngoài hợp đồng không khớp sổ quỹ.');
+      breakdown.outside_expense=raw.outside_expense;
+    }
+    const sum = (keys: (keyof CashbookBreakdown)[]) => keys.reduce((total, key) => total + (breakdown![key]??0), 0);
     if (Math.abs(sum(CASHBOOK_BREAKDOWN_KEYS.filter(key => key.endsWith('_income'))) - incomePage.amount) > 0.01 ||
         Math.abs(breakdown.deposit_refund_expense + breakdown.rental_refund_expense + breakdown.other_expense - expensePage.amount) > 0.01) throw new Error('Tổng chi tiết sổ quỹ không khớp tổng thu / chi.');
   }

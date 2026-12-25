@@ -20,3 +20,9 @@ export function usesScopedDatabase() {
   const scope=dataAccess.getStore();
   return Boolean(scope && scope.access_role!=='admin');
 }
+
+// An omitted filter can still mean one branch under RLS.
+export function isSystemRevenue(store?: number | string | null) {
+  const actor=dataAccess.getStore();
+  return (!store || store==='all') && (!actor || actor.scope_all || actor.access_role==='admin');
+}

@@ -64,7 +64,7 @@ const methods = [
 ];
 
 function isRefundPurpose(p: MobilePaymentPurpose | null | undefined) {
-  return p === "deposit_refund" || p === "rental_refund";
+  return p === "deposit_refund" || p === "rental_refund" || p === "outside_expense";
 }
 
 function defaultAmountFor(
@@ -241,7 +241,7 @@ function PaymentForm({
       ? Number(effectiveAmount) - data.rentalRefundable
       : 0;
   const submitLabel =
-    selected === "deposit_refund"
+    selected === "outside_expense" ? "Ghi phiếu chi ngoài" : selected === "deposit_refund"
       ? "Ghi phiếu chi trả cọc"
       : selected === "rental_refund"
         ? "Ghi nhận đã hoàn tiền thuê"
@@ -815,6 +815,7 @@ function PaymentForm({
                 message="Khoản thu thêm làm tăng cả giá trị hợp đồng và tiền đã thu. Ghi rõ nội dung khoản thu."
               />
             )}
+            {selected === "outside_expense" && <InfoBanner message="Chi từ tài khoản đã chọn. Chỉ trừ doanh thu tổng toàn hệ thống. Giữ nguyên doanh thu cơ sở, cá nhân, tiền cọc và công nợ hợp đồng." />}
             {rentalRefundOverage > 0 && (
               <InfoBanner
                 tone="warning"

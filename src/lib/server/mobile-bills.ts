@@ -1,3 +1,4 @@
+import {rememberDocument} from '@/lib/server/customer-reuse';
 import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -167,6 +168,7 @@ export async function uploadMobileRenewalBill(user: SessionUser, value: string, 
       if((previous?.revision??"0")!==expected)
         throw new MobileError("Bill đã được người khác thay đổi. Đối chiếu ảnh hiện tại trước khi thay thế.",409,"BILL_CONFLICT");
       await writeRecordPhoto(client,"contracts",id,slot,"image/jpeg",data,user.id,storedPhoto);
+      await rememberDocument(client,id,slot);
       const photo=(await client.query(`SELECT xmin::text AS revision FROM himoto.management_record_photos
         WHERE entity_type='contracts' AND entity_id=$1 AND slot=$2`,[id,slot])).rows[0];
       if(!validPaymentRevision(photo?.revision))throw new MobileError("Chưa xác nhận được bill đã lưu. Giữ mã để đối chiếu.",503,"INVALID_WRITE_RECEIPT");

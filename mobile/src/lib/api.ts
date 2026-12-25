@@ -563,7 +563,7 @@ export function createApi(
       request<{ receipt: MobileRenewalCollectionReceipt | null }>(`/renewal-collections/requests/${encodeURIComponent(key)}`,
         (value): value is { receipt: MobileRenewalCollectionReceipt | null } => !!value && typeof value === "object" && "receipt" in value && (value.receipt === null || isMobileRenewalCollectionReceipt(value.receipt))),
     finance: (id: string, page = 1, signal?: AbortSignal,swapId?:number) =>
-      request<MobileFinanceContext>(`/contracts/${encodeURIComponent(id)}/finance?page=${page}${swapId===undefined?'':`&swap_fee=${swapId}`}`,
+      request<MobileFinanceContext>(`/contracts/${encodeURIComponent(id)}/finance?page=${page}${swapId===undefined?'&outside_expense=1':`&swap_fee=${swapId}`}`,
         (value): value is MobileFinanceContext => isMobileFinanceContext(value) && String(value.id) === id, { signal }),
     recordPayment: (id: string, input: MobilePaymentInput, key: string) =>
       request<MobilePaymentReceipt>(`/contracts/${encodeURIComponent(id)}/payments`,

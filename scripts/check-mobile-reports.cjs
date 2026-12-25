@@ -51,6 +51,9 @@ async function main(){
     for(const [id,at,type,name,value,method,owner,bank,cash] of receipts)await query(`INSERT INTO himoto.transactions VALUES($1,101,$2,$3,'approved',$4,$5,NULL,$6,23,7,501,$7,$8,$9,$10,NULL,NULL)`,[id,at,type,value,name,id===1008?'=SUM(1,2)':'Ghi chú QA',method,owner,bank,cash]);
     const snapshot=async()=>JSON.stringify((await query(`SELECT jsonb_build_object('orders',(SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM himoto.orders o),'lines',(SELECT jsonb_agg(to_jsonb(d) ORDER BY id) FROM himoto.order_vehicle_details d),'transactions',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM himoto.transactions t)) AS snapshot`)).rows[0].snapshot);
     const before=await snapshot();
+    await require('./lib/check-outside-expense.cjs')({sql,query,load,root,actor,base});
+    assert.equal(await snapshot(),before);
+    checks.push('Outside expenses reduce all-store revenue once, preserve branch and employee revenue, and leave contract/deposit balances intact');
     if(process.argv.includes('--dashboard-only'))return await require('./lib/mobile_dashboard_sql.cjs')({sql,query,load,root,actor,params,snapshot,before,setExpected:user=>{expectedActor=user;},connections:()=>({ownerConnections,ordinaryConnections})});
     expectedActor=actor;const options=await reports.readMobileReportOptions(actor);assert(dto.isSalesReportOptions(options));assert.equal(options.canViewFleet,false);assert.equal(ownerConnections,0);
     const actual=await get('actual');assert(dto.isMobileSalesReport(actual));assert.equal(actual.metrics.find(row=>row.label==='Doanh thu').value,1400);
@@ -102,7 +105,7 @@ async function main(){
       assert.equal((await get('actual')).metrics.find(row=>row.label==='Doanh thu').value,1400,'Old contracts retain this-period rental, renewal, late and refund receipts');
       assert.equal((await get('actual',{store_id:'24'},{...actor,scope_all:true})).metrics.find(row=>row.label==='Doanh thu').value,280);
       const all=await webRental.rentalRevenue({query},base.from,base.to);
-      assert.deepEqual(all.total,{rental:1000,renewal:750,late:130,early:200,revenue:1680});
+      assert.deepEqual(all.total,{rental:1000,renewal:750,late:130,early:200,outside_expense:0,revenue:1680});
       assert.equal(all.company_fees,420);
       assert.equal(all.staff.find(row=>row.key==='company').revenue,880,'Renewal and late fees stay with company, not employee KPI');
       assert.equal((await get('ledger',{side:'in',store_id:'24'},{...actor,scope_all:true})).metrics.find(row=>row.label==='Tính doanh thu').value,280);

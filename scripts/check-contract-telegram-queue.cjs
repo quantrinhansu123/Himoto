@@ -44,6 +44,7 @@ async function run(){
     const worker=server('contract-notifications'),delivery=server('telegram-delivery');
     server('integration-secrets').openIntegrationSecret=()=>({token:'123:qa'});
     Object.assign(server('telegram-retractions'),{dispatchTelegramRetractions:async()=>{},telegramBotIdentity:()=>123});
+    const formatText=server('contract-notification-content').contractNotificationText;
     Object.assign(server('contract-notification-content'),{contractNotificationText:()=>'qa',hydrateNotificationPhotos:async(_,id,p)=>p});
     Object.assign(server('telegram-media-cache'),{cachedTelegramMedia:async(_,id,p)=>p,rememberTelegramMedia:async()=>{}});
     let failure='source',next=0;
@@ -110,6 +111,35 @@ async function run(){
     delete process.env.HIMOTO_ADAPTIVE_ALBUMS;
     delete process.env.HIMOTO_TELEGRAM_PACING;
     await require('./lib/check-telegram-adaptive.cjs')(db,server);
+    server('contract-notification-content').contractNotificationText=formatText;
+    await db.exec(`
+      ALTER TABLE himoto.management_contract_notifications ADD COLUMN IF NOT EXISTS photo_phases jsonb, ADD COLUMN IF NOT EXISTS content_hash text;
+      CREATE TABLE himoto.transactions(order_id bigint,object_id bigint,object_type text,name text,status text,type text,value bigint,payment_method int,cash_id bigint,bank_id bigint,bank_owner_type text);
+      INSERT INTO himoto.transactions VALUES(2,52,'vehicle_swap','order:extra','approved','in',88000,1,1,NULL,NULL),
+        (2,51,'vehicle_swap','order:extra','cancelled','in',90000,1,1,NULL,NULL);
+    `);
+    const swap={code:'QA',at:new Date().toISOString(),customer:'QA',store:'QA',actor:'QA',photos:photos.slice(0,2),vehicle_swap:{from_license:'QA1',to_license:'QA2'}};
+    const swapNotice=require('node:crypto').randomUUID();
+    await db.query(`INSERT INTO himoto.management_contract_notifications(id,order_id,store_id,event_key,root_event_key,event_type,status,payload,created_at,photo_phases)
+      VALUES($1,2,31,'manual:qa','vehicle-swap:2:51','vehicle_swap','pending',$2,now(),'["vehicle-swap-51"]')`,[swapNotice,JSON.stringify(swap)]);
+    let sends=0;
+    const mockSend=async(url,options)=>{
+      sends++;
+      if(url.endsWith('/sendMediaGroup')){
+        await db.exec(`INSERT INTO himoto.transactions VALUES(2,51,'vehicle_swap','order:extra','approved','in',500000,2,NULL,7,'personal')`);
+        return Response.json({ok:true,result:[{message_id:101},{message_id:102}]});
+      }
+      assert(url.endsWith('/sendMessage'));
+      const text=JSON.parse(options.body).text;
+      assert.match(text,/Phí đổi xe: 500\.000 đ/);assert.match(text,/CK TK cá nhân/);assert.doesNotMatch(text,/88\.000|90\.000/);
+      return Response.json({ok:true,result:{message_id:103}});
+    };
+    assert.equal((await worker.dispatchContractNotifications(mockSend,1,db,[2])).sent,1);
+    const receipt=(await db.query('SELECT payload,content_hash,message_ids FROM himoto.management_contract_notifications WHERE id=$1',[swapNotice])).rows[0];
+    assert.deepEqual(receipt.message_ids,[101,102,103]);assert.equal(receipt.payload.vehicle_swap.fees[0].amount,500000);
+    assert.equal(receipt.content_hash,server('contract-notification-content').notificationHash('vehicle_swap',receipt.payload));
+    await worker.dispatchContractNotifications(mockSend,1,db,[2]);assert.equal(sends,2);
+    console.log('PASS swap fee recorded during album upload, exact summary, matching history and no duplicate');
   }finally{await db.close();}
 }
 run().catch(e=>{console.error(e.message,e.stack?.slice(0,650));process.exitCode=1;});

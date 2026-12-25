@@ -9,6 +9,7 @@ import { STORE_SELECT_SQL } from '@/lib/server/store-management';
 import { createAccount, deleteAccount, listAccountTransactions, parseAccountCollectionPath, parseAccountPath, updateAccount,setAccountStatus } from '@/lib/server/cashbook-accounts';
 import { createStaff, parseStaffPath, updateStaff } from '@/lib/server/staff-management';
 import { CustomerWriteError, parseCustomerWrite, insertCustomer, updateCustomer } from '@/lib/server/customer-writes';
+import {fillSavedRelatives} from '@/lib/server/customer-reuse';
 import { CUSTOMER_PROFILE_SQL, CUSTOMER_SEARCH_SQL } from '@/lib/server/customer-search';
 import { CASHBOOK_LIST_SQL, CashbookQueryError, listCashbook } from '@/lib/server/cashbook-list';
 import { ManagementTableError, readManagementTable } from '@/lib/server/management-table';
@@ -192,12 +193,14 @@ async function GETHandler(request: NextRequest, { params }: Params) {
         [idCard],
       );
       if (result.rows.length > 1) return NextResponse.json({ status: 'error', message: 'Có nhiều hồ sơ trùng giấy tờ.' }, { status: 409 });
+      if(hasPermission(dataAccess.getStore(),'contracts.read'))await fillSavedRelatives(himotoPool,result.rows);
       return NextResponse.json({ status: 'success', data: result.rows[0] || null }, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (key === 'customers/search') {
       const query = request.nextUrl.searchParams.get('query') ? normalizeCustomerLookup(request.nextUrl.searchParams.get('query') || '') : '';
       if (!validCustomerLookup(query)) return NextResponse.json({ status: 'success', data: [] }, { headers: { 'Cache-Control': 'no-store' } });
       const result = await ownerDatabase.query(CUSTOMER_SEARCH_SQL, [query]);
+      if(hasPermission(dataAccess.getStore(),'contracts.read'))await fillSavedRelatives(himotoPool,result.rows);
       return NextResponse.json({ status: 'success', data: result.rows }, { headers: { 'Cache-Control': 'no-store' } });
     }
     const query = listQueries[key];

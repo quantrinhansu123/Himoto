@@ -45,6 +45,8 @@ export function isCashbookPage(value: unknown): value is MobileCashbookPage {
   if (!page(value.income) || !page(value.expense) || !Array.isArray(value.actors) || !value.actors.every(row => Array.isArray(row) && row.length === 2 && row.every(item => typeof item === "string"))) return false;
   const result = value as unknown as MobileCashbookPage;
   const income = CASHBOOK_BREAKDOWN_KEYS.filter(key => key.endsWith("_income")).reduce((sum, key) => sum + result.breakdown[key], 0);
+  const outside = result.breakdown.outside_expense;
+  if (outside !== undefined && (!Number.isSafeInteger(outside) || outside<0 || outside>result.breakdown.other_expense)) return false;
   const expense = result.breakdown.deposit_refund_expense + result.breakdown.rental_refund_expense + result.breakdown.other_expense;
   return Math.abs(income - result.income.amount) <= 0.01 && Math.abs(expense - result.expense.amount) <= 0.01;
 }

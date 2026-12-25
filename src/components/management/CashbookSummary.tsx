@@ -16,13 +16,14 @@ export function CashbookSummary({ result, loading, unavailable, scope }: {
   const detail = ready ? result!.breakdown : undefined;
   const totals = detail ? cashbookRentalTotals(detail) : undefined;
   const money = (value: number | undefined) => ready && value !== undefined ? formatMoney(value) : '—';
+  const outside = detail?.outside_expense ? [['outside_expense','Chi ngoài hợp đồng']] : [];
   const metrics = [
     { key: 'revenue', label: 'Doanh thu thuê xe', icon: TrendingUp, value: totals?.revenue,
-      rows: [...rentalRows, ['rental_refund_expense', '− Tiền hoàn do trả sớm']] as [keyof CashbookBreakdown, string][] },
+      rows: [...rentalRows, ['rental_refund_expense', '− Tiền hoàn do trả sớm'], ...outside] as [keyof CashbookBreakdown, string][] },
     { key: 'income', label: 'Tổng thu thực tế', icon: ArrowDownLeft, value: totals?.income,
       rows: [['deposit_income', 'Tổng thu cọc'], ...rentalRows] as [keyof CashbookBreakdown, string][] },
     { key: 'expense', label: 'Tổng chi thực tế', icon: ArrowUpRight, value: totals?.expense,
-      rows: [['deposit_refund_expense', 'Tiền cọc trả khách'], ['rental_refund_expense', 'Tiền hoàn do trả sớm']] as [keyof CashbookBreakdown, string][] },
+      rows: [['deposit_refund_expense', 'Tiền cọc trả khách'], ['rental_refund_expense', 'Tiền hoàn do trả sớm'], ...outside] as [keyof CashbookBreakdown, string][] },
   ];
   return <section className="mg-cashbook-summary" aria-label="Tổng hợp thu chi theo bộ lọc" aria-busy={loading}>
     <div className="mg-cashbook-summary-heading"><div><h2>Tổng hợp thu chi</h2><p>{scope}</p></div><span>Theo ngày thực thu / thực chi</span></div>
@@ -38,7 +39,7 @@ export function CashbookSummary({ result, loading, unavailable, scope }: {
         <div><dt>Phí sửa chữa</dt><dd>{money(detail?.repair_income)}</dd></div>
         <div><dt>Thu thêm hợp đồng</dt><dd>{money(detail?.extra_income)}</dd></div>
         <div><dt>Thu khác / chưa phân loại</dt><dd>{money(detail?.other_income)}</dd></div>
-        <div><dt>Chi khác</dt><dd>{money(detail?.other_expense)}</dd></div>
+        <div><dt>Chi khác{detail?.outside_expense?' (gồm chi ngoài hợp đồng)':''}</dt><dd>{money(detail?.other_expense)}</dd></div>
         <div><dt>Tổng tất cả phiếu thu</dt><dd>{money(result?.income.amount)}</dd></div>
         <div><dt>Tổng tất cả phiếu chi</dt><dd>{money(result?.expense.amount)}</dd></div>
       </dl>

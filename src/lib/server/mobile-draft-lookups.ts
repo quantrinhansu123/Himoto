@@ -13,6 +13,7 @@ import {
 } from "@/lib/management/contract-document";
 import { mapApiRow } from "@/lib/management/repository";
 import { normalize } from "@/lib/management/table-utils";
+import {fillSavedRelatives} from "./customer-reuse";
 import { CUSTOMER_PROFILE_SQL, CUSTOMER_SEARCH_SQL } from "./customer-search";
 import { ownerDatabase } from "./himoto-database";
 import { readDraftVehicleRentals } from "./draft-vehicle-rentals";
@@ -145,6 +146,7 @@ export async function lookupMobileDraftCustomer(
             client.release();
           }
         })();
+  if(result.rows.length && !scopedLookup)await withMobileDraft(user,"",client=>fillSavedRelatives(client,result.rows.slice(0,10)));
   return {
     hasMore: result.rows.length > 10,
     rows: result.rows.slice(0, 10).map((raw) => {

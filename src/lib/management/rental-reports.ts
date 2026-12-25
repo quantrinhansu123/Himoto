@@ -59,11 +59,13 @@ export function validRentalReport(path: string, value: unknown, query: URLSearch
   const validOverview = (raw: unknown) => {
     const row = record(raw), breakdown = record(row.breakdown);
     if (typeof row.key !== 'string' || typeof row.name !== 'string' || !CASHBOOK_BREAKDOWN_KEYS.every(key => Number.isSafeInteger(breakdown[key]))) return false;
+    if (breakdown.outside_expense!==undefined && (!nonnegativeInteger(breakdown.outside_expense) || Number(breakdown.outside_expense)>Number(breakdown.other_expense)))return false;
     const expected = cashbookRentalTotals(breakdown as CashbookBreakdown);
     return (['revenue', 'income', 'expense'] as const).every(key => Number.isSafeInteger(row[key]) && row[key] === expected[key]);
   };
   if (!validOverview(report.total) || report.rows.some(raw => !validOverview(raw)) || new Set(report.rows.map(row => row.key)).size !== report.rows.length) return false;
   const totals = record(record(report.total).breakdown);
+  if(rows.reduce((sum:number,raw:unknown)=>sum+Number(record(record(raw).breakdown).outside_expense??0),0)!==Number(totals.outside_expense??0))return false;
   return CASHBOOK_BREAKDOWN_KEYS.every(key => rows.reduce((sum: number, raw: unknown) => sum + Number(record(record(raw).breakdown)[key]), 0) === totals[key]);
 }
 export async function loadRentalReport<T>(path: string, query: URLSearchParams, signal?: AbortSignal): Promise<T> {

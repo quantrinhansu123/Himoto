@@ -118,7 +118,9 @@ export function contractNotificationText(kind:ContractEventType|'vehicle_transfe
     `Nhận lại lúc: ${p.return_details?.returned_at?.[0]?telegramClock(p.return_details.returned_at[0]):telegramClock(p.at)}`,`Cọc: ${money(p.deposit)}`,
     ...(Number(p.total)>0?[`Nợ gia hạn còn: ${money(p.total)}`]:[]),...(p.return_details?.note?[`Ghi chú: ${p.return_details.note}`]:[])].join('\n'),p.actor,p.at,sentAt);
   if(kind==='vehicle_swap')return withTelegramFooter([`Khách đổi xe: ${p.customer}`,`Xe cũ: ${p.vehicle_swap?.from_license||'—'} · ${p.vehicle_swap?.from_name||'—'}`,
-    `Xe mới: ${p.vehicle_swap?.to_license||'—'} · ${p.vehicle_swap?.to_name||'—'}`,...amountLine('Phí thêm',p.vehicle_swap?.fees),`Cơ sở: ${p.store}`,`Hợp đồng: ${p.code}`].join('\n'),p.actor,p.at,sentAt);
+    `Xe mới: ${p.vehicle_swap?.to_license||'—'} · ${p.vehicle_swap?.to_name||'—'}`,...(p.vehicle_swap?.fees?.length
+      ? [`Phí đổi xe: ${money(p.vehicle_swap.fees.reduce((sum,row)=>sum+row.amount,0))} đ`,...amountLine('Đã thu theo hình thức',p.vehicle_swap.fees)]
+      : ['Phí đổi xe: Chưa ghi nhận phiếu thu']),`Cơ sở: ${p.store}`,`Hợp đồng: ${p.code}`].join('\n'),p.actor,p.at,sentAt);
   if(kind==='vehicle_transfer'||kind==='vehicle_receive')return withTelegramFooter([`${kind==='vehicle_receive'?'ĐÃ NHẬN XE':'ĐIỀU CHUYỂN XE'}${p.transfer?.ownership===false?'':' SỞ HỮU'}`,`Bsx: ${p.vehicles}`,`Loại xe: ${p.vehicle_names||'—'}`,`Cơ sở chuyển đi: ${p.transfer?.from||'—'}`,`Cơ sở nhận: ${p.transfer?.to||'—'}`,`Trạng thái: ${kind==='vehicle_receive'?'Đã nhận · Lưu kho':'Chờ cơ sở đích xác nhận nhận xe'}`,`Người thực hiện: ${p.actor}`,`Mã lượt: ${p.code}`,...(p.transfer?.note?[`Ghi chú: ${p.transfer.note}`]:[])].join('\n'),p.actor,p.at,sentAt);
   const method=p.method||'Chưa ghi nhận thanh toán';
   const vehicle=[`Bsx: ${p.renewal?.license||p.vehicles||'—'}`,`Loại xe: ${p.renewal?.vehicle_name||p.vehicle_names||'—'}`];
@@ -258,6 +260,11 @@ export async function hydrateNotificationPhotos(db:Database,orderId:number|null,
     return loaded?{...photo,...loaded}:photo;
   });
 }
+export async function vehicleSwapFees(db:Database,orderId:number,swapId:number) {
+  return notificationPaymentAmounts((await db.query(`SELECT t.value,t.payment_method,${notificationPaymentMethodSql} AS method
+      FROM himoto.transactions t WHERE t.order_id=$1 AND t.object_id=$2 AND t.object_type='vehicle_swap'
+      AND t.name='order:extra' AND t.status='approved' AND t.type='in'`,[orderId,swapId])).rows);
+}
 export async function notificationPayload(db:Database,orderId:number,kind:ContractEventType,actorId:number,phases:string[],renewal?:RenewalNotice,cache?:NotificationReadCache):Promise<NotificationPayload&{store_id:number}> {
   const returnIds=kind==='return'?phases.map(phase=>phase.match(/^return-([1-9]\d*)$/)?.[1]).filter(Boolean):[];
   const swapId=kind==='battery_swap'?phases[0]?.match(/^battery-swap-([1-9]\d*)$/)?.[1]:undefined;
@@ -323,9 +330,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
       JOIN ${fleet} next ON next.id=w.to_vehicle_id LEFT JOIN himoto.users u ON u.id=w.actor_id
       WHERE w.id=$1 AND w.order_id=$2`,[id,orderId])).rows[0]:undefined;
     if(!changed)throw Error('Không tìm thấy lượt đổi xe của hợp đồng.');
-    const fees=notificationPaymentAmounts((await db.query(`SELECT t.value,t.payment_method,${notificationPaymentMethodSql} AS method
-      FROM himoto.transactions t WHERE t.order_id=$1 AND t.object_id=$2 AND t.object_type='vehicle_swap'
-      AND t.name='order:extra' AND t.status='approved' AND t.type='in'`,[orderId,id])).rows);
+    const fees=await vehicleSwapFees(db,orderId,Number(id));
     // actor = tài khoản đang gửi Telegram (JOIN users $2); người đổi xe vẫn hiện qua Người thực hiện nếu khác.
     return {store_id:Number(o.store_id),code:o.code,customer:o.customer,phone:o.phone,store:o.store,actor:o.actor||changed.actor||'',
       vehicles:changed.to_license||'',vehicle_names:changed.to_name||'',total:o.total,at:requireTelegramTimestamp(changed.created_at,'Thời gian đổi xe'),

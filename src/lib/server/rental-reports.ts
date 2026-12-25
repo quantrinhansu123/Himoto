@@ -1,4 +1,5 @@
 import 'server-only';
+import {isSystemRevenue} from './access-context';
 import type { PoolClient } from 'pg';
 import { CASHBOOK_BREAKDOWN_KEYS, type CashbookBreakdown } from '@/lib/management/cashbook';
 import { rentalOverviewRow, type VehicleRevenueRow, type VehicleRevenueDetail } from '@/lib/management/rental-reports';
@@ -135,8 +136,8 @@ const RENTAL_OVERVIEW_CTE = `WITH scoped_orders AS MATERIALIZED (
 export async function rentalOverview(db: Database, params: URLSearchParams) {
   const { from, to, store } = rentalReportScope(params), view = params.get('view') || 'stores';
   if (!['stores', 'days'].includes(view)) throw invalid();
-  const key = view === 'days' ? "to_char(v.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD')" : "COALESCE(v.store_id::text,'unassigned')";
-  const name = view === 'days' ? key : "COALESCE(max(v.store_name),'Chưa có cơ sở')";
+  const key = view === 'days' ? "to_char(v.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD')" : "CASE WHEN v.is_outside_expense THEN 'company' ELSE COALESCE(v.store_id::text,'unassigned') END";
+  const name = view === 'days' ? key : "CASE WHEN bool_or(v.is_outside_expense) THEN 'Chi ngoài toàn hệ thống' ELSE COALESCE(max(v.store_name),'Chưa có cơ sở') END";
   const relevant=await db.query(`SELECT DISTINCT t.order_id FROM himoto.transactions t
     WHERE t.status='approved' AND t.order_id IS NOT NULL
       AND t.created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
@@ -144,6 +145,7 @@ export async function rentalOverview(db: Database, params: URLSearchParams) {
       AND ($3::bigint IS NULL OR t.store_id=$3)
       AND ${nonDemoStoreIdSql('t.store_id', store)}`,[from,to,store]);
   const total = Object.fromEntries(CASHBOOK_BREAKDOWN_KEYS.map(field => [field, 0])) as CashbookBreakdown;
+  total.outside_expense=0;
   if (!relevant.rows.length) {
     const summary = rentalOverviewRow('total', 'Tổng', total);
     return { rows: [], total: summary };
@@ -152,12 +154,14 @@ export async function rentalOverview(db: Database, params: URLSearchParams) {
     SELECT v.*,CASE WHEN a.category='rental' THEN LEAST(a.regular_total,a.initial_fees)-LEAST(a.regular_total-a.value,a.initial_fees) ELSE 0 END AS company_share
     FROM original_vouchers v LEFT JOIN allocated a ON a.id=v.id
   ) SELECT ${key} AS key,${name} AS name,
+    COALESCE(sum(v.amount) FILTER (WHERE v.is_outside_expense),0) AS outside_expense,
     ${CASHBOOK_BREAKDOWN_KEYS.map(field => field==='rental_income'
       ? `COALESCE(sum(v.amount-v.company_share) FILTER (WHERE v.amount_category='rental_income'),0) AS rental_income`
       : field==='extra_income'
         ? `COALESCE(sum(v.amount) FILTER (WHERE v.amount_category='extra_income'),0)+COALESCE(sum(v.company_share),0) AS extra_income`
         : `COALESCE(sum(v.amount) FILTER (WHERE v.amount_category='${field}'),0) AS ${field}`).join(',')}
     FROM vouchers v WHERE v.type IN ('in','addon','out')
+      ${isSystemRevenue(store) ? '' : 'AND v.is_outside_expense IS NOT TRUE'}
       AND v.created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
       AND v.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
       AND ($3::bigint IS NULL OR v.store_id=$3)
@@ -166,6 +170,8 @@ export async function rentalOverview(db: Database, params: URLSearchParams) {
     GROUP BY ${key} ORDER BY ${view === 'days' ? 'key DESC' : 'name,key'}`, [from, to, store,relevant.rows.map(row=>String(row.order_id))]);
   const rows = result.rows.map(row => {
     const breakdown = Object.fromEntries(CASHBOOK_BREAKDOWN_KEYS.map(field => [field, amount(row[field])])) as CashbookBreakdown;
+    breakdown.outside_expense=amount(row.outside_expense);
+    total.outside_expense=(total.outside_expense??0)+breakdown.outside_expense;
     for (const field of CASHBOOK_BREAKDOWN_KEYS) total[field] += breakdown[field];
     return rentalOverviewRow(String(row.key), String(row.name), breakdown);
   });

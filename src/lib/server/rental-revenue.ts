@@ -1,6 +1,7 @@
 import 'server-only';
+import {isSystemRevenue} from './access-context';
 import type {PoolClient} from 'pg';
-import {summarizeRentalRevenue,type RevenueReceipt} from '@/lib/management/rental-revenue';
+import {summarizeRentalRevenue} from '@/lib/management/rental-revenue';
 import {VEHICLE_ORDER_SQL} from './contract-classification';
 import {DEPOSIT_OFFSET_PAYMENT_METHOD,depositReceiptSql} from './contract-deposits';
 import {renewalReceiptSql} from './contract-receipts';
@@ -34,7 +35,7 @@ export const RENTAL_REVENUE_CTE=`WITH target_customers AS MATERIALIZED (
 ), classified AS (
   SELECT t.id,t.order_id,t.store_id,t.created_at,t.value,t.type,t.name,t.payment_method,t.bank_owner_type,t.bank_id,t.cash_id,t.user_id,t.order_item_id,
     COALESCE(t."desc",t.note,'') AS note,
-    CASE WHEN t.type='out' THEN CASE WHEN t.name='order:rental_refund' THEN 'early'
+    CASE WHEN t.type='out' THEN CASE WHEN t.name='order:outside_expense' THEN 'outside_expense' WHEN t.name='order:rental_refund' THEN 'early'
       WHEN t.name='order:deposit_refund' OR t.name='order:deposit_offset' OR t.name LIKE 'order:complete:%' THEN 'excluded' ELSE 'unclassified' END
     WHEN ${depositReceiptSql()} THEN 'excluded'
     WHEN t.name IN('order:return_repair','order:extra','order:outside','order:vat','order:tax') THEN 'company_fee'
@@ -105,5 +106,5 @@ export async function rentalRevenue(
           AND ${nonDemoStoreIdSql('store_id', store)}`,[from,to,store??null]);
   if(!relevant.rows.length)return summarizeRentalRevenue([]);
   const result=await db.query(rentalRevenueSql(nonDemoStoreIdSql('a.store_id',store)),[from,to,store??null,relevant.rows.map(row=>String(row.order_id))]);
-  return summarizeRentalRevenue(result.rows as RevenueReceipt[]);
+  return summarizeRentalRevenue(isSystemRevenue(store) ? result.rows : result.rows.filter(row=>row.category!=='outside_expense'));
 }

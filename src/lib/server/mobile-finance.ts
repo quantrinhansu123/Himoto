@@ -57,10 +57,10 @@ function purposes(context: PaymentContext, refundInScope: boolean): MobilePaymen
   if (!context.completed_from_hold && active && (context.deposit_remaining ?? 0) > 0) result.push("deposit");
   if (!context.completed_from_hold && !context.hold_active && active && amounts) result.push("extra");
   if (refundInScope && active && context.deposit_held > 0) result.push("deposit_refund");
-  if (refundInScope && active) result.push("rental_refund");
+  if (refundInScope && active) result.push("rental_refund","outside_expense");
   return result;
 }
-function project(context: PaymentContext, user: SessionUser,swapFee=false): MobileFinanceContext {
+function project(context: PaymentContext, user: SessionUser,swapFee=false,includeExpense=false): MobileFinanceContext {
   const result: MobileFinanceContext = {
     id: context.id, code: context.code, status: context.status, storeId: context.store_id,
     revision: context.revision, canWrite: swapFee||hasPermission(user, "finance.write"),
@@ -68,7 +68,7 @@ function project(context: PaymentContext, user: SessionUser,swapFee=false): Mobi
     depositPaid: context.deposit_paid, depositRefunded: context.deposit_refunded, depositHeld: context.deposit_held,
     depositRemaining: context.deposit_remaining ?? 0, rentalRefundable: context.rental_refundable ?? 0,
     holdActive: context.hold_active === true, completedFromHold: context.completed_from_hold === true,
-    purposes: purposes(context, !canOperateAcrossStores(user, "finance.write") || user.scope_all === true || user.store_id === context.store_id).filter(purpose=>!swapFee||purpose==='extra'),
+    purposes: purposes(context, !canOperateAcrossStores(user, "finance.write") || user.scope_all === true || user.store_id === context.store_id).filter(purpose=>swapFee ? purpose==='extra' : purpose!=='outside_expense'||includeExpense),
     renewalItems:context.items.map(item=>({id:item.id,vehicleId:item.vehicle_id,name:item.name,license:item.license,revision:item.revision,returnAt:item.return_at,dailyPrice:item.daily_price,renewalAmount:item.renewal_amount})),
     accounts: (["cash", "transfer", "company_transfer"] as const).flatMap((method) =>
       paymentAccounts(context, method).map((row) => ({ id: row.id, method, label: row.label, bankName: row.bank_name ?? undefined, accountNumber: row.account_number ?? undefined, ownerName: row.owner_name ?? undefined }))),
@@ -95,7 +95,7 @@ function project(context: PaymentContext, user: SessionUser,swapFee=false): Mobi
 export async function readMobileFinance(user: SessionUser, value: string, request: NextRequest) {
   const id = mobileFinanceId(value), params = request.nextUrl.searchParams;
   const swapFee=params.get('swap_fee');
-  if ([...params.keys()].some((key) => !['page','swap_fee'].includes(key)) || params.getAll('swap_fee').length>1 || params.getAll("page").length > 1 || !/^[1-9]\d{0,5}$/.test(params.get("page") ?? "1") || Number(params.get("page") ?? 1) > 100000)
+  if ([...params.keys()].some((key) => !['page','swap_fee','outside_expense'].includes(key)) || params.getAll('outside_expense').length>1 || (params.has('outside_expense') && params.get('outside_expense')!=='1') || params.getAll('swap_fee').length>1 || params.getAll("page").length > 1 || !/^[1-9]\d{0,5}$/.test(params.get("page") ?? "1") || Number(params.get("page") ?? 1) > 100000)
     throw new MobileError("Trang lịch sử thu/chi không hợp lệ.", 400, "INVALID_PAGE");
   if(swapFee!==null){
     const swapId=mobileFinanceId(swapFee);
@@ -105,7 +105,7 @@ export async function readMobileFinance(user: SessionUser, value: string, reques
       return project({...context,history:[],history_total:0,history_page:1,history_pages:1},user,true);
     },'swap_fee');
   }
-  return transaction(user, false, async (client) => project(await readPaymentContext(client, id, { page: Number(params.get("page") ?? 1), size: 25 }), user), "read_all");
+  return transaction(user, false, async (client) => project(await readPaymentContext(client, id, { page: Number(params.get("page") ?? 1), size: 25 }), user, false, params.has("outside_expense")), "read_all");
 }
 async function receipt(client: PoolClient, user: SessionUser, key: string,swapFee=false): Promise<MobilePaymentReceipt | null> {
   const row = (await client.query(
@@ -178,7 +178,7 @@ export async function recordMobilePayment(user: SessionUser, value: string, requ
       const found = await receipt(client, user, key,swapId!==undefined);
       if (!found) throw new MobileError("Chưa tìm thấy phiếu thu/chi đã ghi. Giữ mã để đối chiếu.", 503, "INVALID_WRITE_RECEIPT");
       return { ...found, replayed: saved.replayed };
-    }, swapId!==undefined?'swap_fee':purpose === "deposit_refund" || purpose === "rental_refund" ? undefined : "collection");
+    }, swapId!==undefined?'swap_fee':purpose === "deposit_refund" || purpose === "rental_refund" || purpose === "outside_expense" ? undefined : "collection");
   } catch (error) {
     if (error instanceof ContractPaymentError) throw new MobileError(error.message, error.status, "INVALID_PAYMENT");
     throw error;

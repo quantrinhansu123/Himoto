@@ -1,3 +1,4 @@
+import {rememberDocument} from '@/lib/server/customer-reuse';
 import 'server-only';
 import {createHash} from 'node:crypto';
 import type {NextRequest} from 'next/server';
@@ -87,6 +88,7 @@ export async function savePreparedMedia(db:PoolClient,user:SessionUser,input:{
       const previous=(await db.query('SELECT xmin::text AS revision FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2 AND slot=$3 FOR UPDATE',[target.entity,target.id,slot])).rows[0];
       if((previous?.revision??'0')!==expected)throw conflict();
       await writeRecordPhoto(db,target.entity,target.id,slot,'image/jpeg',data,user.id,storedPhoto);
+      if(target.entity==='contracts')await rememberDocument(db,target.id,slot);
       const stored=(await db.query('SELECT xmin::text AS revision,updated_at,data,storage_sha256 FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2 AND slot=$3',[target.entity,target.id,slot])).rows[0];
       if(!stored||(stored.data!=null?digest(stored.data):stored.storage_sha256)!==sha256)throw invalid();
       const proof:MobileMediaReceipt={id:target.id,revision,requestId:key,replayed:false,target:prepared,slot,label:mediaPhotoLabel(target,slot),photoRevision:stored.revision,sha256,bytes:data.length,

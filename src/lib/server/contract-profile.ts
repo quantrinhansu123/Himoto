@@ -1,4 +1,5 @@
 import 'server-only';
+import {rememberRelatives} from './customer-reuse';
 import type { PoolClient } from 'pg';
 import { PROFILE_KEYS,canEditIssuedContract,issuedContractNumberError,type ContractProfile,type ContractProfileEdits } from '@/lib/management/contract-profile';
 import { canAdjustIssuedRentalWindow } from '@/lib/management/permissions';
@@ -81,6 +82,7 @@ export async function updateContractProfile(client:Pick<PoolClient,'query'>,id:n
     order_status=$12,
     created_at=CASE WHEN NULLIF($13,'') IS NULL THEN created_at ELSE ($13::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') END
     WHERE id=$1 RETURNING xmin::text AS revision`,[id,profile.customer.name,profile.customer.phone,profile.customer.address,profile.customer.id_card,JSON.stringify(updated),code,previous.contract_number,nextNotes,profile.signed_on,profile.customer_source?.trim(),nextStatus,profile.created_on||null]);
+  await rememberRelatives(client,id,profile.relatives);
   if(nextStatus==='completed'&&!options.overwrite)await releaseCompletedContractVehicles(client,id);
   return {revision:String(result.rows[0].revision),code:String(code||'')};
 }

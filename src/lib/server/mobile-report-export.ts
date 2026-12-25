@@ -46,8 +46,8 @@ export async function exportMobileSalesReport(user: SessionUser, rawKind: string
     } else if (kind === "overview") {
       const report = await rentalOverview(client, query);
       if (!validRentalReport("rental-overview", report, query)) throw new MobileError("Số liệu cơ sở chưa khớp để xuất file.", 503);
-      const columns = ["deposit_income", "renewal_income", "rental_income", "late_fee_income", "deposit_refund_expense", "rental_refund_expense"] as const;
-      lines = [[query.get("view") === "days" ? "Ngày" : "Cơ sở", "Doanh thu thuê xe", "Tổng thu thực tế", "Tổng chi thực tế", "Thu cọc", "Thu gia hạn", "Thu phí thuê", "Thu trả muộn", "Trả cọc", "Hoàn trả sớm"], ...[...report.rows, report.total].map(row => [row.name, row.revenue, row.income, row.expense, ...columns.map(key => row.breakdown[key])])];
+      const columns = ["deposit_income", "renewal_income", "rental_income", "late_fee_income", "deposit_refund_expense", "rental_refund_expense", "outside_expense"] as const;
+      lines = [[query.get("view") === "days" ? "Ngày" : "Cơ sở", "Doanh thu thuê xe", "Tổng thu thực tế", "Tổng chi thực tế", "Thu cọc", "Thu gia hạn", "Thu phí thuê", "Thu trả muộn", "Trả cọc", "Hoàn trả sớm", "Chi ngoài hợp đồng"], ...[...report.rows, report.total].map(row => [row.name, row.revenue, row.income, row.expense, ...columns.map(key => row.breakdown[key]??0)])];
       count = report.rows.length; name = `bao-cao-theo-co-so-${query.get("view") || "stores"}`;
     } else if (kind === "by-staff" || kind === "by-store") {
       const summary = await readSalesSummary(client, new URLSearchParams({ from, to, store: String(store || "all") })), data = kind === "by-staff" ? summary.sources : summary.stores;

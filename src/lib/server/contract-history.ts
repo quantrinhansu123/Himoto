@@ -49,7 +49,7 @@ const CASHFLOW_SELECT = `SELECT t.id,t.order_id,t.created_at,t.type,t.name,t.val
     CASE WHEN ${renewalReceiptSql()} THEN 'Thu tiền gia hạn' WHEN t.name='order:payment' THEN 'Thanh toán hợp đồng'
       WHEN t.name='order:return_late' THEN 'Thu phí trả muộn'
       WHEN t.name='order:return_repair' THEN 'Thu phí sửa chữa'
-      WHEN t.name='order:rental_refund' THEN 'Hoàn tiền thuê trả sớm'
+      WHEN t.name='order:outside_expense' THEN 'Chi ngoài hợp đồng' WHEN t.name='order:rental_refund' THEN 'Hoàn tiền thuê trả sớm'
       WHEN t.name='order:extra' THEN 'Phiếu thu thêm hợp đồng'
       WHEN t.name='order:outside' THEN 'Phí thu thêm (thu ngoài)'
       WHEN t.name='order:deposit_offset' THEN 'Khấu trừ cọc (thanh toán phí trả xe)'

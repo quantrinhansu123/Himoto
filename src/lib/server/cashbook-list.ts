@@ -1,4 +1,5 @@
 import 'server-only';
+import {isSystemRevenue} from './access-context';
 import type { Pool } from 'pg';
 import { himotoPool } from './himoto-database';
 import { CASHBOOK_COLUMNS, CASHBOOK_BREAKDOWN_KEYS } from '@/lib/management/cashbook';
@@ -8,7 +9,7 @@ import { renewalReceiptSql } from './contract-receipts';
 import { excludeDemoStores, nonDemoStoreIdSql } from './demo-store';
 
 // Shared with the legacy full-list endpoint so voucher fields keep the same meaning.
-export const CASHBOOK_LIST_SQL = `SELECT t.id, t.created_at, t.type, t.user_id, u.name AS user_name, t.store_id, s.store_name,
+export const CASHBOOK_LIST_SQL = `SELECT t.id, t.created_at, t.type, t.user_id, u.name AS user_name, t.type='out' AND t.name='order:outside_expense' AS is_outside_expense, t.store_id, s.store_name,
   CASE WHEN t.type='out' THEN CASE
       WHEN t.name='order:rental_refund' THEN 'rental_refund_expense'
       WHEN t.name='order:deposit_refund' OR t.name='order:deposit_offset' OR t.name LIKE 'order:complete:%' OR t.name='battery:deposit_refund' THEN 'deposit_refund_expense'
@@ -20,7 +21,7 @@ export const CASHBOOK_LIST_SQL = `SELECT t.id, t.created_at, t.type, t.user_id, 
     WHEN t.name='order:return_repair' THEN 'repair_income'
     WHEN t.name='order:extra' OR t.name='order:outside' THEN 'extra_income'
     ELSE 'other_income' END AS amount_category,
-  CASE WHEN t.name='order:rental_refund' THEN 'Hoàn tiền thuê trả sớm' WHEN t.name='order:return_late' THEN 'Thu phí trả muộn' WHEN t.name='order:return_repair' THEN 'Thu phí sửa chữa' WHEN t.name='battery:rental' THEN 'Thu tiền thuê pin' WHEN t.name='battery:renewal' THEN 'Thu gia hạn pin / sạc' WHEN t.name='battery:deposit' THEN 'Thu cọc thuê pin' WHEN ${renewalReceiptSql()} THEN 'Thu tiền gia hạn' WHEN t.name='order:payment' THEN 'Thanh toán hợp đồng' WHEN t.name='order:extra' THEN 'Phiếu thu thêm hợp đồng' WHEN t.name='order:outside' THEN 'Phí thu thêm (thu ngoài)' WHEN t.name='order:deposit_offset' THEN 'Khấu trừ cọc (thanh toán phí trả xe)' WHEN t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' THEN 'Trả cọc cho khách' WHEN t.name LIKE 'order:deposit%' THEN 'Thu tiền cọc' WHEN t.name LIKE 'order:rental_fees%' THEN 'Thu tiền thuê xe' ELSE t.name END AS reason,
+  CASE WHEN t.name='order:outside_expense' THEN 'Chi ngoài hợp đồng' WHEN t.name='order:rental_refund' THEN 'Hoàn tiền thuê trả sớm' WHEN t.name='order:return_late' THEN 'Thu phí trả muộn' WHEN t.name='order:return_repair' THEN 'Thu phí sửa chữa' WHEN t.name='battery:rental' THEN 'Thu tiền thuê pin' WHEN t.name='battery:renewal' THEN 'Thu gia hạn pin / sạc' WHEN t.name='battery:deposit' THEN 'Thu cọc thuê pin' WHEN ${renewalReceiptSql()} THEN 'Thu tiền gia hạn' WHEN t.name='order:payment' THEN 'Thanh toán hợp đồng' WHEN t.name='order:extra' THEN 'Phiếu thu thêm hợp đồng' WHEN t.name='order:outside' THEN 'Phí thu thêm (thu ngoài)' WHEN t.name='order:deposit_offset' THEN 'Khấu trừ cọc (thanh toán phí trả xe)' WHEN t.name='order:deposit_refund' OR t.name LIKE 'order:complete:%' THEN 'Trả cọc cho khách' WHEN t.name LIKE 'order:deposit%' THEN 'Thu tiền cọc' WHEN t.name LIKE 'order:rental_fees%' THEN 'Thu tiền thuê xe' ELSE t.name END AS reason,
   COALESCE(t."desc", t.note) AS content, t.value AS amount, t.order_id,
   COALESCE(o.contract_number,o.draft_reference,bc.code,'#' || t.order_id::text) AS contract_code,
   CASE WHEN t.payment_method=4 THEN 'Trừ vào cọc'
@@ -103,6 +104,7 @@ export async function listCashbook(params: URLSearchParams, database: Pick<Pool,
   // One statement gives counts and both pages the same snapshot. Only IDs and amounts
   // are materialized; joined details are returned for the requested pages alone.
   const summarySql = `SELECT
+    COALESCE(sum(v.amount) FILTER (WHERE v.is_outside_expense),0) AS outside_expense,
     count(*) FILTER (WHERE v.type IN ('in','addon'))::int AS income_count,
     count(*) FILTER (WHERE v.type='out')::int AS expense_count,
     COALESCE(sum(v.amount) FILTER (WHERE v.type IN ('in','addon')),0) AS income_amount,
@@ -118,7 +120,7 @@ export async function listCashbook(params: URLSearchParams, database: Pick<Pool,
   const incomeSql = pageSql('income', income), expenseSql = pageSql('expense', expense);
   const actorStore = store && store !== 'all' ? ` AND t.store_id=${bind(Number(store))}` : excludeDemoStores(store) ? ` AND ${nonDemoStoreIdSql('t.store_id', store)}` : '';
   const result = await database.query(`WITH vouchers AS NOT MATERIALIZED (${CASHBOOK_LIST_SQL}),
-    matched AS MATERIALIZED (SELECT v.id,v.type,v.amount,v.amount_category FROM vouchers v WHERE ${condition}),
+    matched AS MATERIALIZED (SELECT v.id,v.type,v.amount,v.amount_category,v.is_outside_expense FROM vouchers v WHERE ${condition}),
     summary AS (${summarySql}), income_page AS (${incomeSql}), expense_page AS (${expenseSql}),
     actors AS (SELECT DISTINCT t.user_id AS id,u.name FROM himoto.transactions t JOIN himoto.users u ON u.id=t.user_id
       WHERE t.status='approved' AND t.type IN ('in','addon','out') AND NULLIF(u.name,'') IS NOT NULL${actorStore} ORDER BY u.name,t.user_id)
@@ -130,5 +132,6 @@ export async function listCashbook(params: URLSearchParams, database: Pick<Pool,
   const counts = result.rows[0];
   const page = (kind: 'income' | 'expense', config: typeof income) => ({ rows: counts[`${kind}_rows`], total: counts[`${kind}_count`], amount: Number(counts[`${kind}_amount`]), page: Math.min(config.page, Math.max(1, Math.ceil(counts[`${kind}_count`] / config.pageSize))), pageSize: config.pageSize });
   return { total: counts.total, income: page('income', income), expense: page('expense', expense), actors: counts.actors,
-    breakdown: Object.fromEntries(CASHBOOK_BREAKDOWN_KEYS.map(key => [key, Number(counts[key])])) };
+    breakdown: { ...Object.fromEntries(CASHBOOK_BREAKDOWN_KEYS.map(key => [key, Number(counts[key])])),
+      ...(isSystemRevenue(store) && !actor && Number(counts.outside_expense)>0 ? {outside_expense:Number(counts.outside_expense)} : {}) } };
 }

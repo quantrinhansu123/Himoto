@@ -43,7 +43,7 @@ import { CustomerInternationalFields } from './CustomerInternationalFields';
 import { contractPhotoSlots, contractEvidenceSlots } from '@/lib/management/contract-photos';
 import { normalizeCustomerLookup,validCustomerLookup } from '@/lib/management/contract-document';
 import { photoBaseSlot,nextPhotoInGroup } from '@/lib/management/photo-slot-groups';
-import { RecordPhotoFields } from '@/components/management/RecordPhotoFields';
+import { RecordPhotoFields, SavedRecordPhotos } from '@/components/management/RecordPhotoFields';
 import { CUSTOMER_PHOTO_SLOTS, PendingPhotos, saveRecordPhotos,copyCustomerPhotosToContract } from '@/lib/management/record-photos';
 import { canAdjustIssuedRentalWindow, isAdminAccount } from '@/lib/management/permissions';
 import { usePhotoOcr } from '@/components/management/usePhotoOcr';
@@ -988,6 +988,9 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
             <div className="mg-form-grid mg-contract-grid-three mg-customer-autofill">{customerFields.slice(0, 2).map(customerField)}</div>
             <div className="mg-form-grid mg-contract-grid-three mg-customer-autofill">{customerFields.slice(2).map(item=><Fragment key={item.key}>{customerField(item)}{item.key==='driver_license_number'&&source==='api'&&draft.customer_id&&<div className="mg-field-wide"><RecordPhotoFields entity="contracts" recordId={savedDraft?.id||row?.id} slots={[{key:'driver-license',label:'Giấy phép lái xe'}]} title="Chụp GPLX · Tự điền bằng AI" value={licensePhotos} onChange={setLicensePhotos} disabled={saving} onBusyChange={setProcessingLicense} ocr={customerOcr}/></div>}</Fragment>)}</div>
             {source === 'api' && draft.customer_id && <RecordPhotoFields key={`customer-${draft.customer_id}-${customerPhotosOnContract}-${photoVersion}`} entity={customerPhotosOnContract ? 'contracts' : 'customers'} recordId={customerPhotosOnContract ? savedDraft?.id||row?.id : draft.customer_id} slots={customerPhotoSlots} title={draft.customer.customer_type==='foreign'?'Chụp hộ chiếu · Tự điền bằng AI':'Chụp CCCD · Tự điền bằng AI'} value={customerPhotoValues} onChange={photos=>setCustomerPhotos(Object.fromEntries(Object.entries(photos).map(([slot,file])=>[slot.replace(/^customer-/,'').replace(/^(id-front|id-back|driver-license)/,base=>base.replaceAll('-','_')),file])))} onBusyChange={setProcessingCustomerPhoto} disabled={saving} ocr={customerOcr} />}
+            {source==='api' && draft.customer_id && <SavedRecordPhotos key={`saved-customer-${draft.customer_id}-${photoVersion}`} readOnly compact
+              entity="customers" recordId={draft.customer_id} title="Giấy tờ đã lưu · Tự bổ sung ảnh còn thiếu khi lưu hợp đồng"
+              slots={[...(customerPhotosOnContract?CUSTOMER_PHOTO_SLOTS:[]),{key:'driver_license',label:'Giấy phép lái xe'}]} />}
             <div className="mg-contract-relatives">{draft.relatives.map((relative, index) => <div className="mg-contract-relative" key={index}>
               <strong>Người thân {index + 1}</strong>
               <div className="mg-form-grid mg-contract-grid-three">{(['name', 'relationship', 'phone'] as const).map(key => {

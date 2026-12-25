@@ -665,6 +665,10 @@ function DraftForm({
     staff.data?.rows.find((row) => String(row.id) === d.staff_id)?.name ||
     "";
   const mediaBusy = photos.picking || photos.pickingVideo || photos.reading;
+  const hasCustomerPhotos = !!d.customer_id && photos.photos.some(
+    (row) => /^(customer-id-front|customer-id-back|customer-driver-license|driver-license)(-extra-\d+)?$/.test(row.slot),
+  );
+  const lockCustomerSwitch = Boolean(mediaBusy || hasCustomerPhotos);
   const props = { input, change, disabled, errors };
 
   const footerContent = (
@@ -1273,6 +1277,9 @@ function DraftForm({
 
             {canReadCustomers && (
               <DraftSection title="Tra cứu khách hàng">
+                {hasCustomerPhotos && (
+                  <Text style={{ color: theme.muted }}>Để đổi khách, hãy gỡ ảnh giấy tờ vừa chọn cho khách hiện tại trước.</Text>
+                )}
                 <FormField
                   label={
                     d.reservation
@@ -1281,7 +1288,7 @@ function DraftForm({
                   }
                   placeholder="CCCD, hộ chiếu, SĐT hoặc liên hệ"
                   value={lookup}
-                  editable={!disabled}
+                  editable={!disabled && !lockCustomerSwitch}
                   maxLength={100}
                   autoCapitalize="none"
                   returnKeyType="search"
@@ -1307,7 +1314,7 @@ function DraftForm({
                     icon={<Search size={15} color={theme.text} />}
                     label="Tra cứu"
                     loading={exactCustomer.isFetching}
-                    disabled={disabled || !lookup.trim()}
+                    disabled={disabled || lockCustomerSwitch || !lookup.trim()}
                     onPress={() => {
                       Keyboard.dismiss();
                       const value = lookup.trim();
@@ -1331,7 +1338,7 @@ function DraftForm({
                         />
                       }
                       label="Thêm mới"
-                      disabled={disabled || (!d.store_id && !d.vehicle_store_id)}
+                      disabled={disabled || lockCustomerSwitch || (!d.store_id && !d.vehicle_store_id)}
                       onPress={() => {
                         Keyboard.dismiss();
                         setCustomerCreate(true);
@@ -1343,7 +1350,7 @@ function DraftForm({
                   size="sm"
                   secondary
                   label="Chọn từ danh sách khách hàng"
-                  disabled={disabled}
+                  disabled={disabled || lockCustomerSwitch}
                   onPress={() => {
                     Keyboard.dismiss();
                     setCustomerPicker(true);
@@ -1369,7 +1376,7 @@ function DraftForm({
                       size="sm"
                       secondary
                       label={`${customer.details.name} · ${customer.details.phone || customer.details.id_card || customer.id}${customer.status === "blacklist" || customer.status === "bad_debt" ? " · [CẢNH BÁO NỢ XẤU]" : customer.status === "warning" ? " · [Cần lưu ý]" : ""}`}
-                      disabled={disabled}
+                      disabled={disabled || lockCustomerSwitch}
                       onPress={() => {
                         setInput(chooseDraftCustomer(input, customer));
                         setSelectedCustomerInfo({
@@ -1491,6 +1498,7 @@ function DraftForm({
                     photos={photos}
                     vehicles={d.vehicles}
                     disabled={disabled}
+                    customerId={d.customer_id}
                     mode="license"
                     canOcr={canWriteCustomers || Boolean(session?.user.permissions.includes("contracts.draft"))}
                   />
@@ -1502,6 +1510,7 @@ function DraftForm({
                     photos={photos}
                     vehicles={d.vehicles}
                     disabled={disabled}
+                    customerId={d.customer_id}
                     mode="customer"
                     foreign={d.customer.customer_type === "foreign"}
                     canOcr={canWriteCustomers || Boolean(session?.user.permissions.includes("contracts.draft"))}

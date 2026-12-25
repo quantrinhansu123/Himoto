@@ -1,3 +1,4 @@
+import {rememberDocument} from '@/lib/server/customer-reuse';
 import { withAccessRequest } from '@/lib/server/access-request';
 import { NextRequest, NextResponse } from 'next/server';
 import { himotoPool } from '@/lib/server/himoto-database';
@@ -63,6 +64,7 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
         if (isSavedVideo(details)) savedVideo = details;
       }
       else await writeRecordPhoto(client, target.entity, target.id, raw.slot, request.headers.get('content-type') || '', data!, user.id, prepared);
+      if(target.entity==='contracts')await rememberDocument(client,target.id,raw.slot);
       response = NextResponse.json({ status: 'success' });
     } else {
       await requirePhotoRecord(client, target.entity, target.id, false);

@@ -6,14 +6,12 @@ import type {SessionUser} from './management-session';
 import {withMobileMedia} from './mobile-record-media';
 import {MobileError} from './mobile-session';
 import {idempotentMobileWrite,mobileBody,mobileRequestKey} from './mobile-writes';
-import {copyContractCustomerPhotos} from './contract-customer-photos';
+import {copyContractCustomerPhotos,customerDocumentSources} from './contract-customer-photos';
 import {customerPhotoCopyOperation,isCustomerPhotoCopyReview,isCustomerPhotoCopyReceipt,type MobileCustomerPhotoCopyReview,type MobileCustomerPhotoCopyReceipt} from '../../../shared/mobile-customer-photo-copy';
 import {isMediaRevision} from '../../../shared/mobile-record-media';
 
 type DB=Pick<PoolClient,'query'>;
-const sourcePattern='^(id_front|id_back|driver_license)(-extra-[1-9][0-9]{0,14})?$';
-const targetPattern='^(customer-id-front|customer-id-back|customer-driver-license)(-extra-[1-9][0-9]{0,14})?$';
-const mapped=(slot:string)=>slot.replace(/^id_front/,'customer-id-front').replace(/^id_back/,'customer-id-back').replace(/^driver_license/,'customer-driver-license');
+const targetPattern='^(customer-id-front|customer-id-back|customer-driver-license|driver-license)(-extra-[1-9][0-9]{0,14})?$';
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const target=(id:number)=>({entity:'contracts' as const,id,kind:'rental' as const,referenceId:id});
 const invalid=()=>new MobileError('Chưa xác nhận được phiếu lấy giấy tờ. Giữ mã để đối chiếu.',503,'INVALID_WRITE_RECEIPT');
@@ -27,8 +25,8 @@ async function destinations(db:DB,id:number){return (await db.query('SELECT slot
 async function review(db:DB,id:number,lock=false):Promise<MobileCustomerPhotoCopyReview>{
   const order=await parent(db,id,lock);if(order.deleted_at!=null)throw new MobileError('Hợp đồng đã xóa.',404,'NOT_FOUND');
   const customerId=order.customer_id==null?null:Number(order.customer_id);
-  const sources=customerId===null?[]:(await db.query('SELECT slot,xmin::text AS revision FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2 AND slot ~ $3 ORDER BY slot',['customers',customerId,sourcePattern])).rows;
-  const existing=await destinations(db,id),slots=new Set(existing.map(row=>row.slot)),presentCount=sources.filter(row=>slots.has(mapped(row.slot))).length;
+  const sources=customerId===null?[]:(await db.query(customerDocumentSources,[id,customerId])).rows;
+  const existing=await destinations(db,id),slots=new Set(existing.map(row=>row.slot)),presentCount=sources.filter(row=>slots.has(row.destination)).length;
   const result={id,revision:String(order.revision),customerId,sourceCount:sources.length,presentCount,missingCount:sources.length-presentCount,
     snapshot:hash({id,revision:String(order.revision),customerId,sources,existing}),observedAt:new Date().toISOString()};
   if(!isCustomerPhotoCopyReview(result))throw invalid();return result;

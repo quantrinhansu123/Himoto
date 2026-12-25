@@ -36,7 +36,7 @@ export function parseContractPayment(body: unknown, options:{allowFutureTime?:bo
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.paid_at)) throw new ContractPaymentError('Kiểm tra số tiền nguyên VNĐ, hình thức, tài khoản, ngày giờ và ghi chú thanh toán.');
   const date = new Date(`${input.paid_at}+07:00`);
   if (!Number.isFinite(date.getTime()) || new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 16) !== input.paid_at || (!options.allowFutureTime && date.getTime() > Date.now() + 5 * 60000)) throw new ContractPaymentError('Ngày giờ thu tiền không hợp lệ hoặc nằm trong tương lai.');
-  const renewal = input.purpose === 'renewal', extra = input.purpose === 'extra', deposit=input.purpose==='deposit', rentalRefund=input.purpose==='rental_refund', refund = input.purpose === 'deposit_refund'||rentalRefund;
+  const renewal = input.purpose === 'renewal', extra = input.purpose === 'extra', deposit=input.purpose==='deposit', rentalRefund=input.purpose==='rental_refund', outsideExpense=input.purpose==='outside_expense', refund = input.purpose === 'deposit_refund'||rentalRefund||outsideExpense;
   if (input.purpose !== undefined && !renewal && !extra && !refund&&!deposit) throw new ContractPaymentError('Nghiệp vụ thanh toán không hợp lệ.');
   if ('renewal_version' in input && (input.purpose !== undefined || !Number.isSafeInteger(input.renewal_version) || Number(input.renewal_version) < 2)) throw new ContractPaymentError('Chọn phiên bản gia hạn đã lưu để ghi nhận phiếu thu.');
   if (!renewal && ['item_id', 'item_revision', 'return_at', 'items'].some(key => key in input)) throw new ContractPaymentError('Chỉ truyền xe và ngày hẹn trả khi thu tiền gia hạn.');
@@ -60,7 +60,7 @@ export function parseContractPayment(body: unknown, options:{allowFutureTime?:bo
     if (!validItem(input)) throw new ContractPaymentError('Chọn xe, phiên bản chi tiết xe và ngày hẹn trả mới hợp lệ.');
     return { ...base, purpose: 'renewal', item_id: Number(input.item_id), item_revision: String(input.item_revision), return_at: String(input.return_at) };
   }
-  return { ...base, ...(deposit?{purpose:'deposit' as const}:extra ? { purpose: 'extra' as const } : refund ? { purpose: rentalRefund?'rental_refund' as const:'deposit_refund' as const } : {}), ...('renewal_version' in input ? { renewal_version: Number(input.renewal_version) } : {}) };
+  return { ...base, ...(deposit?{purpose:'deposit' as const}:extra ? { purpose: 'extra' as const } : outsideExpense ? {purpose:'outside_expense' as const} : refund ? { purpose: rentalRefund?'rental_refund' as const:'deposit_refund' as const } : {}), ...('renewal_version' in input ? { renewal_version: Number(input.renewal_version) } : {}) };
 }
 const renewalLines = (input: PaymentInput) => input.items
   ?? (input.item_id ? [{ item_id: input.item_id, item_revision: String(input.item_revision), return_at: String(input.return_at), amount: input.amount }] : []);
@@ -181,7 +181,7 @@ export async function requireContractPaymentSwap(client:Database,id:number,swapI
 export async function recordContractPayment(client: Database, id: number, actorId: number, input: PaymentInput, options?: PaymentReadOptions, validation: {allowFutureTime?:boolean;contractSettlement?:boolean;vehicleReturn?:boolean;batterySwap?:boolean;vehicleSwapId?:number} = {}) {
   input = parseContractPayment(input, validation);
   if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(actorId) || actorId <= 0) throw new ContractPaymentError('Hợp đồng hoặc người thực hiện không hợp lệ.');
-  const renewal = input.purpose === 'renewal', extra = input.purpose === 'extra', deposit=input.purpose==='deposit', rentalRefund=input.purpose==='rental_refund', refund = input.purpose === 'deposit_refund'||rentalRefund;
+  const renewal = input.purpose === 'renewal', extra = input.purpose === 'extra', deposit=input.purpose==='deposit', rentalRefund=input.purpose==='rental_refund', outsideExpense=input.purpose==='outside_expense', refund = input.purpose === 'deposit_refund'||rentalRefund||outsideExpense;
   const actor=dataAccess.getStore();
   const vehicleSwapId=validation.vehicleSwapId;
   if(vehicleSwapId!==undefined){
@@ -218,8 +218,9 @@ export async function recordContractPayment(client: Database, id: number, actorI
   const amount = Number(input.amount);
   const rentalRefundLimit = context.rental_refundable ?? 0;
   if (refund) {
-    if (!canAddExtraReceipt(context.status)) throw new ContractPaymentError('Không trả cọc cho hợp đồng nháp hoặc đã hủy.', 409);
-    if (!rentalRefund && amount > context.deposit_held) throw new ContractPaymentError(`Số tiền trả cọc vượt tiền cọc đang giữ (${context.deposit_held.toLocaleString('vi-VN')} đ).`, 409);
+    if (outsideExpense && actor && (actor.id!==actorId || !hasPermission(actor,'finance.write') || (actor.access_role!=='admin' && !actor.scope_all && actor.store_id!==context.store_id))) throw new ContractPaymentError('Không có quyền lập phiếu chi ngoài tại cơ sở này.',403);
+    if (!canAddExtraReceipt(context.status)) throw new ContractPaymentError('Không lập phiếu chi cho hợp đồng nháp hoặc đã hủy.', 409);
+    if (input.purpose==='deposit_refund' && amount > context.deposit_held) throw new ContractPaymentError(`Số tiền trả cọc vượt tiền cọc đang giữ (${context.deposit_held.toLocaleString('vi-VN')} đ).`, 409);
   } else if(deposit){
     if(!canAddExtraReceipt(context.status)||amount>(context.deposit_remaining??0))throw new ContractPaymentError('Số tiền cọc bổ sung vượt phần cọc còn thiếu theo hợp đồng.',409);
   } else {
@@ -293,10 +294,10 @@ export async function recordContractPayment(client: Database, id: number, actorI
   const transaction = await client.query(`INSERT INTO himoto.transactions
     (order_id,created_at,updated_at,name,type,value,note,status,user_id,store_id,bank_id,cash_id,payment_method,bank_owner_type,object_type,object_id,order_item_id)
     VALUES ($1,$2,now(),$11,$15,$3,$4,'approved',$5,$6,$7,$8,$9,$10,$12,$13,$14) RETURNING id`,
-    [id, `${input.paid_at}:00+07:00`, amount, input.note || (deposit?`Thu cọc hợp đồng_${context.code}`:rentalRefund?`Hoàn tiền thuê trả sớm_${context.code}`:refund ? `Trả cọc hợp đồng_${context.code}` : `Gia hạn hợp đồng_${context.code}`), actorId, context.store_id,
+    [id, `${input.paid_at}:00+07:00`, amount, input.note || (outsideExpense?`Chi ngoài hợp đồng_${context.code}`:deposit?`Thu cọc hợp đồng_${context.code}`:rentalRefund?`Hoàn tiền thuê trả sớm_${context.code}`:refund ? `Trả cọc hợp đồng_${context.code}` : `Gia hạn hợp đồng_${context.code}`), actorId, context.store_id,
       cash ? null : account.id, cash ? account.id : null,
       cash ? 1 : 2, cash ? null : (input.method === 'company_transfer' ? 'company' : 'personal'),
-      renewal ? 'order:renewal' : extra ? 'order:extra' : deposit?'order:deposit':rentalRefund?'order:rental_refund':refund ? DEPOSIT_REFUND_NAME : batterySwap ? 'order:battery_swap' : 'order:payment',
+      renewal ? 'order:renewal' : extra ? 'order:extra' : deposit?'order:deposit':outsideExpense?'order:outside_expense':rentalRefund?'order:rental_refund':refund ? DEPOSIT_REFUND_NAME : batterySwap ? 'order:battery_swap' : 'order:payment',
       vehicleSwapId!==undefined?'vehicle_swap':singleItem?'line_item_id':'order', vehicleSwapId??singleItem??id, singleItem, refund ? 'out' : 'in']);
   const transactionId = Number(transaction.rows[0].id);
   if (rentalRefund && amount > rentalRefundLimit) {
@@ -326,7 +327,7 @@ export async function recordContractPayment(client: Database, id: number, actorI
       AND EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NOT NULL)
       AND NOT EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NULL)`,[id]);
   }
-  if(composer?.lifecycle?.settlement&&(!actor?.cross_store_operation||actor.store_id===context.store_id))await closeResolvedBadDebt(client,id,actorId);
+  if(!outsideExpense&&composer?.lifecycle?.settlement&&(!actor?.cross_store_operation||actor.store_id===context.store_id))await closeResolvedBadDebt(client,id,actorId);
   return { context: await readPaymentContext(client, id, options), transaction_id: transactionId, replayed: false, company_transfer: company };
 }
 

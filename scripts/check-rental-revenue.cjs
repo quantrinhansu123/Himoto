@@ -80,7 +80,7 @@ async function main(){
         UPDATE pg_temp.orders SET customer_id=600,rent_at='2026-10-20T09:00:00+07:00' WHERE id=42;
         UPDATE pg_temp.orders SET customer_id=600,rent_at='2026-10-21T09:00:00+07:00' WHERE id=43`);
       const report=await rentalRevenue(db,'2026-10-21','2026-10-21',23);
-      assert.deepEqual(report.total,{rental:80,renewal:400,late:60,early:0,revenue:540});assert.equal(report.unclassified_amount,70);
+      assert.deepEqual(report.total,{rental:80,renewal:400,late:60,early:0,outside_expense:0,revenue:540});assert.equal(report.unclassified_amount,70);
       assert.equal(report.company_fees,220,'Other company fees contain initial fees 20 + repairs 90 + extras 110; late fees count in revenue once');
       assert(!report.staff.some(row=>row.key==='7'),'PKD never gets renewals or repeat-contract revenue; branch totals retain them');
       assert.equal(report.staff.find(row=>row.key==='8').renewal,300);
