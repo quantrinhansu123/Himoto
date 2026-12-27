@@ -23,6 +23,27 @@ import { MAX_VIDEO_BYTES, normalizeVideoFile } from './video-media';
 export const isVideoSlot = (slot:string) => /-video-[1-3]$/.test(slot);
 export interface CloudUploadReceipt { public_id: string; version: number; signature: string; resource_type?: 'video' }
 const uploads = new WeakMap<File, { id: string; promise: Promise<CloudUploadReceipt> }>();
+// Session-scoped SHA-256 content dedup avoids re-uploading identical bytes if re-selected.
+const contentReceipts = new Map<string, CloudUploadReceipt>();
+async function fileSha256(file: File): Promise<string | null> {
+  try {
+    if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+function rememberContentReceipt(hash: string | null, receipt: CloudUploadReceipt) {
+  if (!hash) return;
+  if (contentReceipts.has(hash)) contentReceipts.delete(hash);
+  contentReceipts.set(hash, receipt);
+  while (contentReceipts.size > 120) {
+    const oldest = contentReceipts.keys().next().value;
+    if (!oldest) break;
+    contentReceipts.delete(oldest);
+  }
+}
 // Bind draft operations to the actual File, never a slot that a user can replace.
 const draftIds=new WeakMap<File,string>();
 const draftCleanup=new WeakMap<File,()=>Promise<void>>();
@@ -73,8 +94,15 @@ export function uploadRecordPhoto(file: File, retry = false, progress?: VideoPro
     message:transferLabel(sample),percent:Math.floor(100*sample.loaded/sample.total)
   });
   const upload = async () => {
+    const contentHash = !video && !retry ? await fileSha256(file) : null;
+    if (contentHash) {
+      const existing = contentReceipts.get(contentHash);
+      if (existing) return existing;
+    }
     if (!video && cachedCloudFlyPhotoProvider) {
-      return postCloudFlyImage(file, id, report);
+      const receipt = await postCloudFlyImage(file, id, report);
+      rememberContentReceipt(contentHash, receipt);
+      return receipt;
     }
     if(!video)progress?.({message:'Đang kết nối kho ảnh'});
     const waiting=!video && progress ? setTimeout(()=>progress({message:'Kho ảnh phản hồi chậm. Kiểm tra kết nối mạng.'}),8000) : null;
@@ -86,7 +114,9 @@ export function uploadRecordPhoto(file: File, retry = false, progress?: VideoPro
     const settings = envelope.data;
     if (!video && settings?.provider === 'cloudfly') {
       cachedCloudFlyPhotoProvider = true;
-      return postCloudFlyImage(file, id, report);
+      const receipt = await postCloudFlyImage(file, id, report);
+      rememberContentReceipt(contentHash, receipt);
+      return receipt;
     }
     if (!/^[a-z0-9_-]+$/i.test(settings?.cloud_name || '') || !settings.api_key || !settings.signature || !settings.params) throw new Error('Cấu hình tải ảnh chưa hợp lệ.');
     const body = new FormData(); body.append('file', file);

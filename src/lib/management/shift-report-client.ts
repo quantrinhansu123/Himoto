@@ -1,4 +1,5 @@
 import { withRequestDeadline } from '@/lib/request-deadline';
+import { slowUplink } from '../../../shared/photo-transfer';
 import { prepareRecordPhoto,uploadRecordMedia,type MediaUploadReceipt } from './record-photos';
 import { VideoValidationError } from './video-media';
 import type { ShiftMedia } from './shift-audits';
@@ -47,7 +48,13 @@ export async function uploadShiftEvidence(
       }
     }
   }else{
-    if(!item.prepared){onProgress?.('Đang chuẩn bị ảnh…');item.prepared=await prepareRecordPhoto(item.file, { maxEdge: 1600, quality: 0.82 });}
+    if(!item.prepared){
+      onProgress?.('Đang chuẩn bị ảnh…');
+      const scene=item.slot==='vehicles'||item.slot==='door';
+      item.prepared=await prepareRecordPhoto(item.file, scene
+        ? (slowUplink()?{maxEdge:1200,quality:0.72,targetBytes:280*1024}:{maxEdge:1440,quality:0.76,targetBytes:400*1024})
+        : { maxEdge: 1600, quality: 0.82 });
+    }
   }
   onProgress?.('Đang tải tệp lên máy chủ…');
   const url=`/api/auth/shift-reports/${id}/media/${item.key}`;

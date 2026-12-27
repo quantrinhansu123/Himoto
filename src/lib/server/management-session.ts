@@ -42,6 +42,12 @@ export function contractPhotoDraftKey(request:NextRequest,contract:number) {
   if(!token || !verifySession(token))return undefined;
   return createHmac('sha256',sessionKey()).update(`himoto:photo-draft:v1:${contract}:${token}`).digest('hex');
 }
+export function recordPhotoDraftKey(request:NextRequest,entity:'contracts'|'customers'|'vehicles',id:number) {
+  if(entity==='contracts')return contractPhotoDraftKey(request,id);
+  const token=request.cookies.get(SESSION_COOKIE)?.value;
+  if(!token || !verifySession(token))return undefined;
+  return createHmac('sha256',sessionKey()).update(`himoto:photo-draft:v1:${entity}:${id}:${token}`).digest('hex');
+}
 
 export function signSession(id: number, key = sessionKey(), now = Date.now(),passwordVersion=0) {
   const body = Buffer.from(JSON.stringify({ id, expires: now + SESSION_SECONDS * 1000,...(passwordVersion?{password_version:passwordVersion}:{}) })).toString('base64url');

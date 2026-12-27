@@ -2,6 +2,7 @@ import {
   QueryClient,
   QueryClientProvider,
   focusManager,
+  onlineManager,
 } from "@tanstack/react-query";
 import {
   createContext,
@@ -37,6 +38,7 @@ import { offlineAccessGuard } from '@/lib/offline-auth';
 import { biometricLock } from '@/lib/biometric-lock';
 import { cachedMobileSession } from '@/lib/session-bootstrap';
 import { restoreLookupQueries, persistLookupQueries } from '@/lib/query-persistence';
+import { activeWork } from '@/lib/active-work';
 import { Image } from 'expo-image';
 installDraftWorkLedgerGuard(pendingWrites);
 
@@ -65,7 +67,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             networkMode: 'always',
             staleTime: 60000,
             gcTime: 600000,
-            refetchOnWindowFocus: true,
+            refetchOnWindowFocus: false,
             retry: (count, error) =>
               count < 1 &&
               error instanceof ApiError &&
@@ -106,8 +108,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, [origin.value, queryClient]);
   useEffect(() => () => { stopPersistence.current?.(); }, []);
   const expire = useCallback(
-    (token?: string) => {
+    (token?: string, reason?: string) => {
       if (token && currentSession.current?.token !== token) return;
+      if (reason) activeWork.setSessionExpiredNotice(reason);
       const previous = currentSession.current;
       lookupScope.current = null;
       stopPersistence.current?.();
@@ -201,13 +204,18 @@ export function SessionProvider({ children }: PropsWithChildren) {
         offlineStatus.update({ connected: true, verifying: false });
         if (recovering) {
           const cacheEpoch = offlineStatus.get().cacheEpoch;
-          void queryClient.refetchQueries({type:'active',stale:true}, {cancelRefetch:false}).then(() => {
-            if (cacheEpoch === offlineStatus.get().cacheEpoch && offlineStatus.get().connected) offlineStatus.update({ cachedAt: null });
-          });
+          // Prioritize active uploads/forms before revalidating stale background queries.
+          const delayMs = activeWork.isBusy() ? 2500 : 400;
+          setTimeout(() => {
+            if (cacheEpoch !== offlineStatus.get().cacheEpoch || !offlineStatus.get().connected) return;
+            void queryClient.refetchQueries({type:'active',stale:true}, {cancelRefetch:false}).then(() => {
+              if (cacheEpoch === offlineStatus.get().cacheEpoch && offlineStatus.get().connected) offlineStatus.update({ cachedAt: null });
+            });
+          }, delayMs);
         }
       } catch (error) {
         if (current !== generation.current) return;
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) expire();
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) expire(undefined, 'Phiên đăng nhập đã hết hạn hoặc thay đổi. Các bản nháp và ảnh chờ lưu trên máy vẫn được giữ an toàn — đăng nhập lại để tiếp tục.');
         else if (error instanceof ApiError && (error.status === 0 || error.status >= 500) && stored?.user && stored.verifiedAt && Date.now() - stored.verifiedAt < OFFLINE_TTL) {
           const previous = currentSession.current;
           const restored: MobileSession = { user: stored.user, expiresAt: stored.expiresAt,
@@ -242,6 +250,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     const update = (state: Network.NetworkState) => {
       if (!alive || state.isConnected === undefined) return;
       const connected = state.isConnected && state.isInternetReachable !== false;
+      onlineManager.setOnline(connected);
       setReturnNetwork(connected ? String(state.type).toLowerCase() : 'offline');
       if (last === connected) return;
       const reconnect = last === false || !offlineStatus.get().connected;
@@ -254,7 +263,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         if (currentSession.current && !offlineStatus.get().verifying && AppState.currentState === 'active') {
           void restoreRef.current(true);
         } else if (!currentSession.current) offlineStatus.update({connected:true});
-      }, 1200);
+      }, 1500);
     };
     void Network.getNetworkStateAsync().then(state=>{ if (last===undefined) update(state); }).catch(() => {});
     const subscription = Network.addNetworkStateListener(update);
@@ -264,7 +273,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
     if (Platform.OS === "web") return;
     const subscription = AppState.addEventListener("change", (state) => {
       focusManager.setFocused(state === "active");
-      if (state === "active" && currentSession.current && (!offlineStatus.get().connected || Date.now() - lastVerified.current >= 30_000))
+      // Avoid hammering /session on quick camera/Zalo app switches; verify only if offline or >5 minutes elapsed.
+      if (state === "active" && currentSession.current && (!offlineStatus.get().connected || Date.now() - lastVerified.current >= 5 * 60_000))
         void restoreRef.current(true);
     });
     return () => subscription.remove();
@@ -289,39 +299,35 @@ export function SessionProvider({ children }: PropsWithChildren) {
     void registerOfflineBackground().catch(() => offlineStatus.update({ error: 'Chưa bật được đồng bộ nền. App vẫn đồng bộ khi đang mở.' }));
     const sync = async () => {
       if (!alive || inFlight || AppState.currentState !== 'active' || offlineStatus.get().verifying) return;
-      if (!offlineStatus.get().connected) {
-        inFlight = true;
-        try {
-          if (currentSession.current) await restoreRef.current(true);
-        } catch {
-          // Still offline, retry on next interval
-        } finally {
-          inFlight = false;
-        }
-        return;
-      }
+      // Do not poll /session every 10s while offline; rely on Network listener and foreground resume.
+      if (!offlineStatus.get().connected) return;
       inFlight = true;
       const before = offlineStatus.get().revision;
       try {
+        let ranOutbox = false;
         if (await offlineStore.hasPendingWrites()) {
           const rows = await offlineStore.listActor(origin.value, session.user.id);
-          if (rows.some(row => row.state === 'queued' || row.state === 'sending')) await syncOffline(origin.value);
+          if (rows.some(row => row.state === 'queued' || row.state === 'sending')) {
+            ranOutbox = true;
+            await syncOffline(origin.value);
+          }
         }
-        if (alive && currentSession.current?.token === session.token) {
-          if (offlineStatus.get().revision !== before) void queryClient.invalidateQueries({type:'active'}, {cancelRefetch:false});
-          if (offlineStatus.get().revision !== before || Date.now() - lastVerified.current > 5 * 60_000) await restoreRef.current(true);
+        if (alive && currentSession.current?.token === session.token && offlineStatus.get().revision !== before) {
+          lastVerified.current = Date.now();
+          void queryClient.invalidateQueries({type:'active'}, {cancelRefetch:false});
+          if (!ranOutbox) await restoreRef.current(true);
         }
       } finally { inFlight = false; }
     };
     void sync();
-    const timer = setInterval(() => { void sync(); }, 10000);
+    const timer = setInterval(() => { void sync(); }, 30000);
     const unsubscribe = offlineStatus.subscribe(() => {
       if (offlineStatus.get().connected) void sync();
     });
     return () => { alive = false; clearInterval(timer); unsubscribe(); };
   }, [session, offlineStore, origin.value, queryClient]);
   useEffect(
-    () => api?.onSessionExpired(() => expire(session?.token)),
+    () => api?.onSessionExpired(() => expire(session?.token, 'Phiên đăng nhập đã hết hạn. Các bản nháp và ảnh chờ lưu trên máy vẫn được giữ — đăng nhập lại để tiếp tục.')),
     [api, expire, session?.token],
   );
   const login = useCallback(

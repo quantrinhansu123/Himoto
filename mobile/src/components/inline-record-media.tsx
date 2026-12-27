@@ -42,7 +42,8 @@ import { toast } from "./toast";
 import { CollapsibleList } from "./collapsible-list";
 
 import { offlineScopeKey } from '@/lib/offline-policy';
-import { openReturnPhotos, verifiedReturnPhoto, type ReturnPhotoStore } from '@/lib/return-photo-store';
+import { activeWork } from '@/lib/active-work';
+import { openTransactionPhotos, verifiedReturnPhoto, type ReturnPhotoStore } from '@/lib/return-photo-store';
 import { PhotoProgress } from './photo-progress';
 import { slowUplink, type TransferSample } from '../../../shared/photo-transfer';
 
@@ -164,9 +165,9 @@ export function InlineRecordMedia({
 
   const returnMedia = target.kind === "return" && !slotFilter;
   const contractTransaction = returnMedia && !defaultCollapsed || renewalTransaction || swapTransaction || rentalTransaction;
-  const persistReturn = returnMedia && contractTransaction && !readOnly && Platform.OS !== 'web';
-  const photoScope = persistReturn && api && session?.sessionId
-    ? JSON.stringify([offlineScopeKey({origin:api.origin,user:session.user}),session.sessionId,target.id,target.referenceId]) : '';
+  const persistTransaction = contractTransaction && target.entity === "contracts" && (target.kind === "return" || target.kind === "rental" || target.kind === "swap" || target.kind === "renewal") && !readOnly && Platform.OS !== 'web';
+  const photoScope = persistTransaction && api && session?.sessionId
+    ? JSON.stringify([offlineScopeKey({origin:api.origin,user:session.user}),session.sessionId,target.kind,target.id,target.referenceId]) : '';
   const storeRef = useRef<ReturnPhotoStore | null>(null);
   const [restoredScope, setRestoredScope] = useState('');
   const [storeIssue, setStoreIssue] = useState('');
@@ -180,6 +181,10 @@ export function InlineRecordMedia({
     onBusyChange?.(Boolean(busySlot) || deleting || !onPendingChange && (pending.length > 0 || restoringPhotos));
     onPendingChange?.(restoringPhotos || pending.length > 0);
   }, [busySlot, deleting, restoringPhotos, pending.length, onBusyChange, onPendingChange]);
+  useEffect(() => {
+    if (!busySlot && !deleting) return;
+    return activeWork.enterUpload();
+  }, [busySlot, deleting]);
 
   const query = useQuery({
     queryKey: [
@@ -203,18 +208,18 @@ export function InlineRecordMedia({
         slots: detailPhotoSlots ?? loaded[0].slots, rows: loaded.flatMap(row => row.rows) };
     },
     enabled: Boolean(api && session && (!detailPhotoSlots || detailPhotoSlots.length)),
-    staleTime: 0,
-    gcTime: 0,
+    staleTime: 30_000,
+    gcTime: 300_000,
   });
 
   const canRestore = !!query.data?.target && query.data.target.canWrite !== false;
-  const { id: orderId, referenceId: itemId } = target;
+  const { id: orderId, referenceId: itemId, kind: mediaKind } = target;
   useEffect(() => {
     if (!photoScope || !canRestore || (restoredScope===photoScope && !restoreFailed)) return;
     let active = true;
     void (async () => {
       try {
-        const store = await openReturnPhotos(photoScope, {entity:'contracts',kind:'return',id:orderId,referenceId:itemId});
+        const store = await openTransactionPhotos(photoScope, {entity:'contracts',kind:mediaKind,id:orderId,referenceId:itemId});
         if (!active) return;
         storeRef.current = store;
         const rows = await store.restore();
@@ -232,7 +237,7 @@ export function InlineRecordMedia({
       }
     })();
     return () => { active = false; };
-  }, [photoScope,canRestore,orderId,itemId,retryOpen,restoredScope,restoreFailed]);
+  }, [photoScope,canRestore,orderId,itemId,mediaKind,retryOpen,restoredScope,restoreFailed]);
   const canWrite = Boolean(query.data) && !readOnly && query.data?.target.canWrite !== false;
 
   const groupedSlots = useMemo(() => {
@@ -398,8 +403,8 @@ export function InlineRecordMedia({
         } finally {
           photo.dispose();
         }
-      },{limit:100,budget:returnMedia && group==='vehicle' && (!baseSlot || /^return-\d+-\d+$/.test(baseSlot.slot))
-        ? (slowUplink()?280:400)*1024 : slowUplink() && group==='vehicle' && !returnMedia ? 512*1024 : 2*1024*1024,preparing:(index,total)=>{
+      },{limit:100,budget:group==='vehicle' && (!baseSlot || /^(?:rental|handover|return-\d+|vehicle-swap-\d+)-\d+$/.test(baseSlot.slot))
+        ? (slowUplink()?280:400)*1024 : 2*1024*1024,preparing:(index,total)=>{
         if(alive.current && !controller.signal.aborted && (deferred || index===0)){
           setMeter({done:index,total});
           setStatusText(`Đang chuẩn bị ảnh ${index+1}/${total}…`);
@@ -597,9 +602,9 @@ export function InlineRecordMedia({
           item.bound ??= photoTarget(item.slot);
           if (!item.bound) throw Error('Chưa đối chiếu được ô ảnh. Làm mới trước khi lưu lại.');
           // Lost acknowledgements are resolved by the original request, never by slot alone.
-          let proof = item.attempted && returnMedia ? (await api.mediaReceipt(item.key)).receipt : null;
+          let proof = item.attempted ? (await api.mediaReceipt(item.key)).receipt : null;
           if (!proof) {
-            if (returnMedia && (item.bound.snapshot!==savedTarget.snapshot || item.bound.revision!==savedTarget.revision ||
+            if ((returnMedia || item.durable) && (item.bound.snapshot!==savedTarget.snapshot || item.bound.revision!==savedTarget.revision ||
                 item.bound.referenceRevision!==savedTarget.referenceRevision)) throw Error('Hồ sơ đã thay đổi. Kiểm tra lại ảnh đang chờ trước khi tiếp tục.');
             const bytes = await item.file.bytes();
             if (!alive.current || controller.signal.aborted) return;
@@ -616,8 +621,8 @@ export function InlineRecordMedia({
               }
             }, item.detectQr);
           }
-          if (returnMedia && (!session || !verifiedReturnPhoto(item,proof,session.user.id))) {
-            throw Error('Ảnh hoặc lượt trả đã thay đổi. Đối chiếu lại hồ sơ trước khi bỏ tệp đang chờ.');
+          if ((returnMedia || item.durable) && (!session || !verifiedReturnPhoto(item,proof,session.user.id))) {
+            throw Error('Ảnh hoặc hồ sơ đã thay đổi. Đối chiếu lại hồ sơ trước khi bỏ tệp đang chờ.');
           }
           if(proof.slot===refundSlot) hasRefundQr=true;
           if(item.durable) await storeRef.current!.remove(item.key);
@@ -651,7 +656,7 @@ export function InlineRecordMedia({
           }
         }
       };
-      const parallel = returnMedia && items.length>1 && items.every(item=>item.kind==='image' && item.group==='vehicle');
+      const parallel = items.length>1 && items.every(item=>item.kind==='image');
       await Promise.all(parallel ? [worker(false),worker(true)] : [worker(false)]);
       if (failed) throw failed;
       if (alive.current && saved === items.length) {

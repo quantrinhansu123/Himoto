@@ -25,9 +25,8 @@ function Dashboard(){
   const[today,setToday]=useState(vietnamDate),[from,setFrom]=useState(()=>`${vietnamDate().slice(0,7)}-01`),[to,setTo]=useState(vietnamDate),[filtersOpen,setFiltersOpen]=useState(false);
   const validRange=Boolean(from&&to&&from<=to&&from<=today&&to<=today);
   const periodDays=validRange?Math.round((Date.parse(`${to}T00:00:00Z`)-Date.parse(`${from}T00:00:00Z`))/86_400_000)+1:0;
-  const filters=new URLSearchParams({from,to,store_id:store}).toString(),query=useQuery({queryKey:['dashboard',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,session!.user.scopeAllRevenue,session!.user.allStoresRead,filters],queryFn:({signal})=>api!.dashboard(filters,signal),enabled:validRange,retry:false});
-  const refetch=query.refetch;
-  useFocusEffect(useCallback(()=>{setToday(vietnamDate());if(validRange)void refetch();},[refetch,validRange]));
+  const filters=new URLSearchParams({from,to,store_id:store}).toString(),query=useQuery({queryKey:['dashboard',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,session!.user.scopeAllRevenue,session!.user.allStoresRead,filters],queryFn:({signal})=>api!.dashboard(filters,signal),enabled:validRange,staleTime:60_000,retry:false});
+  useFocusEffect(useCallback(()=>{const current=vietnamDate();if(current!==today)setToday(current);},[today]));
   const active=DASHBOARD_PRESETS.find(p=>{const[a,b]=dashboardPeriod(p.id,today);return a===from&&b===to;})?.id||'custom';
   const storeName=store==='all'?'Tất cả cơ sở':(workspace.data?.stores||[]).find(s=>String(s.id)===store)?.name||'Cơ sở được phân công';
   const pullRefresh=usePullToRefresh(()=>query.refetch());

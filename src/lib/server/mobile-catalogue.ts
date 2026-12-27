@@ -314,30 +314,41 @@ export async function readMobileRecord(
   if (!/^[1-9]\d{0,14}$/.test(id))
     throw new MobileError("Mã hồ sơ không hợp lệ.");
   return scope(user, kind, async () => {
-    let row: ManagementRow | undefined;
-    if (kind === "contracts") {
-      const data = await readManagementTable(
-        himotoPool,
-        kind,
-        new URLSearchParams({ filter_id: id, size: "1" }),
-      );
-      row = data.rows[0];
-    } else {
-      const result = await himotoPool.query(
-        kind === "vehicles"
-          ? `${vehicleHydrateSql()} AND v.deleted_at IS NULL AND COALESCE(v.current_store_id,v.store_id)>0`
-          : customerPageSql(" AND c.id=$1"),
-        [kind === "vehicles" ? [Number(id)] : Number(id)],
-      );
-      row = result.rows[0] ? mapApiRow(kind, result.rows[0]) : undefined;
+    const client = await himotoPool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await client.query("SET LOCAL statement_timeout='20s'");
+      let row: ManagementRow | undefined;
+      if (kind === "contracts") {
+        const data = await readManagementTable(
+          client,
+          kind,
+          new URLSearchParams({ filter_id: id, size: "1" }),
+        );
+        row = data.rows[0];
+      } else {
+        const result = await client.query(
+          kind === "vehicles"
+            ? `${vehicleHydrateSql()} AND v.deleted_at IS NULL AND COALESCE(v.current_store_id,v.store_id)>0`
+            : customerPageSql(" AND c.id=$1"),
+          [kind === "vehicles" ? [Number(id)] : Number(id)],
+        );
+        row = result.rows[0] ? mapApiRow(kind, result.rows[0]) : undefined;
+      }
+      await client.query("COMMIT");
+      if (!row)
+        throw new MobileError(
+          "Hồ sơ không tồn tại hoặc ngoài phạm vi truy cập.",
+          404,
+          "NOT_FOUND",
+        );
+      return mobileRecord(kind, row, user);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
-    if (!row)
-      throw new MobileError(
-        "Hồ sơ không tồn tại hoặc ngoài phạm vi truy cập.",
-        404,
-        "NOT_FOUND",
-      );
-    return mobileRecord(kind, row, user);
   });
 }
 export async function readMobileWorkspace(

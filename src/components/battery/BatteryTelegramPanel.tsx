@@ -11,6 +11,7 @@ export function BatteryTelegramPanel({ batteryId, requestId, onEdit }: { battery
   const [busy, setBusy] = useState(false);
   const [photosPending,setPhotosPending]=useState(false);
   const sending = useRef(false);
+  const pollCount = useRef(0);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
       const value = await batteryTelegramRequest(batteryId, requestId, false, signal);
@@ -20,16 +21,29 @@ export function BatteryTelegramPanel({ batteryId, requestId, onEdit }: { battery
     }
   }, [batteryId, requestId]);
   useEffect(() => {
+    pollCount.current = 0;
     const controller = new AbortController();
     void refresh(controller.signal);
     return () => controller.abort();
   }, [refresh]);
+  const activeStatus = data && ['pending', 'sending'].includes(data.status || '') ? data.status : '';
   useEffect(() => {
-    if (!data || !['pending', 'sending'].includes(data.status || '')) return;
+    if (!activeStatus) { pollCount.current = 0; return; }
+    if (pollCount.current >= 24) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => void refresh(controller.signal), 3000);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [data, refresh]);
+    let waiting = false;
+    const resume = () => {
+      if (waiting && document.visibilityState === 'visible') {
+        waiting = false;
+        void refresh(controller.signal);
+      }
+    };
+    document.addEventListener('visibilitychange', resume);
+    const delay = pollCount.current < 3 ? 4000 : pollCount.current < 7 ? 8000 : 15000;
+    pollCount.current += 1;
+    const timer = setTimeout(() => { waiting = true; resume(); }, delay);
+    return () => { document.removeEventListener('visibilitychange', resume); clearTimeout(timer); controller.abort(); };
+  }, [activeStatus, data, refresh]);
   return <section className="mg-contract-telegram">
     <BatteryPhotoFields id={batteryId} eventKey={requestId} onChanged={()=>{void refresh();}} onPendingChange={setPhotosPending}/>
     <p>Kiểm tra đúng giao dịch thuê, gia hạn hoặc trả pin / sạc và nơi nhận rồi bấm gửi Telegram. Có thể mở lại từ Lịch sử.</p>

@@ -318,7 +318,7 @@ export function useContractPhotos({
         await ensurePersistent();
         if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đã xử lý ${index+1}/${total} ảnh`,done:index+1,total});
       }, {
-        limit:100,budget:slowUplink() && vehicleOnly ? 512*1024 : 2*1024*1024,
+        limit:100,budget:vehicleOnly ? (slowUplink()?280:400)*1024 : 2*1024*1024,
         preparing:(index,total)=>{
           if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đang xử lý ảnh ${index+1}/${total}`,done:index,total});
         },
@@ -391,7 +391,7 @@ export function useContractPhotos({
         await ensurePersistent();
         if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đã xử lý ${index+1}/${total} ảnh`,done:index+1,total});
       }, {
-        limit:100,budget:slowUplink() && vehicleOnly ? 512*1024 : 2*1024*1024,
+        limit:100,budget:vehicleOnly ? (slowUplink()?280:400)*1024 : 2*1024*1024,
         preparing:(index,total)=>{
           if(alive.current&&at===token.current)setPickStage({phase:'prepare',label:`Đang xử lý ảnh ${index+1}/${total}`,done:index,total});
         },

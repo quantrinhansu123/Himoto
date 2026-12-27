@@ -115,7 +115,9 @@ export async function saveBatteryTelegram(db: Database, batteryId: number, reque
   }
   await db.query(`INSERT INTO himoto.management_contract_notifications(id,order_id,store_id,event_key,root_event_key,event_type,payload,delivery_mode,status,battery_contract_id)
     VALUES ($1,NULL,$2,$3,$7,$6,$4,'manual','pending',$5)
-    ON CONFLICT(event_key) DO UPDATE SET status='pending',error_code=NULL,store_id=EXCLUDED.store_id,payload=EXCLUDED.payload,battery_contract_id=EXCLUDED.battery_contract_id
+    ON CONFLICT(event_key) DO UPDATE SET status='pending',
+      error_code=CASE WHEN COALESCE(jsonb_array_length(management_contract_notifications.message_ids),0)>0 THEN 'DELIVERY_CONTINUE' ELSE NULL END,
+      store_id=EXCLUDED.store_id,payload=EXCLUDED.payload,battery_contract_id=EXCLUDED.battery_contract_id
       WHERE management_contract_notifications.status IN ('failed','awaiting_config')`,
   [randomUUID(), read.store_id, read.key, JSON.stringify(read.payload), batteryId, read.kind,read.root]);
   return (await readBatteryTelegram(db, batteryId, requestId, user)).state;

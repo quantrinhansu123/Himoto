@@ -154,7 +154,7 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
         ...(row.rental_type === 'ownership'&&!(source==='api'&&row.status!=='draft') ? [['Thời hạn sở hữu',optionLabel(MANAGEMENT_CONFIG.contracts,'ownership_term_months',String(row.ownership_term_months || 'custom'))] as [string,string]] : []),
         ['Ngày ký hợp đồng', date(draft.signed_on)], ['Ngày tạo / nhập hợp đồng', date(draft.created_on || String(row.created_at || ''))],
         ['Nguồn khách', text(draft.customer_source)], ['Liên kết nguồn khách', text(draft.customer_source_url)],
-      ])}{source==='api'&&row.status!=='draft'&&requiresOwnershipApproval(row.rental_type)&&<OwnershipTermsSummary id={row.id} revision={row.draft_revision}/>}</>)}
+      ])}{section==='contract'&&source==='api'&&row.status!=='draft'&&requiresOwnershipApproval(row.rental_type)&&<OwnershipTermsSummary id={row.id} revision={row.draft_revision}/>}</>)}
       {panel('customer', 'Thông tin khách hàng (Bên B)', fields([
         ['Cửa hàng xe', text(dataset?.stores.find(store => String(store.id) === contractStaffStoreId(draft))?.name)],
         ['Cơ sở nguồn khách / doanh thu', text(store?.name || row.store_name)], ['Đại diện ủy quyền Bên A (Nhân viên làm hợp đồng)', text(draft.staff_name || representative?.name || row.staff_name)],
@@ -209,7 +209,7 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
           {historyState(!history?.cashflow.length, 'Chưa có phiếu thu / chi nào cho hợp đồng này.')}
           {!historyError && history && history.cashflow.length > 0 && <CashflowColumns items={history.cashflow}/>}
         </section>}
-        {source === 'api' && <SavedRecordPhotos entity="contracts" recordId={row.id} slots={contractEvidenceSlots('rental')} title="Ảnh hợp đồng đã ký & bill chuyển khoản" />}
+        {section==='payment'&&source === 'api' && <SavedRecordPhotos entity="contracts" recordId={row.id} slots={contractEvidenceSlots('rental')} title="Ảnh hợp đồng đã ký & bill chuyển khoản" />}
       </>)}
       {panel('battery', 'Hợp đồng pin / sạc liên kết', section === 'battery' && (source === 'api' && row.status !== 'draft'
         ? <ContractBatteryLinks orderId={row.id} onCreate={canRentBattery ? onBatteryRent : undefined} />
@@ -220,7 +220,7 @@ export function ContractDetail({ row, onClose, onQr,onReminder,onPrint,onEditDra
           ['Người ký Bên A (Himoto)', text(draft.staff_name || representative?.name || row.staff_name)], ['Người ký Bên B (Khách thuê)', text(draft.customer.name)],
           ['Ghi chú hợp đồng', text(row.notes)], ['Cảnh báo', text(draft.customer.warning_note)],
         ])}
-        {source === 'api' && <SavedRecordPhotos entity="contracts" recordId={row.id} slots={contractEvidenceSlots('rental')} title="Ảnh hợp đồng đã ký & bill chuyển khoản" />}
+        {section==='signing'&&source === 'api' && <SavedRecordPhotos entity="contracts" recordId={row.id} slots={contractEvidenceSlots('rental')} title="Ảnh hợp đồng đã ký & bill chuyển khoản" />}
       </>)}
       {panel('changes', 'Danh sách chỉnh sửa hợp đồng', <>
         <div className="mg-contract-history-toolbar"><p>Ghi nhận tạo hợp đồng, gia hạn, thu thêm, đổi xe và trả xe.</p>{refreshButton}</div>

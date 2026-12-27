@@ -36,7 +36,8 @@ export async function preparePhoto(source: string, signal?: AbortSignal, budget 
     cancelled(signal);
     if (![image.width, image.height].every(value => Number.isInteger(value) && value > 0 && value <= MAX_EDGE))
       throw new Error("Không chuẩn bị được kích thước ảnh an toàn. Chụp hoặc chọn ảnh khác.");
-    for (const compress of [budget===400*1024 ? 0.76 : 0.78, 0.65, 0.52]) {
+    const qualities = budget === 280 * 1024 ? [0.72, 0.62, 0.52] : budget === 400 * 1024 ? [0.76, 0.65, 0.52] : [0.78, 0.65, 0.52];
+    for (const compress of qualities) {
       cancelled(signal);
       const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress, base64: false });
       // Only the new output in Expo's cache belongs to this operation.

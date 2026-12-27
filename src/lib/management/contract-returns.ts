@@ -38,8 +38,8 @@ export function loadContractReturnableItems(orderId: number, signal?: AbortSigna
 export function returnContractItem(input: ReturnInput) {
   return returnRequest<ReturnResult>('/api/auth/returns', input);
 }
-export function returnContractItems(items: ReturnInput[],settlements?:ReturnSettlement[]) {
-  return returnRequest<ReturnResult[]>('/api/auth/returns', { items,...(settlements?.length?{settlements}:{}) });
+export function returnContractItems(items: ReturnInput[],settlements?:ReturnSettlement[],requestId?:string) {
+  return returnRequest<ReturnResult[]>('/api/auth/returns', { items,...(settlements?.length?{settlements}:{}),...(requestId?{request_id:requestId}:{}) });
 }
 export function changeContractVehicle(input: { item_id: number; item_revision: string; vehicle_id: number }) {
   return returnRequest<{ item_id: number; order_id: number; swap_id: number; old_license: string; new_license: string }>('/api/auth/returns/vehicle', input);

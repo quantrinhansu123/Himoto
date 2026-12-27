@@ -211,6 +211,11 @@ export async function mobileShiftStockPhotos(request: NextRequest, user: Session
         : 'AI chưa đọc rõ biển số. Chụp cận cảnh một biển số, giữ ảnh sáng và rõ nét.', 422);
     }
     let triggerAlertPush = false;
+    // Upload validated stock photos to CloudFly BEFORE acquiring the report FOR UPDATE lock.
+    const preIds = photos ? photos.map(() => randomUUID()) : [];
+    const preUploads = photos && cloudflyPhotosEnabled()
+      ? await Promise.all(photos.map((photo, index) => storeObjectPhoto(photo, MIME, user.id, preIds[index])))
+      : [];
     const saved = await stockTransaction(user, false, async client => {
         const replay = await readReceipt(client);
         if (replay) return replay;
@@ -229,10 +234,8 @@ export async function mobileShiftStockPhotos(request: NextRequest, user: Session
           }
           const branch = await readBranchCoords(client, store);
           const [vehicleGpsInfo] = await evaluateVehicleGpsSnapshot(client, [vehicle], branch);
-          const ids = photos.map(()=>randomUUID());
-          const uploads = cloudflyPhotosEnabled()
-            ? await Promise.all(photos.map((photo, index) => storeObjectPhoto(photo, MIME, user.id, ids[index])))
-            : [];
+          const ids = preIds;
+          const uploads = preUploads;
           for (const [index, photo] of photos.entries()) {
             const uploaded = uploads[index];
             await client.query(`INSERT INTO himoto.management_shift_media

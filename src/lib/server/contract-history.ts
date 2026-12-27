@@ -23,6 +23,17 @@ const vietnamTime = (value: unknown) => {
 const amountOrNull = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
 const STATUS_LABELS: Record<string, string> = { approved: 'Đã duyệt', pending: 'Chờ duyệt', rejected: 'Từ chối', cancelled: 'Đã hủy' };
 
+let cachedSwapTableReady = false;
+async function hasSwapTable(client: Pick<PoolClient, 'query'>) {
+  if (cachedSwapTableReady) return true;
+  const swapTable = await client.query("SELECT to_regclass('himoto.management_contract_vehicle_swaps') IS NOT NULL AS ready");
+  if (swapTable.rows[0]?.ready) {
+    cachedSwapTableReady = true;
+    return true;
+  }
+  return false;
+}
+
 function renewalCorrectionDetail(item: Record<string, unknown>) {
   const before = (item.before || {}) as Record<string, unknown>, after = (item.after || {}) as Record<string, unknown>;
   const ids = Array.isArray(item.affected_transaction_ids) ? item.affected_transaction_ids : [item.transaction_id];
@@ -182,8 +193,7 @@ export async function readContractHistory(client: Database, id: number): Promise
     }
   }
 
-  const swapTable = await client.query("SELECT to_regclass('himoto.management_contract_vehicle_swaps') IS NOT NULL AS ready");
-  if (swapTable.rows[0]?.ready) {
+  if (await hasSwapTable(client)) {
     const swaps = await client.query(`SELECT w.id,w.created_at,w.from_vehicle_id,w.to_vehicle_id,u.name AS actor,f.license AS from_license,f.name AS from_name,t.license AS to_license,t.name AS to_name
       FROM himoto.management_contract_vehicle_swaps w
       LEFT JOIN himoto.users u ON u.id=w.actor_id

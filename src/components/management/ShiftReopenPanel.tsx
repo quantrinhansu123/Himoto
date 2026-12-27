@@ -22,18 +22,24 @@ export function ShiftReopenPanel({id,onReopened}:{id:number;onReopened:(report:S
   useEffect(()=>{
     if(!open)return;
     const controller=new AbortController();
-    let timer:ReturnType<typeof setTimeout>;
+    let timer:ReturnType<typeof setTimeout>,attempts=0,paused=false;
+    const resume=()=>{if(paused&&document.visibilityState==='visible'){paused=false;void read();}};
     async function read(){
+      if(document.visibilityState!=='visible'){paused=true;return;}
       try{
         const value=await shiftApi<Status>(url,{signal:controller.signal});
         if(controller.signal.aborted)return;
         setError('');
         accept(value);
-        if(value.request&&value.request.state!=='failed')timer=setTimeout(()=>void read(),3000);
+        if(value.request&&value.request.state!=='failed'&&attempts<24){
+          const delay=++attempts<4?4000:attempts<8?8000:15000;
+          timer=setTimeout(()=>void read(),delay);
+        }
       }catch(error){if(!controller.signal.aborted)setError((error as Error).message);}
     }
+    document.addEventListener('visibilitychange',resume);
     void read();
-    return()=>{controller.abort();clearTimeout(timer);};
+    return()=>{controller.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
   },[open,reload,url]);
 
   async function submit(){

@@ -12,16 +12,17 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
     let timer:ReturnType<typeof setTimeout>;
     let paused=false,attempts=0;
     const resume=()=>{if(paused && document.visibilityState==='visible'){paused=false;void read(true);}};
-    async function read(showFeedback=false){
+    async function read(showFeedback=false,background=false){
       if(document.visibilityState!=='visible'){paused=true;return;}
       try{
-        const value=await shiftApi<State>(url,{signal:controller.signal});
+        const targetUrl=background?`${url}${url.includes('?')?'&':'?'}progress=1`:url;
+        const value=await shiftApi<State>(targetUrl,{signal:controller.signal});
         if(controller.signal.aborted)return;
-        setState(value);
+        setState(prev=>background&&value&&prev?.text&&value.text===undefined?{...value,text:prev.text}:value);
         setError('');
         if(showFeedback)setLastChecked(new Date().toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}));
-        if(value&&!value.suppressed&&['pending','sending'].includes(value.status)){
-          timer=setTimeout(()=>void read(),++attempts<4?4000:attempts<8?8000:15000);
+        if(value&&!value.suppressed&&['pending','sending'].includes(value.status)&&attempts<24){
+          timer=setTimeout(()=>void read(false,true),++attempts<4?4000:attempts<8?8000:15000);
         }
       }catch(e){
         if(!controller.signal.aborted)setError((e as Error).message);

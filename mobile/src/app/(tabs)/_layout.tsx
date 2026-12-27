@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { Tabs } from "expo-router";
+import * as Updates from "expo-updates";
 import { useQueryClient } from '@tanstack/react-query';
 import { haptics } from '@/lib/haptics';
 import { notifyTabPress, refreshTabLookups } from '@/lib/query-persistence';
@@ -12,7 +14,7 @@ import {
 import { useSession } from "@/providers/session";
 import { isRestrictedCallRole } from "../../../../shared/access-permissions";
 import { useTheme } from "@/theme";
-import { Text } from "react-native";
+import { Platform, Text } from "react-native";
 import { useTextLayout } from "@/hooks/use-text-layout";
 
 const maxLabelScale = 1.4;
@@ -22,6 +24,9 @@ export default function TabLayout() {
   const theme = useTheme();
   const { safeWidth, scale, insets } = useTextLayout();
   const { session } = useSession();
+  const updateState = Updates.useUpdates();
+  const isDev = typeof __DEV__ !== "undefined" && __DEV__;
+  const pendingUpdate = Platform.OS !== "web" && !isDev && updateState.isUpdatePending;
   const permissions = session?.user.permissions || [];
   const restrictedCall = isRestrictedCallRole(session?.user);
   const tabCount = (restrictedCall ? 1 : 2) + ["vehicles.read", "contracts.read", "customers.read"]
@@ -30,14 +35,24 @@ export default function TabLayout() {
   const twoLines = safeWidth / tabCount < 70 * labelScale;
   const labelHeight = Math.ceil(16 * labelScale * (twoLines ? 2 : 1));
   const bottomPadding = Math.max(insets.bottom, 8);
+  const lastTabRefresh = useRef<Record<string, number>>({});
+  const activeTabRef = useRef<string>('index');
   return (
     <Tabs
       screenListeners={({ route }) => ({
+        focus: () => { activeTabRef.current = route.name; },
         tabPress: () => {
           haptics.selection();
+          const retap = activeTabRef.current === route.name;
+          const now = Date.now();
+          const last = lastTabRefresh.current[route.name] || 0;
           requestAnimationFrame(() => {
             notifyTabPress(route.name);
-            void refreshTabLookups(cache, route.name);
+            // Respect cache freshness on ordinary tab switches; allow immediate refresh on re-tap or >45s elapsed.
+            if (retap || now - last >= 45_000) {
+              lastTabRefresh.current[route.name] = now;
+              void refreshTabLookups(cache, route.name);
+            }
           });
         },
       })}
@@ -113,7 +128,17 @@ export default function TabLayout() {
         name="account"
         options={{
           title: "Tài khoản",
-          tabBarAccessibilityLabel: "Tài khoản",
+          tabBarAccessibilityLabel: pendingUpdate ? "Tài khoản, có bản cập nhật mới" : "Tài khoản",
+          tabBarBadge: pendingUpdate ? "" : undefined,
+          tabBarBadgeStyle: pendingUpdate
+            ? {
+                minWidth: 10,
+                height: 10,
+                borderRadius: 5,
+                backgroundColor: theme.primary,
+                marginTop: 2,
+              }
+            : undefined,
           tabBarIcon: ({ color, size }) => (
             <CircleUserRound color={color} size={size} />
           ),

@@ -24,7 +24,7 @@ export function createOfflineTransport(store: OfflineStore, scope: string, activ
       const queued = operation && key && typeof options.body === 'string'
         ? await store.enqueue(scope, key, path, method, options.body, timeout + 30000) : null;
       try {
-        const shouldProbe = readable && !queued && lastFailedAt > 0 && (Date.now() - lastFailedAt >= 8000);
+        const shouldProbe = readable && !queued && lastFailedAt > 0 && (Date.now() - lastFailedAt >= 20000);
         if (!offlineStatus.get().connected && !shouldProbe && (readable || queued)) throw new ApiError('Đang ngoại tuyến.', 0, 'NETWORK');
         const data = await send();
         if (!await active()) throw new ApiError('Phiên làm việc đã thay đổi.', 401, 'SESSION_CHANGED');

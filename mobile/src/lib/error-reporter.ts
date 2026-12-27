@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
+import * as Updates from 'expo-updates';
 import type { MobileApi } from './api';
 import {
   redactClientErrorText,
@@ -64,6 +65,8 @@ export function reportMobileError(
     ? redactClientErrorText(error.stack, 4000)
     : undefined;
 
+  const otaId = Updates.updateId ? Updates.updateId.slice(0, 8) : null;
+  const enrichedContext = otaId ? { otaId, ...(context || {}) } : context;
   void api
     .reportClientError({
       platform: platformName(),
@@ -74,7 +77,7 @@ export function reportMobileError(
       source,
       message,
       stack,
-      context,
+      context: enrichedContext,
     })
     .catch(() => {
       // Telemetry must never throw or disturb user flows.

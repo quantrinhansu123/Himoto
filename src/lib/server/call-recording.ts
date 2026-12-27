@@ -55,10 +55,26 @@ async function recordingBody(request: NextRequest) {
 }
 
 export async function uploadCallRecording(user: SessionUser,id:number,request:NextRequest) {
-  await readCallRecordingLog(user,id,ownerDatabase,true);
+  const precheck=await readCallRecordingLog(user,id,ownerDatabase,true);
   const {bytes,extension}=await recordingBody(request);
   const hash=createHash('sha256').update(bytes).digest('hex');
   const key=`himoto/call-recordings/${id}/${hash}.${extension}`;
+  if (precheck.key && precheck.key!==key) throw new CallQueueError('Lần gọi đã có bản ghi.',409);
+  // Upload to CloudFly S3 outside the database lock so network latency never holds FOR UPDATE.
+  if (!precheck.key) {
+    const {bucket}=cloudflyVideoSettings(), objectStorage=cloudflyVideoClient();
+    const mime=CALL_RECORDING_TYPES[extension];
+    try {
+      await objectStorage.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,ContentType:mime,
+        ContentLength:bytes.length,ACL:'private',IfNoneMatch:'*',ContentMD5:createHash('md5').update(bytes).digest('base64'),Metadata:{sha256:hash}}),
+        {abortSignal:AbortSignal.timeout(20_000)});
+    } catch(error) {
+      if ((error as {$metadata?:{httpStatusCode?:number}}).$metadata?.httpStatusCode!==412) throw error;
+      const head=await objectStorage.send(new HeadObjectCommand({Bucket:bucket,Key:key}),{abortSignal:AbortSignal.timeout(8_000)});
+      if (head.ContentLength!==bytes.length || head.ContentType!==mime || head.Metadata?.sha256!==hash)
+        throw new CallQueueError('Bản ghi trên kho chưa khớp tệp đã chọn.',409);
+    }
+  }
   const client=await ownerDatabase.connect();
   try {
     await client.query('BEGIN');
@@ -66,18 +82,6 @@ export async function uploadCallRecording(user: SessionUser,id:number,request:Ne
     const existing=await readCallRecordingLog(user,id,client,true);
     if (existing.key && existing.key!==key) throw new CallQueueError('Lần gọi đã có bản ghi.',409);
     if (!existing.key) {
-      const {bucket}=cloudflyVideoSettings(), objectStorage=cloudflyVideoClient();
-      const mime=CALL_RECORDING_TYPES[extension];
-      try {
-        await objectStorage.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,ContentType:mime,
-          ContentLength:bytes.length,ACL:'private',IfNoneMatch:'*',ContentMD5:createHash('md5').update(bytes).digest('base64'),Metadata:{sha256:hash}}),
-          {abortSignal:AbortSignal.timeout(20_000)});
-      } catch(error) {
-        if ((error as {$metadata?:{httpStatusCode?:number}}).$metadata?.httpStatusCode!==412) throw error;
-        const head=await objectStorage.send(new HeadObjectCommand({Bucket:bucket,Key:key}),{abortSignal:AbortSignal.timeout(8_000)});
-        if (head.ContentLength!==bytes.length || head.ContentType!==mime || head.Metadata?.sha256!==hash)
-          throw new CallQueueError('Bản ghi trên kho chưa khớp tệp đã chọn.',409);
-      }
       await client.query(`UPDATE himoto.management_call_logs SET recording_s3_key=$2,recording_consent_at=now() WHERE id=$1`,[id,key]);
     }
     await client.query('COMMIT');

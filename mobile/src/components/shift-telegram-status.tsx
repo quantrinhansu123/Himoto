@@ -14,7 +14,7 @@ export function ShiftTelegramStatus({id,stage='pgd'}:{id:string;stage?:'pgd'|'au
   const active=useScreenActive();
   const query=useQuery({queryKey:['shift-telegram',session!.user.id,id,stage],queryFn:({signal})=>api!.shiftTelegram(id,signal,stage),enabled:active,refetchIntervalInBackground:false,refetchInterval:q=>active&&q.state.data&&!q.state.data.suppressed&&['pending','sending'].includes(q.state.data.status)?pendingDelay(q.state):false});
   const canSend=stage==='audit'?session!.user.permissions.includes('shift.review'):session!.user.permissions.some(p=>p==='contracts.draft'||p==='finance.write');
-  async function retry(){if(busy||!api)return;setBusy(true);setError('');haptics.light();try{await api.retryShiftTelegram(id,stage);haptics.success();toast.success('Đã xếp gửi tiếp báo cáo ca lên Telegram.');void query.refetch();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  async function retry(options?:{confirmUnknown?:boolean}){if(busy||!api)return;setBusy(true);setError('');haptics.light();try{await api.retryShiftTelegram(id,stage,options);haptics.success();toast.success(options?.confirmUnknown?'Đã xác nhận và xếp gửi lại báo cáo ca lên Telegram.':'Đã xếp gửi tiếp báo cáo ca lên Telegram.');void query.refetch();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const st=query.data?.status||'pending';
   return <Card style={{gap:8,padding:14}}>
     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8}}>
@@ -29,6 +29,7 @@ export function ShiftTelegramStatus({id,stage='pgd'}:{id:string;stage?:'pgd'|'au
     {query.data?.status==='unknown'&&<Text style={{color:theme.muted,fontSize:13,lineHeight:19}}>Kiểm tra nhóm trước khi gửi thêm. Báo cáo được giữ; hệ thống không tự gửi lại tin chưa rõ kết quả.</Text>}
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       {canSend&&query.data&&!query.data.suppressed&&['pending','failed','awaiting_config'].includes(query.data.status)&&<Button size="sm" equalWidth secondary label="Thử gửi tiếp Telegram" loading={busy} onPress={()=>{void retry();}}/>}
+      {canSend&&query.data&&!query.data.suppressed&&query.data.status==='unknown'&&<Button size="sm" equalWidth secondary label="Xác nhận chưa có trên nhóm & gửi lại" loading={busy} onPress={()=>{void retry({confirmUnknown:true});}}/>}
       <Button size="sm" equalWidth secondary label="Kiểm tra Telegram" loading={query.isFetching} onPress={()=>{void query.refetch();}}/>
     </View>
     {!!(error||query.error?.message)&&<InlineError message={error||query.error!.message}/>}

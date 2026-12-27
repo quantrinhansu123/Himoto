@@ -70,7 +70,9 @@ export async function saveVehicleTransferTelegram(db:Database,vehicleId:number,e
     const eventKey=`vehicle-event:${eventId}:${target.event_key_suffix}`;
     await db.query(`INSERT INTO himoto.management_contract_notifications(id,order_id,store_id,event_key,root_event_key,event_type,payload,delivery_mode,status,vehicle_event_id)
       VALUES ($1,NULL,$2,$3,$4,$5,$6,'manual','pending',$7)
-      ON CONFLICT(event_key) DO UPDATE SET status='pending',error_code=NULL,store_id=EXCLUDED.store_id,payload=EXCLUDED.payload
+      ON CONFLICT(event_key) DO UPDATE SET status='pending',
+        error_code=CASE WHEN COALESCE(jsonb_array_length(management_contract_notifications.message_ids),0)>0 THEN 'DELIVERY_CONTINUE' ELSE NULL END,
+        store_id=EXCLUDED.store_id,payload=EXCLUDED.payload
         WHERE management_contract_notifications.status IN ('failed','awaiting_config')`,
     [randomUUID(),target.store_id,eventKey,`vehicle-event:${eventId}`,read.kind,JSON.stringify(read.payload),eventId]);
   }

@@ -23,6 +23,7 @@ function createPool() {
     max: process.env.VERCEL ? 4 : 8,
     connectionTimeoutMillis: 8_000,
     idleTimeoutMillis: process.env.VERCEL ? 5_000 : 120_000,
+    statement_timeout: 30_000,
   });
   // Never include SQL or connection details in request logs.
   pool.on('error', () => console.error('Database idle connection failed.'));

@@ -31,12 +31,14 @@ export function verifiedReturnPhoto(item:PendingReturnImage, proof:MobileMediaRe
     matchesMobileMediaTarget(proof.target,bound) && proof.target.snapshot===bound.snapshot &&
     proof.target.revision===bound.revision && proof.target.referenceRevision===bound.referenceRevision &&
     proof.bytes===item.file.size && (proof.slot===item.slot ||
-      (item.detectQr===true && proof.slot===returnRefundQrSlot(bound.referenceId)));
+      (item.detectQr===true && bound.kind==='return' && proof.slot===returnRefundQrSlot(bound.referenceId)));
 }
 
+const DURABLE_CONTRACT_KINDS = new Set(['return', 'rental', 'swap', 'renewal']);
+
 // SQLCipher is shared with contract photo batches. A draft never authorizes a write.
-export async function openReturnPhotos(scope:string,target:MobileMediaIdentity) {
-  if (!scope || target.kind!=='return' || target.entity!=='contracts') throw invalid();
+export async function openTransactionPhotos(scope:string,target:MobileMediaIdentity) {
+  if (!scope || target.entity!=='contracts' || !DURABLE_CONTRACT_KINDS.has(target.kind)) throw invalid();
   const db=await openPhotoDatabase();
   await db.execAsync('CREATE TABLE IF NOT EXISTS return_images(scope TEXT NOT NULL,id TEXT NOT NULL,metadata TEXT NOT NULL,bytes BLOB NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(scope,id));');
   await db.runAsync('DELETE FROM return_images WHERE expires<=?',Date.now());
@@ -82,4 +84,9 @@ export async function openReturnPhotos(scope:string,target:MobileMediaIdentity) 
     },
   };
 }
-export type ReturnPhotoStore = Awaited<ReturnType<typeof openReturnPhotos>>;
+
+export async function openReturnPhotos(scope:string,target:MobileMediaIdentity) {
+  if (!scope || target.kind!=='return' || target.entity!=='contracts') throw invalid();
+  return openTransactionPhotos(scope, target);
+}
+export type ReturnPhotoStore = Awaited<ReturnType<typeof openTransactionPhotos>>;

@@ -248,6 +248,7 @@ async function main() {
   });
   const { default: TabLayout } = load('mobile/src/app/(tabs)/_layout.tsx', {
     'expo-router': { Tabs: Object.assign(() => null, { Screen: 'Tabs.Screen' }) },
+    'expo-updates': { useUpdates: () => ({ isUpdatePending: false }) },
     '@/lib/query-persistence': {},
   });
   const profile = { values: { license: '29AN-040.07', status: 'ready', name: 'VISION', odometer: null, cost_price: 33000000 } };

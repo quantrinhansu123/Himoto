@@ -20,7 +20,8 @@ import {
   ScanFace,
   Trash2,
 } from "lucide-react-native";
-import { Brand, Button, InlineError } from "@/components/ui";
+import { Brand, Button, InfoBanner, InlineError } from "@/components/ui";
+import { activeWork } from "@/lib/active-work";
 import { ApiError } from "@/lib/api";
 import { haptics } from "@/lib/haptics";
 import {
@@ -41,6 +42,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [error, setError] = useState("");
+  const [expiredNotice] = useState(() => activeWork.consumeSessionExpiredNotice());
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricKind, setBiometricKind] = useState<BiometricKind>("biometric");
   const [quickLogin, setQuickLogin] = useState<QuickLoginInfo | null>(null);
@@ -170,6 +172,9 @@ export default function Login() {
             >
               Đăng nhập
             </Text>
+            {!!expiredNotice && (
+              <InfoBanner tone="warning" title="Phiên đăng nhập đã hết hạn" message={expiredNotice} />
+            )}
             <Text style={[styles.label, { color: theme.text }]}>Tài khoản</Text>
             <TextInput
               nativeID="himoto-account-input"

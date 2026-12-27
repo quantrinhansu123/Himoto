@@ -116,7 +116,7 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
     queryKey: ['composer-gps', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, selectedIds],
     queryFn: ({ signal }) => api!.selectedVehicleGps(selectedIds, signal),
     enabled: !!api && !!session?.user.permissions.includes('vehicles.read') && step === 2 && selectedIds.length > 0,
-    refetchInterval: GPS_POLL_INTERVAL_MS, refetchIntervalInBackground: false, retry: false,
+    staleTime: GPS_POLL_INTERVAL_MS, retry: false,
   });
 
   async function previewPrint() {

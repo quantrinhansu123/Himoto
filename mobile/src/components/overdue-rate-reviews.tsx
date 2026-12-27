@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {Text, View} from 'react-native';
 import {useQuery} from '@tanstack/react-query';
+import {useScreenActive} from '@/hooks/use-screen-active';
 import {useSession} from '@/providers/session';
 import {dateTime, money, useTheme} from '@/theme';
 import {Button, Card, InlineError} from './ui';
@@ -11,14 +12,15 @@ function rateLabel(rate: string | null) {
 
 export function OverdueRateReviews() {
   const {api, session} = useSession();
+  const active = useScreenActive();
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const query = useQuery({
     queryKey: ['overdue-rate-reviews', api?.origin, session?.user.id],
     queryFn: ({signal}) => api!.overdueRateReviews(signal),
-    enabled: Boolean(api && session),
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
+    enabled: Boolean(api && session && active),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 
   if (query.isError) {

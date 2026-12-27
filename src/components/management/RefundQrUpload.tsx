@@ -24,7 +24,7 @@ export function RefundQrUpload({orderId,slot,savedSlot,recipient,disabled,onRead
     let saved=false,decoded:RefundRecipientFields|undefined;
     try{
       setStatus(source?'Đang xử lý và lưu ảnh QR…':'Đang tải ảnh QR đã lưu…');
-      let photo:File;
+      let photo:File,targetSlot:string|undefined;
       if(source){
         setLastFile(source);
         let batch=lastBatch.current;
@@ -36,6 +36,7 @@ export function RefundQrUpload({orderId,slot,savedSlot,recipient,disabled,onRead
           batch={source,photos,first:Object.values(photos)[0]};lastBatch.current=batch;
         }
         photo=batch.first;
+        targetSlot=Object.keys(batch.photos)[0];
         if(controller.signal.aborted)return;
         await saveRecordPhotos('contracts',orderId,batch.photos);
         saved=true;
@@ -43,6 +44,7 @@ export function RefundQrUpload({orderId,slot,savedSlot,recipient,disabled,onRead
         latest.current.onSaved();
       }else{
         if(!savedSlot)throw new Error('Chưa có ảnh QR để đọc.');
+        targetSlot=savedSlot;
         const response=await fetch(photoEndpoint('contracts',orderId,savedSlot),{credentials:'same-origin',cache:'no-store',signal:controller.signal});
         if(!response.ok)throw new Error('Chưa tải được ảnh QR đã lưu. Chọn lại ảnh hoặc thử lại.');
         const blob=await response.blob();photo=await prepareRecordPhoto(new File([blob],'qr-da-luu',{type:blob.type}));saved=true;
@@ -51,12 +53,21 @@ export function RefundQrUpload({orderId,slot,savedSlot,recipient,disabled,onRead
       decoded=await decodeRefundQr(photo).catch(()=>undefined);
       if(controller.signal.aborted)return;
       let fields:RefundRecipientFields=decoded||{},aiError='';
-      try{
-        const response=await fetch(`/api/auth/order/car-rental/${orderId}/refund-qr`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':photo.type},body:photo,signal:abortAny([controller.signal,abortTimeout(45_000)])});
-        const body=await response.json().catch(()=>null);
-        if(!response.ok||body?.status!=='success')throw new Error(body?.message||'AI chưa đọc được chữ trên ảnh.');
-        fields=combineRefundRecipient(decoded,cleanOcrFields(body.data?.fields,'refund_qr'));
-      }catch(cause){if(controller.signal.aborted)return;aiError=cause instanceof Error?cause.message:'AI chưa đọc được chữ trên ảnh.';}
+      // Skip redundant full-image upload: when saved to server, ask OCR to read the stored slot directly.
+      const needsServerOcr=!(decoded?.recipient_bank&&decoded?.recipient_account&&decoded?.recipient_name);
+      if(needsServerOcr){
+        try{
+          const response=await fetch(`/api/auth/order/car-rental/${orderId}/refund-qr`,{
+            method:'POST',credentials:'same-origin',
+            headers:{'Content-Type':targetSlot?'application/json':photo.type},
+            body:targetSlot?JSON.stringify({slot:targetSlot}):photo,
+            signal:abortAny([controller.signal,abortTimeout(45_000)]),
+          });
+          const body=await response.json().catch(()=>null);
+          if(!response.ok||body?.status!=='success')throw new Error(body?.message||'AI chưa đọc được chữ trên ảnh.');
+          fields=combineRefundRecipient(decoded,cleanOcrFields(body.data?.fields,'refund_qr'));
+        }catch(cause){if(controller.signal.aborted)return;aiError=cause instanceof Error?cause.message:'AI chưa đọc được chữ trên ảnh.';}
+      }
       if(controller.signal.aborted)return;
       latest.current.onRead(fields,before);
       setStatus(Object.keys(fields).length

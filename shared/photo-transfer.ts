@@ -45,15 +45,15 @@ export function transferPhoto(url:string, init:RequestInit, bytes:number, report
       clearInterval(timer);
       init.signal?.removeEventListener('abort',abort);
     };
-    const fail=()=>{
+    const fail=(message='Chưa xác nhận tải ảnh. Kiểm tra kết nối mạng và thử lại.')=>{
       if(finished)return;
       cleanup();
-      reject(new Error('Chưa xác nhận tải ảnh. Kiểm tra kết nối và thử lại.'));
+      reject(new Error(message));
     };
-    const abort=()=>{xhr.abort();fail();};
+    const abort=()=>{xhr.abort();fail('Đã dừng tải ảnh. Tệp vẫn được giữ để thử lại.');};
     const timer=setInterval(sample,2000);
     try{
-      if(init.signal?.aborted){fail();return;}
+      if(init.signal?.aborted){fail('Đã dừng tải ảnh. Tệp vẫn được giữ để thử lại.');return;}
       xhr.open(init.method || 'POST',url);
       xhr.withCredentials=init.credentials==='include';
       xhr.timeout=photoDeadline(bytes);
@@ -64,7 +64,9 @@ export function transferPhoto(url:string, init:RequestInit, bytes:number, report
         if(next>loaded){last=Date.now();loaded=next;}
         if(last-reported>=200 || loaded>=bytes)sample();
       };
-      xhr.onabort=xhr.onerror=xhr.ontimeout=fail;
+      xhr.onabort=()=>fail('Đã dừng tải ảnh. Tệp vẫn được giữ để thử lại.');
+      xhr.onerror=()=>fail('Mất kết nối mạng khi tải ảnh. Tệp vẫn được giữ để thử lại khi có mạng.');
+      xhr.ontimeout=()=>fail('Mạng hoặc kho ảnh phản hồi quá lâu. Đối chiếu lại ảnh đã lưu trước khi gửi lại.');
       xhr.onload=()=>{
         if(finished)return;
         if(xhr.status<200 || xhr.status>599 ||

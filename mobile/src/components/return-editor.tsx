@@ -18,6 +18,8 @@ import { useSession } from '@/providers/session';
 import { useReturnWrite } from '@/hooks/use-return-write';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { activeWork } from '@/lib/active-work';
+import { clearFormDraft, readFormDraft, writeFormDraft } from '@/lib/form-draft-store';
 import { formatMoneyDigits } from '@/lib/write-error';
 import { InlineRecordMedia } from './inline-record-media';
 import {
@@ -52,6 +54,7 @@ const quickCollectionDefs: { kind: ReturnReceiptDraft['kind']; title: string; to
   { kind: 'repair_fee', title: 'Phí sửa chữa', toggleLabel: 'Đã thu tiền sửa chữa' },
   { kind: 'rental_debt', title: 'Công nợ tiền thuê', toggleLabel: 'Đã thu công nợ thuê xe' },
 ];
+const currentNowMs = () => Date.now();
 
 function Disclosure({ title, children }: PropsWithChildren<{ title: string }>) {
   const theme = useTheme();
@@ -165,6 +168,7 @@ function ReturnForm({ id }: { id: string }) {
   const [paidAt, setPaidAt] = useState(returnLocalTime);
   const returnedAt = returnedDay && returnedClock ? `${returnedDay}T${returnedClock}` : '';
   const [savedLines, setSavedLines] = useState<Record<number, ReturnLineDraft>>({});
+  const [earlyModes, setEarlyModes] = useState<Record<number, 'none' | 'suggested' | 'custom'>>({});
   const autoPicked = useRef(false);
   const [autoPickedLineId, setAutoPickedLineId] = useState<number | null>(null);
   const [lineTouched, setLineTouched] = useState(false);
@@ -189,12 +193,61 @@ function ReturnForm({ id }: { id: string }) {
     || receipts.length > 0 || !!rentalRefund || !!depositRefund || !!depositRefundTransfer
     || Object.values(deferredRecipient).some(Boolean);
   const action = useReturnWrite(id, hasUserChanges);
+  const draftKey = session ? `return_${session.user.id}_${session.user.storeId ?? 'all'}_${id}` : '';
+  const draftRestored = useRef(false);
+  const [draftNotice, setDraftNotice] = useState('');
+  useEffect(() => {
+    if (!hasUserChanges && !submitting) return;
+    return activeWork.enterDirtyForm();
+  }, [hasUserChanges, submitting]);
   const query = useQuery({
     queryKey: ['return-preparation', session?.user.id, session?.user.storeId, session?.user.allStores, id, page],
     queryFn: ({ signal }) => api!.returnPreparation(id, page, signal), enabled: !!api && action.checked && !action.key, placeholderData: keepPreviousData,
     staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false, refetchOnReconnect: false
   });
   const data = query.data, writeLocked = submitting || action.busy || !action.checked || !!action.key;
+  useEffect(() => {
+    if (!draftKey || !data || draftRestored.current) return;
+    draftRestored.current = true;
+    let active = true;
+    type SavedReturnDraft = {
+      returnedDay?: string; returnedClock?: string; hourlyRate?: string;
+      earlyModes?: Record<number, 'none' | 'suggested' | 'custom'>;
+      deferredRecipient?: { bank: string; recipientAccount: string; recipientName: string };
+      lineEdits?: Record<number, { lateOverride: string; earlyDiscount: string; earlyTouched?: boolean; repairFee: string; repairNote: string }>;
+    };
+    void readFormDraft<SavedReturnDraft>(draftKey).then(saved => {
+      if (!active || !saved) return;
+      if (saved.returnedDay) setReturnedDay(saved.returnedDay);
+      if (saved.returnedClock) setReturnedClock(saved.returnedClock);
+      if (saved.hourlyRate) setHourlyRate(saved.hourlyRate);
+      if (saved.earlyModes) setEarlyModes(saved.earlyModes);
+      if (saved.deferredRecipient) setDeferredRecipient(saved.deferredRecipient);
+      if (saved.lineEdits) {
+        const nextAt = saved.returnedDay && saved.returnedClock ? `${saved.returnedDay}T${saved.returnedClock}` : '';
+        setLines(prev => prev.map(row => {
+          const patch = saved.lineEdits?.[row.vehicle.id];
+          if (!patch) return nextAt ? syncReturnLineTiming(row, nextAt, data.ownership) : row;
+          return { ...row, returnedAt: nextAt || row.returnedAt, hourlyRate: saved.hourlyRate || row.hourlyRate, ...patch };
+        }));
+      }
+      if (saved.returnedDay || saved.returnedClock || saved.deferredRecipient?.recipientAccount) {
+        setDraftNotice('Đã khôi phục nội dung trả xe đang nhập dở trên máy. Kiểm tra lại trước khi xác nhận.');
+      }
+    });
+    return () => { active = false; };
+  }, [draftKey, data]);
+  useEffect(() => {
+    if (!draftKey || !draftRestored.current || !hasUserChanges) return;
+    const timer = setTimeout(() => {
+      const lineEdits: Record<number, { lateOverride: string; earlyDiscount: string; earlyTouched?: boolean; repairFee: string; repairNote: string }> = {};
+      for (const row of lines) {
+        lineEdits[row.vehicle.id] = { lateOverride: row.lateOverride, earlyDiscount: row.earlyDiscount, earlyTouched: row.earlyTouched, repairFee: row.repairFee, repairNote: row.repairNote };
+      }
+      void writeFormDraft(draftKey, { returnedDay, returnedClock, hourlyRate, earlyModes, deferredRecipient, lineEdits });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [draftKey, hasUserChanges, returnedDay, returnedClock, hourlyRate, earlyModes, deferredRecipient, lines]);
   const locked = mediaBusy || qrBusy || writeLocked, vehicleChoiceLocked = locked || mediaPending;
   const pull = usePullToRefresh(query.refetch);
   useEffect(() => { alive.current = true; return () => { alive.current = false; abort.current?.abort(); }; }, []);
@@ -216,11 +269,17 @@ function ReturnForm({ id }: { id: string }) {
     ? JSON.stringify([data.revision, lines.map(l => [l.vehicle.id, l.vehicle.revision, l.returnedAt, l.hourlyRate, l.lateOverride, l.earlyDiscount, l.repairFee, l.repairNote])])
     : '';
   const top = () => { Keyboard.dismiss(); scroll.current?.scrollTo({ y: 0, animated: !reducedMotion }); };
+  function resetLineDependentRefund() {
+    setRentalRefund(current => (current ? null : current));
+    setInitialRental('');
+    setReviewedRental('');
+  }
   function clearReview() { setOverpaymentPrompt(null); setOverpaymentAck(false); setError(''); }
   function editLine(itemId: number, patch: Partial<ReturnLineDraft>) {
     if (locked) return;
     setLineTouched(true);
     setLines(rows => rows.map(row => row.vehicle.id === itemId ? { ...row, ...patch } : row));
+    resetLineDependentRefund();
     clearReview();
   }
   function changeReturnedAt(day: string, clock: string) {
@@ -230,7 +289,18 @@ function ReturnForm({ id }: { id: string }) {
     setReturnedClock(clock);
     const next = day && clock ? `${day}T${clock}` : '';
     setFutureReturn(!!next && Date.parse(next + ':00+07:00') > Date.now());
-    setLines(rows => rows.map(row => syncReturnLineTiming(row, next, Boolean(data?.ownership))));
+    setLines(rows => {
+      const updated = rows.map(row => syncReturnLineTiming(row, next, Boolean(data?.ownership)));
+      setEarlyModes(prev => {
+        const copy = { ...prev };
+        for (const row of updated) {
+          if (!row.earlyTouched) delete copy[row.vehicle.id];
+        }
+        return copy;
+      });
+      return updated;
+    });
+    resetLineDependentRefund();
     clearReview();
   }
   function changeRate(value: string) {
@@ -238,6 +308,7 @@ function ReturnForm({ id }: { id: string }) {
     setLineTouched(true);
     setHourlyRate(value);
     setLines(rows => rows.map(row => ({ ...row, hourlyRate: value })));
+    resetLineDependentRefund();
     clearReview();
   }
   function updateMedia(itemId: number, field: 'busy' | 'pending', value: boolean) {
@@ -337,11 +408,11 @@ function ReturnForm({ id }: { id: string }) {
         latestFeeInput,
         receipts.filter(row => suggestedByKind[row.kind] > 0).map(row => ({ ...row, paidAt })),
         rentalRefund && { ...rentalRefund, ...deferredRecipient, paidAt },
-        depositRefund && effectiveDepositHeld > 0 ? { ...depositRefund, ...deferredRecipient, paidAt } : null,
+        activeDepositRefund && effectiveDepositHeld > 0 ? { ...activeDepositRefund, ...deferredRecipient, paidAt } : null,
         overpaymentAck,
-        Date.now(),
+        currentNowMs(),
         deferredRecipient,
-        depositRefundTransfer && effectiveDepositHeld > 0 ? { ...depositRefundTransfer, ...deferredRecipient, paidAt } : null,
+        activeDepositRefundTransfer && effectiveDepositHeld > 0 ? { ...activeDepositRefundTransfer, ...deferredRecipient, paidAt } : null,
       );
       const reviewed = await api.returnSettlementPreview(id, settlementInput, abort.current.signal);
       if (!alive.current) return;
@@ -351,6 +422,7 @@ function ReturnForm({ id }: { id: string }) {
         return;
       }
       await action.submit({ ...settlementInput, settlement_snapshot: reviewed.snapshot });
+      if (draftKey) void clearFormDraft(draftKey);
     } catch (cause) {
       if (alive.current) {
         setError((cause as Error).message);
@@ -390,32 +462,60 @@ function ReturnForm({ id }: { id: string }) {
   const effectiveDepositHeld = Math.max(depositHeld - depositOffsetTotal, 0);
   const outstandingAfterReceipts = remaining === null ? null : Math.max(remaining - collectedTotal, 0);
   const rentalRefundSelected = Number(rentalRefund?.amount || 0);
-  const depositRefundSelected = Number(depositRefund?.amount || 0) + Number(depositRefundTransfer?.amount || 0);
   const depositRefundAllowed = closes && outstandingAfterReceipts === 0;
+  const activeDepositRefund = depositRefundAllowed ? depositRefund : null;
+  const activeDepositRefundTransfer = depositRefundAllowed ? depositRefundTransfer : null;
+  const depositRefundSelected = Number(activeDepositRefund?.amount || 0) + Number(activeDepositRefundTransfer?.amount || 0);
   const depositRefundBlockReason = depositRefundAllowed || effectiveDepositHeld <= 0 ? '' : !closes
     ? 'Chưa thể tick đã hoàn cọc vì hợp đồng còn xe chưa nhận lại.'
     : outstandingAfterReceipts === null ? 'Chưa thể tick đã hoàn cọc: cần đối chiếu tiền hợp đồng.'
       : `Chưa thể tick «Đã hoàn cọc»: còn ${money(outstandingAfterReceipts)} chưa ghi nhận thu. Nếu chưa thu thì chọn chưa hoàn cọc.`;
-  const depositOverLimitError = depositRefund && depositRefundSelected > effectiveDepositHeld
+  const depositOverLimitError = activeDepositRefund && depositRefundSelected > effectiveDepositHeld
     ? `Số tiền hoàn cọc vượt cọc còn giữ ${money(effectiveDepositHeld)}. Tiền thuê trả sớm ghi vào mục hoàn tiền thuê.` : '';
   const rentalKey = (value: number) => JSON.stringify([currentLineSig, rentalRefundable, value]);
   const currentRentalKey = rentalKey(rentalRefundSelected);
   const showRentalReview = rentalRefundSelected > 0 && initialRental !== currentRentalKey;
   const reviewRental = showRentalReview && reviewedRental !== currentRentalKey;
   const rentalAnomalyExcess = Math.max(rentalRefundSelected - rentalRefundable, 0);
-  const refundDeferred = !depositRefund && effectiveDepositHeld > 0;
-  const transferSelected = Boolean(depositRefund && (depositRefundTransfer || depositRefund.method !== 'cash')
+  const refundDeferred = !activeDepositRefund && effectiveDepositHeld > 0;
+  const transferSelected = Boolean(activeDepositRefund && (activeDepositRefundTransfer || activeDepositRefund.method !== 'cash')
     || rentalRefund && rentalRefund.method !== 'cash');
   const recipientError = deferredRecipient.recipientAccount.trim() && !validRefundAccount(deferredRecipient.recipientAccount)
     ? 'STK cần 3–34 chữ/số hoặc dấu gạch nối; chấp nhận dấu chấm và khoảng trắng phân nhóm.' : '';
   const readyMoney = (row: ReturnMoneyDraft | ReturnReceiptDraft) => /^[1-9]\d{0,12}$/.test(row.amount)
     && (row.method === 'deposit_offset' ? depositOffsetAllowed : data?.accounts.some(account => account.method === row.method && String(account.id) === row.account));
   const depositReviewKey = data?.depositWarning && (closes || depositOffsetTotal > 0) ? `${data.id}/${data.revision}/${data.depositWarning}/${depositHeld}` : '';
-  const badSettlement = Boolean(depositReviewKey && reviewedDeposit !== depositReviewKey) || includedReceipts.some(row => !readyMoney(row))
-    || reviewRental || Boolean(rentalRefund && !readyMoney(rentalRefund))
-    || Boolean(depositRefund && effectiveDepositHeld > 0 && (!depositRefundAllowed || !readyMoney(depositRefund) || depositRefundTransfer && !readyMoney(depositRefundTransfer)))
-    || Boolean((refundDeferred || transferSelected) && recipientError)
-    || Boolean((includedReceipts.length || rentalRefund || depositRefund) && !validDraftTime(paidAt));
+  const earlyOverTotalError = earlyDiscount > 0 && (total === null || total < 0)
+    ? 'Tiền giảm do trả sớm vượt tổng tiền thuê hoặc tiền thuê chưa được đối chiếu.' : '';
+  const receiptBlockReason = (() => {
+    for (const row of includedReceipts) {
+      const label = quickCollectionDefs.find(d => d.kind === row.kind)?.title ?? 'khoản thu';
+      if (!/^[1-9]\d{0,12}$/.test(row.amount)) return `Nhập số tiền lớn hơn 0 đ cho mục «${label}».`;
+      if (row.method === 'deposit_offset') {
+        if (!depositOffsetAllowed) return 'Hợp đồng đã thu qua tài khoản công ty không được khấu trừ vào cọc.';
+      } else if (!data?.accounts.some(account => account.method === row.method && String(account.id) === row.account)) {
+        return `Chọn tài khoản / két nhận tiền cho mục «${label}».`;
+      }
+    }
+    return '';
+  })();
+  const depositMoneyBlockReason = !activeDepositRefund || effectiveDepositHeld <= 0 ? ''
+    : !depositRefundAllowed ? depositRefundBlockReason
+      : !/^[1-9]\d{0,12}$/.test(activeDepositRefund.amount) || (activeDepositRefundTransfer && !/^[1-9]\d{0,12}$/.test(activeDepositRefundTransfer.amount))
+        ? 'Nhập số tiền cọc đã hoàn lớn hơn 0 đ cho từng hình thức.'
+        : !readyMoney(activeDepositRefund) || (activeDepositRefundTransfer && !readyMoney(activeDepositRefundTransfer))
+          ? 'Chọn tài khoản / két thực tế đã chi hoàn cọc.' : '';
+  const rentalMoneyBlockReason = !rentalRefund ? ''
+    : !/^[1-9]\d{0,12}$/.test(rentalRefund.amount) ? 'Nhập số tiền thuê thực tế đã hoàn lớn hơn 0 đ.'
+      : !readyMoney(rentalRefund) ? 'Chọn tài khoản / két thực tế đã chi hoàn tiền thuê.' : '';
+  const settlementBlockReason = depositReviewKey && reviewedDeposit !== depositReviewKey
+    ? 'Đối chiếu cọc hợp đồng với phiếu thu trước khi xác nhận trả xe.'
+    : earlyOverTotalError || depositOffsetOverError || receiptBlockReason || depositOverLimitError || depositMoneyBlockReason
+      || (reviewRental ? 'Kiểm tra lại số tiền thuê đã hoàn hoặc bỏ chọn hoàn thuê.' : '')
+      || rentalMoneyBlockReason
+      || ((refundDeferred || transferSelected) && recipientError ? recipientError : '')
+      || ((includedReceipts.length || rentalRefund || activeDepositRefund) && !validDraftTime(paidAt) ? 'Nhập thời điểm thực tế thu / hoàn hợp lệ.' : '');
+  const badSettlement = Boolean(settlementBlockReason);
   const pendingRefundAmount = pendingReturnRefund(effectiveDepositHeld, rentalRefundable - rentalRefundSelected, outstandingAfterReceipts);
 
   function changeDepositRefundMethod(next: ReturnMoneyDraft['method'] | 'split') {
@@ -603,12 +703,13 @@ function ReturnForm({ id }: { id: string }) {
   const heading = { color: theme.text, fontSize: 17, fontWeight: '700' as const };
   const canSelect = (row: (typeof openRows)[number]) => !vehicleChoiceLocked && row.available && !query.isPlaceholderData;
   const noReturn = !data.available || activeItemCount === 0;
-  const footerIssue = mediaPending ? 'Lưu hoặc bỏ tệp đang chờ trước khi xác nhận.' : !lines.length ? '' :
-    timeIssue || depositOverLimitError || depositOffsetOverError ||
-    (reviewRental ? 'Kiểm tra lại số tiền thuê đã hoàn hoặc bỏ chọn hoàn thuê.' :
-      query.isError ? 'Cần tải lại thông tin hợp đồng để đối chiếu.' :
-        badSettlement ? 'Kiểm tra các khoản thu, hoàn tiền và tài khoản đã chọn.' :
-          overpaymentPrompt && !overpaymentAck ? 'Xác nhận khoản thu vượt trước khi trả xe.' : '');
+  const footerIssue = mediaBusy ? 'Đang tải ảnh / video — chờ hoàn tất rồi xác nhận.'
+    : qrBusy ? 'Đang đọc / lưu ảnh QR — chờ hoàn tất rồi xác nhận.'
+      : mediaPending ? 'Lưu hoặc bỏ tệp đang chờ trước khi xác nhận.'
+        : !lines.length ? (noReturn ? '' : 'Chọn ít nhất 1 xe cần trả.')
+          : timeIssue || settlementBlockReason
+            || (query.isError ? 'Cần tải lại thông tin hợp đồng để đối chiếu.'
+              : overpaymentPrompt && !overpaymentAck ? 'Xác nhận khoản thu vượt trước khi trả xe.' : '');
   const footer = <View style={{ gap: 8, padding: 12, borderTopWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
     {!!footerIssue && <Text accessibilityLiveRegion="polite" style={callout}>{footerIssue}</Text>}
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' }}>
@@ -625,6 +726,7 @@ function ReturnForm({ id }: { id: string }) {
       contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 14, maxWidth: 760, width: '100%', alignSelf: 'center' }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={theme.primary} />}>
       {!!data.customerName && <Text style={callout}>{data.code} · {data.customerName}</Text>}
+      {!!draftNotice && <InfoBanner tone="info" title="Khôi phục bản nhập tạm" message={draftNotice} />}
       {!!error && <InlineError message={error} />}
       {!!action.error && <InlineError message={action.error} />}
       {!!action.notice && <Text accessibilityLiveRegion="polite" style={bodyText}>{action.notice}</Text>}
@@ -669,6 +771,7 @@ function ReturnForm({ id }: { id: string }) {
                 setSavedLines(previous => ({ ...previous, [row.id]: line }));
                 setLines(previous => previous.filter(item => item.vehicle.id !== row.id));
               }
+              resetLineDependentRefund();
               clearReview();
             }} />
             <Disclosure title="Thời gian thuê / hạn trả">
@@ -688,17 +791,33 @@ function ReturnForm({ id }: { id: string }) {
                   onChangeText={lateOverride => editLine(row.id, { lateOverride: lateOverride.replace(/\D/g, '').slice(0, 13) })} />
                 <Button size="sm" secondary label="Không thu phí quá hạn (0đ)" disabled={locked} onPress={() => editLine(row.id, { lateOverride: '0' })} />
               </>}
-              {estimate.early && !data.ownership && <>
-                <FormField label="Giảm tiền thuê do trả sớm (−)"
-                value={formatMoneyDigits(line.earlyDiscount || '0')} keyboardType="number-pad" editable={!locked} maxLength={17}
-                onChangeText={earlyDiscount => editLine(row.id, { earlyDiscount: earlyDiscount.replace(/\D/g, '').slice(0, 13), earlyTouched: true })} />
-                <Text style={callout}>{Number(line.earlyDiscount) > 0 ? 'Đang giảm ' + money(Number(line.earlyDiscount)) : 'Giữ nguyên tiền thuê'}. Chỉ ghi hoàn thuê khi đã trả tiền cho khách.</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  <Button size="sm" secondary label="Không giảm (0đ)" disabled={locked} onPress={() => editLine(row.id, { earlyDiscount: '0', earlyTouched: true })} />
-                  {estimate.suggested > 0 && <Button size="sm" secondary label={'Áp dụng gợi ý ' + money(estimate.suggested)} disabled={locked}
-                    onPress={() => editLine(row.id, { earlyDiscount: String(estimate.suggested), earlyTouched: true })} />}
-                </View>
-              </>}
+              {estimate.early && !data.ownership && (() => {
+                const currentAmount = Number(line.earlyDiscount || 0);
+                const mode = earlyModes[row.id] ?? (currentAmount === 0 ? 'none' : estimate.suggested > 0 && currentAmount === estimate.suggested ? 'suggested' : 'custom');
+                const selectMode = (nextMode: 'none' | 'suggested' | 'custom') => {
+                  setEarlyModes(prev => ({ ...prev, [row.id]: nextMode }));
+                  if (nextMode === 'none') editLine(row.id, { earlyDiscount: '0', earlyTouched: true });
+                  else if (nextMode === 'suggested') editLine(row.id, { earlyDiscount: String(estimate.suggested), earlyTouched: true });
+                  else editLine(row.id, { earlyDiscount: currentAmount > 0 ? String(currentAmount) : '', earlyTouched: true });
+                };
+                return <View style={{ gap: 8, paddingTop: 4 }}>
+                  <Text style={{ ...bodyText, fontWeight: '800' }}>
+                    {`KHÁCH TRẢ SỚM${estimate.unusedDays ? ` ${estimate.unusedDays} NGÀY` : ' (DƯỚI 1 NGÀY)'}`}
+                  </Text>
+                  {estimate.suggested > 0 && <Text style={callout}>Mức giảm tham khảo: {money(estimate.suggested)}</Text>}
+                  <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.4 }}>XỬ LÝ TIỀN THUÊ</Text>
+                  <SettlementOption label="Không giảm tiền thuê (0đ)" selected={mode === 'none'} disabled={locked} onPress={() => selectMode('none')} />
+                  {estimate.suggested > 0 && <SettlementOption label={`Giảm theo gợi ý ${money(estimate.suggested)}`} selected={mode === 'suggested'} disabled={locked} onPress={() => selectMode('suggested')} />}
+                  <SettlementOption label="Nhập số tiền khác" selected={mode === 'custom'} disabled={locked} onPress={() => selectMode('custom')} />
+                  {mode === 'custom' && <FormField label="Giảm tiền thuê do trả sớm (−)"
+                    value={formatMoneyDigits(line.earlyDiscount)} keyboardType="number-pad" editable={!locked} maxLength={17}
+                    onChangeText={earlyDiscount => {
+                      setEarlyModes(prev => ({ ...prev, [row.id]: 'custom' }));
+                      editLine(row.id, { earlyDiscount: earlyDiscount.replace(/\D/g, '').slice(0, 13), earlyTouched: true });
+                    }} />}
+                  <Text style={callout}>{currentAmount > 0 ? 'Đang giảm ' + money(currentAmount) : 'Giữ nguyên tiền thuê'}. Chỉ ghi hoàn thuê khi đã trả tiền cho khách.</Text>
+                </View>;
+              })()}
               <Disclosure title={Number(line.repairFee) ? `Phí sửa chữa · ${money(Number(line.repairFee))}` : 'Phí sửa chữa (nếu có)'}>
                 <FormField label="Thu sửa chữa do khách làm hỏng (VNĐ)" value={formatMoneyDigits(line.repairFee)} keyboardType="number-pad"
                   editable={!locked} maxLength={17} onChangeText={repairFee => editLine(row.id, { repairFee: repairFee.replace(/\D/g, '').slice(0, 13) })} />
@@ -750,16 +869,48 @@ function ReturnForm({ id }: { id: string }) {
             </Card>;
           })}
 
+          {(estimates.some(row => row.estimate.early) || rentalRefundable > 0 || Boolean(rentalRefund)) ? (
+            <Card style={{ gap: 10 }}>
+              <Text accessibilityRole="header" style={heading}>XỬ LÝ TIỀN THUÊ · Hoàn tiền thuê theo đối chiếu: {money(rentalRefundable)}</Text>
+              <CheckboxField label="Đã hoàn tiền thuê do trả sớm" checked={Boolean(rentalRefund)} disabled={locked}
+                onChange={checked => {
+                  setInitialRental(checked && rentalRefundable ? rentalKey(rentalRefundable) : '');
+                  setReviewedRental('');
+                  setRentalRefund(checked ? defaultMoney(rentalRefundable ? String(rentalRefundable) : '', true) : null); clearReview(); }} />
+              <Text style={callout}>{rentalRefundable > 0
+                ? 'Ghi riêng tiền thuê đã hoàn, cộng với hoàn cọc thành tổng tiền trả khách. Chưa hoàn thì để trống; có thể ghi phiếu chi sau.'
+                : 'Mức đối chiếu hiện là 0 đ. Nếu đã hoàn, khoản chi sẽ được ghi vào Bất thường HĐ.'}</Text>
+              {rentalAnomalyExcess > 0 && <Text style={callout}>Khoản vượt {money(rentalAnomalyExcess)} sẽ được lưu vào Bất thường HĐ.</Text>}
+              {rentalRefund && moneyFields(rentalRefund, setRentalRefund, true)}
+              {showRentalReview && <CheckboxField label={'Tôi xác nhận đã hoàn ' + money(rentalRefundSelected) + ' tiền thuê, ngoài tiền cọc.'}
+                checked={!reviewRental} disabled={locked} onChange={checked => setReviewedRental(checked ? currentRentalKey : '')} />}
+            </Card>
+          ) : (
+            <Card style={{ gap: 8 }}>
+              <Disclosure title="Hoàn tiền thuê ngoài đối chiếu (nếu có)">
+                <CheckboxField label="Đã hoàn tiền thuê do trả sớm" checked={false} disabled={locked}
+                  onChange={checked => {
+                    if (!checked) return;
+                    setInitialRental('');
+                    setReviewedRental('');
+                    setRentalRefund(defaultMoney('', true));
+                    clearReview();
+                  }} />
+                <Text style={callout}>Mức đối chiếu hiện là 0 đ. Chỉ chọn nếu thực tế đã hoàn tiền thuê; khoản chi sẽ được ghi vào Bất thường HĐ.</Text>
+              </Disclosure>
+            </Card>
+          )}
+
           {effectiveDepositHeld > 0 && <Card style={{ gap: 12 }}>
             <Text accessibilityRole="header" style={heading}>{depositOffsetTotal > 0
-              ? `Cọc còn lại sau khấu trừ (gốc ${money(depositHeld)}): ${money(effectiveDepositHeld)}`
-              : `Cọc còn giữ: ${money(effectiveDepositHeld)}`}</Text>
+              ? `XỬ LÝ TIỀN CỌC · Cọc còn lại sau khấu trừ (gốc ${money(depositHeld)}): ${money(effectiveDepositHeld)}`
+              : `XỬ LÝ TIỀN CỌC · Cọc còn giữ: ${money(effectiveDepositHeld)}`}</Text>
             <SettlementOption label={`Chưa hoàn cọc — trả xe ngay, tổng chờ kế toán hoàn ${money(pendingRefundAmount)}`}
               selected={refundDeferred} disabled={locked} onPress={() => { setDepositRefund(null); setDepositRefundTransfer(null); clearReview(); }} />
-            <SettlementOption label="Đã hoàn cọc cho khách" selected={Boolean(depositRefund) && depositRefundAllowed}
+            <SettlementOption label="Đã hoàn cọc cho khách" selected={Boolean(activeDepositRefund)}
               disabled={locked || !depositRefundAllowed}
               onPress={() => {
-                if (!depositRefund) {
+                if (!activeDepositRefund) {
                   setDepositRefund(defaultMoney(String(effectiveDepositHeld), true));
                   setDepositRefundTransfer(null);
                   clearReview();
@@ -768,24 +919,8 @@ function ReturnForm({ id }: { id: string }) {
             {!!depositRefundBlockReason && <Text style={callout}>{depositRefundBlockReason}</Text>}
             {!!depositOverLimitError && <InlineError message={depositOverLimitError} />}
             {refundDeferred && <Text style={callout}>Mặc định giữ cọc để xác nhận trả xe. Gửi QR hoặc STK bên dưới lên Telegram nếu kế toán hoàn sau; khi đã chuyển tiền mới ghi phiếu chi.</Text>}
-            {depositRefund && depositRefundAllowed && depositRefundFields()}
+            {activeDepositRefund && depositRefundFields()}
           </Card>}
-
-          <Card style={{ gap: 10 }}>
-            <Text accessibilityRole="header" style={heading}>Hoàn tiền thuê theo đối chiếu: {money(rentalRefundable)}</Text>
-            <CheckboxField label="Đã hoàn tiền thuê do trả sớm" checked={Boolean(rentalRefund)} disabled={locked}
-              onChange={checked => {
-                setInitialRental(checked && rentalRefundable ? rentalKey(rentalRefundable) : '');
-                setReviewedRental('');
-                setRentalRefund(checked ? defaultMoney(rentalRefundable ? String(rentalRefundable) : '', true) : null); clearReview(); }} />
-            <Text style={callout}>{rentalRefundable > 0
-              ? 'Ghi riêng tiền thuê đã hoàn, cộng với hoàn cọc thành tổng tiền trả khách. Chưa hoàn thì để trống; có thể ghi phiếu chi sau.'
-              : 'Mức đối chiếu hiện là 0 đ. Nếu đã hoàn, khoản chi sẽ được ghi vào Bất thường HĐ.'}</Text>
-            {rentalAnomalyExcess > 0 && <Text style={callout}>Khoản vượt {money(rentalAnomalyExcess)} sẽ được lưu vào Bất thường HĐ.</Text>}
-            {rentalRefund && moneyFields(rentalRefund, setRentalRefund, true)}
-            {showRentalReview && <CheckboxField label={'Tôi xác nhận đã hoàn ' + money(rentalRefundSelected) + ' tiền thuê, ngoài tiền cọc.'}
-              checked={!reviewRental} disabled={locked} onChange={checked => setReviewedRental(checked ? currentRentalKey : '')} />}
-          </Card>
 
           {(refundDeferred || transferSelected) && <Card style={{ gap: 12 }}>
             <Text style={callout}>{refundDeferred && !transferSelected
@@ -801,12 +936,23 @@ function ReturnForm({ id }: { id: string }) {
             <FormField label="Tên chủ tài khoản nhận (tuỳ chọn)" value={deferredRecipient.recipientName} editable={!locked} maxLength={150}
               onChangeText={recipientName => { setDeferredRecipient(old => ({ ...old, recipientName })); clearReview(); }} />
           </Card>}
-          <Text style={bodyText}>Giảm tiền thuê: {money(earlyDiscount)} · Phí quá hạn và sửa chữa: {money(suggestedLate + suggestedRepair)}</Text>
-          <Text style={bodyText}>
-            Tổng tiền đã chọn hoàn: {money(depositRefundSelected + rentalRefundSelected)} · Hoàn cọc: {money(depositRefundSelected)} · Hoàn thuê trả sớm: {money(rentalRefundSelected)}
-          </Text>
-          <Text style={bodyText}>Cọc còn giữ sau lượt này: {money(Math.max(0, effectiveDepositHeld - depositRefundSelected))} · Tiền thuê còn chờ hoàn: {money(Math.max(0, rentalRefundable - rentalRefundSelected))}</Text>
-          <Text style={bodyText}>Đã chọn thu: {money(collectedTotal)} · Còn phải thu sau lượt này: {outstandingAfterReceipts === null ? 'Chưa đối chiếu' : money(outstandingAfterReceipts)}</Text>
+          <Card style={{ gap: 8 }}>
+            <Text accessibilityRole="header" style={heading}>TỔNG KẾT QUYẾT TOÁN</Text>
+            <KeyValueRow label="Giảm tiền thuê" value={money(earlyDiscount)} />
+            <KeyValueRow label="Hoàn tiền thuê" value={money(rentalRefundSelected)} />
+            <KeyValueRow label="Hoàn tiền cọc" value={money(depositRefundSelected)} />
+            <KeyValueRow label="Phí phát sinh" value={money(suggestedLate + suggestedRepair)} />
+            <View style={{ borderTopWidth: 1, borderColor: theme.border, paddingTop: 8, marginTop: 2 }}>
+              <KeyValueRow label="TỔNG THỰC CHI" value={money(depositRefundSelected + rentalRefundSelected)} emphasize valueColor={theme.primary} />
+            </View>
+            <Text style={callout}>
+              Đã chọn thu: {money(collectedTotal)} · Còn phải thu sau lượt này: {outstandingAfterReceipts === null ? 'Chưa đối chiếu' : money(outstandingAfterReceipts)}
+            </Text>
+            <Text style={callout}>
+              Cọc còn giữ sau lượt này: {money(Math.max(0, effectiveDepositHeld - depositRefundSelected))}
+              {rentalRefundable - rentalRefundSelected > 0 ? ` · Tiền thuê còn chờ hoàn: ${money(Math.max(0, rentalRefundable - rentalRefundSelected))}` : ''}
+            </Text>
+          </Card>
           <Text style={callout}>Chuyển khoản hoàn tiền: đối chiếu QR / số tài khoản khách trong ảnh hồ sơ. Ứng dụng ghi nhận khoản đã hoàn, không tự chuyển tiền ngân hàng.</Text>
           {lines.map(({ vehicle }) => <InlineRecordMedia key={vehicle.id}
             target={{ entity: 'contracts', id: Number(id), kind: 'return', referenceId: vehicle.id }}

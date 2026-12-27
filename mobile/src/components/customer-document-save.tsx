@@ -39,6 +39,7 @@ export function CustomerDocumentSave({
   const token = useRef(session?.token);
   const docs = useRef(documents);
   const finishRef = useRef(onComplete);
+  const requestKeys = useRef(new Map<string, { key: string; attempted: boolean }>());
   useEffect(() => {
     token.current = session?.token;
     docs.current = documents;
@@ -68,6 +69,18 @@ export function CustomerDocumentSave({
         const row = pending[i];
         if (!alive.current || token.current !== at) return;
         setProgress(`Đang tải ảnh giấy tờ ${i + 1}/${pending.length}…`);
+        let entry = requestKeys.current.get(row.id);
+        if (!entry) {
+          entry = { key: uuid.v4().toLowerCase(), attempted: false };
+          requestKeys.current.set(row.id, entry);
+        }
+        if (entry.attempted) {
+          const existing = (await api.mediaReceipt(entry.key)).receipt;
+          if (existing?.current && existing.target.id === customer.id) {
+            docs.current.markSaved(row.id, customer.id);
+            continue;
+          }
+        }
         const info = await api.mediaSlotInfo(target, row.slot);
         if (!alive.current || token.current !== at) return;
         if (info.target.canWrite === false) {
@@ -75,7 +88,8 @@ export function CustomerDocumentSave({
         }
         const bytes = await row.photo.bytes();
         if (!alive.current || token.current !== at) return;
-        await api.uploadRecordMedia(info.target, info.slot, info.photo?.revision ?? null, bytes, uuid.v4().toLowerCase());
+        entry.attempted = true;
+        await api.uploadRecordMedia(info.target, info.slot, info.photo?.revision ?? null, bytes, entry.key);
         if (!alive.current || token.current !== at) return;
         docs.current.markSaved(row.id, customer.id);
       }

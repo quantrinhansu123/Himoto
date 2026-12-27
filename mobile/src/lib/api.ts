@@ -277,9 +277,11 @@ export function createApi(
         throw new ApiError(
           typeof data?.message === "string"
             ? data.message
-            : "Không tải được dữ liệu. Vui lòng thử lại.",
+            : response.status >= 500
+              ? `Máy chủ tạm thời quá tải (HTTP ${response.status}). Dữ liệu đang nhập vẫn được giữ; thử lại sau ít giây.`
+              : "Không tải được dữ liệu. Vui lòng thử lại.",
           response.status,
-          typeof data?.code === "string" ? data.code : "REQUEST_FAILED",
+          typeof data?.code === "string" ? data.code : response.status >= 500 ? "SERVER_ERROR" : "REQUEST_FAILED",
           data?.fields &&
           typeof data.fields === "object" &&
           !Array.isArray(data.fields) &&
@@ -341,6 +343,7 @@ export function createApi(
     saveGuideFaq:(body:FormData)=>request<{success:true}>('/guide-faq',(v):v is {success:true}=>!!v&&typeof v==='object'&&'success'in v&&v.success===true,{method:'POST',body},60000),
     supportPhoto:(kind:'attendance'|'guide-faq',id:string,side?:'in'|'out')=>({uri:`${origin}/api/mobile/v1/${kind}?photo=${encodeURIComponent(id)}${side?'&side='+side:''}`,headers:authorization()}),
     refundQr:(id:string,bytes:ArrayBuffer,decodeOnly=false,signal?:AbortSignal)=>request<{fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}>(`/contracts/${id}/refund-qr${decodeOnly?"?decode=1":""}`,(v):v is {fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}=>!!v&&typeof v==='object'&&'fields'in v&&!!v.fields&&typeof v.fields==='object'&&Object.entries(v.fields).every(([key,value])=>['recipient_bank','recipient_account','recipient_name'].includes(key)&&typeof value==='string'&&value.length<=150)&&'warnings'in v&&Array.isArray(v.warnings)&&v.warnings.every(w=>typeof w==='string'),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:bytes,signal},decodeOnly?4000:60000),
+    refundQrFromSlot:(id:string,slot:string,signal?:AbortSignal)=>request<{fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}>(`/contracts/${id}/refund-qr`,(v):v is {fields:Partial<Record<'recipient_bank'|'recipient_account'|'recipient_name',string>>;warnings:string[]}=>!!v&&typeof v==='object'&&'fields'in v&&!!v.fields&&typeof v.fields==='object'&&Object.entries(v.fields).every(([key,value])=>['recipient_bank','recipient_account','recipient_name'].includes(key)&&typeof value==='string'&&value.length<=150)&&'warnings'in v&&Array.isArray(v.warnings)&&v.warnings.every(w=>typeof w==='string'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slot}),signal},60000),
     contractTelegram:async(id:string,signal?:AbortSignal,previous?:ContractTelegramState)=>{
       if (previous && trackingDelivery(previous)) {
         const merged=await activeContract(id,previous,signal);
@@ -436,7 +439,14 @@ export function createApi(
     shiftResult:(key:string,signal?:AbortSignal)=>request<MobileShiftResult>(`/shift-reports/requests/${encodeURIComponent(key)}`,(v):v is MobileShiftResult=>isShiftResult(v)&&v.key===key,{signal,headers:{[SHIFT_STOCK_FORMAT_HEADER]:SHIFT_STOCK_PLATE_FORMAT}}),
     shiftSnapshot:(id:string,signal?:AbortSignal)=>request<ShiftSnapshot>(`/shift-reports/${encodeURIComponent(id)}/audit`,isShiftSnapshot,{signal},65000),
     shiftTelegram:(id:string,signal?:AbortSignal,stage='pgd')=>request<ShiftTelegramState|null>(`/shift-reports/${encodeURIComponent(id)}/telegram${stage==='audit'?'?stage=audit':''}`,(v):v is ShiftTelegramState|null=>v===null||!!v&&typeof v==="object"&&"status" in v&&typeof v.status==="string"&&"message_id" in v&&(v.message_id===null||Number.isSafeInteger(v.message_id))&&"error_code" in v&&(v.error_code===null||typeof v.error_code==="string"),{signal}),
-    retryShiftTelegram:(id:string,stage='pgd')=>request<{status:string}>(`/shift-reports/${encodeURIComponent(id)}/telegram${stage==='audit'?'?stage=audit':''}`,(v):v is {status:string}=>!!v&&typeof v==="object"&&"status" in v&&typeof v.status==="string",{method:"POST"}),
+    retryShiftTelegram:(id:string,stage='pgd',options?:{confirmUnknown?:boolean;resend?:boolean})=>{
+      const q=new URLSearchParams();
+      if(stage==='audit')q.set('stage','audit');
+      if(options?.confirmUnknown)q.set('confirm_unknown','1');
+      if(options?.resend)q.set('resend','1');
+      const suffix=q.toString()?`?${q}`:'';
+      return request<{status:string}>(`/shift-reports/${encodeURIComponent(id)}/telegram${suffix}`,(v):v is {status:string}=>!!v&&typeof v==="object"&&"status" in v&&typeof v.status==="string",{method:"POST"});
+    },
     saveShiftAudit:(id:string,input:MobileAuditSave,key:string)=>request<MobileWriteReceipt>(`/shift-reports/${encodeURIComponent(id)}/audit`,isWriteReceipt,{method:"POST",body:JSON.stringify(input),headers:{"Idempotency-Key":key}},65000),
     shiftMediaSource:(id:number,file:string,legacy=false)=>({uri:`${origin}/api/mobile/v1/shift-reports/${id}/${legacy?"photos":"media"}/${encodeURIComponent(file)}`,headers:authorization()}),
     shiftVideoSource:(id:number,file:string,revision:number)=>({uri:`${origin}/api/mobile/v1/shift-reports/${id}/media/${encodeURIComponent(file)}?video=1&revision=${revision}`,headers:authorization(),useCaching:false}),

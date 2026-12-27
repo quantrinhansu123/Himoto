@@ -13,9 +13,9 @@ type Context={params:Promise<{id:string}>};
 export const GET=withAccessRequest(async(request:NextRequest,context:Context)=>{
   const {id}=await context.params;if(!/^[1-9]\d{0,14}$/.test(id))return NextResponse.json({message:'Báo cáo không hợp lệ.'},{status:400});
   try{
-    const stage=request.nextUrl.searchParams.get('stage')||'pgd',key=shiftTelegramKey(id,stage),row=await readShiftTelegram(himotoPool,id,stage);
+    const stage=request.nextUrl.searchParams.get('stage')||'pgd',progressOnly=request.nextUrl.searchParams.get('progress')==='1',key=shiftTelegramKey(id,stage),row=await readShiftTelegram(himotoPool,id,stage);
     if(row?.resume_ready)after(()=>deliverReportTelegram(key));
-    const data=row?{status:row.status,text:row.text,message_id:row.message_id,error_code:row.error_code,attachment_count:row.attachment_count,media_count:row.media_count,suppressed:row.suppressed}:null;
+    const data=row?{status:row.status,...(progressOnly?{}:{text:row.text}),message_id:row.message_id,error_code:row.error_code,attachment_count:row.attachment_count,media_count:row.media_count,suppressed:row.suppressed}:null;
     return NextResponse.json({data},{headers:{'Cache-Control':'no-store'}});
   }catch(e){return failureResponse('Chưa đọc được trạng thái Telegram.',e);}
 });

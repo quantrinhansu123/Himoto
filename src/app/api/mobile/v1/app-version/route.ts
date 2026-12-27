@@ -32,7 +32,9 @@ export async function GET(request: NextRequest) {
         .slice(0, 500),
       checkedAt: new Date().toISOString(),
     };
-    return mobileJson(policy);
+    const response = mobileJson(policy);
+    response.headers.set("Cache-Control", "private, max-age=300");
+    return response;
   } catch (error) {
     return mobileFailure(error);
   }

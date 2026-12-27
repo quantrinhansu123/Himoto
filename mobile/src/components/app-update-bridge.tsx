@@ -15,6 +15,7 @@ import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 import { AlertTriangle, Download, RefreshCw, X } from "lucide-react-native";
 import { apiOrigin } from "@/lib/api";
+import { activeWork } from "@/lib/active-work";
 import { haptics } from "@/lib/haptics";
 import { useTheme } from "@/theme";
 import {
@@ -23,12 +24,21 @@ import {
   type MobileAppVersionPolicy,
 } from "../../../shared/mobile-app-version";
 
-const OTA_CHECK_INTERVAL_MS = 5 * 60_000;
-const VERSION_CHECK_INTERVAL_MS = 10 * 60_000;
+const OTA_CHECK_INTERVAL_MS = 15 * 60_000;
+const VERSION_CHECK_INTERVAL_MS = 60 * 60_000;
+const BUSY_ROUTE_RE =
+  /^\/(?:return|return-editor|return-correction|payment|contract-edit|contract-correction|contract-lifecycle|contract-operation|contract-telegram|contract-approval|draft|draft-work|draft-work-media|draft-delete|swap|swap-editor|renewal|renewal-payment|deposit-refund|recovery|recovery-editor|record-media|record-video|media-delete|customer-photo-copy|customer|vehicle-editor|vehicle-transfer-editor|vehicle-status-editor|transfer-telegram|shift-editor|shift-audit|shift-video|attendance|battery-editor|battery-action|battery-media|backfill|backfill-contract|staff-editor|store-editor|managed-account-editor|cashbook-account-editor|reminder-editor|collection-followup|call-queue|import-|vehicle-import|customer-store-import|bulk-delete|change-password)(?:\/|$)/;
 
 export function AppUpdateBridge() {
   const path = usePathname();
-  const editing = /^\/(?:return|return-editor|return-correction|payment|contract-edit|contract-new|swap|renewal)(?:\/|$)/.test(path);
+  const editingRoute = BUSY_ROUTE_RE.test(path);
+  const [workBusy, setWorkBusy] = useState(() => activeWork.isBusy());
+  useEffect(() => activeWork.subscribe(() => setWorkBusy(activeWork.isBusy())), []);
+  const editing = editingRoute || workBusy;
+  const editingRef = useRef(editing);
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
   const theme = useTheme();
   const state = Updates.useUpdates();
   const runningOta = useRef(false);
@@ -39,6 +49,7 @@ export function AppUpdateBridge() {
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState("");
   const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const [dismissedSoftVersion, setDismissedSoftVersion] = useState<string | null>(null);
   const [policy, setPolicy] = useState<MobileAppVersionPolicy | null>(null);
 
   const currentVersion =
@@ -53,6 +64,8 @@ export function AppUpdateBridge() {
       if (
         __DEV__ ||
         !Updates.isEnabled ||
+        editingRef.current ||
+        activeWork.isUploading() ||
         runningOta.current ||
         Date.now() - lastOtaCheck.current < OTA_CHECK_INTERVAL_MS
       ) {
@@ -62,7 +75,9 @@ export function AppUpdateBridge() {
       lastOtaCheck.current = Date.now();
       try {
         const result = await Updates.checkForUpdateAsync();
-        if (result.isAvailable) await Updates.fetchUpdateAsync();
+        if (result.isAvailable && !editingRef.current && !activeWork.isUploading()) {
+          await Updates.fetchUpdateAsync();
+        }
       } catch {
         /* Retry on the next foreground; an update outage must not interrupt work. */
       } finally {
@@ -72,6 +87,7 @@ export function AppUpdateBridge() {
 
     async function checkVersionPolicy() {
       if (
+        editingRef.current ||
         runningPolicy.current ||
         Date.now() - lastPolicyCheck.current < VERSION_CHECK_INTERVAL_MS
       ) {
@@ -108,7 +124,7 @@ export function AppUpdateBridge() {
       if (!alive) return;
       void checkOta();
       void checkVersionPolicy();
-    }, 1500);
+    }, 2500);
 
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") {
@@ -116,7 +132,7 @@ export function AppUpdateBridge() {
           if (!alive) return;
           void checkOta();
           void checkVersionPolicy();
-        }, 800);
+        }, 1200);
       }
     });
 
@@ -128,7 +144,7 @@ export function AppUpdateBridge() {
   }, []);
 
   async function applyNow() {
-    if (applying || editing) return;
+    if (applying || editing || activeWork.isBusy()) return;
     haptics.medium();
     setApplying(true);
     setApplyError("");
@@ -140,35 +156,44 @@ export function AppUpdateBridge() {
     }
   }
 
-  if (Platform.OS === "web") return null;
+  if (Platform.OS === "web" || editing) return null;
 
   const outdated =
     !!policy?.minVersion && isVersionOutdated(currentVersion, policy.minVersion);
+  const softOutdated =
+    !outdated &&
+    !!policy?.latestVersion &&
+    isVersionOutdated(currentVersion, policy.latestVersion) &&
+    dismissedSoftVersion !== policy.latestVersion;
 
-  if (outdated && policy) {
+  if ((outdated || softOutdated) && policy) {
     const downloadUrl =
       Platform.OS === "ios"
         ? policy.iosDownloadUrl
         : policy.androidDownloadUrl;
+    const targetVersion = outdated ? policy.minVersion : policy.latestVersion;
     return (
       <SafeAreaView
         edges={["top", "left", "right"]}
         style={[
           styles.banner,
           {
-            backgroundColor: theme.warningBackground,
-            borderBottomColor: theme.warning,
+            backgroundColor: outdated ? theme.warningBackground : theme.tint,
+            borderBottomColor: outdated ? theme.warning : theme.border,
           },
         ]}
       >
         <View style={styles.row}>
-          <AlertTriangle size={18} color={theme.warning} accessible={false} />
+          <AlertTriangle size={18} color={outdated ? theme.warning : theme.primary} accessible={false} />
           <View style={styles.body}>
             <Text style={[styles.title, { color: theme.text }]}>
-              Bản cài v{currentVersion} đã cũ (yêu cầu từ v{policy.minVersion})
+              {outdated
+                ? `Bản cài v${currentVersion} đã cũ (yêu cầu từ v${targetVersion})`
+                : `Đã có bản cài Himoto mới v${targetVersion}`}
             </Text>
             <Text style={[styles.subtitle, { color: theme.muted }]}>
               {policy.message}
+              {!downloadUrl ? " Liên hệ quản trị để nhận tệp cài bản mới nhất." : ""}
             </Text>
           </View>
           {!!downloadUrl && (
@@ -192,12 +217,23 @@ export function AppUpdateBridge() {
               </Text>
             </Pressable>
           )}
+          {softOutdated && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Để sau"
+              hitSlop={8}
+              onPress={() => setDismissedSoftVersion(policy.latestVersion)}
+              style={({ pressed }) => [styles.closeBtn, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              <X size={17} color={theme.muted} accessible={false} />
+            </Pressable>
+          )}
         </View>
       </SafeAreaView>
     );
   }
 
-  if (__DEV__ || editing || !state.isUpdatePending || dismissedId === downloadedId) {
+  if (__DEV__ || !state.isUpdatePending || dismissedId === downloadedId) {
     return null;
   }
 

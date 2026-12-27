@@ -34,7 +34,15 @@ export default function ContractQrScreen() {
 function ContractQr({ id }: { id: string }) {
   const { api, session } = useSession(), theme = useTheme(), active = useScreenActive(), [bankId, setBankId] = useState(''), [amountText, setAmountText] = useState(''), [error, setError] = useState(''), [copied, setCopied] = useState('');
   // Poll base contract QR (without ?amount=) so partial SePay payments never trigger a 400 error mid-poll.
-  const query = useQuery<import('../../../../shared/mobile-contract-qr').MobileContractQr>({ queryKey: ['contract-qr', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, bankId], gcTime: 0, retry: false, staleTime: 0, refetchInterval: q=>active ? paymentDelay(q.state) : false, refetchIntervalInBackground: false, enabled: !!api && active,
+  const query = useQuery<import('../../../../shared/mobile-contract-qr').MobileContractQr>({ queryKey: ['contract-qr', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, bankId], gcTime: 0, retry: false, staleTime: 0,
+    refetchInterval: q => {
+      if (!active) return false;
+      const d = q.state.data;
+      // Stop polling immediately when unconfigured or paid in full (unless user explicitly entered custom extra amount).
+      if (d && (!d.configured || (d.total !== null && d.paid !== null && d.total > 0 && d.paid >= d.total && !amountText))) return false;
+      return paymentDelay(q.state);
+    },
+    refetchIntervalInBackground: false, enabled: !!api && active,
     queryFn: ({ signal }) => api!.contractQr(id, new URLSearchParams(bankId ? { account_id: bankId } : {}), signal) });
   const p = query.data, text = { color: theme.text, fontSize: 15, lineHeight: 22 }, muted = { color: theme.muted, fontSize: 13, lineHeight: 20 };
   const remainingDebt = p?.amount ?? null;

@@ -24,8 +24,7 @@ export function OverdueRateReviews() {
       finally{running=false;}
     }
     void read();
-    const timer=setInterval(read,60000);
-    return ()=>{controller.abort();clearInterval(timer);};
+    return ()=>{controller.abort();};
   },[retry]);
   if(error)return <p role="status">Chưa tải được cảnh báo đơn giá. <button className="mg-inline-button" type="button" onClick={()=>setRetry(value=>value+1)}>Tải lại</button></p>;
   if(!rows.length)return null;

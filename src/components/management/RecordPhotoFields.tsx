@@ -14,7 +14,7 @@ import { RecordPhotoImage } from './RecordPhotoImage';
 import { VIDEO_FILE_ACCEPT } from '@/lib/management/video-media';
 
 function prepareSlotPhoto(file:File,slot:string) {
-  const vehicle=/^(?:rental|handover|return-\d+|vehicle-swap-\d+)-\d+(?:-extra-\d+)?$/.test(slot);
+  const vehicle=/^(?:rental|handover|return-\d+|vehicle-swap-\d+|battery-swap-\d+|transfer-\d+|receive-\d+)-\d+(?:-extra-\d+)?$/.test(slot);
   if(!vehicle)return prepareRecordPhoto(file);
   return prepareRecordPhoto(file,slowUplink()?{maxEdge:1200,quality:0.72,targetBytes:280*1024}:{maxEdge:1440,quality:0.76,targetBytes:400*1024});
 }
@@ -60,7 +60,7 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
   disabled?: boolean; onBusyChange?: (busy: boolean) => void; title?: string; ocr?: PhotoOcrController;bulkImageLabel?:string;bulkPosition?:'top'|'bottom';compact?:boolean;actions?:ReactNode;readOnly?:boolean;
 }) {
   const [saved, setSaved] = useState<SavedPhoto[]>([]), [error, setError] = useState(''), [retry, setRetry] = useState(0);
-  const section=entity==='contracts' && recordId && !readOnly ? slots.map(s=>s.key).sort().join('|') : '';
+  const section=recordId && !readOnly ? `${entity}:${slots.map(s=>s.key).sort().join('|')}` : '';
   const activeKey=useRef('');
   const vault=useRef<Awaited<ReturnType<typeof openPhotoDraft>>|null>(null);
   const [keeping,setKeeping]=useState(0),[restoreCount,setRestoreCount]=useState(0);

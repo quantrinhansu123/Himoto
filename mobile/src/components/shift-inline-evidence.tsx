@@ -13,6 +13,7 @@ import { useSession } from "@/providers/session";
 import { ApiError, type createApi } from "@/lib/api";
 import { locateAttendanceSilent } from "@/lib/attendance-capture";
 import { prepareRecordMediaAsset, selectRecordMediaPhoto, type RecordMediaPhoto } from "@/lib/record-media-photo";
+import { slowUplink } from "../../../shared/photo-transfer";
 import { selectRecordVideo, uploadSignedRecordVideo, type RecordVideo } from "@/lib/record-video";
 import { isDirectVideoCandidate, putDirectRecordVideo } from "@/lib/direct-record-video";
 import { useTheme } from "@/theme";
@@ -257,9 +258,12 @@ export function ShiftInlineEvidence({
     try {
       let photo: RecordMediaPhoto | null;
       let gps: AttendanceLocation | null | undefined;
+      const sceneBudget = (slot === "vehicles" || slot === "door")
+        ? (slowUplink() ? 280 : 400) * 1024
+        : undefined;
       if (library) {
         // Screenshots have no camera capture location.
-        photo = await selectRecordMediaPhoto(false, controller.signal);
+        photo = await selectRecordMediaPhoto(false, controller.signal, sceneBudget);
         if (!photo) return;
       } else {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -276,7 +280,7 @@ export function ShiftInlineEvidence({
         if (result.canceled || !result.assets?.[0]) return;
         [gps, photo] = await Promise.all([
           locateAttendanceSilent(),
-          prepareRecordMediaAsset(result.assets[0], controller.signal),
+          prepareRecordMediaAsset(result.assets[0], controller.signal, sceneBudget),
         ]);
       }
       const itemId = uuid.v4().toLowerCase();

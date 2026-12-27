@@ -360,7 +360,7 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   const depositOffsets=tx.filter(t=>t.type==='out'&&t.name==='order:deposit_offset');
   const settlement=kind==='return'&&Array.isArray(composer?.return_settlements)?composer.return_settlements.findLast((entry:{item_ids:number[]})=>Array.isArray(entry.item_ids)&&entry.item_ids.length===returnIds.length&&entry.item_ids.every(id=>returnIds.includes(String(id)))):undefined;
   const linkedOffsets=new Set((settlement?.offset_transaction_ids||[]).map(Number));
-  const eventDepositOffset=depositOffsets.filter(t=>linkedOffsets.has(Number(t.id))).reduce((sum,t)=>sum+Number(t.value),0);
+  const eventDepositOffset=depositOffsets.filter(t=>linkedOffsets.has(Number(t.id))||returnIds.includes(String(t.order_item_id))).reduce((sum,t)=>sum+Number(t.value),0);
   const linkedRefunds = new Set([settlement?.refund_transaction_id,...(settlement?.refund_transaction_ids || [])].map(Number));
   const linkedRefund = refunds.some(t=>linkedRefunds.has(Number(t.id)));
   // New correction vouchers keep the return item even when the original voucher is cancelled.

@@ -55,7 +55,7 @@ export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyE
       try {await refresh(controller.signal,true);}
       finally {
         running=false;
-        if(!controller.signal.aborted && document.visibilityState==='visible')
+        if(!controller.signal.aborted && document.visibilityState==='visible' && attempts<24)
           timer=setTimeout(()=>void poll(),++attempts<3?4000:attempts<7?8000:15000);
       }
     };

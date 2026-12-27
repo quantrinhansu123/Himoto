@@ -149,10 +149,13 @@ export default function Overview() {
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const refreshLight = () => {
-    void notificationsQuery.refetch();
+    const now = Date.now();
+    if (!notificationsQuery.dataUpdatedAt || now - notificationsQuery.dataUpdatedAt >= 60_000) {
+      void notificationsQuery.refetch();
+    }
     if (canViewRevenue) {
-      void monthKpiQuery.refetch();
-      void todayKpiQuery.refetch();
+      if (!monthKpiQuery.dataUpdatedAt || now - monthKpiQuery.dataUpdatedAt >= 60_000) void monthKpiQuery.refetch();
+      if (!todayKpiQuery.dataUpdatedAt || now - todayKpiQuery.dataUpdatedAt >= 60_000) void todayKpiQuery.refetch();
     }
   };
   const refreshLightRef = useRef(refreshLight);

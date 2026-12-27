@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, RefreshControl, ScrollView, Switch, Text, View } from "react-native";
+import { Linking, Platform, Pressable, RefreshControl, ScrollView, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   BookOpen,
@@ -31,6 +31,13 @@ import { useWorkspace } from "@/hooks/use-workspace";
 import { useTextLayout } from "@/hooks/use-text-layout";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { readHapticsEnabled, setHapticsEnabled } from "@/lib/haptics";
+import { activeWork } from "@/lib/active-work";
+import { apiOrigin } from "@/lib/api";
+import {
+  isMobileAppVersionPolicy,
+  isVersionOutdated,
+  type MobileAppVersionPolicy,
+} from "../../../../shared/mobile-app-version";
 import { dateTime, roles, useTheme } from "@/theme";
 
 function HapticSetting() {
@@ -91,6 +98,7 @@ export default function Account() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
+  const [versionPolicy, setVersionPolicy] = useState<MobileAppVersionPolicy | null>(null);
   const updateState = Updates.useUpdates();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const pullRefresh = usePullToRefresh(async () => {
@@ -110,23 +118,60 @@ export default function Account() {
   async function handleCheckUpdate() {
     if (checkingUpdate) return;
     setAvailableUpdate(false);
-    if (__DEV__ || !Updates.isEnabled) {
-      setUpdateMessage(
-        "Bản thử nghiệm không nhận cập nhật tự động. Dùng bản Himoto đã cài chính thức.",
-      );
-      return;
-    }
     setCheckingUpdate(true);
     setUpdateMessage("Đang kiểm tra bản cập nhật…");
+    let latestPolicy: MobileAppVersionPolicy | null = null;
+    try {
+      const origin = apiOrigin(process.env.EXPO_PUBLIC_API_URL || "https://himoto.vercel.app", __DEV__);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(`${origin}/api/mobile/v1/app-version`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const body: unknown = await res.json().catch(() => null);
+          if (isMobileAppVersionPolicy(body)) {
+            latestPolicy = body;
+            setVersionPolicy(body);
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      /* Policy check is advisory when offline or unavailable. */
+    }
+
+    const nativeVersion = Constants.expoConfig?.version || Updates.runtimeVersion || "";
+    const minOutdated = !!latestPolicy?.minVersion && isVersionOutdated(nativeVersion, latestPolicy.minVersion);
+    const softOutdated = !minOutdated && !!latestPolicy?.latestVersion && isVersionOutdated(nativeVersion, latestPolicy.latestVersion);
+    if (minOutdated && latestPolicy) {
+      setUpdateMessage(`Bản cài v${nativeVersion} đã cũ (yêu cầu từ v${latestPolicy.minVersion}). ${latestPolicy.message}`);
+      setCheckingUpdate(false);
+      return;
+    }
+
+    if (__DEV__ || !Updates.isEnabled) {
+      setUpdateMessage(
+        softOutdated && latestPolicy
+          ? `Đã có bản cài Himoto v${latestPolicy.latestVersion}. ${latestPolicy.message}`
+          : "Bản thử nghiệm không nhận cập nhật OTA tự động. Dùng bản Himoto đã cài chính thức.",
+      );
+      setCheckingUpdate(false);
+      return;
+    }
     try {
       const update = updateState.isUpdatePending ? null : await Updates.checkForUpdateAsync();
       if (!update || update.isAvailable || update.isRollBackToEmbedded) {
         setAvailableUpdate(true);
-        setUpdateMessage("Có bản cập nhật. Nhấn Cập nhật để áp dụng.");
+        setUpdateMessage("Có bản cập nhật OTA mới. Nhấn Cập nhật ngay để áp dụng.");
+      } else if (softOutdated && latestPolicy) {
+        setUpdateMessage(`Bản OTA đã mới nhất cho runtime v${nativeVersion}. Đã có bản cài v${latestPolicy.latestVersion}: ${latestPolicy.message}`);
       } else {
-        setUpdateMessage(
-          "Ứng dụng đang ở phiên bản mới nhất trên hệ thống.",
-        );
+        setUpdateMessage("Ứng dụng đang ở phiên bản mới nhất trên hệ thống.");
       }
     } catch (cause) {
       setUpdateMessage(`Chưa thể kiểm tra: ${(cause as Error).message}`);
@@ -136,7 +181,11 @@ export default function Account() {
   }
 
   async function applyUpdate() {
-    if (checkingUpdate || !availableUpdate) return;
+    if (checkingUpdate || (!availableUpdate && !updateState.isUpdatePending)) return;
+    if (activeWork.isBusy()) {
+      setUpdateMessage("Đang có ảnh tải lên hoặc biểu mẫu chưa lưu. Hoàn tất thao tác trước khi khởi động lại ứng dụng.");
+      return;
+    }
     setCheckingUpdate(true);
     try {
       if (!updateState.isUpdatePending) {
@@ -175,12 +224,24 @@ export default function Account() {
         ?.name || "Cơ sở được phân công";
   const roleLabel = roles[session?.user.role || ""] || "Nhân viên";
   const baseVersion = Constants.expoConfig?.version || Updates.runtimeVersion || "1.0";
+  const runtimeVersion = Updates.runtimeVersion || baseVersion;
   const otaShortId = Updates.updateId ? Updates.updateId.slice(0, 8) : null;
   const otaCreatedAt = Updates.createdAt ? dateTime(Updates.createdAt.toISOString()) : null;
   const versionText = otaShortId ? `v${baseVersion} · ${otaShortId}` : `v${baseVersion}`;
-  const updateSubtitle = otaShortId
-    ? `Bản OTA ${otaShortId}${otaCreatedAt ? ` · ${otaCreatedAt}` : ""} (cập nhật không cần cài lại APK)`
-    : "Cập nhật tính năng mới trực tiếp (không cần cài lại APK)";
+  const pendingOta = Platform.OS !== "web" && !__DEV__ && updateState.isUpdatePending;
+  const pendingOtaId = updateState.downloadedUpdate?.updateId?.slice(0, 8) || null;
+  const policyDownloadUrl = versionPolicy
+    ? (Platform.OS === "ios" ? versionPolicy.iosDownloadUrl : versionPolicy.androidDownloadUrl)
+    : "";
+  const policyOutdated = !!versionPolicy && (
+    (!!versionPolicy.minVersion && isVersionOutdated(baseVersion, versionPolicy.minVersion)) ||
+    (!!versionPolicy.latestVersion && isVersionOutdated(baseVersion, versionPolicy.latestVersion))
+  );
+  const updateSubtitle = pendingOta
+    ? `Đã tải sẵn bản OTA${pendingOtaId ? ` ${pendingOtaId}` : ""} · Chạm Cập nhật ngay để áp dụng`
+    : otaShortId
+      ? `Runtime ${runtimeVersion} · OTA ${otaShortId}${otaCreatedAt ? ` · ${otaCreatedAt}` : ""}`
+      : `Runtime ${runtimeVersion} · Cập nhật trực tiếp không cần cài lại`;
   const initials = (session?.user.name || "HM")
     .trim()
     .split(/\s+/)
@@ -307,6 +368,10 @@ export default function Account() {
                 session?.refreshExpiresAt || session?.expiresAt || "",
               )}
             />
+          <KeyValueRow
+              label="Phiên bản ứng dụng"
+              value={`v${baseVersion} (runtime ${runtimeVersion}${otaShortId ? ` · OTA ${otaShortId}` : ""})`}
+            />
             {Updates.createdAt && (
               <KeyValueRow
                 label="Bản cập nhật OTA"
@@ -351,10 +416,28 @@ export default function Account() {
               void handleCheckUpdate();
             }}
           />
-          {!!updateMessage && (
-            <View style={{ gap: 8 }}>
-              <InfoBanner tone="info" title="Trạng thái cập nhật" message={updateMessage} />
-              {availableUpdate && <Button label="Cập nhật" disabled={checkingUpdate} onPress={applyUpdate} />}
+          {(!!updateMessage || pendingOta) && (
+            <View style={{ gap: 8, paddingBottom: 10 }}>
+              <InfoBanner
+                tone={policyOutdated ? "warning" : "info"}
+                title={pendingOta ? "Bản cập nhật đã sẵn sàng" : "Trạng thái cập nhật"}
+                message={
+                  updateMessage ||
+                  `Đã tải sẵn bản cập nhật OTA${pendingOtaId ? ` (${pendingOtaId})` : ""}. Lưu công việc rồi chạm Cập nhật ngay để áp dụng.`
+                }
+              />
+              {(availableUpdate || pendingOta) && (
+                <Button label="Cập nhật ngay" disabled={checkingUpdate} onPress={applyUpdate} />
+              )}
+              {policyOutdated && !!policyDownloadUrl && (
+                <Button
+                  secondary
+                  label="Tải bản cài Himoto mới"
+                  onPress={() => {
+                    void Linking.openURL(policyDownloadUrl).catch(() => {});
+                  }}
+                />
+              )}
             </View>
           )}
         </Card>

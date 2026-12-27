@@ -25,6 +25,22 @@ export async function batteryMedia(user:SessionUser,target:Target,request:NextRe
   const photo=request.method==='PUT'?await readPhotoBody(request):null;
   const sha256=photo?createHash('sha256').update(photo.data).digest('hex'):null;
   return withMobileData(user,'',async()=>{
+    let remoteFile: { object_bucket: string; object_key: string; object_etag: string; mime_type: string } | null = null;
+    let storedPhoto: Awaited<ReturnType<typeof storeObjectPhoto>> | null = null;
+    if(request.method==='PUT'&&photo&&cloudflyPhotosEnabled()){
+      // Validate scope/permission in a short read-only check before uploading to CloudFly outside any DB lock.
+      const check=await himotoPool.connect();
+      try{
+        await check.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await check.query("SET LOCAL statement_timeout='20s'");
+        const context=await readBatteryWorkflow(check,id,false),entry=context.history.find(e=>e.request_id===target.eventKey);
+        if(target.eventKey!=='rental'&&!entry)throw new MobileError('Không tìm thấy đúng lượt pin / sạc.',404,'NOT_FOUND');
+        const grant=target.eventKey==='rental'?'contracts.draft':entry!.action==='return'?'contracts.return':'contracts.renew';
+        if(!hasPermission(user,grant)||context.contract.status==='cancelled')throw new MobileError('Không có quyền bổ sung ảnh của lượt pin này.',403,'FORBIDDEN');
+        await check.query('COMMIT');
+      }catch(error){await check.query('ROLLBACK').catch(()=>{});if(error instanceof RecordPhotoError||error instanceof BatteryContractError)throw new MobileError(error.message,error.status);throw error;}
+      finally{check.release();}
+      storedPhoto=await storeObjectPhoto(photo.data,photo.mimeType,user.id,key!);
+    }
     const db=await himotoPool.connect();try{
       await db.query(writing?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SET LOCAL lock_timeout='5s'");await db.query("SET LOCAL statement_timeout='20s'");
       const context=await readBatteryWorkflow(db,id,false),entry=context.history.find(e=>e.request_id===target.eventKey);
@@ -35,18 +51,23 @@ export async function batteryMedia(user:SessionUser,target:Target,request:NextRe
       if(!writing&&target.fileId){
         const file=(await db.query('SELECT * FROM himoto.management_battery_media WHERE battery_contract_id=$1 AND event_key=$2 AND id=$3',[id,target.eventKey,target.fileId])).rows[0];if(!file)throw new MobileError('Không tìm thấy ảnh pin.',404,'NOT_FOUND');
         await db.query('COMMIT');
-        if(file.object_key){const remote=await readObjectMedia(file,file.mime_type);return new Response(remote.body,{headers:{...MOBILE_HEADERS,'Content-Type':file.mime_type}});}
-        return new Response(new Uint8Array(file.data),{headers:{...MOBILE_HEADERS,'Content-Type':file.mime_type}});
+        if(file.object_key){remoteFile={object_bucket:file.object_bucket,object_key:file.object_key,object_etag:file.object_etag,mime_type:file.mime_type};}
+        else return new Response(new Uint8Array(file.data),{headers:{...MOBILE_HEADERS,'Content-Type':file.mime_type}});
       }
-      if(!writing){const rows=(await db.query('SELECT id,mime_type,bytes,created_at FROM himoto.management_battery_media WHERE battery_contract_id=$1 AND event_key=$2 ORDER BY created_at,id LIMIT 100',[id,target.eventKey])).rows;await db.query('COMMIT');return{id,eventKey:target.eventKey,action:entry?.action??'rental',canWrite,rows:rows.map(r=>({id:String(r.id),mimeType:r.mime_type,bytes:r.bytes,createdAt:new Date(r.created_at).toISOString()}))};}
-      const receipt=await idempotentMobileWrite(db,user.id,key!,`battery.media:${id}`,{id,eventKey:target.eventKey,fileId:target.fileId,method:request.method,sha256},async()=>{
-        await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`battery-media:${id}:${target.eventKey}`]);
-        if(request.method==='DELETE'){const removed=await db.query('DELETE FROM himoto.management_battery_media WHERE battery_contract_id=$1 AND event_key=$2 AND id=$3 RETURNING xmin::text AS revision',[id,target.eventKey,target.fileId]);if(!removed.rowCount)throw new MobileError('Không tìm thấy ảnh cần xóa.',404,'NOT_FOUND');return{id,revision:removed.rows[0].revision};}
-        if(!photo)throw new MobileError('Chọn ảnh để lưu.');
-        const count=(await db.query('SELECT count(*)::int AS n FROM himoto.management_battery_media WHERE battery_contract_id=$1 AND event_key=$2',[id,target.eventKey])).rows[0];if(count.n>=100)throw new MobileError('Mỗi lượt pin tối đa 100 ảnh.');
-        const stored=cloudflyPhotosEnabled()?await storeObjectPhoto(photo.data,photo.mimeType,user.id,key!):null;
-        const saved=(await db.query(`INSERT INTO himoto.management_battery_media(battery_contract_id,event_key,id,created_by,mime_type,sha256,bytes,data,object_bucket,object_key,object_etag,request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING xmin::text AS revision`,[id,target.eventKey,target.fileId,user.id,photo.mimeType,sha256,photo.data.length,stored?null:photo.data,stored?.object_bucket??null,stored?.object_key??null,stored?.object_etag??null,key])).rows[0];return{id,revision:saved.revision};
-      });await db.query('COMMIT');return receipt;
+      if(!remoteFile&&!writing){const rows=(await db.query('SELECT id,mime_type,bytes,created_at FROM himoto.management_battery_media WHERE battery_contract_id=$1 AND event_key=$2 ORDER BY created_at,id LIMIT 100',[id,target.eventKey])).rows;await db.query('COMMIT');return{id,eventKey:target.eventKey,action:entry?.action??'rental',canWrite,rows:rows.map(r=>({id:String(r.id),mimeType:r.mime_type,bytes:r.bytes,createdAt:new Date(r.created_at).toISOString()}))};}
+      if(!remoteFile){
+        const receipt=await idempotentMobileWrite(db,user.id,key!,`battery.media:${id}`,{id,eventKey:target.eventKey,fileId:target.fileId,method:request.method,sha256},async()=>{
+          await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`battery-media:${id}:${target.eventKey}`]);
+          if(request.method==='DELETE'){const removed=await db.query('DELETE FROM himoto.management_battery_media WHERE battery_contract_id=$1 AND event_key=$2 AND id=$3 RETURNING xmin::text AS revision',[id,target.eventKey,target.fileId]);if(!removed.rowCount)throw new MobileError('Không tìm thấy ảnh cần xóa.',404,'NOT_FOUND');return{id,revision:removed.rows[0].revision};}
+          if(!photo)throw new MobileError('Chọn ảnh để lưu.');
+          const count=(await db.query('SELECT count(*)::int AS n FROM himoto.management_battery_media WHERE battery_contract_id=$1 AND event_key=$2',[id,target.eventKey])).rows[0];if(count.n>=100)throw new MobileError('Mỗi lượt pin tối đa 100 ảnh.');
+          const stored=storedPhoto;
+          const saved=(await db.query(`INSERT INTO himoto.management_battery_media(battery_contract_id,event_key,id,created_by,mime_type,sha256,bytes,data,object_bucket,object_key,object_etag,request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING xmin::text AS revision`,[id,target.eventKey,target.fileId,user.id,photo.mimeType,sha256,photo.data.length,stored?null:photo.data,stored?.object_bucket??null,stored?.object_key??null,stored?.object_etag??null,key])).rows[0];return{id,revision:saved.revision};
+        });await db.query('COMMIT');return receipt;
+      }
     }catch(error){await db.query('ROLLBACK').catch(()=>{});if(error instanceof RecordPhotoError||error instanceof BatteryContractError)throw new MobileError(error.message,error.status);throw error;}finally{db.release();}
+    // Stream S3 body only after the DB connection has been released back to the pool.
+    const remote=await readObjectMedia(remoteFile!,remoteFile!.mime_type);
+    return new Response(remote.body,{headers:{...MOBILE_HEADERS,'Content-Type':remoteFile!.mime_type}});
   });
 }

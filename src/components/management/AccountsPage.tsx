@@ -43,9 +43,10 @@ export function AccountsPage(){
       catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được tài khoản.');}
       finally{running=false;if(initial&&!controller.signal.aborted)setLoading(false);}
     };
-    void read(true);const refresh=()=>{if(document.visibilityState==='visible')void read();},timer=setInterval(refresh,15000);
-    window.addEventListener('focus',refresh);window.addEventListener('himoto-account-password-changed',refresh);
-    return()=>{controller.abort();clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('himoto-account-password-changed',refresh);};
+    void read(true);
+    const onPasswordChanged=()=>{if(document.visibilityState==='visible')void read();};
+    window.addEventListener('himoto-account-password-changed',onPasswordChanged);
+    return()=>{controller.abort();window.removeEventListener('himoto-account-password-changed',onPasswordChanged);};
   },[revision,allowed,selectedStore]);
   useEffect(()=>{setRevealed({});setPasswordError('');setSearch('');},[selectedStore,recovery]);
   useEffect(()=>{if(!Object.keys(revealed).length)return;const hide=()=>setRevealed({}),timer=setTimeout(hide,60000);window.addEventListener('blur',hide);return()=>{clearTimeout(timer);window.removeEventListener('blur',hide);};},[revealed]);

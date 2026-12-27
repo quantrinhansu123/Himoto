@@ -12,14 +12,14 @@ function useGpsRead<T>(family:string,encoded:string,read:(signal:AbortSignal)=>P
   const {refetch}=query;
   useFocusEffect(useCallback(()=>{
     if(!api||!session||!enabled||!session.user.permissions.includes('vehicles.read'))return;
-    const refresh=()=>{
+    const refresh=(fromInterval=false)=>{
       if(AppState.currentState!=='active')return;
       const state=cache.getQueryState(queryKey);
-      if(interval===0&&state?.data&&!state.isInvalidated&&Date.now()-state.dataUpdatedAt<staleTime)return;
+      if(!fromInterval&&state?.data&&!state.isInvalidated&&Date.now()-state.dataUpdatedAt<staleTime)return;
       void refetch({cancelRefetch:false});
     };
-    refresh();const timer=interval>0?setInterval(refresh,interval):undefined;
-    const subscription=AppState.addEventListener('change',state=>{if(state==='active')refresh();else void cache.cancelQueries({queryKey,exact:true});});
+    refresh(false);const timer=interval>0?setInterval(()=>refresh(true),interval):undefined;
+    const subscription=AppState.addEventListener('change',state=>{if(state==='active')refresh(false);else void cache.cancelQueries({queryKey,exact:true});});
     return()=>{if(timer)clearInterval(timer);subscription.remove();void cache.cancelQueries({queryKey,exact:true});};
   },[api,session,enabled,interval,staleTime,refetch,cache,queryKey]));
   return query;
@@ -32,7 +32,8 @@ export function useGps(filters:MobileGpsQuery,enabled=true) {
 export function useGpsHistory(filters:MobileGpsQuery,enabled:boolean) {
   const {api}=useSession();
   const query:MobileGpsHistoryQuery={store:filters.store,event_source:filters.event_source,event_device:filters.event_device};
-  return useGpsRead('gps-history',new URLSearchParams(query).toString(),signal=>api!.gpsHistory(query,signal),enabled);
+  // Historical log does not need 60s continuous polling; refresh on mount or pull-to-refresh.
+  return useGpsRead('gps-history',new URLSearchParams(query).toString(),signal=>api!.gpsHistory(query,signal),enabled,0,60_000);
 }
 export function useGpsEventOptions(store:string,enabled:boolean) {
   const {api}=useSession();

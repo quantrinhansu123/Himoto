@@ -375,7 +375,7 @@ async function run() {
         catalogue.readMobilePage(actor, "vehicles", new URLSearchParams()),
       );
       assert(transactions.includes("ROLLBACK"));
-      assert.equal(released, 3);
+      assert.equal(released, 4);
     } finally {
       table.readManagementTable = originalRead;
     }

@@ -79,15 +79,12 @@ export function RefundQrReader<T extends RefundRecipientFields>({
       if (!alive.current || epoch.current !== at) return;
       const target = { entity: 'contracts' as const, id: Number(id), kind: 'return' as const, referenceId: itemId };
       const slot = `return-${itemId}-document-2`;
-      const [info, ocrResult] = await Promise.all([
-        api.mediaSlotInfo(target, slot, controller.signal),
-        api.refundQr(id, bytes).catch((cause) => ({ error: cause as Error })),
-      ]);
+      let uploadSlot = await api.mediaSlotInfo(target, slot, controller.signal);
       if (!alive.current || epoch.current !== at) return;
-      let uploadSlot = info;
       while (uploadSlot.photo && uploadSlot.nextSlot) {
         uploadSlot = await api.mediaSlotInfo(target, uploadSlot.nextSlot, controller.signal);
       }
+      let uploaded = false;
       if (uploadSlot.target.canWrite !== false) {
         await api.uploadRecordMedia(
           uploadSlot.target,
@@ -96,7 +93,15 @@ export function RefundQrReader<T extends RefundRecipientFields>({
           bytes,
           uuid.v4().toLowerCase(),
         );
+        uploaded = true;
       }
+      if (!alive.current || epoch.current !== at) return;
+      setNotice('Đã lưu ảnh QR. Đang đọc thông tin người nhận…');
+      // Avoid resending full JPEG bytes over cellular: read OCR from the already-saved slot on the server.
+      const ocrResult = await (uploaded
+        ? api.refundQrFromSlot(id, uploadSlot.slot, controller.signal).catch(async () => api.refundQr(id, bytes, false, controller.signal))
+        : api.refundQr(id, bytes, false, controller.signal)
+      ).catch((cause) => ({ error: cause as Error }));
       if (!alive.current || epoch.current !== at) return;
       if ('error' in ocrResult) {
         setNotice('Đã lưu ảnh QR. Chưa đọc tự động được thông tin — nhập tay các ô bên dưới.');

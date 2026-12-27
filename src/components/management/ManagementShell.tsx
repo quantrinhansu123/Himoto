@@ -125,13 +125,13 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
     } catch (cause) { setSignOutError(cause instanceof Error ? cause.message : 'Không đăng xuất được.'); setSigningOut(false); }
   }
 
-  // Refresh changed grants and scope as well as rejecting expired sessions.
+  // Refresh changed grants/scope on tab return with a 10-minute cooldown; 401s are handled reactively.
   useEffect(() => {
     if (!user) return;
-    let running = false, lastCheck = 0;
+    let running = false, lastCheck = Date.now();
     let active: AbortController | undefined;
     const checkSession = async () => {
-      if (document.visibilityState !== 'visible' || running || Date.now() - lastCheck < 15_000) return;
+      if (document.visibilityState !== 'visible' || running || Date.now() - lastCheck < 10 * 60_000) return;
       running = true; lastCheck = Date.now();
       active = new AbortController();
       const timer = setTimeout(() => active?.abort(), 10_000);
@@ -147,8 +147,7 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
     };
     window.addEventListener('focus', checkSession);
     document.addEventListener('visibilitychange', checkSession);
-    const interval=window.setInterval(checkSession,60_000);
-    return () => { clearInterval(interval); active?.abort(); window.removeEventListener('focus', checkSession); document.removeEventListener('visibilitychange', checkSession); };
+    return () => { active?.abort(); window.removeEventListener('focus', checkSession); document.removeEventListener('visibilitychange', checkSession); };
   }, [router, user]);
 
   useEffect(() => {

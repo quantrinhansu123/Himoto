@@ -298,7 +298,13 @@ function PaymentForm({
     enabled: Boolean(api && debtQrEnabled && !action.receipt && !action.key),
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: q => debtQrEnabled && !action.receipt && !action.key ? paymentDelay(q.state) : false,
+    refetchInterval: q => {
+      if (!debtQrEnabled || action.receipt || action.key) return false;
+      const d = q.state.data;
+      if (d && !d.configured) return false;
+      if (debtPaidBaseline !== null && Math.max(data?.rentalPaid ?? 0, d?.paid ?? 0) > debtPaidBaseline) return false;
+      return paymentDelay(q.state);
+    },
     refetchIntervalInBackground: false,
   });
   const debtOverpay =

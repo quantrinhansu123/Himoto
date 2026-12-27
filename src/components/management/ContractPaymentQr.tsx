@@ -9,21 +9,25 @@ export function ContractPaymentQr({id,compact=false,statusOnly=false,accountNumb
   const [data,setData]=useState<ContractQrData|null>(null),[error,setError]=useState(''),[amount,setAmount]=useState(''),[imageError,setImageError]=useState(false);
   const [accountId,setAccountId]=useState<number|undefined>();
   const previous=useRef<ContractQrData|null>(null),callback=useRef(onUpdated);callback.current=onUpdated;
-  useEffect(()=>{const controller=new AbortController();let running=false,count=0;let timer:ReturnType<typeof setTimeout>;
-    const refresh=async()=>{if(running||document.visibilityState==='hidden')return;running=true;
+  useEffect(()=>{const controller=new AbortController();let running=false,count=0,donePolling=false;let timer:ReturnType<typeof setTimeout>;
+    const refresh=async()=>{if(running||donePolling||document.visibilityState==='hidden')return;running=true;
       try{const value=await loadContractQr(id,undefined,controller.signal,accountId);if(controller.signal.aborted)return;
         const old=previous.current;setData(value);setError('');setAmount(current=>!old||old.paid!==value.paid&&Number(current)>value.amount?String(value.amount):current);
         if(old&&old.paid!==value.paid){count=0;callback.current?.();}previous.current=value;
+        // Stop polling immediately when unconfigured or already paid in full.
+        if(!value.configured||(value.total!==null&&value.total>0&&value.amount<=0)){donePolling=true;}
       }catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được thông tin thanh toán.');}finally{
         running=false;
-        if(!compact&&!controller.signal.aborted&&document.visibilityState==='visible')
-          timer=setTimeout(()=>void refresh(),++count<6?5000:12000);
+        if(!compact&&!statusOnly&&!donePolling&&!controller.signal.aborted&&document.visibilityState==='visible'&&count<36){
+          const delay=++count<6?5000:count<12?10000:20000;
+          timer=setTimeout(()=>void refresh(),delay);
+        }
       }
     };
-    const visible=()=>{clearTimeout(timer);if(document.visibilityState==='visible'){count=0;void refresh();}};
+    const visible=()=>{clearTimeout(timer);if(!donePolling&&document.visibilityState==='visible'){count=0;void refresh();}};
     void refresh();document.addEventListener('visibilitychange',visible);
     return()=>{controller.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',visible);};
-  },[id,compact,accountId]);
+  },[id,compact,statusOnly,accountId]);
   const selected=compact?data?.amount||0:Number(amount);
   const exceedsCap=Boolean(data&&data.amount>0&&selected>data.amount);
   const invalid=amount!==''&&(!/^\d+$/.test(amount)||!Number.isSafeInteger(selected)||selected<0||exceedsCap);

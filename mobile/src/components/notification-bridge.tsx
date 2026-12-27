@@ -95,7 +95,11 @@ export function NotificationBridge() {
         }
       }
 
-      const register = async () => {
+      let lastRegisterAt = 0;
+      const REGISTER_COOLDOWN_MS = 5 * 60_000;
+      const register = async (force = false) => {
+        if (!force && Date.now() - lastRegisterAt < REGISTER_COOLDOWN_MS) return;
+        lastRegisterAt = Date.now();
         const status = await api.pushStatus();
         if (disposed) return;
         const privateDetails = status.preferences?.hideLockscreenDetail === true;
@@ -114,7 +118,7 @@ export function NotificationBridge() {
             .then(s => (!disposed && s.enabled ? api.enablePush(token.data as string) : undefined))
             .catch(() => {});
         } else {
-          void register().catch(() => {});
+          void register(true).catch(() => {});
         }
       });
       cleanup.push(() => c.remove());
@@ -124,13 +128,13 @@ export function NotificationBridge() {
         clearTimeout(resumeTimer);
         if (state === 'active') {
           resumeTimer = setTimeout(() => {
-            if (!disposed) void register().catch(() => {});
-          }, 600);
+            if (!disposed) void register(false).catch(() => {});
+          }, 1200);
         }
       });
       cleanup.push(() => { clearTimeout(resumeTimer); d.remove(); });
 
-      await register();
+      await register(true);
     }).catch(() => {});
 
     return () => {

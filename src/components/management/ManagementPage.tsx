@@ -178,7 +178,16 @@ function ManagementContent({ kind, draftsOnly = false, vatOnly = false, overdueO
   useReloadAction(useCallback(() => reloadAll.current(), []));
   useEffect(() => {
     if (kind !== 'contracts') return;
-    const timer = window.setInterval(() => {if(document.visibilityState!=='visible')return;setOpenedAt(Date.now());if(monitoringContracts)currentTableRefresh.current();}, 60_000);
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      setOpenedAt(Date.now());
+      // Refresh monitoring table at most every 5 minutes instead of every 60s to avoid heavy SQL/Vercel churn.
+      if (monitoringContracts && ++ticks >= 5) {
+        ticks = 0;
+        currentTableRefresh.current();
+      }
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [kind,monitoringContracts]);
   const columnSignature = config.columns.filter(c => !c.hidden).map(c => c.key).join('|');
