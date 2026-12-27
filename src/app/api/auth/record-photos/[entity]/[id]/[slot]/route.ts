@@ -1,3 +1,4 @@
+import {returnTiming} from '@/lib/server/return-timing';
 import {rememberDocument} from '@/lib/server/customer-reuse';
 import { withAccessRequest } from '@/lib/server/access-request';
 import { NextRequest, NextResponse } from 'next/server';
@@ -107,7 +108,12 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
   } finally { client?.release(); }
 }
 const GETHandler = (request: NextRequest, params: Params) => handle(request, params, false);
-const PUTHandler = (request: NextRequest, params: Params) => handle(request, params, true);
+const PUTHandler = async (request: NextRequest, params: Params) => {
+  const timing=returnTiming(request,'web-attach');
+  const response=await handle(request,params,true);
+  timing.mark('attach');
+  return timing.finish(response);
+};
 async function DELETEHandler(request: NextRequest, { params }: Params) {
   const denied = await protectDatabaseRequest(request); if (denied) return denied;
   let client;

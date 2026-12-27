@@ -58,7 +58,7 @@ export async function openPhotoDraft(secret:string,section:string) {
       writers.delete(file);
       await tail.catch(()=>{});
       await remove(id);
-    },info.receipt);
+    },info.receipt,id);
     return write;
   }
   return {

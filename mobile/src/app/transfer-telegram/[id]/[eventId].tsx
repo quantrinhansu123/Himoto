@@ -1,3 +1,4 @@
+import { pendingDelay } from '@/lib/poll-delay';
 import {useCallback,useState} from 'react';
 import {ScrollView,Text,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -14,7 +15,7 @@ import {ConfirmEdit} from '@/components/editor-sheet';
 function Telegram({id,eventId}:{id:string;eventId:string}){
   const {api,session}=useSession(),theme=useTheme(),write=useTelegramWrite(`telegram.transfer:${eventId}`),[focused,setFocused]=useState(false),[resolving,setResolving]=useState(false);
   useFocusEffect(useCallback(()=>{setFocused(true);return()=>setFocused(false);},[]));
-  const query=useQuery({queryKey:['telegram','transfer',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,id,eventId],queryFn:({signal})=>api!.transferTelegram(id,eventId,signal),enabled:focused&&write.checked&&!write.key,retry:false,refetchInterval:q=>!write.busy&&['pending','sending'].includes(q.state.data?.status||'')?2000:false,refetchIntervalInBackground:false});
+  const query=useQuery({queryKey:['telegram','transfer',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,id,eventId],queryFn:({signal})=>api!.transferTelegram(id,eventId,signal),enabled:focused&&write.checked&&!write.key,retry:false,refetchInterval:q=>focused&&!write.busy&&['pending','sending'].includes(q.state.data?.status||'')?pendingDelay(q.state):false,refetchIntervalInBackground:false});
   const value=query.data,locked=write.busy||!!write.key||!write.checked,text={color:theme.text,fontSize:15,lineHeight:23},muted={color:theme.muted,fontSize:13.5,lineHeight:20};
   return <SafeAreaView edges={['left','right','bottom']} style={{flex:1,backgroundColor:theme.background}}><ScrollView contentContainerStyle={{padding:16,paddingBottom:40,gap:14,maxWidth:760,width:'100%',alignSelf:'center'}}>
     <Text style={muted}>Thao tác kho đã lưu. Kiểm tra nội dung và các nhóm nhận trước khi gửi. Đóng màn hình không xếp thông báo mới.</Text>

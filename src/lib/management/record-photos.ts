@@ -15,7 +15,7 @@ export const VEHICLE_TRANSFER_PHOTO_SLOT = (eventId: number, kind: 'transfer' | 
 export const vehicleTransferPhotoSlots = (eventId: number, kind: 'transfer' | 'receive' = 'transfer') =>
   [{ key: VEHICLE_TRANSFER_PHOTO_SLOT(eventId, kind), label: kind === 'receive' ? 'Ảnh nhận xe' : 'Ảnh chuyển xe' }];
 export interface PhotoSlot { key: string; label: string }
-export interface SavedPhoto { slot: string; updated_at: string; mime_type?: string }
+export interface SavedPhoto { slot: string; upload_id?: string|null; updated_at: string; mime_type?: string }
 export type PendingPhotos = Record<string, File>;
 export const CUSTOMER_PHOTO_SLOTS: PhotoSlot[] = [{ key: 'id_front', label: 'CCCD mặt trước' }, { key: 'id_back', label: 'CCCD mặt sau' }];
 export const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -24,8 +24,10 @@ export const isVideoSlot = (slot:string) => /-video-[1-3]$/.test(slot);
 export interface CloudUploadReceipt { public_id: string; version: number; signature: string; resource_type?: 'video' }
 const uploads = new WeakMap<File, { id: string; promise: Promise<CloudUploadReceipt> }>();
 // Bind draft operations to the actual File, never a slot that a user can replace.
+const draftIds=new WeakMap<File,string>();
 const draftCleanup=new WeakMap<File,()=>Promise<void>>();
-export function trackDraftPhoto(file:File,cleanup:()=>Promise<void>,receipt?:CloudUploadReceipt){
+export function trackDraftPhoto(file:File,cleanup:()=>Promise<void>,receipt?:CloudUploadReceipt,draftId?:string){
+  if(draftId)draftIds.set(file,draftId);
   draftCleanup.set(file,cleanup);
   if(receipt)uploads.set(file,{id:receipt.public_id.split('/').at(-1)!,promise:Promise.resolve(receipt)});
 }
@@ -38,9 +40,9 @@ const PHOTO_UPLOAD_LIMIT = 2;
 let activePhotoUploads = 0;
 const waitingPhotoUploads: (() => void)[] = [];
 
-async function withPhotoUploadSlot<T>(upload: () => Promise<T>): Promise<T> {
+async function withPhotoUploadSlot<T>(upload: () => Promise<T>, priority=false): Promise<T> {
   if (activePhotoUploads < (slowUplink()?1:PHOTO_UPLOAD_LIMIT)) activePhotoUploads++;
-  else await new Promise<void>(resolve => waitingPhotoUploads.push(resolve));
+  else await new Promise<void>(resolve => priority?waitingPhotoUploads.unshift(resolve):waitingPhotoUploads.push(resolve));
   try { return await upload(); }
   finally {
     activePhotoUploads--;
@@ -65,13 +67,13 @@ async function postCloudFlyImage(file: File, id: string, report:ReportTransfer):
 export function uploadRecordPhoto(file: File, retry = false, progress?: VideoProgressCallback): Promise<CloudUploadReceipt> {
   const previous = uploads.get(file);
   if (previous && !retry) return previous.promise;
-  const id = retry ? crypto.randomUUID() : previous?.id || crypto.randomUUID();
   const video = file.type.startsWith('video/');
+  const id = video && retry ? crypto.randomUUID() : previous?.id || draftIds.get(file) || crypto.randomUUID();
   const report:ReportTransfer=sample=>progress?.({
     message:transferLabel(sample),percent:Math.floor(100*sample.loaded/sample.total)
   });
   const upload = async () => {
-    if (!video && cachedCloudFlyPhotoProvider && !retry) {
+    if (!video && cachedCloudFlyPhotoProvider) {
       return postCloudFlyImage(file, id, report);
     }
     if(!video)progress?.({message:'Đang kết nối kho ảnh'});
@@ -122,39 +124,61 @@ export async function deleteRecordPhoto(entity: PhotoEntity, id: number, slot: s
   const result = await response.json().catch(() => null);
   if (!response.ok || result?.status !== 'success') throw new Error(result?.message || 'Không xóa được ảnh. Giữ form và thử lại.');
 }
+// An interrupted save must not replace an already acknowledged slot on retry.
+const attemptedSlots = new WeakMap<File,string>();
+async function currentPhotos(entity:PhotoEntity,id:number) {
+  const message='Chưa đối chiếu được ảnh/video trong hồ sơ. Giữ form và bấm lưu lại.';
+  return withRequestDeadline(async signal => {
+    const response = await fetch(photoEndpoint(entity,id),{credentials:'same-origin',cache:'no-store',signal});
+    const body=await response.json().catch(()=>null);
+    if(!response.ok || body?.status!=='success' || !Array.isArray(body.data))throw Error(message);
+    return body.data as SavedPhoto[];
+  },30000,message);
+}
 export async function saveRecordPhotos(entity: PhotoEntity, id: number, photos: PendingPhotos, onAttached?: () => void) {
   const entries = Object.entries(photos);
+  if (!entries.length) return;
+  const expected=new Map<string,string>();
+  const retrying=entries.some(([slot,file])=>attemptedSlots.get(file)===photoEndpoint(entity,id,slot));
+  const before=retrying?await currentPhotos(entity,id):[];
   const attach = async ([slot, photo]: [string, File]) => {
     let receipt: MediaUploadReceipt | undefined;
     if (uploads.has(photo) || photo.type.startsWith('video/')) {
       try { receipt = await uploadRecordMedia(photo); }
       catch { receipt = await uploadRecordMedia(photo, true); }
     }
+    if(receipt && 'public_id' in receipt && !photo.type.startsWith('video/') && receipt.version===1 && /^[a-f0-9]{64}$/.test(receipt.signature)){
+      const fileId=receipt.public_id.split('/').at(-1)!;
+      expected.set(slot,fileId);
+      const endpoint=photoEndpoint(entity,id,slot);
+      if(attemptedSlots.get(photo)===endpoint && before.some(row=>row.slot===slot && row.upload_id===fileId)){
+        onAttached?.();return;
+      }
+      attemptedSlots.set(photo,endpoint);
+    }
     await withPhotoUploadSlot(() => withRequestDeadline(async signal => {
       const response = await fetch(photoEndpoint(entity, id, slot), { method: 'PUT', credentials: 'same-origin', signal,
-        headers: { 'Content-Type': receipt ? 'application/json' : photo.type }, body: receipt ? JSON.stringify(receipt) : photo });
+        headers: { 'Content-Type': receipt ? 'application/json' : photo.type,...(expected.has(slot)?{'x-upload-id':expected.get(slot)!}:{}) }, body: receipt ? JSON.stringify(receipt) : photo });
       const result = await response.json().catch(() => null);
       if (!response.ok || result?.status !== 'success') {
         throw new Error(result?.message || 'Chưa lưu được tệp. Giữ form và bấm lưu lại để thử lại.');
       }
-    }, 120_000, 'Chưa xác nhận tệp đã lưu. Tệp vẫn được giữ để thử lại.'));
+    }, 120_000, 'Chưa xác nhận tệp đã lưu. Tệp vẫn được giữ để thử lại.'),Boolean(receipt));
     onAttached?.();
   };
-  for (let index = 0; index < entries.length; index += PHOTO_UPLOAD_LIMIT) {
-    const batch = await Promise.allSettled(entries.slice(index, index + PHOTO_UPLOAD_LIMIT).map(attach));
-    const failed = batch.find(result => result.status === 'rejected');
-    if (failed) throw failed.reason;
+  // Attach as soon as each receipt arrives. Both transfers and PUTs use the same limiter.
+  const results = await Promise.allSettled(entries.map(attach));
+  const failed = results.find((result,i) => result.status === 'rejected' && !expected.has(entries[i][0]));
+  if (failed?.status==='rejected') throw failed.reason;
+  const saved=await currentPhotos(entity,id);
+  if (entries.some(([slot],i) => !saved.some(photo =>
+    photo.slot===slot && (expected.has(slot)
+      ? photo.upload_id===expected.get(slot) || (photo.upload_id===undefined && results[i].status==='fulfilled')
+      : results[i].status==='fulfilled')))) {
+    const rejected=results.find(result=>result.status==='rejected');
+    if(rejected) throw rejected.reason;
+    throw Error('Chưa xác nhận đủ ảnh/video trong hồ sơ. Tệp vẫn giữ trong form để thử lại.');
   }
-  if (!entries.length) return;
-  // Cloudinary upload alone does not attach a file to this record. Verify the
-  // saved slots before the caller clears its files or reports success.
-  const retry = 'Chưa xác nhận đủ ảnh/video trong hồ sơ. Tệp vẫn giữ trong form; bấm lưu để thử lại.';
-  await withRequestDeadline(async signal => {
-    const response = await fetch(photoEndpoint(entity, id), { credentials: 'same-origin', cache: 'no-store', signal });
-    const result = await response.json().catch(() => null);
-    const saved: SavedPhoto[] = Array.isArray(result?.data) ? result.data : [];
-    if (!response.ok || result?.status !== 'success' || entries.some(([slot]) => !saved.some(photo => photo.slot === slot))) throw new Error(retry);
-  }, 30_000, retry);
   await Promise.all(entries.map(([,file])=>releaseDraftPhoto(file)));
 }
 
@@ -176,7 +200,7 @@ export async function prepareRecordVideo(file:File):Promise<File> {
 }
 
 // A camera photo can exceed the hosting request limit. Resize locally before uploading.
-export async function prepareRecordPhoto(file: File, { maxEdge = 1800, quality: initialQuality = 0.85, maxBytes = MAX_PHOTO_BYTES } = {}): Promise<File> {
+export async function prepareRecordPhoto(file: File, { maxEdge = 1800, quality: initialQuality = 0.85, maxBytes = MAX_PHOTO_BYTES, targetBytes = MAX_PHOTO_BYTES } = {}): Promise<File> {
   if (!file.type.startsWith('image/')) throw new Error('Chọn một ảnh từ camera hoặc thư viện.');
   if (file.size > 30 * 1024 * 1024) throw new Error('Ảnh gốc tối đa 30 MB.');
   const url = URL.createObjectURL(file);
@@ -199,7 +223,7 @@ export async function prepareRecordPhoto(file: File, { maxEdge = 1800, quality: 
         20_000,
         'Nén ảnh quá lâu trên thiết bị. Hãy chụp lại ảnh.',
       );
-      if (blob && blob.size <= maxBytes) break;
+      if (blob && blob.size <= Math.min(maxBytes,targetBytes)) break;
     }
     if (!blob || blob.size > maxBytes) throw new Error('Ảnh sau xử lý vẫn quá lớn. Hãy chụp gần hơn hoặc chọn ảnh nhỏ hơn.');
     return new File([blob], 'anh-ho-so.jpg', { type: 'image/jpeg' });

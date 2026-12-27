@@ -113,7 +113,7 @@ export function ContractRowReturnDialog({ contractId, contractCode = '',initialQ
   const lines = useMemo(() => rows.filter(row => picked.includes(String(row.item_id))).map(row => {
     const estimate = estimateFor(row, returnedAt, hourlyRate);
     const override = overrides[String(row.item_id)];
-    const amount = override === undefined ? estimate.suggested : Number(override || 0);
+    const amount = override === undefined ? (estimate.late ? estimate.suggested : 0) : Number(override || 0);
     const repair=repairs[String(row.item_id)];
     return { row, estimate, override, amount,repairFee:Number(repair?.amount||0),repairNote:repair?.note||'', adjustment: (estimate.late ? amount : estimate.early ? -amount : 0)+Number(repair?.amount||0) };
   }), [rows, picked, overrides, repairs,returnedAt, hourlyRate]);
@@ -143,7 +143,7 @@ export function ContractRowReturnDialog({ contractId, contractCode = '',initialQ
         const row=rows.find(item=>String(item.item_id)===id);if(!row)return [id,amount];
         const before=estimateFor(row,previous,hourlyRate),after=estimateFor(row,value,hourlyRate);
         // A late fee cannot silently become an early-return discount, or the reverse.
-        return [id,before.late!==after.late||before.early!==after.early?'0':amount];
+        return [id,before.late!==after.late||before.early!==after.early||before.unusedDays!==after.unusedDays?'0':amount];
       })));
       lastValidReturnedAt.current=value;
     }
@@ -283,7 +283,7 @@ export function ContractRowReturnDialog({ contractId, contractCode = '',initialQ
               const id = String(row.item_id);
               const line = lines.find(item => String(item.row.item_id) === id);
               const estimate = line?.estimate ?? estimateFor(row, returnedAt, hourlyRate);
-              const value = line?.override ?? (estimate.missingDayPrice?'':String(estimate.suggested));
+              const value = line?.override ?? (estimate.missingDayPrice?'':String(estimate.late ? estimate.suggested : 0));
               return <div key={id} className={`mg-return-line${estimate.late ? ' is-late' : ''}${line ? '' : ' is-off'}`}>
                 <label className="mg-return-line-head"><input type="checkbox" checked={Boolean(line)} onChange={() => toggle(id)} /><strong>{row.vehicle_name} · {row.license}</strong>{orderIds.size > 1 || contractCode === '' ? <span>{row.contract_code}</span> : null}</label>
                 <details className="mg-return-options"><summary>Thời gian thuê / hạn trả</summary><span className="mg-return-line-time">Thuê {formatDateTime(row.scheduled_start_at)} → hạn {formatDateTime(row.scheduled_return_at)}</span></details>
@@ -294,6 +294,11 @@ export function ContractRowReturnDialog({ contractId, contractCode = '',initialQ
                   {estimate.late&&estimate.suggested>0&&<p className="mg-composer-hint" role="status">Gợi ý phí quá hạn: {formatMoney(estimate.suggested)} — chỉ tham khảo, nhập đúng số khách đã trả.</p>}
                   {(estimate.late || estimate.early) && <label>{estimate.late ? 'Phí quá hạn ghi vào hợp đồng (+)' : 'Giảm tiền thuê do trả sớm (−)'}
                     <input type="text" inputMode="numeric" aria-label={estimate.late?`Phí quá hạn thực tế ${row.license}`:`Giảm doanh thu ${row.license}`} value={value} onChange={event => {setOverrides(current => ({ ...current, [id]: digits(event.target.value) }));setError('');}} /><span>VNĐ</span></label>}
+                  {estimate.early&&<>
+                    <p className="mg-composer-hint" role="status">{Number(value)>0?'Đang giảm '+formatMoney(Number(value)):'Giữ nguyên tiền thuê'}. Chỉ ghi hoàn thuê khi đã trả tiền cho khách.</p>
+                    <button type="button" className="mg-button" disabled={saving} aria-pressed={!Number(value)} onClick={()=>{setOverrides(current=>({...current,[id]:'0'}));setError('');}}>Không giảm (0đ)</button>
+                    {estimate.suggested>0&&<button type="button" className="mg-button" disabled={saving} aria-pressed={Number(value)===estimate.suggested} onClick={()=>{setOverrides(current=>({...current,[id]:String(estimate.suggested)}));setError('');}}>Áp dụng gợi ý {formatMoney(estimate.suggested)}</button>}
+                  </>}
                   {estimate.late&&<button type="button" className="mg-button" onClick={()=>{setOverrides(current=>({...current,[id]:'0'}));setError('');}}>Không thu phí quá hạn (0đ)</button>}
                 </div>}
                 {line&&<details className="mg-return-options"><summary>Phí sửa chữa{line.repairFee?` · ${formatMoney(line.repairFee)}`:' (nếu có)'}</summary><div className="mg-form-grid mg-contract-grid-two"><div className="mg-field"><label htmlFor={`return-repair-${id}`}>Thu sửa chữa do khách làm hỏng (VNĐ)</label><input id={`return-repair-${id}`} inputMode="numeric" value={repairs[id]?.amount||''} placeholder="0" onChange={event=>setRepairs(current=>({...current,[id]:{amount:digits(event.target.value),note:current[id]?.note||''}}))}/></div>{Number(repairs[id]?.amount)>0&&<div className="mg-field"><label htmlFor={`return-repair-note-${id}`}>Nội dung hư hỏng / sửa chữa</label><input id={`return-repair-note-${id}`} maxLength={1000} value={repairs[id]?.note||''} onChange={event=>setRepairs(current=>({...current,[id]:{amount:current[id]?.amount||'',note:event.target.value}}))}/></div>}</div></details>}
@@ -307,7 +312,7 @@ export function ContractRowReturnDialog({ contractId, contractCode = '',initialQ
             <div><dt>{summary.due !== null && summary.due < 0 ? 'Thu thừa' : 'Còn thiếu (không trừ cọc)'}</dt><dd>{summary.due === null ? '—' : formatMoney(Math.abs(summary.due))}</dd></div>
             <div><dt>Cọc đang giữ</dt><dd>{formatMoney(summary.depositHeld)}</dd></div>
           </dl></details>}
-          {[...orderIds].map(orderId=>{const selected=lines.filter(line=>line.row.order_id===orderId);return <ReturnSettlementFields key={orderId} orderId={orderId} itemIds={selected.map(line=>line.row.item_id)} photoVersion={photoVersion} lateFee={selected.reduce((sum,line)=>sum+(line.estimate.late?line.amount:0),0)} repairFee={selected.reduce((sum,line)=>sum+line.repairFee,0)} earlyDiscount={selected.reduce((sum,line)=>sum+(line.estimate.early?line.amount:0),0)} netAdjustment={selected.reduce((sum,line)=>sum+line.adjustment,0)} closes={openRows.filter(row=>row.order_id===orderId).length===selected.length} onChange={value=>setSettlements(current=>({...current,[orderId]:value}))} onBlockChange={(blocked,reason)=>{const value=blocked?reason||'Kiểm tra khoản thu / hoàn tiền trước khi xác nhận.':'';setSettlementBlocks(current=>current[orderId]===value?current:{...current,[orderId]:value});}} early={selected.some(line=>line.estimate.early)} late={selected.some(line=>line.estimate.late)} disabled={saving}/>;})}
+          {[...orderIds].map(orderId=>{const selected=lines.filter(line=>line.row.order_id===orderId);return <ReturnSettlementFields key={orderId} orderId={orderId} itemIds={selected.map(line=>line.row.item_id)} rentalBasis={JSON.stringify([returnedAt,selected.map(l=>[l.row.item_id,l.amount,l.repairFee])])} photoVersion={photoVersion} lateFee={selected.reduce((sum,line)=>sum+(line.estimate.late?line.amount:0),0)} repairFee={selected.reduce((sum,line)=>sum+line.repairFee,0)} earlyDiscount={selected.reduce((sum,line)=>sum+(line.estimate.early?line.amount:0),0)} netAdjustment={selected.reduce((sum,line)=>sum+line.adjustment,0)} closes={openRows.filter(row=>row.order_id===orderId).length===selected.length} onChange={value=>setSettlements(current=>({...current,[orderId]:value}))} onBlockChange={(blocked,reason)=>{const value=blocked?reason||'Kiểm tra khoản thu / hoàn tiền trước khi xác nhận.':'';setSettlementBlocks(current=>current[orderId]===value?current:{...current,[orderId]:value});}} early={selected.some(line=>line.estimate.early)} late={selected.some(line=>line.estimate.late)} disabled={saving}/>;})}
           {lines.map(({row})=><ContractTransactionPhotos key={row.item_id} id={row.order_id} phase={`return-${row.item_id}`} title={`Ảnh trả xe và hồ sơ · ${row.license}`} onPendingChange={pending=>setPhotoPending(current=>current[row.item_id]===pending?current:{...current,[row.item_id]:pending})} onSaved={()=>setPhotoVersion(value=>value+1)}/>)}
           <p className="mg-composer-hint">Chỉ ghi phiếu cho khoản đã chọn thu / hoàn. Còn nợ: giữ hợp đồng Chờ tất toán.</p>
         </>}

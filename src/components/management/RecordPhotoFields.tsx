@@ -14,8 +14,9 @@ import { RecordPhotoImage } from './RecordPhotoImage';
 import { VIDEO_FILE_ACCEPT } from '@/lib/management/video-media';
 
 function prepareSlotPhoto(file:File,slot:string) {
-  const reduce=slowUplink() && /^(?:rental|handover|return-\d+|vehicle-swap-\d+)-\d+(?:-extra-\d+)?$/.test(slot);
-  return prepareRecordPhoto(file,reduce?{maxEdge:1280,quality:0.75}:undefined);
+  const vehicle=/^(?:rental|handover|return-\d+|vehicle-swap-\d+)-\d+(?:-extra-\d+)?$/.test(slot);
+  if(!vehicle)return prepareRecordPhoto(file);
+  return prepareRecordPhoto(file,slowUplink()?{maxEdge:1200,quality:0.72,targetBytes:280*1024}:{maxEdge:1440,quality:0.76,targetBytes:400*1024});
 }
 
 export function PhotoField({ slot, file, savedUrl, disabled, onChange, onBusyChange, onSelectMany, fileHint='Tệp mới · bấm Lưu ảnh / video bên dưới' }: { slot: PhotoSlot; file?: File; savedUrl?: string; disabled: boolean; onChange: (file?: File) => void; onBusyChange: (busy: boolean) => void;onSelectMany?:(files:File[])=>void;fileHint?:string }) {
@@ -272,7 +273,7 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
     const state=uploadStates[key];
     return sum+file.size*(state.error?0:state.loading?(state.percent||0)/100:1);
   },0);
-  const active=pendingImages.map(([key])=>uploadStates[key]).filter(s=>s.loading&&s.message);
+  const active=pendingImages.flatMap(([key],i)=>uploadStates[key].loading&&uploadStates[key].message?[{index:i+1,message:uploadStates[key].message}]:[]);
   const toolbar=bulk&&<div className="mg-media-upload-toolbar">{!compact&&<p>{imagePrefix?'Không giới hạn số ảnh. Có thể tải thêm nhiều đợt.':`Tối đa ${imageCount} ảnh.`}{videoCount>0?` Tối đa ${videoCount} video; mỗi video tối đa 60 giây / 45 MB.`:' Chọn nhiều ảnh từ thư viện.'} Chỉ gửi Telegram khi bấm Gửi toàn bộ ở bước cuối.</p>}
     <input hidden ref={imagePicker} type="file" accept="image/*" multiple aria-label={bulkImageLabel==='Chọn nhiều ảnh'?'Chọn nhiều ảnh hồ sơ':bulkImageLabel} disabled={disabled||batchBusy||!savedReady} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';void chooseMany(files,false);}}/>
     {videoCount>0&&<input hidden ref={videoPicker} type="file" accept={VIDEO_FILE_ACCEPT} multiple aria-label="Chọn nhiều video tình trạng xe" disabled={disabled||batchBusy} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';void chooseMany(files,true);}}/>}
@@ -301,7 +302,7 @@ export function RecordPhotoFields({ entity, recordId, slots, value, onChange, di
       {section&&!storageError&&<small>{keeping?'Đang lưu bản nháp ảnh trên máy…':'Đã giữ bản nháp ảnh trên trình duyệt trong 24 giờ, dùng lại trong cùng phiên đăng nhập.'}</small>}
       {entity==='contracts'&&!recordId&&<small>Hợp đồng chưa có mã. Hãy lưu nháp trước khi đóng tab.</small>}
       {offline&&confirmed<pendingImages.length&&<small role="alert">Đang mất mạng. {section&&!storageError?'Hệ thống sẽ thử lại ảnh lỗi khi có kết nối.':'Giữ tab mở và thử lại khi có mạng.'}</small>}
-      {active.map((state,i)=><small key={i}>{state.message}</small>)}
+      {active.map((state,i)=><small key={i}>Ảnh {state.index} · {state.message}</small>)}
       {!!failed.length&&<div role="alert">{failed.length} ảnh chưa tải được. Giữ form và kiểm tra mạng.
         <button type="button" className="mg-button" disabled={disabled||batchBusy||offline} onClick={()=>{for(const [key,file] of failed)upload(key,file,true);}}>Thử lại ảnh lỗi</button>
       </div>}
@@ -349,15 +350,19 @@ export function SavedRecordPhotos({ entity, recordId, slots, title,onPendingChan
   const callback=useRef(onPendingChange);callback.current=onPendingChange;
   useEffect(()=>{callback.current?.(busy||processing||Object.keys(photos).length>0);},[busy,processing,photos]);
   useEffect(()=>()=>callback.current?.(false),[]);
+  const [attached,setAttached]=useState(0);
+  const savingRef=useRef(false);
   const pendingCount=Object.keys(photos).length;
   const saveLabel=slots.some(slot=>isVideoSlot(slot.key))?'Lưu ảnh / video':'Lưu ảnh';
   const commit=pendingCount > 0 && <div className="mg-saved-photos-commit">
-      <p className="mg-field-error" role="status">Còn {pendingCount} tệp mới chưa lưu — bấm «{saveLabel}» để gắn vào hồ sơ.</p>
+      {busy?<p role="status">Đã gắn {attached}/{pendingCount} tệp · {attached===pendingCount?'Đang đối chiếu hồ sơ…':'Đang lưu các tệp còn lại…'}</p>:<p className="mg-field-error" role="status">Còn {pendingCount} tệp mới chưa lưu — bấm «{saveLabel}» để gắn vào hồ sơ.</p>}
       <button type="button" className="mg-button mg-button-primary" disabled={busy || processing} onClick={async () => {
+        if(savingRef.current)return;
+        savingRef.current=true;setAttached(0);
         setBusy(true); setError(''); setMessage('');
-        try { await saveRecordPhotos(entity, recordId, photos); setPhotos({}); setVersion(current => current + 1); setMessage('Đã lưu ảnh.'); onSaved?.(); }
+        try { await saveRecordPhotos(entity, recordId, photos,()=>setAttached(n=>n+1)); setPhotos({}); setVersion(current => current + 1); setMessage('Đã lưu ảnh.'); onSaved?.(); }
         catch (cause) { setError(cause instanceof Error ? cause.message : 'Không lưu được ảnh.'); }
-        finally { setBusy(false); }
+        finally { savingRef.current=false;setBusy(false); }
       }}>{busy ? 'Đang lưu tệp…' : saveLabel}</button>
     </div>;
   return <div className={`mg-saved-photos${compact?' is-compact':''}`}>

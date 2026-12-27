@@ -48,9 +48,21 @@ export function ContractTelegramPanel({id,eventKind,eventKey,returnItemIds,onlyE
     if(!active||busy||loading)return;
     const controller=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
-    const poll=async()=>{await refresh(controller.signal,true);if(!controller.signal.aborted)timer=setTimeout(()=>void poll(),2500);};
-    timer=setTimeout(()=>void poll(),1500);
-    return()=>{clearTimeout(timer);controller.abort();};
+    let attempts=0,running=false;
+    const poll=async()=>{
+      if(running||document.visibilityState!=='visible'||controller.signal.aborted)return;
+      running=true;
+      try {await refresh(controller.signal,true);}
+      finally {
+        running=false;
+        if(!controller.signal.aborted && document.visibilityState==='visible')
+          timer=setTimeout(()=>void poll(),++attempts<3?4000:attempts<7?8000:15000);
+      }
+    };
+    const visible=()=>{clearTimeout(timer);if(document.visibilityState==='visible')void poll();};
+    document.addEventListener('visibilitychange',visible);
+    timer=setTimeout(()=>void poll(),3000);
+    return()=>{clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',visible);};
   },[active,busy,loading,refresh]);
   return <section className="mg-contract-telegram">
     <p>Bước cuối · Kiểm tra nội dung, ảnh và video đã lưu trước khi gửi vào nhóm nhận của giao dịch.</p>

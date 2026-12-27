@@ -42,7 +42,7 @@ export function verifyObjectPhotoReceipt(value: ObjectPhotoReceipt, actor: numbe
   }
   return id;
 }
-export async function storeObjectPhoto(bytes: Buffer, mime: string, actor: number, id: string = randomUUID()): Promise<StoredPhoto> {
+export async function storeObjectPhoto(bytes: Buffer, mime: string, actor: number, id: string = randomUUID(), timing?: import('./return-timing').ReturnTiming): Promise<StoredPhoto> {
   validatePhotoBytes(mime, bytes);
   if (!Number.isSafeInteger(actor) || actor < 1 || !UUID.test(id)) throw new RecordPhotoError('Mã tải ảnh không hợp lệ.');
   try {
@@ -51,12 +51,12 @@ export async function storeObjectPhoto(bytes: Buffer, mime: string, actor: numbe
   } catch { throw new RecordPhotoError('Ảnh không đọc được hoặc vượt giới hạn kích thước. Chọn lại ảnh JPEG, PNG hoặc WebP.', 415); }
   const config = cloudflyVideoSettings(), sha256 = createHash('sha256').update(bytes).digest('hex');
   const key = `himoto/photos/${actor}/${id}/v1.${extensions[mime]}`;
-  const stored = await putVerifiedObject(key, bytes, mime, sha256);
+  const stored = await putVerifiedObject(key, bytes, mime, sha256, timing);
   return { object_bucket: config.bucket, object_key: key, object_etag: stored,
     storage_sha256: sha256, storage_bytes: bytes.length, mime_type: mime };
 }
 /** Conditional PUT plus a complete GET/hash check makes retries immutable. */
-export async function putVerifiedObject(key: string, bytes: Buffer, mime: string, sha256 = createHash('sha256').update(bytes).digest('hex')) {
+export async function putVerifiedObject(key: string, bytes: Buffer, mime: string, sha256 = createHash('sha256').update(bytes).digest('hex'), timing?: import('./return-timing').ReturnTiming) {
   const config = cloudflyVideoSettings(), client = cloudflyVideoClient();
   if ((!PHOTO_KEY.test(key) && !LEGACY_KEY.test(key) && !PREVIEW_KEY.test(key)) || !extensions[mime] || !bytes.length || bytes.length > maximum(mime)) throw new RecordPhotoError('Tệp kho ảnh không hợp lệ.');
   try {
@@ -66,22 +66,25 @@ export async function putVerifiedObject(key: string, bytes: Buffer, mime: string
   } catch (error) {
     if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412) throw error;
   }
+  timing?.mark('put');
   const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }), { abortSignal: AbortSignal.timeout(10_000) });
   if (!head.ETag || head.ContentType !== mime || head.ContentLength !== bytes.length || head.Metadata?.sha256 !== sha256) throw new RecordPhotoError('Tệp trên kho chưa khớp nội dung đã chọn. Giữ tệp để đối chiếu.', 409);
+  timing?.mark('head');
   const remote = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: key, IfMatch: head.ETag }), { abortSignal: AbortSignal.timeout(30_000) });
   if (!remote.Body) throw new RecordPhotoError('Chưa xác minh được ảnh đã tải.', 502);
   const verified = await boundedObjectBytes(remote.Body.transformToWebStream() as ReadableStream<Uint8Array>, maximum(mime));
   if (verified.length !== bytes.length || createHash('sha256').update(verified).digest('hex') !== sha256) throw new RecordPhotoError('Nội dung tệp sau tải chưa khớp. Giữ tệp để thử lại.', 502);
+  timing?.mark('verify');
   return head.ETag;
 }
-export async function uploadObjectPhoto(bytes: Buffer, mime: string, actor: number, id: string) {
+export async function uploadObjectPhoto(bytes: Buffer, mime: string, actor: number, id: string, timing?: import('./return-timing').ReturnTiming) {
   if(mime!=='image/jpeg'){
     validatePhotoBytes(mime,bytes);
     try{bytes=await sharp(bytes,{limitInputPixels:40_000_000,animated:false}).rotate().resize({width:1800,height:1800,fit:'inside',withoutEnlargement:true}).flatten({background:'#fff'}).jpeg({quality:85}).toBuffer();}
     catch{throw new RecordPhotoError('Không chuyển được ảnh sang JPEG. Chọn lại ảnh.',415);}
     mime='image/jpeg';
   }
-  await storeObjectPhoto(bytes, mime, actor, id);
+  await storeObjectPhoto(bytes, mime, actor, id, timing);
   return photoReceipt(actor, id);
 }
 export async function readyObjectPhoto(receipt: ObjectPhotoReceipt, actor: number): Promise<StoredPhoto> {

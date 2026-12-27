@@ -1,3 +1,4 @@
+import { pendingDelay } from '@/lib/poll-delay';
 import { useMemo, useRef, useState } from 'react';
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -33,7 +34,8 @@ function CollectionReport() {
   const query = useQuery({
     queryKey: ['collection-report', api!.origin, user.id, user.storeId, user.allStores, user.allStoresRead, store],
     queryFn: ({ signal }) => api!.collectionReport(store, signal), enabled: !!store && active, retry: false,
-    refetchInterval: q => active && q.state.data?.deliveries.some(row => row.status === 'pending' || row.status === 'sending') ? 5000 : false,
+    refetchInterval: q => active && q.state.data?.deliveries.some(row => row.status === 'pending' || row.status === 'sending') ? pendingDelay(q.state) : false,
+    refetchIntervalInBackground:false,
   });
   const data = query.data;
   const rows = useMemo(() => filterCollectionRows(data?.rows ?? [], term, handling), [data, term, handling]);

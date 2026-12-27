@@ -1,3 +1,4 @@
+import { pendingDelay } from '@/lib/poll-delay';
 import {useScreenActive} from '@/hooks/use-screen-active';
 import {useState} from 'react';
 import {Text,View} from 'react-native';
@@ -11,7 +12,7 @@ const labels:Record<string,string>={pending:'Chờ gửi',sending:'Đang gửi',
 export function ShiftTelegramStatus({id,stage='pgd'}:{id:string;stage?:'pgd'|'audit'}){
   const{api,session}=useSession(),theme=useTheme(),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const active=useScreenActive();
-  const query=useQuery({queryKey:['shift-telegram',session!.user.id,id,stage],queryFn:({signal})=>api!.shiftTelegram(id,signal,stage),enabled:active,refetchIntervalInBackground:false,refetchInterval:q=>active&&q.state.data&&!q.state.data.suppressed&&['pending','sending'].includes(q.state.data.status)?4000:false});
+  const query=useQuery({queryKey:['shift-telegram',session!.user.id,id,stage],queryFn:({signal})=>api!.shiftTelegram(id,signal,stage),enabled:active,refetchIntervalInBackground:false,refetchInterval:q=>active&&q.state.data&&!q.state.data.suppressed&&['pending','sending'].includes(q.state.data.status)?pendingDelay(q.state):false});
   const canSend=stage==='audit'?session!.user.permissions.includes('shift.review'):session!.user.permissions.some(p=>p==='contracts.draft'||p==='finance.write');
   async function retry(){if(busy||!api)return;setBusy(true);setError('');haptics.light();try{await api.retryShiftTelegram(id,stage);haptics.success();toast.success('Đã xếp gửi tiếp báo cáo ca lên Telegram.');void query.refetch();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const st=query.data?.status||'pending';

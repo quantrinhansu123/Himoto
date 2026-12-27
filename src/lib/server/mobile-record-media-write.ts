@@ -1,5 +1,8 @@
 import {rememberDocument} from '@/lib/server/customer-reuse';
 import 'server-only';
+import type { ReturnTiming } from './return-timing';
+import { returnRefundQrSlot } from '../../../shared/contract-photos';
+import {hasPermission} from '@/lib/management/permissions';
 import {createHash} from 'node:crypto';
 import type {NextRequest} from 'next/server';
 import type {PoolClient} from 'pg';
@@ -61,7 +64,7 @@ export async function readMobileMediaReceipt(user:SessionUser,key:string) {
   if(!target)return{receipt:null};
   return withMobileMedia(user,target,async db=>({receipt:await original(db,user,key)}));
 }
-export async function uploadMobileRecordMedia(user:SessionUser,raw:Params,slot:string,request:NextRequest):Promise<MobileMediaReceipt> {
+export async function uploadMobileRecordMedia(user:SessionUser,raw:Params,slot:string,request:NextRequest,timing?:ReturnTiming):Promise<MobileMediaReceipt> {
   const target=parseMobileMediaTarget(raw);requireMobileMediaWrite(user,target,slot);
   if(!isMobileMediaSlot(target,slot)||/-video-[1-3]$/.test(slot))throw new MobileError('Chỉ lưu ảnh vào đúng ô của lượt ghi nhận này.',400,'INVALID_MEDIA_TARGET');
   parsePhotoTarget(target.entity,String(target.id),slot);
@@ -69,7 +72,18 @@ export async function uploadMobileRecordMedia(user:SessionUser,raw:Params,slot:s
   if(request.nextUrl.search||!isMediaRevision(revision)||!isMediaRevision(referenceRevision)||!(expected==='0'||isMediaRevision(expected))||!snapshot||!/^[a-f0-9]{64}$/.test(snapshot))
     throw new MobileError('Cần phiên bản hồ sơ, lượt ghi nhận và ảnh đã rà soát.',400,'INVALID_MEDIA');
   const data=await imageBytes(request);
-  const storedPhoto=cloudflyPhotosEnabled()?await storeObjectPhoto(data,'image/jpeg',user.id,key):undefined;
+  timing?.mark('body');
+  if (request.headers.get('x-return-qr')==='detect' && target.entity==='contracts' && target.kind==='return' &&
+      expected==='0' && /^return-\d+-\d+$/.test(slot) && hasPermission(user,'contracts.read') && hasPermission(user,'contracts.return')) {
+    const {isRefundPhoto}=await import('./return-photo-qr');
+    if(await isRefundPhoto(data).catch(()=>false)){
+      slot=returnRefundQrSlot(target.referenceId);
+      requireMobileMediaWrite(user,target,slot);
+      parsePhotoTarget(target.entity,String(target.id),slot);
+    }
+    timing?.mark('qr');
+  }
+  const storedPhoto=cloudflyPhotosEnabled()?await storeObjectPhoto(data,'image/jpeg',user.id,key,timing):undefined;
   return withMobileMedia(user,target,db=>savePreparedMedia(db,user,{target,slot,key,revision,referenceRevision,expected,snapshot,data,storedPhoto}),true);
 }
 

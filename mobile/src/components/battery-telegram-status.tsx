@@ -1,3 +1,5 @@
+import { useScreenActive } from '@/hooks/use-screen-active';
+import { pendingDelay } from '@/lib/poll-delay';
 import { useEffect,useRef,useState } from "react";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -32,12 +34,14 @@ export function BatteryTelegramStatus({
       alive.current = false;
     };
   }, []);
+  const screenActive=useScreenActive();
   const queryKey = ["battery-telegram", session!.user.id, id, requestKey] as const;
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => api!.batteryTelegram(id, requestKey, signal),
     retry: false,
-    refetchInterval: q => !busy && ["pending", "sending"].includes(q.state.data?.status || "") ? 2000 : false,
+    enabled:screenActive,
+    refetchInterval: q => screenActive && !busy && ["pending", "sending"].includes(q.state.data?.status || "") ? pendingDelay(q.state) : false,
     refetchIntervalInBackground: false,
   });
   async function send() {

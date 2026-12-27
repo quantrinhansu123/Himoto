@@ -9,15 +9,20 @@ export function ContractPaymentQr({id,compact=false,statusOnly=false,accountNumb
   const [data,setData]=useState<ContractQrData|null>(null),[error,setError]=useState(''),[amount,setAmount]=useState(''),[imageError,setImageError]=useState(false);
   const [accountId,setAccountId]=useState<number|undefined>();
   const previous=useRef<ContractQrData|null>(null),callback=useRef(onUpdated);callback.current=onUpdated;
-  useEffect(()=>{const controller=new AbortController();let running=false;
+  useEffect(()=>{const controller=new AbortController();let running=false,count=0;let timer:ReturnType<typeof setTimeout>;
     const refresh=async()=>{if(running||document.visibilityState==='hidden')return;running=true;
       try{const value=await loadContractQr(id,undefined,controller.signal,accountId);if(controller.signal.aborted)return;
         const old=previous.current;setData(value);setError('');setAmount(current=>!old||old.paid!==value.paid&&Number(current)>value.amount?String(value.amount):current);
-        if(old&&old.paid!==value.paid)callback.current?.();previous.current=value;
-      }catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được thông tin thanh toán.');}finally{running=false;}
+        if(old&&old.paid!==value.paid){count=0;callback.current?.();}previous.current=value;
+      }catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được thông tin thanh toán.');}finally{
+        running=false;
+        if(!compact&&!controller.signal.aborted&&document.visibilityState==='visible')
+          timer=setTimeout(()=>void refresh(),++count<6?5000:12000);
+      }
     };
-    void refresh();const timer=compact?null:setInterval(()=>void refresh(),4000);document.addEventListener('visibilitychange',refresh);
-    return()=>{controller.abort();if(timer)clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};
+    const visible=()=>{clearTimeout(timer);if(document.visibilityState==='visible'){count=0;void refresh();}};
+    void refresh();document.addEventListener('visibilitychange',visible);
+    return()=>{controller.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',visible);};
   },[id,compact,accountId]);
   const selected=compact?data?.amount||0:Number(amount);
   const exceedsCap=Boolean(data&&data.amount>0&&selected>data.amount);

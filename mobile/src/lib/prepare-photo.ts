@@ -22,7 +22,7 @@ export async function preparePhoto(source: string, signal?: AbortSignal, budget 
   const cache = new URL(Paths.cache.uri).href.replace(/\/?$/, "/");
   const original = source.startsWith("file:") ? new URL(source).href.toLowerCase() : source;
   // SDK 58 downsamples during decoding, avoiding a full-resolution camera bitmap.
-  const edge = budget < MAX_BYTES ? 1200 : MAX_EDGE;
+  const edge = budget === 400*1024 ? 1440 : budget < MAX_BYTES ? 1200 : MAX_EDGE;
   const context = ImageManipulator.manipulate(source, { maxWidth: edge, maxHeight: edge });
   const generated = new Set<string>();
   let image: ImageRef | undefined;
@@ -36,7 +36,7 @@ export async function preparePhoto(source: string, signal?: AbortSignal, budget 
     cancelled(signal);
     if (![image.width, image.height].every(value => Number.isInteger(value) && value > 0 && value <= MAX_EDGE))
       throw new Error("Không chuẩn bị được kích thước ảnh an toàn. Chụp hoặc chọn ảnh khác.");
-    for (const compress of [0.78, 0.65, 0.52]) {
+    for (const compress of [budget===400*1024 ? 0.76 : 0.78, 0.65, 0.52]) {
       cancelled(signal);
       const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress, base64: false });
       // Only the new output in Expo's cache belongs to this operation.
@@ -46,7 +46,7 @@ export async function preparePhoto(source: string, signal?: AbortSignal, budget 
       generated.add(output);
       cancelled(signal);
       const size = new File(output).size;
-      if (typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_BYTES && size <= budget) {
+      if (typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_BYTES && (size <= budget || (compress===0.52 && (budget===400*1024 || budget===280*1024)))) {
         accepted = output;
         return { uri: output, width: image.width, height: image.height, size, mimeType: "image/jpeg", dispose: () => { for (const uri of generated) remove(uri); } };
       }

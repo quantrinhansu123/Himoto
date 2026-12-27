@@ -17,10 +17,12 @@ type Kind=ReturnReceipt['kind']|'refund'|'refund_transfer'|'rental_refund';
 interface Row {enabled:boolean;amount:string;method:ReturnReceiptMethod;account_id:string;request_id:string}
 const RECEIPT_KINDS=['late_fee','repair_fee','rental_debt'] as const;
 const labels={late_fee:'Đã thu phí quá hạn',repair_fee:'Đã thu tiền sửa chữa',rental_debt:'Đã thu công nợ thuê xe',refund:'Đã hoàn cọc cho khách',rental_refund:'Đã hoàn tiền thuê do trả sớm'};
-export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,repairFee,earlyDiscount=0,netAdjustment,closes,early=false,late=false,onChange,onBlockChange,disabled=false}:{orderId:number;itemIds:number[];photoVersion?:number;lateFee:number;repairFee:number;earlyDiscount?:number;netAdjustment:number;closes:boolean;early?:boolean;late?:boolean;onChange:(value?:ReturnSettlement)=>void;onBlockChange?:(blocked:boolean,reason?:string)=>void;disabled?:boolean}) {
+export function ReturnSettlementFields({orderId,itemIds,rentalBasis,photoVersion=0,lateFee,repairFee,earlyDiscount=0,netAdjustment,closes,early=false,late=false,onChange,onBlockChange,disabled=false}:{orderId:number;itemIds:number[];rentalBasis?:string;photoVersion?:number;lateFee:number;repairFee:number;earlyDiscount?:number;netAdjustment:number;closes:boolean;early?:boolean;late?:boolean;onChange:(value?:ReturnSettlement)=>void;onBlockChange?:(blocked:boolean,reason?:string)=>void;disabled?:boolean}) {
   const [context,setContext]=useState<PaymentContext>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const [rows,setRows]=useState<Partial<Record<Kind,Row>>>({});
   const [refundDeferred,setRefundDeferred]=useState(false);
+  const [initialRental,setInitialRental]=useState('');
+  const [reviewedRental,setReviewedRental]=useState('');
   const [reviewedDeposit,setReviewedDeposit]=useState('');
   const [splitRefund,setSplitRefund]=useState(false);
   const [recipient,setRecipient]=useState({recipient_bank:'',recipient_account:'',recipient_name:''});
@@ -103,7 +105,11 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
   const rentalRefundAmountError=!rentalRefundRow?.enabled?'':!/^\d{1,13}$/.test(rentalRefundRow.amount||'')||Number(rentalRefundRow.amount)<=0
     ? 'Nhập số tiền thuê thực tế đã hoàn lớn hơn 0đ.' : '';
   const rentalRefundAccountReady=Boolean(context&&paymentAccounts(context,rentalRefundMethod).some(account=>account.id===Number(rentalRefundRow?.account_id)));
-  const rentalRefundReady=!rentalRefundRow?.enabled||(!rentalRefundAmountError&&rentalRefundAccountReady&&refundRecipientReady);
+  const rentalKey=(value:number)=>JSON.stringify([context?.revision,rentalBasis,earlyDiscount,netAdjustment,rentalRefundable,value]);
+  const currentRentalKey=rentalKey(Number(rentalRefundRow?.amount||0));
+  const showRentalReview=Boolean(rentalRefundRow?.enabled&&!rentalRefundAmountError&&currentRentalKey!==initialRental);
+  const reviewRental=showRentalReview&&currentRentalKey!==reviewedRental;
+  const rentalRefundReady=!rentalRefundRow?.enabled||(!reviewRental&&!rentalRefundAmountError&&rentalRefundAccountReady&&refundRecipientReady);
   const refundAccountReady=Boolean(context&&paymentAccounts(context,refundMethod).some(account=>account.id===Number(refundRow?.account_id)))&&
     (!splitRefund||bankAccounts.some(account=>account.id===Number(transferPart?.account_id)));
   const refundReady=!refundRow?.enabled || effectiveDepositHeld<=0 || (refundAllowed && refundAccountReady && !refundAmountError && refundRecipientReady);
@@ -125,6 +131,7 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
     : receiptValidationError ? receiptValidationError
     : refundDecisionMissing ? 'Chọn đã hoàn hoặc chưa hoàn cọc trước khi xác nhận.'
     : effectiveDepositHeld>0&&refundRow?.enabled&&!refundReady ? refundBlockReason||refundAmountError||(!refundAccountReady?'Chọn tài khoản / két thực tế đã chi hoàn cọc.':recipientError)
+    : reviewRental ? 'Kiểm tra lại số tiền thuê đã hoàn hoặc bỏ chọn hoàn thuê.'
     : rentalRefundRow?.enabled&&!rentalRefundReady ? rentalRefundAmountError||(!rentalRefundAccountReady?'Chọn tài khoản / két thực tế đã chi hoàn tiền thuê.':recipientError)
     : refundDeferred&&effectiveDepositHeld>0&&recipient.recipient_account.trim()&&!validRefundAccount(recipient.recipient_account) ? recipientError : '';
   useEffect(()=>{
@@ -148,6 +155,11 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
     block.current?.(Boolean(blockReason),blockReason);
   },[context,rows,recipient,refundAllowed,refundReady,rentalRefundReady,refundDecisionMissing,refundDeferred,splitRefund,orderId,paidAt,refundRow?.enabled,accountValue,bankValue,nameValue,hasRefundQr,qrBusy,limits,blockReason,effectiveDepositHeld]);
   function update(kind:Kind,patch:Partial<Row>){
+    if(kind==='rental_refund'&&patch.enabled!==undefined){
+      setInitialRental(patch.enabled&&rentalRefundable>0?rentalKey(rentalRefundable):'');
+      setReviewedRental('');
+      if(patch.enabled)patch={...patch,amount:rentalRefundable?String(rentalRefundable):''};
+    }
     const old=rows[kind];const method=patch.method||old?.method||'transfer';
     const account=method==='deposit_offset'?'0':patch.method||!old?paymentAccounts(context!,method)[0]?.id:old.account_id;
     setRows(current=>({...current,[kind]:{enabled:false,amount:String(limits[kind]),method,account_id:String(account||''),request_id:old?.request_id||crypto.randomUUID(),...old,...patch,...(patch.method?{account_id:String(account||'')}:{})}}));
@@ -194,12 +206,13 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
       const row=rows[kind],method=row?.method||'transfer',isOffset=method==='deposit_offset',accounts=isOffset?[]:paymentAccounts(context,method),blocked=kind==='refund'&&!refundAllowed,isPayout=kind==='refund'||kind==='rental_refund';
       const amountError=kind==='refund'?refundAmountError:kind==='rental_refund'?rentalRefundAmountError:'';
       const suggestOnly=kind==='late_fee'||kind==='repair_fee'||kind==='rental_debt';
-      return <fieldset key={kind} disabled={disabled}><legend>{kind==='refund'?(depositOffsetTotal>0?`Cọc còn lại sau khấu trừ (gốc ${formatMoney(context.deposit_held)})`:'Cọc còn giữ'):kind==='rental_refund'?'Tiền thuê được hoàn do trả sớm':kind==='late_fee'?'Phí quá hạn':kind==='repair_fee'?'Phí sửa chữa':'Công nợ tiền thuê'}{suggestOnly?` · gợi ý ${formatMoney(limits[kind])}`:`: ${formatMoney(limits[kind])}`}</legend>
+      return <fieldset key={kind} disabled={disabled}><legend>{kind==='refund'?(depositOffsetTotal>0?`Cọc còn lại sau khấu trừ (gốc ${formatMoney(context.deposit_held)})`:'Cọc còn giữ'):kind==='rental_refund'?'Hoàn tiền thuê theo đối chiếu':kind==='late_fee'?'Phí quá hạn':kind==='repair_fee'?'Phí sửa chữa':'Công nợ tiền thuê'}{suggestOnly?` · gợi ý ${formatMoney(limits[kind])}`:`: ${formatMoney(limits[kind])}`}</legend>
         {suggestOnly&&<p className="mg-composer-hint" role="status">Gợi ý {formatMoney(limits[kind])} — có thể sửa theo số khách đã trả; không bắt khớp.</p>}
         {kind==='refund'&&<label className="mg-checkbox"><input type="radio" name={`return-${orderId}-refund-decision`} checked={refundDeferred} onChange={()=>{setRefundDeferred(true);update('refund',{enabled:false});}}/>Chưa hoàn cọc — trả xe ngay, tổng chờ kế toán hoàn {formatMoney(pendingReturnRefund(effectiveDepositHeld,rentalRefundable-rentalRefundSelected,outstanding))}</label>}
         <label className="mg-checkbox"><input type={kind==='refund'?'radio':'checkbox'} name={kind==='refund'?`return-${orderId}-refund-decision`:undefined} disabled={blocked} title={kind==='refund'?refundBlockReason||undefined:undefined} checked={Boolean(row?.enabled)&&!blocked&&(!suggestOnly||!isOffset)} onChange={event=>{if(kind==='refund')setRefundDeferred(false);if(suggestOnly&&isOffset&&event.target.checked){update(kind,{enabled:true,method:'transfer'});return;}update(kind,{enabled:event.target.checked,...(event.target.checked&&row?.method==='deposit_offset'?{method:'transfer'}:{})});}}/>{labels[kind]}</label>
         {suggestOnly&&depositOffsetAllowed&&<label className="mg-checkbox"><input type="checkbox" checked={Boolean(row?.enabled&&isOffset)} onChange={()=>toggleDepositOffset(kind)}/>Trừ vào cọc (ghi nhận doanh thu, không sinh giao dịch ngân hàng/két)</label>}
         {kind==='rental_refund'&&row?.enabled&&Number(row.amount)>rentalRefundable&&<p role="status">Khoản vượt {formatMoney(Number(row.amount)-rentalRefundable)} sẽ được lưu vào Bất thường HĐ.</p>}
+        {kind==='rental_refund'&&showRentalReview&&<label className="mg-checkbox"><input type="checkbox" checked={!reviewRental} onChange={event=>setReviewedRental(event.target.checked?currentRentalKey:'')}/>Tôi xác nhận đã hoàn {formatMoney(rentalRefundSelected)} tiền thuê, ngoài tiền cọc.</label>}
         {kind==='rental_refund'&&<p className="mg-composer-hint">{rentalRefundable>0?'Ghi riêng tiền thuê đã hoàn, cộng với hoàn cọc thành tổng tiền trả khách. Chưa hoàn thì để trống; có thể ghi phiếu chi sau.':'Mức đối chiếu hiện là 0 đ. Nếu đã hoàn, khoản chi sẽ được ghi vào Bất thường HĐ.'}</p>}
         {kind==='refund'&&<>
           {refundBlockReason&&<p className="mg-field-error" role="status">{refundBlockReason}</p>}
@@ -249,7 +262,7 @@ export function ReturnSettlementFields({orderId,itemIds,photoVersion=0,lateFee,r
     {refundBlockReason&&<p role="status">{refundBlockReason}</p>}
     {refundRow?.enabled&&!refundReady&&!refundAmountError&&<p className="mg-field-error" role="alert">{blockReason}</p>}
     {rentalRefundRow?.enabled&&!rentalRefundReady&&!rentalRefundAmountError&&<p className="mg-field-error" role="alert">{blockReason}</p>}
-    {(rentalRefundable>0||rentalRefundRow?.enabled)&&<p role="status"><strong>Tổng tiền đã chọn hoàn: {formatMoney(depositRefundSelected+rentalRefundSelected)}</strong> · Hoàn cọc: {formatMoney(depositRefundSelected)} · Hoàn thuê trả sớm: {formatMoney(rentalRefundSelected)}</p>}
+    <p role="status">Giảm tiền thuê: {formatMoney(earlyDiscount)} · Phí quá hạn và sửa chữa: {formatMoney(lateFee+repairFee)}<br/><strong>Tổng tiền đã chọn hoàn: {formatMoney(depositRefundSelected+rentalRefundSelected)}</strong> · Hoàn cọc: {formatMoney(depositRefundSelected)} · Hoàn thuê trả sớm: {formatMoney(rentalRefundSelected)}<br/>Cọc còn giữ sau lượt này: {formatMoney(Math.max(effectiveDepositHeld-depositRefundSelected,0))} · Tiền thuê còn chờ hoàn: {formatMoney(Math.max(rentalRefundable-rentalRefundSelected,0))}</p>
     <p role="status">Đã chọn thu: {formatMoney(collected)} · Còn phải thu sau lượt này: {outstanding===null?'Chưa đối chiếu':formatMoney(outstanding)}</p>
     <p>Chuyển khoản hoàn tiền: đối chiếu QR / số tài khoản khách trong ảnh hồ sơ. Ứng dụng ghi nhận khoản đã hoàn, không tự chuyển tiền ngân hàng.</p>
   </section>;

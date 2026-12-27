@@ -41,6 +41,8 @@ import { ConfirmEdit } from "./editor-sheet";
 import { toast } from "./toast";
 import { CollapsibleList } from "./collapsible-list";
 
+import { offlineScopeKey } from '@/lib/offline-policy';
+import { openReturnPhotos, verifiedReturnPhoto, type ReturnPhotoStore } from '@/lib/return-photo-store';
 import { PhotoProgress } from './photo-progress';
 import { slowUplink, type TransferSample } from '../../../shared/photo-transfer';
 
@@ -54,6 +56,8 @@ type QueuedMedia = {
   bound?: MobileMediaTarget;
   info?: MobileMediaSlotInfo;
   attempted?: boolean;
+  detectQr?: boolean;
+  durable?: boolean;
 } & ({ kind: "image"; file: RecordMediaPhoto } | {
   kind: "video";
   file: RecordVideo;
@@ -158,15 +162,24 @@ export function InlineRecordMedia({
     };
   }, []);
 
-  const isBusy = Boolean(busySlot) || deleting;
   const returnMedia = target.kind === "return" && !slotFilter;
   const contractTransaction = returnMedia && !defaultCollapsed || renewalTransaction || swapTransaction || rentalTransaction;
+  const persistReturn = returnMedia && contractTransaction && !readOnly && Platform.OS !== 'web';
+  const photoScope = persistReturn && api && session?.sessionId
+    ? JSON.stringify([offlineScopeKey({origin:api.origin,user:session.user}),session.sessionId,target.id,target.referenceId]) : '';
+  const storeRef = useRef<ReturnPhotoStore | null>(null);
+  const [restoredScope, setRestoredScope] = useState('');
+  const [storeIssue, setStoreIssue] = useState('');
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [retryOpen, setRetryOpen] = useState(0);
+  const restoringPhotos = restoredScope !== photoScope || restoreFailed;
+  const isBusy = Boolean(busySlot) || deleting || restoringPhotos;
   const deferred = target.kind === "return" || rentalTransaction || renewalTransaction || swapTransaction || !!detailPhotoSlots;
   const phase = rentalTransaction ? "rental" : `${target.kind === "renewal" ? "renewal" : target.kind === "swap" ? "vehicle-swap" : "return"}-${target.referenceId}` as const;
   useEffect(() => {
-    onBusyChange?.(isBusy || !onPendingChange && pending.length > 0);
-    onPendingChange?.(pending.length > 0);
-  }, [isBusy, pending.length, onBusyChange, onPendingChange]);
+    onBusyChange?.(Boolean(busySlot) || deleting || !onPendingChange && (pending.length > 0 || restoringPhotos));
+    onPendingChange?.(restoringPhotos || pending.length > 0);
+  }, [busySlot, deleting, restoringPhotos, pending.length, onBusyChange, onPendingChange]);
 
   const query = useQuery({
     queryKey: [
@@ -194,6 +207,32 @@ export function InlineRecordMedia({
     gcTime: 0,
   });
 
+  const canRestore = !!query.data?.target && query.data.target.canWrite !== false;
+  const { id: orderId, referenceId: itemId } = target;
+  useEffect(() => {
+    if (!photoScope || !canRestore || (restoredScope===photoScope && !restoreFailed)) return;
+    let active = true;
+    void (async () => {
+      try {
+        const store = await openReturnPhotos(photoScope, {entity:'contracts',kind:'return',id:orderId,referenceId:itemId});
+        if (!active) return;
+        storeRef.current = store;
+        const rows = await store.restore();
+        if (!active) { rows.forEach(row => row.file.dispose()); return; }
+        updateQueue(rows.map(row => ({...row, durable:true})));
+        setStoreIssue('');
+        setRestoreFailed(false);
+      } catch {
+        if (!active) return;
+        setRestoreFailed(!!storeRef.current);
+        setStoreIssue(storeRef.current ? 'Chưa đọc được ảnh chờ lưu. Thử mở lại trước khi quyết toán.' :
+          'Chưa mở được kho ảnh trên máy. Giữ màn hình đến khi lưu xong.');
+      } finally {
+        if (active) setRestoredScope(photoScope);
+      }
+    })();
+    return () => { active = false; };
+  }, [photoScope,canRestore,orderId,itemId,retryOpen,restoredScope,restoreFailed]);
   const canWrite = Boolean(query.data) && !readOnly && query.data?.target.canWrite !== false;
 
   const groupedSlots = useMemo(() => {
@@ -274,6 +313,7 @@ export function InlineRecordMedia({
           if (result.status === "committed") committed++;
         }
         if (!alive.current) return;
+        if (item.durable) await storeRef.current!.remove(item.key);
         clearPending(item);
       }
       if (committed) toast.success(`${committed} tệp đã được máy chủ lưu trước đó.`);
@@ -323,8 +363,13 @@ export function InlineRecordMedia({
           const slot = !base ? nextQuickSlot() : isSignedContractPhoto(base)
             ? nextSignedContractPhotoSlot([...occupied]) : nextPhotoInGroup(base, [...occupied]);
           occupied.add(slot);
-          addPending({ slot, group, key: uuid.v4().toLowerCase(), kind: "image", file: photo,
-            ...(deferred ? { bound: photoTarget(slot) } : {}) });
+          const item: QueuedMedia = { slot, group, key: uuid.v4().toLowerCase(), kind: "image", file: photo, bound: photoTarget(slot) };
+          if (storeRef.current) {
+            try { await storeRef.current.add(item); item.durable = true; }
+            catch { if (alive.current) setStoreIssue('Máy chưa giữ được một số ảnh. Giữ màn hình đến khi lưu xong.'); }
+          }
+          if (!alive.current) { photo.dispose(); return; }
+          addPending(item);
           return;
         }
         try {
@@ -353,7 +398,8 @@ export function InlineRecordMedia({
         } finally {
           photo.dispose();
         }
-      },{limit:100,budget:slowUplink() && group==='vehicle' ? 512*1024 : 2*1024*1024,preparing:(index,total)=>{
+      },{limit:100,budget:returnMedia && group==='vehicle' && (!baseSlot || /^return-\d+-\d+$/.test(baseSlot.slot))
+        ? (slowUplink()?280:400)*1024 : slowUplink() && group==='vehicle' && !returnMedia ? 512*1024 : 2*1024*1024,preparing:(index,total)=>{
         if(alive.current && !controller.signal.aborted && (deferred || index===0)){
           setMeter({done:index,total});
           setStatusText(`Đang chuẩn bị ảnh ${index+1}/${total}…`);
@@ -542,28 +588,42 @@ export function InlineRecordMedia({
     const refundSlot = returnRefundQrSlot(target.referenceId);
     let hasRefundQr = savedRows.some(row => row.slot === refundSlot) || queueRef.current.some(row => row.slot === refundSlot);
     try {
-      for (const [index,item] of items.entries()) {
-        if (!alive.current || controller.signal.aborted) break;
-        setMeter({done:index,total:items.length});
-        setStatusText(`Đang lưu tệp ${index + 1}/${items.length}…`);
+      let cursor = 0;
+      let failed: Error | undefined;
+      const saveOne = async (item: QueuedMedia,index: number) => {
+        setMeter({done:saved,total:items.length});
+        setStatusText('Đang lưu tệp ' + (index+1) + '/' + items.length + '…');
         if (item.kind === "image") {
-          const bytes = await item.file.bytes();
-          if (!alive.current || controller.signal.aborted) break;
-          if (!item.attempted && returnMedia && item.group === "vehicle" && /^return-\d+-\d+$/.test(item.slot) && !hasRefundQr) {
-            const qr = await api.refundQr?.(String(target.id), bytes, true, controller.signal).catch(() => null);
-            if (!alive.current || controller.signal.aborted) break;
-            if (qr?.fields.recipient_account) {
-              item.slot = refundSlot;
-              hasRefundQr = true;
-            }
-          }
           item.bound ??= photoTarget(item.slot);
           if (!item.bound) throw Error('Chưa đối chiếu được ô ảnh. Làm mới trước khi lưu lại.');
-          item.attempted = true;
-          await api.uploadRecordMedia(item.bound, item.slot, null, bytes, item.key,transfer=>{if(alive.current)setMeter({done:index,total:items.length,transfer});});
+          // Lost acknowledgements are resolved by the original request, never by slot alone.
+          let proof = item.attempted && returnMedia ? (await api.mediaReceipt(item.key)).receipt : null;
+          if (!proof) {
+            if (returnMedia && (item.bound.snapshot!==savedTarget.snapshot || item.bound.revision!==savedTarget.revision ||
+                item.bound.referenceRevision!==savedTarget.referenceRevision)) throw Error('Hồ sơ đã thay đổi. Kiểm tra lại ảnh đang chờ trước khi tiếp tục.');
+            const bytes = await item.file.bytes();
+            if (!alive.current || controller.signal.aborted) return;
+            if (!item.attempted) {
+              item.detectQr = returnMedia && item.group === "vehicle" && /^return-\d+-\d+$/.test(item.slot) && !hasRefundQr;
+              if (item.durable) await storeRef.current!.markSending(item);
+              item.attempted = true;
+            }
+            if (!alive.current || controller.signal.aborted) return;
+            proof = await api.uploadRecordMedia(item.bound, item.slot, null, bytes, item.key, transfer=>{
+              if(alive.current) {
+                setStatusText('Tệp ' + (index+1) + '/' + items.length + ' · Đã gắn ' + saved);
+                setMeter({done:saved,total:items.length,transfer});
+              }
+            }, item.detectQr);
+          }
+          if (returnMedia && (!session || !verifiedReturnPhoto(item,proof,session.user.id))) {
+            throw Error('Ảnh hoặc lượt trả đã thay đổi. Đối chiếu lại hồ sơ trước khi bỏ tệp đang chờ.');
+          }
+          if(proof.slot===refundSlot) hasRefundQr=true;
+          if(item.durable) await storeRef.current!.remove(item.key);
         } else {
           const info = item.info ?? await api.mediaSlotInfo(target,item.slot,controller.signal);
-          if (!alive.current || controller.signal.aborted) break;
+          if (!alive.current || controller.signal.aborted) return;
           if (item.bound && info.target.snapshot !== item.bound.snapshot) throw Error("Hồ sơ của lượt này đã thay đổi. Kiểm tra và chọn lại tệp.");
           if (!item.info && (info.photo?.revision ?? null) !== (item.expectedVideoRevision ?? null)) throw Error("Video trong ô này đã thay đổi. Kiểm tra và chọn lại tệp.");
           item.info = info;
@@ -572,14 +632,28 @@ export function InlineRecordMedia({
             try { item.cloud = await prepareVideoUpload(info, item.file, item.key, controller.signal); }
             finally { clearTimeout(timeout); }
           }
-          if (!alive.current || controller.signal.aborted) break;
+          if (!alive.current || controller.signal.aborted) return;
           item.attempted = true;
           await api.saveRecordVideo(info,item.cloud,item.key);
         }
-        if (!alive.current) break;
+        if (!alive.current) return;
         saved++;
         clearPending(item);
-      }
+      };
+      const worker = async (secondary: boolean) => {
+        while (!failed && alive.current && !controller.signal.aborted && cursor < items.length) {
+          if (secondary && slowUplink()) return;
+          const index = cursor++, item = items[index];
+          try { await saveOne(item,index); }
+          catch (cause) {
+            const code = returnMedia ? ' · Mã ' + item.key.slice(0,8) : '';
+            failed ??= Error('Tệp ' + (index+1) + code + ' · ' + ((cause as Error).message || 'Chưa xác nhận lưu.'));
+          }
+        }
+      };
+      const parallel = returnMedia && items.length>1 && items.every(item=>item.kind==='image' && item.group==='vehicle');
+      await Promise.all(parallel ? [worker(false),worker(true)] : [worker(false)]);
+      if (failed) throw failed;
       if (alive.current && saved === items.length) {
         haptics.success();
         toast.success(detailPhotoSlots ? 'Đã lưu ảnh.' : `Đã lưu ${saved} ảnh / video.`);
@@ -833,8 +907,13 @@ export function InlineRecordMedia({
       {!swapTransaction && heading(title || "Ảnh trả xe và hồ sơ")}
       {description && hint(description)}
       {query.isPending && hint("Đang tải ảnh/video đã lưu…")}
+      {restoringPhotos && !query.isPending && !query.isError && !restoreFailed && hint("Đang kiểm tra ảnh chờ trên máy…")}
+      {!!storeIssue && <InlineError message={storeIssue} />}
+      {restoreFailed && <Button secondary size="sm" label="Mở lại ảnh chờ lưu" onPress={() => setRetryOpen(n => n+1)} />}
+      {returnMedia && hint('Đã gắn hồ sơ ' + savedRows.length + ' tệp · Chờ lưu ' + pending.length + ' tệp')}
+      {pending.some(row=>row.durable) && hint('Ảnh chờ được giữ trên máy tối đa 24 giờ trong cùng phiên đăng nhập. Bấm lưu để đối chiếu và tiếp tục.')}
       {query.isError && <View style={{ gap: 8 }}>
-        <InlineError message={(query.error as Error).message} />
+        <InlineError message={'Chưa tải được danh sách tệp. ' + (query.error as Error).message} />
         <Button size="sm" secondary label="Thử lại" onPress={() => void query.refetch()} />
       </View>}
       {meter&&!!statusText&&<PhotoProgress {...meter} label={statusText} phase={!meter.total?'library':meter.transfer?undefined:busySlot==='save'?'check':'prepare'}/>}
@@ -926,7 +1005,7 @@ export function InlineRecordMedia({
           )}
           {query.isError && (
             <View style={{ gap: 8 }}>
-              <InlineError message={(query.error as Error).message} />
+              <InlineError message={'Chưa tải được danh sách tệp. ' + (query.error as Error).message} />
               <Button
                 size="sm"
                 secondary

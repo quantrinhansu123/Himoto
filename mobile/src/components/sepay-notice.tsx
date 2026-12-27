@@ -14,13 +14,15 @@ function LiveNotice({ userId }: { userId: number }) {
   const cursor = useRef<number | undefined>(undefined);
   useEffect(() => {
     const controller = new AbortController();
-    let busy = false;
+    let busy = false, quiet = 0;
+    let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       if (busy || AppState.currentState !== 'active' || controller.signal.aborted) return;
       busy = true;
       try {
         const rows = await api!.sepayEvents(cursor.current ?? 0, controller.signal);
         if (controller.signal.aborted) return;
+        quiet = rows.length ? 0 : quiet+1;
         const previous = cursor.current;
         cursor.current = Math.max(previous ?? 0, ...rows.map(row => row.id));
         if (previous === undefined || !rows.length) return;
@@ -32,13 +34,19 @@ function LiveNotice({ userId }: { userId: number }) {
           for (const name of ['record', 'catalogue', 'finance', 'cashbook', 'cashbook-accounts', 'contract-history']) void cache.invalidateQueries({ queryKey: [name] });
         }
       } catch {
-        // The next foreground poll retries the read after a network interruption.
-      } finally { busy = false; }
+        quiet++;
+      } finally {
+        busy = false;
+        if (!controller.signal.aborted && AppState.currentState==='active')
+          timer=setTimeout(()=>void poll(), quiet<3 ? 12000 : quiet<6 ? 20000 : 30000);
+      }
     }
-    const timer = setInterval(() => { void poll(); }, 12000);
-    const state = AppState.addEventListener('change', value => { if (value === 'active') void poll(); });
+    const state = AppState.addEventListener('change', value => {
+      clearTimeout(timer);
+      if (value === 'active') { quiet=0; void poll(); }
+    });
     void poll();
-    return () => { controller.abort(); clearInterval(timer); state.remove(); };
+    return () => { controller.abort(); clearTimeout(timer); state.remove(); };
   }, [api, cache, userId]);
   if (!message) return null;
   return <SafeAreaView edges={['top', 'left', 'right']} style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10, backgroundColor: theme.tint }}>

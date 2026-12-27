@@ -1,3 +1,5 @@
+import { useScreenActive } from '@/hooks/use-screen-active';
+import { paymentDelay } from '@/lib/poll-delay';
 import { useEffect, useRef, useState } from "react";
 import {
   Keyboard,
@@ -287,7 +289,8 @@ function PaymentForm({
     Boolean(data && chosenAccountId);
   const [debtQrRequested, setDebtQrRequested] = useState(false);
   const [debtPaidBaseline, setDebtPaidBaseline] = useState<number | null>(null);
-  const debtQrEnabled = showInlineQr && selected === "debt" && debtQrRequested;
+  const qrScreenActive = useScreenActive();
+  const debtQrEnabled = qrScreenActive && showInlineQr && selected === "debt" && debtQrRequested;
   const qrQuery = useQuery({
     queryKey: ["payment-inline-qr", api?.origin, session?.user.id, id, chosenAccountId],
     queryFn: ({ signal }) =>
@@ -295,7 +298,7 @@ function PaymentForm({
     enabled: Boolean(api && debtQrEnabled && !action.receipt && !action.key),
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: debtQrEnabled && !action.receipt && !action.key ? 5000 : false,
+    refetchInterval: q => debtQrEnabled && !action.receipt && !action.key ? paymentDelay(q.state) : false,
     refetchIntervalInBackground: false,
   });
   const debtOverpay =

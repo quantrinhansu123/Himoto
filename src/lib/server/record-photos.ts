@@ -82,7 +82,7 @@ export async function requireContractPhotoSlot(client:Pick<PoolClient,'query'>,e
 }
 export async function readRecordPhotos(client: Pick<PoolClient, 'query'>, entity: PhotoEntity, id: number) {
   await requirePhotoRecord(client, entity, id, false);
-  const result = await client.query('SELECT slot, updated_at, mime_type FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2 ORDER BY slot', [entity, id]);
+  const result = await client.query('SELECT slot, updated_at, mime_type, CASE WHEN object_key LIKE \'himoto/photos/%\' THEN split_part(object_key,\'/\',4) END AS upload_id FROM himoto.management_record_photos WHERE entity_type=$1 AND entity_id=$2 ORDER BY slot', [entity, id]);
   return result.rows;
 }
 export async function deleteRecordPhoto(client: Pick<PoolClient, 'query'>, entity: PhotoEntity, id: number, slot: string) {

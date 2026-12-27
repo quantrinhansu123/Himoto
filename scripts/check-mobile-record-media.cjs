@@ -113,6 +113,13 @@ async function run(){
     assert.equal(options.headers['X-Photo-Revision'],'0');assert.equal(options.headers['Idempotency-Key'],key);assert.equal(options.headers['Content-Type'],'image/jpeg');return Response.json(proof);};
   const uploadBytes=new Uint8Array(bytes).buffer;
   assert.deepEqual(await api.uploadRecordMedia(prepared,'return-301-1',null,uploadBytes,key),proof);
+  const qrProof={...proof,slot:'return-301-document-2'};
+  global.fetch=async()=>Response.json(qrProof);
+  await assert.rejects(()=>api.uploadRecordMedia(prepared,'return-301-1',null,uploadBytes,key),e=>e.code==='INVALID_RESPONSE');
+  global.fetch=async(_,options)=>{assert.equal(options.headers['X-Return-QR'],'detect');return Response.json(qrProof);};
+  assert.deepEqual(await api.uploadRecordMedia(prepared,'return-301-1',null,uploadBytes,key,undefined,true),qrProof);
+  global.fetch=async()=>Response.json({...qrProof,slot:'return-301-document-1'});
+  await assert.rejects(()=>api.uploadRecordMedia(prepared,'return-301-1',null,uploadBytes,key,undefined,true),e=>e.code==='INVALID_RESPONSE');
   for(const broken of [{...proof,requestId:'11223344-5566-4788-99aa-bbccddeeff00'},{...proof,target:{...prepared,referenceId:302}},
     {...proof,target:{...prepared,referenceRevision:'13'}},{...proof,target:{...prepared,snapshot:'c'.repeat(64)}},{...proof,slot:'return-301-2'},{...proof,bytes:5},{...proof,current:false}]){
     global.fetch=async()=>Response.json(broken);await assert.rejects(()=>api.uploadRecordMedia(prepared,'return-301-1',null,uploadBytes,key),e=>e.code==='INVALID_RESPONSE');

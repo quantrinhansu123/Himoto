@@ -56,8 +56,8 @@ export function syncReturnLineTiming(row:ReturnLineDraft,nextReturnedAt:string,o
   if(ownership||!after.early) {
     next.earlyDiscount='';
     next.earlyTouched=false;
-  } else if(!row.earlyTouched||before.late||!before.early) {
-    next.earlyDiscount=after.suggested>0?String(after.suggested):'';
+  } else if(!row.earlyTouched||before.late||!before.early||before.unusedDays!==after.unusedDays) {
+    next.earlyDiscount='0';
     next.earlyTouched=false;
   }
   return next;

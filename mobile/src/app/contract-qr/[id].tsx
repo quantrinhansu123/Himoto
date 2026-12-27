@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
-import { AppState, Keyboard, Text, View } from 'react-native';
+import { useScreenActive } from '@/hooks/use-screen-active';
+import { paymentDelay } from '@/lib/poll-delay';
+import { useState } from 'react';
+import { Keyboard, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -30,10 +32,9 @@ export default function ContractQrScreen() {
   return <ContractQr key={`${api.origin}:${session.token}:${session.user.storeId}:${session.user.allStores}:${session.user.permissions.join(',')}:${id}`} id={id} />;
 }
 function ContractQr({ id }: { id: string }) {
-  const { api, session } = useSession(), theme = useTheme(), [active, setActive] = useState(AppState.currentState === 'active'), [bankId, setBankId] = useState(''), [amountText, setAmountText] = useState(''), [error, setError] = useState(''), [copied, setCopied] = useState('');
-  useEffect(() => { const listener = AppState.addEventListener('change', s => setActive(s === 'active')); return () => listener.remove(); }, []);
+  const { api, session } = useSession(), theme = useTheme(), active = useScreenActive(), [bankId, setBankId] = useState(''), [amountText, setAmountText] = useState(''), [error, setError] = useState(''), [copied, setCopied] = useState('');
   // Poll base contract QR (without ?amount=) so partial SePay payments never trigger a 400 error mid-poll.
-  const query = useQuery({ queryKey: ['contract-qr', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, bankId], gcTime: 0, retry: false, staleTime: 0, refetchInterval: active ? 4000 : false, refetchIntervalInBackground: false, enabled: !!api && active,
+  const query = useQuery<import('../../../../shared/mobile-contract-qr').MobileContractQr>({ queryKey: ['contract-qr', api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id, bankId], gcTime: 0, retry: false, staleTime: 0, refetchInterval: q=>active ? paymentDelay(q.state) : false, refetchIntervalInBackground: false, enabled: !!api && active,
     queryFn: ({ signal }) => api!.contractQr(id, new URLSearchParams(bankId ? { account_id: bankId } : {}), signal) });
   const p = query.data, text = { color: theme.text, fontSize: 15, lineHeight: 22 }, muted = { color: theme.muted, fontSize: 13, lineHeight: 20 };
   const remainingDebt = p?.amount ?? null;

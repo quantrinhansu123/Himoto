@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict'), path = require('node:path');
 const { load, root } = require('./lib/load-typescript.cjs');
-const { saveRecordPhotos, deleteRecordPhoto } = load(path.join(root, 'lib/management/record-photos'));
+const { saveRecordPhotos, deleteRecordPhoto, uploadRecordPhoto } = load(path.join(root, 'lib/management/record-photos'));
 
 async function main() {
   const originalFetch = global.fetch, checks = [], requests = [];
@@ -25,6 +25,24 @@ async function main() {
     };
     await saveRecordPhotos('contracts', 1, photos);
     assert.deepEqual(requests.map(row => row[1]), ['PUT', 'PUT', 'GET']);
+    const image=new File(['qa'],'qa.jpg',{type:'image/jpeg'}), ids=[];
+    let wrong=true,puts=0;
+    global.fetch=async(url,options)=>{
+      if(url.endsWith('/sign'))return Response.json({status:'success',data:{provider:'cloudfly'}});
+      if(url.endsWith('/image')){
+        const id=options.headers['x-upload-id'];ids.push(id);
+        if(ids.length===1)throw Error('dropped response');
+        return Response.json({status:'success',data:{public_id:'himoto/management/1/'+id,version:1,signature:'a'.repeat(64)}});
+      }
+      if(options.method==='PUT'){puts++;throw Error('lost attachment ACK');}
+      return Response.json({status:'success',data:[{slot:'return-101-1',upload_id:wrong?'unrelated':ids[0]}]});
+    };
+    await assert.rejects(()=>uploadRecordPhoto(image));
+    await assert.rejects(()=>saveRecordPhotos('contracts',1,{'return-101-1':image}));
+    wrong=false;
+    await saveRecordPhotos('contracts',1,{'return-101-1':image});
+    assert.equal(puts,1);assert.equal(ids.length,2);assert.equal(ids[0],ids[1]);
+    checks.push('CloudFly reuses the same upload ID after a network failure and accepts a lost PUT only for the matching file and slot');
     checks.push('Success requires both acknowledged writes and a fresh list containing every saved slot');
     global.fetch = async () => { throw Error('Empty batches must not fetch'); };
     await saveRecordPhotos('contracts', 1, {});

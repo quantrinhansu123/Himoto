@@ -1,3 +1,5 @@
+import { useScreenActive } from '@/hooks/use-screen-active';
+import { pendingDelay } from '@/lib/poll-delay';
 import { ContractDeliveryProgress } from '@/components/contract-delivery-progress';
 import React, { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
@@ -104,22 +106,23 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
   const [selectedKey, setSelectedKey] = useState("");
   const queuedSend=useRef<{event:string;key:string}|null>(null);
   const [sending, setSending] = useState(false);
+  const telegramActive = useScreenActive();
   const [sendError, setSendError] = useState("");
 
   const query = useQuery({
     queryKey: ["telegram-inline", api?.origin, session?.user.id, id],
     queryFn: ({ signal, client, queryKey }) => api!.contractTelegram(id, signal, client.getQueryData(queryKey)),
-    enabled: !isDraft && Boolean(api && typeof api.contractTelegram === "function"),
+    enabled: telegramActive && !isDraft && Boolean(api && typeof api.contractTelegram === "function"),
     staleTime: 10_000,
     retry: false,
     refetchInterval: (q) =>
-      !sending &&
+      telegramActive && !sending &&
       q.state.data?.events.some(
         (e) =>
           ["pending", "sending", "retracting"].includes(e.status || "") ||
           e.deliveries?.some((d) => ["pending", "retracting", "processing"].includes(d.retraction_state || "")),
       )
-        ? 2500
+        ? pendingDelay(q.state)
         : false,
     refetchIntervalInBackground: false,
   });

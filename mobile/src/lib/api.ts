@@ -1,3 +1,4 @@
+import { returnTrace } from './return-trace';
 import {isAttendanceOverview,isAttendanceSummary,isAttendanceReceipt,isAttendanceResolution,isMobileGuideFaq} from '../../../shared/mobile-support';
 import {isBatteryMedia,type BatteryMedia} from '../../../shared/battery-media';
 import {
@@ -236,6 +237,7 @@ export function createApi(
     refreshed = false,
     progress?: ((text: string) => void) | { photo: ReportTransfer; bytes:number },
   ): Promise<T> {
+    const trace = returnTrace(path,options);
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (options.signal?.aborted) abort();
@@ -260,6 +262,7 @@ export function createApi(
         headers: {
           Accept: "application/json",
           ...(options.body && !(typeof FormData !== 'undefined' && options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
+          ...trace?.headers,
           ...options.headers,
           ...authorization(),
         },
@@ -305,9 +308,9 @@ export function createApi(
       if (error instanceof ApiError && error.status === 401 && token && !expiryNotified) { expiryNotified = true; onExpired?.(); }
       if (error instanceof ApiError || options.signal?.aborted) throw error;
       throw new ApiError(
-        timeout
-          ? "Máy chủ phản hồi quá lâu. Vui lòng thử lại."
-          : "Không kết nối được máy chủ. Kiểm tra kết nối mạng và thử lại.",
+        (trace ? trace.issue() + ' · ' : '') + (timeout
+          ? "Quá thời gian chờ phản hồi. Kiểm tra kết quả trước khi thử lại."
+          : "Không kết nối được máy chủ. Kiểm tra kết nối mạng và thử lại."),
         0,
         "NETWORK",
       );
@@ -893,11 +896,11 @@ export function createApi(
       {method:'POST',body:JSON.stringify({slots})}),
     mediaSlotInfo:(target:MobileMediaIdentity,slot:string,signal?:AbortSignal)=>request<MobileMediaSlotInfo>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(slot)}`,
       (value):value is MobileMediaSlotInfo=>isMobileMediaSlotInfo(value)&&matchesMobileMediaTarget(value.target,target)&&value.slot===slot,{signal}),
-    uploadRecordMedia:(target:MobileMediaTarget,slot:string,expectedPhotoRevision:string|null,bytes:ArrayBuffer,key:string,report?:ReportTransfer)=>
+    uploadRecordMedia:(target:MobileMediaTarget,slot:string,expectedPhotoRevision:string|null,bytes:ArrayBuffer,key:string,report?:ReportTransfer,detectQr=false)=>
       request<MobileMediaReceipt>(`/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(slot)}`,
-        (value):value is MobileMediaReceipt=>isMobileMediaReceipt(value)&&value.requestId===key&&matchesMobileMediaTarget(value.target,target)&&value.slot===slot&&
+        (value):value is MobileMediaReceipt=>isMobileMediaReceipt(value)&&value.requestId===key&&matchesMobileMediaTarget(value.target,target)&&(value.slot===slot||detectQr&&target.kind==='return'&&value.slot==='return-'+target.referenceId+'-document-2')&&
           value.target.revision===target.revision&&value.target.referenceRevision===target.referenceRevision&&value.target.snapshot===target.snapshot&&value.bytes===bytes.byteLength,
-        {method:'PUT',body:bytes,headers:{'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':target.revision,'X-Reference-Revision':target.referenceRevision,'X-Photo-Revision':expectedPhotoRevision??'0','X-Media-Snapshot':target.snapshot??''}},photoDeadline(bytes.byteLength),report?{photo:report,bytes:bytes.byteLength}:undefined),
+        {method:'PUT',body:bytes,headers:{...(detectQr?{'X-Return-QR':'detect'}:{}),'Content-Type':'image/jpeg','Idempotency-Key':key,'X-Record-Revision':target.revision,'X-Reference-Revision':target.referenceRevision,'X-Photo-Revision':expectedPhotoRevision??'0','X-Media-Snapshot':target.snapshot??''}},photoDeadline(bytes.byteLength),report?{photo:report,bytes:bytes.byteLength}:undefined),
     recordVideoSource:(target:MobileMediaIdentity,photo:MobileMediaPhoto)=>{
       if(!isMobileMediaIdentity(target)||!isMobileMediaPhoto(photo,target)||!photo.readable||photo.kind!=='video')throw new ApiError('Video không thuộc hồ sơ hoặc chưa hỗ trợ xem.',400,'INVALID_MEDIA_TARGET');
       return{uri:`${origin}/api/mobile/v1/record-media/${target.entity}/${target.id}/${target.kind}/${target.referenceId}/${encodeURIComponent(photo.slot)}/video?revision=${encodeURIComponent(photo.revision)}`,headers:authorization(),useCaching:false};

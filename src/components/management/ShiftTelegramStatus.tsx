@@ -10,7 +10,10 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
   useEffect(()=>{
     const controller=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
+    let paused=false,attempts=0;
+    const resume=()=>{if(paused && document.visibilityState==='visible'){paused=false;void read(true);}};
     async function read(showFeedback=false){
+      if(document.visibilityState!=='visible'){paused=true;return;}
       try{
         const value=await shiftApi<State>(url,{signal:controller.signal});
         if(controller.signal.aborted)return;
@@ -18,7 +21,7 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
         setError('');
         if(showFeedback)setLastChecked(new Date().toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}));
         if(value&&!value.suppressed&&['pending','sending'].includes(value.status)){
-          timer=setTimeout(()=>void read(),4000);
+          timer=setTimeout(()=>void read(),++attempts<4?4000:attempts<8?8000:15000);
         }
       }catch(e){
         if(!controller.signal.aborted)setError((e as Error).message);
@@ -26,8 +29,9 @@ export function ShiftTelegramStatus({id,canSend,stage='pgd'}:{id:number;canSend:
         if(!controller.signal.aborted&&showFeedback)setChecking(false);
       }
     }
+    document.addEventListener('visibilitychange',resume);
     void read(true);
-    return()=>{controller.abort();clearTimeout(timer);};
+    return()=>{controller.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
   },[url,version]);
 
   function refresh(){

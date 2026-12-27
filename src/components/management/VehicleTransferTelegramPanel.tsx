@@ -7,7 +7,11 @@ export function VehicleTransferTelegramPanel({vehicleId,eventId}:{vehicleId:numb
   const [data,setData]=useState<VehicleTransferTelegramState|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const refresh=useCallback(async(signal?:AbortSignal)=>{try{const value=await vehicleTransferTelegramRequest(vehicleId,eventId,false,signal);if(!signal?.aborted){setData(value);setError('');}}catch(cause){if(!signal?.aborted)setError(cause instanceof Error?cause.message:'Không tải được thông báo.');}},[vehicleId,eventId]);
   useEffect(()=>{const controller=new AbortController();void refresh(controller.signal);return()=>controller.abort();},[refresh]);
-  useEffect(()=>{if(!data||!['pending','sending'].includes(data.status||''))return;const controller=new AbortController();const timer=setTimeout(()=>void refresh(controller.signal),3000);return()=>{clearTimeout(timer);controller.abort();};},[data,refresh]);
+  useEffect(()=>{if(!data||!['pending','sending'].includes(data.status||''))return;const controller=new AbortController();let waiting=false;
+    const resume=()=>{if(waiting && document.visibilityState==='visible'){waiting=false;void refresh(controller.signal);}};
+    document.addEventListener('visibilitychange',resume);
+    const timer=setTimeout(()=>{waiting=true;resume();},6000);
+    return()=>{document.removeEventListener('visibilitychange',resume);clearTimeout(timer);controller.abort();};},[data,refresh]);
   return <section className="mg-contract-telegram"><p>Đã lưu thao tác kho. Kiểm tra nội dung và các nhóm nhận bên dưới rồi bấm gửi. Đóng màn hình không gửi Telegram. Có thể mở lại từ Lịch sử luân chuyển.</p>
     <button className="mg-button" type="button" disabled={busy} onClick={()=>void refresh()}>Làm mới trạng thái</button>
     {error&&<p role="alert" className="mg-field-error">{error}</p>}

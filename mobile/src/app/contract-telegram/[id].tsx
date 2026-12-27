@@ -1,3 +1,4 @@
+import { pendingDelay } from '@/lib/poll-delay';
 import { ContractDeliveryProgress } from '@/components/contract-delivery-progress';
 import {useCallback,useState} from 'react';
 import {Text,View} from 'react-native';
@@ -20,7 +21,7 @@ import {TelegramAttachments} from '@/components/telegram-attachments';
 function Telegram({id,initialEvent,preferredKind,returnItemId,onlyEvent}:{id:string;initialEvent:string;preferredKind?:string;returnItemId?:string;onlyEvent:boolean}){
   const {api,session}=useSession(),theme=useTheme(),write=useTelegramWrite(`telegram.contract:${id}`),[selected,setSelected]=useState(initialEvent),[focused,setFocused]=useState(false),[confirm,setConfirm]=useState<{command:MobileTelegramCommand;message:string}|null>(null),[resolving,setResolving]=useState(false);
   useFocusEffect(useCallback(()=>{setFocused(true);return()=>setFocused(false);},[]));
-  const query=useQuery({queryKey:['telegram','contract',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,id],queryFn:({signal,client,queryKey})=>api!.contractTelegram(id,signal,client.getQueryData(queryKey)),enabled:write.checked&&!write.key&&focused,retry:false,refetchInterval:q=>!write.busy&&q.state.data?.events.some(e=>['pending','sending','retracting'].includes(e.status||'')||e.deliveries?.some(d=>['pending','retracting','processing'].includes(d.retraction_state||'')))?2000:false,refetchIntervalInBackground:false});
+  const query=useQuery({queryKey:['telegram','contract',api!.origin,session!.user.id,session!.user.storeId,session!.user.allStores,id],queryFn:({signal,client,queryKey})=>api!.contractTelegram(id,signal,client.getQueryData(queryKey)),enabled:write.checked&&!write.key&&focused,retry:false,refetchInterval:q=>focused&&!write.busy&&q.state.data?.events.some(e=>['pending','sending','retracting'].includes(e.status||'')||e.deliveries?.some(d=>['pending','retracting','processing'].includes(d.retraction_state||'')))?pendingDelay(q.state):false,refetchIntervalInBackground:false});
   const available=query.data?.events||[];
   const events=onlyEvent?available.filter(e=>e.key===initialEvent)
     :returnItemId?available.filter(e=>e.kind==='return'&&e.phases.includes(`return-${returnItemId}`)):available;

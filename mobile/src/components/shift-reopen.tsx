@@ -1,3 +1,4 @@
+import { pendingDelay } from '@/lib/poll-delay';
 import { useCallback,useEffect,useRef,useState } from "react";
 import { Text,View } from "react-native";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
@@ -19,7 +20,7 @@ export function ShiftReopen({report}:{report:ShiftReport}){
   const last=useRef<ShiftReopenInput|null>(null),saving=useRef(false);
   const query=useQuery({
     queryKey,queryFn:({signal})=>api!.shiftReopenStatus(id,signal),enabled:active,retry:false,
-    refetchInterval:q=>active&&["pending","running"].includes(q.state.data?.request?.state??"")?4000:false,
+    refetchInterval:q=>active&&["pending","running"].includes(q.state.data?.request?.state??"")?pendingDelay(q.state):false,
   });
   const state=query.data,request=state?.request;
   const needsCheck=state?.requires_manual===true;

@@ -16,6 +16,9 @@ import {
 import { AppState, Platform } from "react-native";
 import * as Device from "expo-device";
 import * as Network from 'expo-network';
+import { uuid } from 'expo';
+import * as Updates from 'expo-updates';
+import { configureReturnTrace, setReturnNetwork } from '@/lib/return-trace';
 import type { MobileSession } from "@himoto/mobile-contract";
 import { ApiError, apiOrigin, createApi, type MobileApi } from "@/lib/api";
 import { sessionStore } from "@/lib/session-store";
@@ -198,7 +201,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         offlineStatus.update({ connected: true, verifying: false });
         if (recovering) {
           const cacheEpoch = offlineStatus.get().cacheEpoch;
-          void queryClient.invalidateQueries().then(() => {
+          void queryClient.refetchQueries({type:'active',stale:true}, {cancelRefetch:false}).then(() => {
             if (cacheEpoch === offlineStatus.get().cacheEpoch && offlineStatus.get().connected) offlineStatus.update({ cachedAt: null });
           });
         }
@@ -234,16 +237,28 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, []);
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    let alive = true;
+    configureReturnTrace(Updates.updateId, () => uuid.v4());
+    let alive = true, last: boolean | undefined, timer: ReturnType<typeof setTimeout> | undefined;
     const update = (state: Network.NetworkState) => {
-      if (!alive) return;
-      const connected = state.isConnected !== false;
-      offlineStatus.update({ connected });
-      if (connected && currentSession.current && !offlineStatus.get().verifying) void restoreRef.current(true);
+      if (!alive || state.isConnected === undefined) return;
+      const connected = state.isConnected && state.isInternetReachable !== false;
+      setReturnNetwork(connected ? String(state.type).toLowerCase() : 'offline');
+      if (last === connected) return;
+      const reconnect = last === false || !offlineStatus.get().connected;
+      last = connected;
+      clearTimeout(timer);
+      if (!connected) { offlineStatus.update({connected:false}); return; }
+      // Ignore duplicate OS events and Wi-Fi/cellular changes without a disconnect.
+      if (reconnect) timer = setTimeout(() => {
+        if (!alive || !last) return;
+        if (currentSession.current && !offlineStatus.get().verifying && AppState.currentState === 'active') {
+          void restoreRef.current(true);
+        } else if (!currentSession.current) offlineStatus.update({connected:true});
+      }, 1200);
     };
-    void Network.getNetworkStateAsync().then(update).catch(() => {});
+    void Network.getNetworkStateAsync().then(state=>{ if (last===undefined) update(state); }).catch(() => {});
     const subscription = Network.addNetworkStateListener(update);
-    return () => { alive = false; subscription.remove(); };
+    return () => { alive = false; clearTimeout(timer); subscription.remove(); };
   }, []);
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -293,7 +308,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           if (rows.some(row => row.state === 'queued' || row.state === 'sending')) await syncOffline(origin.value);
         }
         if (alive && currentSession.current?.token === session.token) {
-          if (offlineStatus.get().revision !== before) void queryClient.invalidateQueries();
+          if (offlineStatus.get().revision !== before) void queryClient.invalidateQueries({type:'active'}, {cancelRefetch:false});
           if (offlineStatus.get().revision !== before || Date.now() - lastVerified.current > 5 * 60_000) await restoreRef.current(true);
         }
       } finally { inFlight = false; }

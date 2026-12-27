@@ -43,7 +43,11 @@ assert.throws(()=>form.returnSettlementInput(preparation,fees,selected,[],null,{
 const earlyEst=form.estimateReturnLine(vehicle,'2026-10-13T08:00','20000');
 assert.equal(earlyEst.early,true);assert.equal(earlyEst.late,false);assert.equal(earlyEst.unusedDays,2);assert.equal(earlyEst.suggested,200000);
 const syncedEarly=form.syncReturnLineTiming(form.newReturnLine(vehicle,now),'2026-10-13T08:00',false);
-assert.equal(syncedEarly.earlyDiscount,'200000');
+assert.equal(syncedEarly.earlyDiscount,'0');
+const applied={...syncedEarly,earlyDiscount:'200000',earlyTouched:true};
+assert.equal(form.syncReturnLineTiming(applied,'2026-10-13T07:55',false).earlyDiscount,'200000');
+assert.equal(form.syncReturnLineTiming(applied,'2026-10-13T08:01',false).earlyDiscount,'0');
+assert.equal(form.syncReturnLineTiming({...applied,earlyDiscount:'0'},'2026-10-13T07:56',false).earlyDiscount,'0');
 const lateEst=form.estimateReturnLine(vehicle,'2026-10-15T17:00','20000');
 assert.equal(lateEst.late,true);assert.equal(lateEst.lateDays,1);assert.equal(lateEst.hours,0);assert.equal(lateEst.suggested,100000);
 const syncedLate=form.syncReturnLineTiming(syncedEarly,'2026-10-15T17:00',false);

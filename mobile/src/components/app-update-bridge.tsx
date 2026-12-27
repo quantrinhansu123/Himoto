@@ -1,3 +1,4 @@
+import { usePathname } from 'expo-router';
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -26,6 +27,8 @@ const OTA_CHECK_INTERVAL_MS = 5 * 60_000;
 const VERSION_CHECK_INTERVAL_MS = 10 * 60_000;
 
 export function AppUpdateBridge() {
+  const path = usePathname();
+  const editing = /^\/(?:return|return-editor|return-correction|payment|contract-edit|contract-new|swap|renewal)(?:\/|$)/.test(path);
   const theme = useTheme();
   const state = Updates.useUpdates();
   const runningOta = useRef(false);
@@ -125,7 +128,7 @@ export function AppUpdateBridge() {
   }, []);
 
   async function applyNow() {
-    if (applying) return;
+    if (applying || editing) return;
     haptics.medium();
     setApplying(true);
     setApplyError("");
@@ -194,7 +197,7 @@ export function AppUpdateBridge() {
     );
   }
 
-  if (__DEV__ || !state.isUpdatePending || dismissedId === downloadedId) {
+  if (__DEV__ || editing || !state.isUpdatePending || dismissedId === downloadedId) {
     return null;
   }
 
