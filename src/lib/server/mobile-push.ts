@@ -1,4 +1,5 @@
 import 'server-only';
+import { isShiftNotification } from '../../../shared/mobile-notifications';
 import { createHash, randomUUID } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { ownerDatabase } from './himoto-database';
@@ -165,6 +166,8 @@ export async function disableMobilePush(sessionId: string) {
 /** Called by the existing authenticated scheduler. No changes to business records. */
 export async function dispatchMobilePush(budgetMs = 45000, immediateGps = false) {
   if (!mobilePushConfigured()) return { configured: false, checked: 0, sent: 0 };
+  // This legacy worker only handles GPS. Shift reminders have their own dispatcher.
+  if (!isShiftNotification('gps_alert')) return { configured: true, checked: 0, sent: 0 };
   const deadline = Date.now() + budgetMs, lease = randomUUID();
   const candidates = (await ownerDatabase.query(`WITH candidates AS (
     SELECT token_hash FROM himoto.management_mobile_push_devices WHERE enabled

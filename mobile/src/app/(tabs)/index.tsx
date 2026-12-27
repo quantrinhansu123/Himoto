@@ -305,8 +305,8 @@ export default function Overview() {
               accessibilityRole="button"
               accessibilityLabel={
                 unreadNotifications > 0
-                  ? `Mở thông báo công việc (${unreadNotifications} chưa đọc)`
-                  : "Mở thông báo công việc"
+                  ? `Mở thông báo ca làm (${unreadNotifications} chưa đọc)`
+                  : "Mở thông báo ca làm"
               }
               onPress={() => router.push("/notifications")}
               style={({ pressed }) => [

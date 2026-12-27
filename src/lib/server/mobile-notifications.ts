@@ -171,22 +171,17 @@ export function withNotificationSnapshot<T>(user: SessionUser, task: (db: PoolCl
   });
 }
 export async function readMobileNotifications(user: SessionUser): Promise<MobileNotifications> {
-  const [states, unreadCount, staff] = await Promise.all([
-    withNotificationSnapshot(user, db => readNotificationState(db, user)),
-    readUserUnreadCount(user.id, ownerDatabase, isAdminAccount(user)),
+  // Legacy groups remain reachable through existing authorized links only.
+  // The bell must never fan out into contracts, fleet and GPS snapshots.
+  const [unreadCount, staff] = await Promise.all([
+    readUserUnreadCount(user.id, ownerDatabase),
     isRestrictedCallRole(user) ? null : ownerDatabase.query(
       "SELECT 1 FROM himoto.staff_profiles WHERE user_id=$1 AND status='active' LIMIT 1", [user.id],
     ),
   ]);
-  const pushCategories: MobileNotificationCategory[] = [];
-  const canReadContracts = hasPermission(user,'contracts.read');
-  if (staff?.rowCount) pushCategories.push('shift');
-  if (canReadContracts && canApproveOwnershipContract(user)) pushCategories.push('contract');
-  if (states.some(state => state.kind === 'transfer') && (user.scope_all || user.store_id)) pushCategories.push('transfer');
-  if (canReadContracts && hasPermission(user,'contracts.return') && (user.scope_all || user.store_id)) pushCategories.push('deposit_refund');
-  if (isAdminAccount(user)) pushCategories.push('gps');
+  const pushCategories: MobileNotificationCategory[] = staff?.rowCount ? ['shift'] : [];
   const result = {
-    groups: states.map(({ kind, count }) => ({ kind, count })),
+    groups: [],
     observedAt: new Date().toISOString(),
     unreadCount,
     pushCategories,

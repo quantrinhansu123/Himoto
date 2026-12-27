@@ -37,7 +37,7 @@ export function ContractPaymentQr({id,compact=false,statusOnly=false,accountNumb
   if(!data)return <p role={error?'alert':'status'}>{error||'Đang tải thông tin chuyển khoản…'}</p>;
   const accountPicker=Boolean(data.accounts?.length)&&<label className="mg-field">Tài khoản nhận của cơ sở hợp đồng<select aria-label="Tài khoản nhận của cơ sở hợp đồng" value={data.bank_id??''} onChange={event=>{setData(null);setAccountId(Number(event.target.value));}}><option value="" disabled>Chọn tài khoản nhận</option>{data.accounts?.map(account=><option key={account.id} value={account.id}>{account.bank_code} · {account.account_number} · {account.account_name}{account.owner_type==='company'?' (công ty)':''}</option>)}</select></label>;
   if(!data.configured)return <section className="mg-contract-payment-qr">{accountPicker}<p>{data.configuration_message||'Cơ sở hợp đồng chưa có tài khoản ngân hàng nhận tiền. Cập nhật tại Sổ quỹ → Tài khoản thu chi.'}</p></section>;
-  if(statusOnly)return <p className="mg-payment-success" role="status">{data.mode==='test'?`SePay demo: đã nhận mô phỏng ${formatMoney(data.received_demo)}; công nợ thật chưa thay đổi.`:'SePay tự cập nhật khi ngân hàng báo có. Trạng thái được kiểm tra mỗi 4 giây.'}{error&&` ${error}`}</p>;
+  if(statusOnly)return <p className="mg-payment-success" role="status">{data.mode==='test'?`SePay demo: đã nhận mô phỏng ${formatMoney(data.received_demo)}; công nợ thật chưa thay đổi.`:'SePay tự cập nhật thanh toán khi mở mã QR và ngân hàng báo có.'}{error&&` ${error}`}</p>;
   return <section className="mg-contract-payment-qr" aria-label="QR thanh toán hợp đồng">
     <h3>Thanh toán cho hợp đồng {data.code}</h3>
     {accountPicker}

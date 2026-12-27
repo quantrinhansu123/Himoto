@@ -98,7 +98,7 @@ export function ManagementDrawer({
           { id: "attendance", label: "Chấm công", route: "/attendance", icon: AlarmClock, permission: null },
           { id: "attendance-history", label: "Lịch sử chấm công", route: "/attendance-history", icon: History, permission: null },
           { id: "dashboard", label: "Tổng quan", route: "/dashboard", icon: LayoutDashboard, permission: "revenue.read" },
-          { id: "notifications", label: "Thông báo công việc", route: "/notifications", icon: Bell, permission: null },
+          { id: "notifications", label: "Thông báo ca làm", route: "/notifications", icon: Bell, permission: null },
         ],
       },
       {

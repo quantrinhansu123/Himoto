@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
-import { router } from 'expo-router';
+import { isShiftNotification } from '../../../shared/mobile-notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/providers/session';
 import {
@@ -23,12 +23,10 @@ export function NotificationBridge() {
     void notificationsModule().then(async n => {
       if (disposed) return;
       n.setNotificationHandler({
-        handleNotification: async () => ({
-          shouldShowBanner: !!api && !disposed,
-          shouldShowList: !!api && !disposed,
-          shouldPlaySound: !!api && !disposed,
-          shouldSetBadge: !!api && !disposed,
-        }),
+        handleNotification: async event => {
+          const show = !!api && !disposed && isShiftNotification(event.request.content.data?.kind);
+          return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: show };
+        },
       });
 
       if (!api) {
@@ -40,7 +38,11 @@ export function NotificationBridge() {
 
       const syncBadge = async () => {
         try {
-          const summary = await api.notifications();
+          const summary = await client.fetchQuery({
+            queryKey: ['notifications', session?.user.id],
+            queryFn: ({ signal }) => api.notifications(signal),
+            staleTime: 30000,
+          });
           if (disposed) return;
           const unread = typeof summary.unreadCount === 'number' ? summary.unreadCount : 0;
           await n.setBadgeCountAsync(unread).catch(() => {});
@@ -55,11 +57,7 @@ export function NotificationBridge() {
       };
 
       const handleData = (raw: Record<string, unknown> | undefined) => {
-        if (disposed || !raw) return;
-        if (raw.screen === 'payment-events') {
-          router.push('/payment-events');
-          return;
-        }
+        if (disposed || !raw || !isShiftNotification(raw.kind)) return;
         if (raw.screen === 'notifications') {
           const notifId = Number(raw.notificationId || 0);
           if (Number.isSafeInteger(notifId) && notifId > 0) {
@@ -79,7 +77,9 @@ export function NotificationBridge() {
         }
       };
 
-      const a = n.addNotificationReceivedListener(refresh);
+      const a = n.addNotificationReceivedListener(event => {
+        if (isShiftNotification(event.request.content.data?.kind)) refresh();
+      });
       const b = n.addNotificationResponseReceivedListener(event => {
         void n.clearLastNotificationResponseAsync().catch(() => {});
         handleData(event.notification.request.content.data as Record<string, unknown> | undefined);
@@ -119,14 +119,16 @@ export function NotificationBridge() {
       });
       cleanup.push(() => c.remove());
 
+      let resumeTimer: ReturnType<typeof setTimeout> | undefined;
       const d = AppState.addEventListener('change', state => {
+        clearTimeout(resumeTimer);
         if (state === 'active') {
-          setTimeout(() => {
+          resumeTimer = setTimeout(() => {
             if (!disposed) void register().catch(() => {});
           }, 600);
         }
       });
-      cleanup.push(() => d.remove());
+      cleanup.push(() => { clearTimeout(resumeTimer); d.remove(); });
 
       await register();
     }).catch(() => {});
@@ -135,7 +137,7 @@ export function NotificationBridge() {
       disposed = true;
       cleanup.forEach(f => f());
     };
-  }, [api, session?.token, client]);
+  }, [api, session?.token, session?.user.id, client]);
 
   return null;
 }

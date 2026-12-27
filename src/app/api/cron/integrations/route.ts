@@ -5,7 +5,6 @@ import { dispatchContractNotifications } from '@/lib/server/contract-notificatio
 import { dispatchPendingReportTelegram } from '@/lib/server/report-telegram';
 import { TELEGRAM_DISPATCH_BUDGET_MS } from '@/lib/server/telegram-delivery';
 import { runIntegrationJob } from '@/lib/server/integration-jobs';
-import { dispatchMobilePush } from '@/lib/server/mobile-push';
 import { dispatchShiftReminders } from '@/lib/server/mobile-notification-events';
 import { failureResponse } from '@/lib/server/public-failure';
 export const runtime='nodejs';
@@ -25,8 +24,7 @@ export async function POST(request:NextRequest) {
         if(failed)throw failed;
       }),
       runIntegrationJob('push',75_000,async()=>{
-        await dispatchShiftReminders().catch(()=>console.error('Shift reminder dispatch failed.'));
-        await dispatchMobilePush(25_000);
+        await dispatchShiftReminders();
       })]);
       if(results[0].status==='rejected')console.error('Telegram background dispatch failed.');
       if(results[1].status==='rejected')console.error('Mobile push dispatch failed.');});

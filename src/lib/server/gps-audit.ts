@@ -1,4 +1,5 @@
 import 'server-only';
+import { isShiftNotification } from '../../../shared/mobile-notifications';
 import { after } from 'next/server';
 import type { PoolClient } from 'pg';
 import {
@@ -345,6 +346,7 @@ export function projectShiftReportForActor(report: ShiftReport, isAdmin: boolean
 }
 
 export function scheduleAdminGpsPush() {
+  if (!isShiftNotification('gps_alert')) return;
   if (!mobilePushConfigured()) return;
   const run = () => import('./mobile-push').then(mod => mod.dispatchAdminGpsPush(15000)).catch(() => {});
   try {

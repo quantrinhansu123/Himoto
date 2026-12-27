@@ -103,7 +103,7 @@ function Navigator() {
           <Stack.Screen name="guide" options={{title:'Hướng dẫn và hỏi đáp'}}/>
           <Stack.Screen name="client-errors" options={{title:'Nhật ký lỗi ứng dụng'}}/>
           <Stack.Screen name="offline-sync" options={{ title: 'Dữ liệu và đồng bộ' }}/>
-          <Stack.Screen name="notifications" options={{title:'Thông báo công việc'}}/>
+          <Stack.Screen name="notifications" options={{title:'Thông báo ca làm'}}/>
           <Stack.Screen name="notification-activity" options={{title:'Sự kiện gần đây'}}/>
           <Stack.Screen name="payment-events" options={{title:'Tiền về qua SePay'}}/>
           <Stack.Screen name="notification-list/[kind]" options={{title:'Công việc cần xử lý'}}/>

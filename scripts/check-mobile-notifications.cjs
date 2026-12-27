@@ -50,15 +50,11 @@ async function run(){
    ALTER TABLE himoto.orders ENABLE ROW LEVEL SECURITY;CREATE POLICY orders_scope ON himoto.orders TO himoto_scoped USING(current_setting('himoto.scope_all',true)='true' OR store_id=NULLIF(current_setting('himoto.store_id',true),'')::bigint);
    CREATE TABLE himoto.management_mobile_sessions(id uuid PRIMARY KEY,user_id bigint NOT NULL,password_version integer,token_hash char(64),expires_at timestamptz,revoked_at timestamptz);`);
   const a=await api.readMobileNotifications(manager);assert(dto.isMobileNotifications(a));
-  assert.deepEqual(a.pushCategories,['shift','contract','transfer']);
-  assert.deepEqual(a.groups.map(g=>[g.kind,g.count]),[['transfer',1],['due',3],['overdue',3],['approval',1]]);
-  const b=await api.readMobileNotifications(other);assert.equal(b.groups.find(g=>g.kind==='transfer').count,1);assert.equal(b.groups.find(g=>g.kind==='approval').count,1);
-  assert(!(await api.readMobileNotifications(staff)).groups.some(g=>g.kind==='approval'));
-  assert.deepEqual((await api.readMobileNotifications(staff)).pushCategories,['shift','transfer']);
+  assert.deepEqual(a.pushCategories,['shift']);
+  for(const user of [manager,other,staff])assert.deepEqual((await api.readMobileNotifications(user)).groups,[]);
+  assert.deepEqual((await api.readMobileNotifications(staff)).pushCategories,['shift']);
   assert.deepEqual((await api.readMobileNotifications({...manager,access_role:'telesale_queue'})).pushCategories,[]);
-  // The actual web permission model grants fleet read/receive to every signed-in
-  // account, including a custom account without contract grants. Preserve it.
-  assert.deepEqual((await api.readMobileNotifications(none)).groups,[{kind:'transfer',count:1}]);
+  assert.deepEqual((await api.readMobileNotifications(none)).groups,[]);
   const list=await api.readMobileNotificationList(manager,'approval',new URLSearchParams());assert(dto.isMobileNotificationList(list));assert.deepEqual(list.rows,[{id:101,label:'QA101'}]);
   const transfer=await api.readMobileNotificationList(manager,'transfer',new URLSearchParams());
   assert.deepEqual(transfer.rows,[{id:201,label:'QA201',target:'transfer',target_id:301}]);
@@ -88,12 +84,12 @@ async function run(){
       (501,7,101,'NV Lệch GPS',23,now()-interval '1 hour',NULL,'{"latitude":21.03,"longitude":105.82,"accuracy":10,"timestamp":1700000000000}',NULL),
       (502,7,101,'NV GPS sai số cao',23,now()-interval '1 hour',NULL,'{"latitude":21.023,"longitude":105.82,"accuracy":400,"timestamp":1700000000000}',NULL);`);
   const adminNotif=await api.readMobileNotifications(admin);assert(dto.isMobileNotifications(adminNotif));
-  assert.equal(adminNotif.groups.find(g=>g.kind==='gps_alert')?.count,1);
+  assert.deepEqual(adminNotif.groups,[]);
   const gpsList=await api.readMobileNotificationList(admin,'gps_alert',new URLSearchParams());assert(dto.isMobileNotificationList(gpsList));
   assert.equal(gpsList.rows.length,1);assert.equal(gpsList.rows[0].target,'attendance');assert.equal(gpsList.rows[0].target_id,501);
   assert(!(await api.readMobileNotifications(manager)).groups.some(g=>g.kind==='gps_alert'));
-  assert.deepEqual(adminNotif.pushCategories,['shift','contract','transfer','deposit_refund','gps']);
-  checks.push('Real scoped SQL: destination branch only, resolved/superseded transfers excluded; actual web approval helper and contract reader delegation; accounts without contract grants receive only the fleet group granted by web');
+  assert.deepEqual(adminNotif.pushCategories,['shift']);
+  checks.push('Only shift notifications in the bell. Historic links still enforce branch access and admin-only GPS.');
   const sql=fs.readFileSync(path.resolve('docs/sql/2026-11-05-mobile-push.sql'),'utf8');await pg.exec(sql);await pg.exec(sql);
   await pg.exec(fs.readFileSync(path.resolve('docs/sql/2026-11-06-mobile-refresh-tokens.sql'),'utf8'));
   await pg.exec(`CREATE FUNCTION himoto.access_store(id bigint) RETURNS boolean LANGUAGE sql STABLE AS $$
@@ -159,23 +155,30 @@ async function run(){
   const sid=randomUUID();await pg.query("INSERT INTO himoto.management_mobile_sessions VALUES($1,7,0,$2,now()+interval '1 day',NULL)",[sid,'a'.repeat(64)]);
   const req=token=>new NextRequest('https://fixture.invalid/notifications/device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
   await push.registerMobilePush(req('synthetic-device-token-123'),7,sid);assert((await push.readMobilePushStatus(sid)).enabled);
-  const before=sends;let result=await push.dispatchMobilePush();assert.equal(result.checked,1);assert.equal(result.sent,0);assert.equal(sends,before);
+  const before=sends;let result=await push.dispatchMobilePush();assert.equal(result.checked,0);assert.equal(result.sent,0);assert.equal(sends,before);
   await pg.exec("UPDATE himoto.management_mobile_push_devices SET checked_at=now()-interval '10 minutes'");await push.dispatchMobilePush();assert.equal(sends,before);
   await pg.query("UPDATE himoto.orders SET draft_payload=$1 WHERE id=101",[{management_composer:{approval:{at:'2026-11-05'}}}]);
   await pg.exec("UPDATE himoto.management_mobile_push_devices SET checked_at=now()-interval '10 minutes'");await push.dispatchMobilePush();assert.equal(sends,before);
   await push.disableMobilePush(sid);assert.equal((await push.readMobilePushStatus(sid)).enabled,false);await push.dispatchMobilePush();assert.equal(sends,before);
   await push.registerMobilePush(req('synthetic-device-token-123'),7,sid);
   await pg.query('UPDATE himoto.management_mobile_sessions SET revoked_at=now() WHERE id=$1',[sid]);
-  await pg.exec("UPDATE himoto.management_mobile_push_devices SET checked_at=now()-interval '10 minutes'");await push.dispatchMobilePush();assert.equal(sends,before);assert.equal((await push.readMobilePushStatus(sid)).enabled,false);
+  const inboxApi=load(path.join(root,'lib/server/mobile-notification-inbox'));
+  const sendShift=(userId,key)=>inboxApi.createAndDispatchNotifications([{userId,kind:'shift_reminder',title:'QA',body:'QA',dedupeKey:key}]);
+  assert.equal((await sendShift(7,'revoked-device')).pushed,0);
+  assert.equal(sends,before);
   checks.push('Scheduled scans do not recreate timeline summaries or duplicate actionable events');
   const otherSession=randomUUID();await pg.query("INSERT INTO himoto.management_mobile_sessions VALUES($1,8,0,$2,now()+interval '1 day',NULL)",[otherSession,'b'.repeat(64)]);
   await push.registerMobilePush(req('synthetic-device-token-123'),8,otherSession);
   assert.equal((await push.readMobilePushStatus(sid)).enabled,false);assert((await push.readMobilePushStatus(otherSession)).enabled);
   sessions.sessionUserById=async id=>id===7?manager:{...admin,id:8};
-  provider='unknown';const beforeUnknown=sends;await push.dispatchMobilePush();assert.equal(sends,beforeUnknown+1);
-  await push.dispatchAdminGpsPush();assert.equal(sends,beforeUnknown+1);
+  const beforeUnknown=sends;
+  assert.equal((await push.dispatchMobilePush()).checked,0);
+  await push.dispatchAdminGpsPush();assert.equal(sends,beforeUnknown);
+  provider='unknown';
+  await sendShift(8,'lost-response');await sendShift(8,'lost-response');
+  assert.equal(sends,beforeUnknown+1);
   assert.equal((await pg.query("SELECT count(*)::int AS n FROM himoto.management_mobile_push_deliveries WHERE outcome='unknown'")).rows[0].n,1);
-  provider='invalid';await push.registerMobilePush(req('synthetic-device-token-other'),8,otherSession);await push.dispatchMobilePush();
+  provider='invalid';await push.registerMobilePush(req('synthetic-device-token-other'),8,otherSession);await sendShift(8,'invalid-token');
   assert.equal((await pg.query("SELECT count(*)::int AS n FROM himoto.management_mobile_push_devices WHERE enabled AND token='synthetic-device-token-other'")).rows[0].n,0);
   sessions.sessionUserById=async id=>id===7?manager:other;
   provider='sent';const activitySession=randomUUID();
@@ -229,36 +232,46 @@ async function run(){
   await pg.query("UPDATE himoto.management_mobile_sessions SET expires_at=now()-interval '1 minute' WHERE id=$1",[refreshSession]);
   await pg.query("INSERT INTO himoto.management_mobile_refresh_sessions(session_id,token_hash,expires_at,absolute_expires_at) VALUES($1,$2,now()+interval '30 days',now()+interval '90 days')",[refreshSession,refreshToken]);
   sessions.sessionUserById=async id=>id===7?admin:other;
-  await push.dispatchMobilePush();
+  await sendShift(7,'refresh-valid');
   const refreshHash=require('node:crypto').createHash('sha256').update('synthetic-refresh-device-123').digest('hex');
   const delivered=async()=>Number((await pg.query('SELECT count(*) AS n FROM himoto.management_mobile_push_deliveries WHERE token_hash=$1',[refreshHash])).rows[0].n);
   const refreshDeliveries=await delivered();assert(refreshDeliveries>0);assert((await push.readMobilePushStatus(refreshSession)).enabled);
   await pg.query("UPDATE himoto.management_mobile_refresh_sessions SET expires_at=now()-interval '1 minute' WHERE session_id=$1",[refreshSession]);
-  await pg.query("UPDATE himoto.management_mobile_push_devices SET checked_at=now()-interval '10 minutes' WHERE session_id=$1",[refreshSession]);await push.dispatchMobilePush();
-  assert.equal((await push.readMobilePushStatus(refreshSession)).enabled,false);assert.equal(await delivered(),refreshDeliveries);
+  await sendShift(7,'refresh-expired');
+  assert.equal(await delivered(),refreshDeliveries);
   await pg.query("UPDATE himoto.management_mobile_refresh_sessions SET expires_at=now()+interval '30 days' WHERE session_id=$1",[refreshSession]);
   await push.registerMobilePush(req('synthetic-refresh-device-123'),7,refreshSession);
-  await pg.query('UPDATE himoto.management_mobile_sessions SET revoked_at=now() WHERE id=$1',[refreshSession]);await push.dispatchMobilePush();assert.equal((await push.readMobilePushStatus(refreshSession)).enabled,false);
+  await pg.query('UPDATE himoto.management_mobile_sessions SET revoked_at=now() WHERE id=$1',[refreshSession]);
+  await sendShift(7,'refresh-revoked');assert.equal(await delivered(),refreshDeliveries);
+  await inboxApi.markMobileNotificationsRead(manager,{all:true});
   checks.push('Closed-app push survives 15-minute access expiry while refresh is valid; expired refresh and revoked device family stop delivery without extending API access');
   // Rich inbox, preferences, shift reminders, client error telemetry, and QR code verification
   sessions.sessionUserById=async id=>id===7?manager:other;
-  const inboxApi=load(path.join(root,'lib/server/mobile-notification-inbox'));
   const eventsApi=load(path.join(root,'lib/server/mobile-notification-events'));
   const errApi=load(path.join(root,'lib/server/mobile-client-errors'));
   const {generateQrCode}=load(path.join(root,'lib/qr-svg'));
   const jsQR=require('jsqr');
 
-  await inboxApi.createAndDispatchNotifications([{userId:7,kind:'transfer',title:'QA transfer',body:'QA',dedupeKey:'qa-inbox-transfer',sendPush:false}]);
+  for (const kind of dto.PUSH_EVENT_KINDS.filter(k=>!dto.isShiftNotification(k))) {
+    const forbidden={userId:7,kind,title:'QA',body:'QA',dedupeKey:'blocked-'+kind};
+    const fail={query(){throw Error('Non-shift notification touched the database')}};
+    assert.deepEqual(await inboxApi.createAndDispatchNotifications([forbidden,{...forbidden,category:'shift'}],{db:fail}),{created:0,pushed:0});
+  }
+  await inboxApi.createAndDispatchNotifications([{userId:7,kind:'shift_schedule',title:'QA shift',body:'QA',dedupeKey:'qa-inbox-shift',sendPush:false}]);
   await pg.query(`INSERT INTO himoto.management_mobile_notifications (user_id,kind,category,title,body,dedupe_key)
-    VALUES (7,'due','contract','QA obsolete summary','QA','qa-legacy-due')`);
+    VALUES (7,'due','contract','QA obsolete summary','QA','qa-legacy-due'),(7,'transfer','transfer','Older notice','QA','qa-old-transfer')`);
   const inboxBefore=await inboxApi.readMobileInbox(manager,new URLSearchParams());
   assert(dto.isMobileInboxPage(inboxBefore));assert(inboxBefore.items.length>0);assert.equal(inboxBefore.unreadCount,1);
-  assert(inboxBefore.items.every(i=>i.kind!=='due'&&i.kind!=='gps_alert'));
+  assert(inboxBefore.items.every(i=>i.category==='shift'&&dto.isShiftNotification(i.kind)));
   const firstItemId=inboxBefore.items[0].id;
   const afterOne=await inboxApi.markMobileNotificationsRead(manager,{ids:[firstItemId]});
   assert.equal(afterOne.unreadCount,inboxBefore.unreadCount-1);
   const afterAll=await inboxApi.markMobileNotificationsRead(manager,{all:true});
   assert.equal(afterAll.unreadCount,0);
+  const oldId=Number((await pg.query("SELECT id FROM himoto.management_mobile_notifications WHERE dedupe_key='qa-old-transfer'")).rows[0].id);
+  await inboxApi.markMobileNotificationsRead(manager,{ids:[oldId]});
+  assert.equal((await pg.query('SELECT read_at FROM himoto.management_mobile_notifications WHERE id=$1',[oldId])).rows[0].read_at,null);
+  assert.deepEqual((await inboxApi.readMobileInbox(manager,new URLSearchParams('category=transfer'))).items,[]);
 
   // Preferences & category mute check (disable prior user-7 test devices so only prefSid is active)
   await pg.query('UPDATE himoto.management_mobile_push_devices SET enabled=false WHERE user_id=7');
@@ -317,42 +330,17 @@ async function run(){
   assert(!inboxAfterSpam.items.some(i=>i.title.includes('3 hợp đồng')||i.title.includes('Cảnh báo lệch GPS')));
   checks.push('Read/unread hides old group/GPS snapshots and uses real management_account_access schema; shift reminders fire daily, pre-shift, clock-out and Thu reg window without duplicating');
 
-  const {workAsyncStorage}=require('next/dist/server/app-render/work-async-storage.external');
-  async function runAfter(call) {
-    const tasks=[];
-    workAsyncStorage.run({afterContext:{after:task=>tasks.push(task)}},call);
-    assert.equal(tasks.length,1);
-    const pending=tasks[0]();
-    assert(pending && typeof pending.then==='function');
-    await pending;
-  }
-  const transferEvent=()=>eventsApi.notifyVehicleTransferCreated({vehicleId:201,eventId:301,toStoreId:23,actorId:8});
-  const beforeTransfer=sends;
-  await runAfter(transferEvent);await runAfter(transferEvent);
-  assert.equal(sends,beforeTransfer+1);
-  assert.equal(lastSentMsg.data.kind,'transfer');
-  assert.deepEqual(JSON.parse(lastSentMsg.data.targetParams),{id:'201',eventId:'301'});
-  await runAfter(()=>eventsApi.notifyVehicleTransferCreated({vehicleId:203,eventId:303,toStoreId:23,actorId:8}));
-  assert.equal(sends,beforeTransfer+1);
-
-  await pg.query("UPDATE himoto.orders SET draft_payload='{}' WHERE id=101");
-  const approvalEvent=()=>eventsApi.notifyOwnershipApprovalNeededIfPending({orderId:101,actorId:8});
-  await runAfter(approvalEvent);await runAfter(approvalEvent);
-  assert.equal(sends,beforeTransfer+2);assert.equal(lastSentMsg.data.kind,'approval');
-
-  const payment=load(path.join(root,'lib/server/contract-payments'));
-  let held=0;
-  payment.readPaymentContext=async()=>({ status:'completed',all_returned:true,remaining:0,deposit_held:held,code:'QA101' });
-  await pg.exec(`CREATE TABLE himoto.order_vehicle_details (id bigint,order_id bigint,completed_at timestamp,deleted_at timestamp);
-    UPDATE himoto.orders SET order_status='completed' WHERE id=101;
-    INSERT INTO himoto.order_vehicle_details VALUES (901,101,now(),NULL);`);
-  const refundEvent=()=>eventsApi.notifyReturnPendingDepositRefund({orderId:101,itemId:901});
-  await runAfter(refundEvent);assert.equal(sends,beforeTransfer+2);
-  held=500000;
-  await runAfter(refundEvent);await runAfter(refundEvent);
-  assert.equal(sends,beforeTransfer+3);assert.equal(lastSentMsg.data.kind,'deposit_refund');
-  assert.deepEqual(JSON.parse(lastSentMsg.data.targetParams),{id:'101',itemId:'901'});
-  checks.push('After-response tasks await provider work. Real pending transfers, approvals and refund balances push once to the scoped recipient with the matching record link.');
+  const unwanted=[];
+  const {workAsyncStorage:storage}=require('next/dist/server/app-render/work-async-storage.external');
+  storage.run({afterContext:{after:task=>unwanted.push(task)}},()=>{
+    eventsApi.notifyVehicleTransferCreated({vehicleId:201,eventId:301,toStoreId:23,actorId:8});
+    eventsApi.notifyOwnershipApprovalNeededIfPending({orderId:101,actorId:8});
+    eventsApi.notifyOwnershipApproved({orderId:101,actorId:8});
+    eventsApi.notifyReturnPendingDepositRefund({orderId:101,itemId:901});
+    eventsApi.notifyDepositRefundCompleted({orderId:101,itemId:901});
+  });
+  assert.equal(unwanted.length,0);
+  checks.push('Non-shift events skip recipient queries, background jobs and delivery. Old inbox records remain unchanged.');
 
   // Client error telemetry & PII redaction
   const rec=await errApi.recordMobileClientError(manager,{platform:'android',appVersion:'1.0.13',screen:'/notifications',source:'error_boundary',message:'Failed Bearer secret123 phone 0912345678 id 001234567890',stack:'Error at line 1'});
@@ -403,6 +391,11 @@ async function run(){
         const event={userId:7,kind,title:'Private QA title',body:'Private QA body',targetScreen,targetParams:{id:'101'},dedupeKey:['matrix',platform,kind,step].join('-')};
         const prior=count();
         const delivered=await inboxApi.createAndDispatchNotifications([event]);
+        if(category!=='shift'){
+          assert.deepEqual(delivered,{created:0,pushed:0});
+          assert.equal(count(),prior);
+          continue;
+        }
         assert.deepEqual(delivered,{created:1,pushed:muted?0:1},platform+' '+kind+' step '+step);
         assert.deepEqual(await inboxApi.createAndDispatchNotifications([event]),{created:0,pushed:0});
         assert.equal(count()-prior,muted?0:1);
@@ -423,18 +416,14 @@ async function run(){
       const prior=count();
       await push.dispatchAdminGpsPush();
       await push.dispatchAdminGpsPush();
-      assert.equal(count()-prior,muted?0:1,platform+' GPS enabled/disabled');
-      if(!muted) {
-        assert.equal(latest().channelId,'himoto-urgent');
-        assert.equal(latest().data.kind,'gps_alert');
-      }
+      assert.equal(count(),prior,platform+' GPS must never send');
     }
     await inboxApi.updateMobilePushPreferences(prefSid,{hideLockscreenDetail:true,mutedCategories:['shift','contract']});
     await push.disableMobilePush(prefSid);
-    const off = await inboxApi.createAndDispatchNotifications([{userId:7,kind:'transfer',title:'QA',body:'QA',dedupeKey:'disabled-'+platform}]);
+    const off = await inboxApi.createAndDispatchNotifications([{userId:7,kind:'shift_schedule',title:'QA',body:'QA',dedupeKey:'disabled-'+platform}]);
     assert.deepEqual(off,{created:1,pushed:0});
     assert.equal(await activeDevices(),0);
-    checks.push(platform + ': five groups independently on/off/on, private content, route, channel, no duplicates, session token rotation and master off');
+    checks.push(platform + ': shift push only, on/off/on, private content, route, channel, no duplicates, session token rotation and master off');
   }
   global.fetch=transport;
 

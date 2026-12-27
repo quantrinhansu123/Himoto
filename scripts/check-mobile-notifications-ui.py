@@ -22,11 +22,11 @@ try:
   browser=pw.chromium.launch()
   for width,scheme in [(375,'light'),(430,'dark')]:
    context=browser.new_context(viewport={'width':width,'height':900},color_scheme=scheme,reduced_motion='reduce')
-   state={'fail':0}
+   state={'unread':1}
    def route(r):
     u=urlparse(r.request.url)
-    if u.hostname=='127.0.0.1':r.continue_();return
-    assert u.hostname=='mobile-api.example.invalid',u.hostname
+    if u.hostname=='127.0.0.1' and u.port==server.server_port:r.continue_();return
+    if u.hostname not in ('mobile-api.example.invalid','himoto.vercel.app'):r.abort();return
     if r.request.method=='OPTIONS':
      r.fulfill(status=204,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,POST,DELETE,OPTIONS'});return
     path=u.path.removeprefix('/api/mobile/v1');calls.append((path,r.request.method))
@@ -35,18 +35,20 @@ try:
     if path=='/workspace':respond({'user':actor,'stores':[{'id':23,'name':'QA Cơ sở'}]});return
     if path.startswith('/catalogue/'):respond({'rows':[],'total':0,'page':1,'pages':1,'statusCounts':[],'updatedAt':now});return
     if path=='/notifications/device':respond({'configured':False,'enabled':False});return
-    if path=='/notifications/activity':
-     before=parse_qs(u.query).get('before',[None])[0]
-     respond({'rows':[{'id':1 if before else 2,'kind':'payment' if before else 'renewal','action':None,'resourceId':101,'resourceLabel':'QA-HD-101','createdAt':now}],'nextBefore':None if before else 2});return
     if path=='/notifications':
-     if state['fail']:
-      state['fail']-=1;respond({'message':'QA lỗi mạng tạm thời','code':'SERVICE_UNAVAILABLE'},503);return
-     respond({'groups':[{'kind':'transfer','count':2},{'kind':'due','count':3},{'kind':'overdue','count':0},{'kind':'approval','count':21}],'observedAt':now});return
-    if path=='/notifications/groups/approval':
-     page=int(parse_qs(u.query).get('page',['1'])[0]);respond({'kind':'approval','rows':[{'id':i,'label':f'QA-{i}'} for i in (range(101,121) if page==1 else [121])],'total':21,'page':page,'pages':2,'observedAt':now});return
+     respond({'groups':[{'kind':'transfer','count':2}], 'unreadCount':state.get('unread',1),'pushCategories':['shift'],'observedAt':now});return
+    if path=='/notifications/inbox/read':
+     assert r.request.method=='POST' and r.request.post_data_json=={'all':True}
+     state['unread']=0;respond({'unreadCount':0});return
+    if path=='/notifications/inbox':
+     assert parse_qs(u.query).get('category')==['shift']
+     item={'id':10,'kind':'shift_reminder','category':'shift','title':'Nhắc vào ca','body':'QA ca 08h00','targetScreen':'attendance','targetParams':{},'priority':'normal','readAt':None if state.get('unread',1) else now,'createdAt':now}
+     # An older API may still supply another category. Never render its text.
+     stale={**item,'id':9,'title':'QA hợp đồng','kind':'approval','category':'contract','targetScreen':'contract'}
+     respond({'items':[item,stale],'nextBefore':None,'unreadCount':state.get('unread',1),'observedAt':now});return
     respond({'message':'QA hồ sơ không tồn tại trong phạm vi','code':'NOT_FOUND'},404)
    context.route('**/*',route);page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
-   page.goto(base);expect(page.get_by_role('button',name='Đăng nhập',exact=True)).to_be_visible()
+   page.set_default_timeout(15000);page.goto(base);expect(page.get_by_role('button',name='Đăng nhập',exact=True)).to_be_visible()
    assert page.get_by_text('Theo dõi đội xe',exact=False).count()==0
    logo=page.get_by_alt_text('Himoto',exact=True).first.bounding_box();assert abs(logo['x']+logo['width']/2-width/2)<4
    page.get_by_role('button',name='Đăng nhập',exact=True).click();expect(page.get_by_text('Nhập tài khoản và mật khẩu để tiếp tục.')).to_be_visible()
@@ -54,33 +56,24 @@ try:
    page.get_by_role('textbox',name='Tài khoản',exact=True).fill('qa')
    page.get_by_label('Mật khẩu',exact=True).fill('synthetic-password')
    page.get_by_role('button',name='Đăng nhập',exact=True).click();page.wait_for_url(base+'/')
-   state['fail']=2
-   page.get_by_role('button',name='Mở Thông báo công việc',exact=True).click()
-   expect(page.get_by_role('button',name='Tải lại công việc',exact=True)).to_be_visible(timeout=20000)
-   page.screenshot(path=str(args.output/f'{width}-04-error-state.png'),full_page=True)
-   page.get_by_role('button',name='Tải lại công việc',exact=True).click()
-   expect(page.get_by_text('Công việc cần xử lý',exact=True)).to_be_visible()
-   expect(page.get_by_role('button',name='Điều chuyển cần nhận: 2')).to_be_visible()
-   expect(page.get_by_text('Hệ thống đang chuẩn bị thông báo đẩy.',exact=False)).to_be_visible()
+   page.get_by_role('button',name='Mở thông báo ca làm',exact=False).first.click(timeout=8000)
+   expect(page.get_by_text('Nhắc vào ca',exact=True)).to_be_visible(timeout=8000)
+   expect(page.get_by_text('Điều chuyển cần nhận',exact=False)).to_have_count(0)
+   expect(page.get_by_text('QA hợp đồng',exact=True)).to_have_count(0)
+   expect(page.get_by_text('Sự kiện gần đây',exact=True)).to_have_count(0)
    page.screenshot(path=str(args.output/f'{width}-02-notifications.png'),full_page=True)
-   page.get_by_role('button',name='Mở sự kiện gần đây',exact=True).click()
-   expect(page.get_by_text('Gia hạn hợp đồng',exact=True)).to_be_visible()
-   expect(page.get_by_text('QA-HD-101',exact=True)).to_be_visible()
-   page.get_by_role('button',name='Xem thêm',exact=True).click()
-   expect(page.get_by_text('Thu tiền hợp đồng',exact=True)).to_be_visible()
-   page.get_by_role('button',name='Mở hồ sơ QA-HD-101: Gia hạn hợp đồng',exact=True).click()
-   page.wait_for_url('**/record/contracts/101')
-   page.go_back();page.wait_for_url('**/notification-activity')
-   page.go_back();page.wait_for_url('**/notifications')
-   expect(page.get_by_role('button',name='Hợp đồng chờ duyệt: 21')).to_be_visible()
-   page.get_by_role('button',name='Hợp đồng chờ duyệt: 21').click();expect(page.get_by_text('21 công việc · Trang 1/2')).to_be_visible()
-   page.get_by_role('button',name='Trang sau',exact=True).click();expect(page.get_by_text('QA-121',exact=True)).to_be_visible()
-   expect(page.get_by_role('button',name='Trang sau',exact=True)).to_be_disabled()
-   page.screenshot(path=str(args.output/f'{width}-03-paged-approval.png'),full_page=True)
+   page.get_by_role('button',name='Đọc tất cả (1)',exact=True).click()
+   expect(page.get_by_role('button',name='Đã đọc tất cả',exact=True)).to_be_disabled()
+   page.get_by_role('button',name='Cài đặt đẩy',exact=True).click()
+   page.screenshot(path=str(args.output/f'{width}-03-settings.png'),full_page=True)
+   assert all('/notifications/groups' not in path and '/notifications/activity' not in path for path,_ in calls)
    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
-   checks.append({'width':width,'scheme':scheme,'centeredLogin':True,'groups':4,'paging':True,'activityFeed':True,'retry':True,'pushNotFalselyEnabled':True});context.close()
+   checks.append({'width':width,'scheme':scheme,'shiftInbox':True,'markAll':True});context.close()
   browser.close()
  assert not errors,errors
- result={'ok':True,'flows':checks,'screenshots':8,'pageErrors':errors,'productionWrites':0,'externalPushMessages':0}
+ result={'ok':True,'flows':checks,'screenshots':6,'productionWrites':0,'externalPushMessages':0}
  (args.output/'results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8');print(json.dumps(result,ensure_ascii=False))
+except Exception:
+ print('requests',calls[-10:],'errors',errors[:2])
+ raise
 finally:server.shutdown()

@@ -17,6 +17,12 @@ export const PUSH_EVENT_KINDS = [
 ] as const;
 export type MobilePushEventKind = typeof PUSH_EVENT_KINDS[number];
 
+// Keep the full wire vocabulary for installed builds and stored device preferences.
+// Only staff scheduling and attendance reminders are delivered automatically.
+export function isShiftNotification(kind: unknown): kind is 'shift_schedule' | 'shift_reminder' {
+  return kind === 'shift_schedule' || kind === 'shift_reminder';
+}
+
 export const NOTIFICATION_CATEGORIES = ['shift', 'contract', 'transfer', 'deposit_refund', 'gps'] as const;
 export type MobileNotificationCategory = typeof NOTIFICATION_CATEGORIES[number];
 
@@ -45,7 +51,7 @@ export const NOTIFICATION_LABELS: Record<MobileNotificationKind, string> = {
 };
 
 export function notificationCategoryForKind(kind: MobilePushEventKind): MobileNotificationCategory {
-  if (kind === 'shift_schedule' || kind === 'shift_reminder') return 'shift';
+  if (isShiftNotification(kind)) return 'shift';
   if (kind === 'transfer') return 'transfer';
   if (kind === 'deposit_refund') return 'deposit_refund';
   if (kind === 'gps_alert') return 'gps';

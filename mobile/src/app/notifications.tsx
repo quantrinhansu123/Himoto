@@ -10,33 +10,24 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle,
-  ArrowRightLeft,
   Bell,
   CalendarClock,
   CheckCheck,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
-  Clock3,
-  FileCheck,
-  FileText,
   Lock,
   Settings2,
-  Wallet,
 } from 'lucide-react-native';
 import {
   DEFAULT_PUSH_PREFERENCES,
   NOTIFICATION_CATEGORIES,
   NOTIFICATION_CATEGORY_DESCRIPTIONS,
   NOTIFICATION_CATEGORY_LABELS,
-  NOTIFICATION_LABELS,
+  isShiftNotification,
   type MobileInboxItem,
   type MobileNotificationCategory,
-  type MobileNotificationKind,
   type MobilePushPreferences,
 } from '../../../shared/mobile-notifications';
 import { haptics } from '@/lib/haptics';
@@ -45,7 +36,7 @@ import { useScreenActive } from '@/hooks/use-screen-active';
 import { useSession } from '@/providers/session';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { useTheme } from '@/theme';
-import { Button, Card, Chip, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
+import { Button, Card, InlineError, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 import {
   enableNativePush,
   ensureAndroidNotificationChannels,
@@ -75,48 +66,13 @@ function formatRelativeTime(iso: string): string {
   });
 }
 
-function categoryVisual(
-  category: MobileNotificationCategory,
-  theme: ReturnType<typeof useTheme>,
-) {
-  switch (category) {
-    case 'shift':
-      return { Icon: CalendarClock, color: theme.info, bg: theme.infoBackground };
-    case 'transfer':
-      return { Icon: ArrowRightLeft, color: theme.accent, bg: theme.accentBackground };
-    case 'deposit_refund':
-      return { Icon: Wallet, color: theme.success, bg: theme.successBackground };
-    case 'gps':
-      return { Icon: AlertTriangle, color: theme.danger, bg: theme.dangerBackground };
-    case 'contract':
-    default:
-      return { Icon: FileText, color: theme.primary, bg: theme.tint };
-  }
-}
-
-function pendingGroupVisual(kind: MobileNotificationKind, theme: ReturnType<typeof useTheme>) {
-  switch (kind) {
-    case 'gps_alert':
-      return { Icon: AlertTriangle, color: theme.danger, bg: theme.dangerBackground };
-    case 'overdue':
-      return { Icon: AlertTriangle, color: theme.danger, bg: theme.dangerBackground };
-    case 'due':
-      return { Icon: Clock3, color: theme.warning, bg: theme.warningBackground };
-    case 'approval':
-      return { Icon: FileCheck, color: theme.primary, bg: theme.tint };
-    case 'transfer':
-    default:
-      return { Icon: ArrowRightLeft, color: theme.accent, bg: theme.accentBackground };
-  }
-}
-
 export default function Notifications() {
   const { api, session } = useSession();
   const theme = useTheme();
   const active = useScreenActive();
   const queryClient = useQueryClient();
 
-  const [category, setCategory] = useState<MobileNotificationCategory | 'all'>('all');
+  const category = 'shift' as const;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [prefBusy, setPrefBusy] = useState(false);
@@ -129,9 +85,7 @@ export default function Notifications() {
     queryKey: ['notifications', session?.user.id],
     queryFn: ({ signal }) => api!.notifications(signal),
     enabled: !!api && active,
-    staleTime: 0,
-    refetchInterval: active ? 60000 : false,
-    refetchIntervalInBackground: false,
+    staleTime: 30000,
   });
 
   const inboxQuery = useInfiniteQuery({
@@ -141,8 +95,7 @@ export default function Notifications() {
     queryFn: ({ pageParam, signal }) =>
       api!.notificationInbox({ category, before: pageParam }, signal),
     getNextPageParam: last => last.nextBefore ?? undefined,
-    refetchInterval: active ? 60000 : false,
-    refetchIntervalInBackground: false,
+
   });
 
   const pushQuery = useQuery({
@@ -160,9 +113,8 @@ export default function Notifications() {
     retry: false,
   });
   const permissionBlocked = access.data?.granted === false;
-  const urgentBlocked = access.data?.blocked.includes('himoto-urgent') === true;
   const shiftBlocked = access.data?.blocked.includes('himoto-shift') === true;
-  const systemBlocked = permissionBlocked || urgentBlocked || shiftBlocked;
+  const systemBlocked = permissionBlocked || shiftBlocked;
   const openSettings = () => {
     void Linking.openSettings().catch(() => setError('Không mở được Cài đặt điện thoại.'));
   };
@@ -172,7 +124,9 @@ export default function Notifications() {
     const pages = inboxQuery.data?.pages ?? [];
     const seen = new Map<number, MobileInboxItem>();
     for (const page of pages) {
-      for (const item of page.items) seen.set(item.id, item);
+      for (const item of page.items) {
+        if (item.category === 'shift' && isShiftNotification(item.kind)) seen.set(item.id, item);
+      }
     }
     return [...seen.values()];
   }, [inboxQuery.data?.pages]);
@@ -182,18 +136,7 @@ export default function Notifications() {
     summaryQuery.data?.unreadCount ??
     0;
 
-  const visibleCategories = useMemo(
-    () => NOTIFICATION_CATEGORIES.filter(c => {
-      // GPS alerts belong exclusively in "Việc cần xử lý ngay" above — never duplicate as an inbox tab.
-      if (c === 'gps') return false;
-      if (c === 'contract') return session?.user.permissions.includes('contracts.read');
-      if (c === 'deposit_refund') return session?.user.permissions.some(p => p === 'contracts.return' || p === 'finance.write');
-      if (c === 'transfer') return session?.user.permissions.includes('vehicles.receive');
-      return session?.user.role !== 'telesale_queue';
-    }), [session?.user],
-  );
-  const pushCategories = summaryQuery.data?.pushCategories ?? [];
-
+  const pushCategories = (summaryQuery.data?.pushCategories ?? []).filter(cat => cat === 'shift');
   const prefs: MobilePushPreferences =
     pushQuery.data?.preferences ?? DEFAULT_PUSH_PREFERENCES;
 
@@ -323,31 +266,7 @@ export default function Notifications() {
     });
   }
 
-  async function testPush() {
-    if (!api || changingPush.current) return;
-    changingPush.current = true;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await enableNativePush(api, false, prefs.hideLockscreenDetail);
-      const result = await api.testPush();
-      setNotice(
-        result.outcome === 'sent'
-          ? 'Dịch vụ đã tiếp nhận. Chỉ xác nhận thành công khi thấy thông báo thử trên điện thoại.'
-          : 'Chưa xác nhận được kết quả gửi. Kiểm tra thông báo trên máy trước khi thử lại.',
-      );
-    } catch (cause) {
-      setError((cause as Error).message);
-      void pushQuery.refetch();
-    } finally {
-      changingPush.current = false;
-      setBusy(false);
-    }
-  }
-
   const pullRefresh = usePullToRefresh(() => refreshAll());
-  const activeGroups = (summaryQuery.data?.groups ?? []).filter(g => g.count > 0);
 
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -385,14 +304,14 @@ export default function Notifications() {
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                 <Text style={{ color: theme.text, fontSize: 18, fontWeight: '800', flexShrink: 1 }}>
-                  Trung tâm thông báo
+                  Lịch và nhắc ca
                 </Text>
                 {unreadCount > 0 && (
                   <StatusBadge status="overdue" label={`${unreadCount} mới`} />
                 )}
               </View>
               <Text style={{ color: theme.muted, fontSize: 12.5, marginTop: 2 }}>
-                Theo dõi việc cần xử lý và tùy chọn nhận thông báo.
+                Thay đổi lịch, nhắc chấm công và báo cáo hết ca.
               </Text>
             </View>
           </View>
@@ -472,7 +391,7 @@ export default function Notifications() {
                 {(systemBlocked || access.isError) && <>
                   <InlineError message={access.isError ? 'Chưa đọc được cài đặt điện thoại.' :
                     permissionBlocked ? 'Cho phép thông báo của Himoto trong cài đặt điện thoại.' :
-                    'Điện thoại đã tắt kênh ' + [shiftBlocked && 'Lịch làm việc & Chấm công', urgentBlocked && 'Khẩn cấp & Nghiệp vụ ngay'].filter(Boolean).join(', ') + '.'} />
+                    'Điện thoại đã tắt kênh Lịch làm việc & Chấm công.'} />
                   <Button secondary size="sm" label="Mở cài đặt điện thoại" onPress={openSettings} />
                 </>}
                 <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -486,18 +405,6 @@ export default function Notifications() {
                       onPress={() => { void togglePush(); }}
                     />
                   </View>
-                  {pushQuery.data.enabled && (
-                    <View style={{ flex: 1 }}>
-                      <Button
-                        size="sm"
-                        secondary
-                        label="Gửi thử"
-                        disabled={prefBusy || permissionBlocked || urgentBlocked || access.isFetching || access.isError}
-                        loading={busy}
-                        onPress={() => { void testPush(); }}
-                      />
-                    </View>
-                  )}
                 </View>
 
                 {pushQuery.data.enabled && settingsOpen && (
@@ -526,14 +433,14 @@ export default function Notifications() {
                     {/* Per-category mute switches */}
                     {summaryQuery.isError && <Button size="sm" secondary label="Tải lại nhóm thông báo" onPress={() => { void summaryQuery.refetch(); }} />}
                     {!summaryQuery.isError && !summaryQuery.isPending && !pushCategories.length && (
-                      <Text style={{ color: theme.muted }}>Chưa có nhóm thông báo đẩy phù hợp với quyền của tài khoản.</Text>
+                      <Text style={{ color: theme.muted }}>Tài khoản này chưa có hồ sơ nhân viên đang hoạt động.</Text>
                     )}
                     {!!pushCategories.length && <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
-                      NHẬN THÔNG BÁO THEO NHÓM
+                      NHẮC CA LÀM
                     </Text>}
                     {pushCategories.map(cat => {
                       const isOn = !prefs.mutedCategories.includes(cat);
-                      const blocked = permissionBlocked || (cat === 'shift' ? shiftBlocked : urgentBlocked);
+                      const blocked = systemBlocked;
                       return (
                         <View
                           key={cat}
@@ -574,7 +481,7 @@ export default function Notifications() {
                       }}
                     >
                       <Text style={{ color: theme.info, fontSize: 12, lineHeight: 17 }}>
-                        Tắt một nhóm chỉ dừng thông báo đẩy trên thiết bị này. Các việc cần xử lý vẫn có trong app.
+                        Khi tắt thông báo đẩy, bạn vẫn xem được lịch và lời nhắc ca trong ứng dụng.
                       </Text>
                       <Button
                         size="sm"
@@ -590,99 +497,6 @@ export default function Notifications() {
           </Card>
         )}
 
-        {/* Block 1: Pending Work Queue — structured vertical list (never styled like selected filter tabs) */}
-        {activeGroups.length > 0 && (
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.4 }}>
-              VIỆC CẦN XỬ LÝ NGAY
-            </Text>
-            <Card style={{ padding: 0, overflow: 'hidden' }}>
-              {activeGroups.map((group, idx) => {
-                const { Icon, color, bg } = pendingGroupVisual(group.kind, theme);
-                const isUrgent = group.kind === 'gps_alert' || group.kind === 'overdue';
-                return (
-                  <Pressable
-                    key={group.kind}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${NOTIFICATION_LABELS[group.kind]}: ${group.count}`}
-                    onPress={() => {
-                      haptics.selection();
-                      router.push({ pathname: '/notification-list/[kind]', params: { kind: group.kind } });
-                    }}
-                    style={({ pressed }) => ({
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 12,
-                      paddingHorizontal: 14,
-                      paddingVertical: 12,
-                      borderTopWidth: idx === 0 ? 0 : 1,
-                      borderTopColor: theme.border,
-                      backgroundColor: pressed ? theme.background : theme.surface,
-                    })}
-                  >
-                    <View
-                      style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 9,
-                        backgroundColor: bg,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Icon size={17} color={color} />
-                    </View>
-                    <Text style={{ flex: 1, color: theme.text, fontSize: 14.5, fontWeight: '700' }}>
-                      {NOTIFICATION_LABELS[group.kind]}
-                    </Text>
-                    <View
-                      style={{
-                        backgroundColor: isUrgent ? theme.danger : theme.primary,
-                        borderRadius: 999,
-                        paddingHorizontal: 8,
-                        paddingVertical: 2,
-                      }}
-                    >
-                      <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
-                        {group.count}
-                      </Text>
-                    </View>
-                    <ChevronRight size={17} color={theme.muted} />
-                  </Pressable>
-                );
-              })}
-            </Card>
-          </View>
-        )}
-
-        {/* Block 2: Event Notification Feed — clearly separated from Pending Work Queue */}
-        <View style={{ gap: 8, marginTop: activeGroups.length > 0 ? 4 : 0 }}>
-          <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.4 }}>
-            THÔNG BÁO SỰ KIỆN
-          </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            <Chip
-              label="Tất cả"
-              selected={category === 'all'}
-              onPress={() => {
-                haptics.selection();
-                setCategory('all');
-              }}
-            />
-            {visibleCategories.map(cat => (
-              <Chip
-                key={cat}
-                label={NOTIFICATION_CATEGORY_LABELS[cat]}
-                selected={category === cat}
-                onPress={() => {
-                  haptics.selection();
-                  setCategory(cat);
-                }}
-              />
-            ))}
-          </ScrollView>
-        </View>
-
         {/* Rich Timeline Inbox Feed */}
         <View style={{ gap: 10 }}>
           {inboxQuery.isPending ? (
@@ -695,11 +509,8 @@ export default function Notifications() {
           ) : items.length ? (
             <>
               {items.map(item => {
-                const { Icon, color, bg } = categoryVisual(item.category, theme);
+                const body = item.body;
                 const unread = item.readAt === null;
-                const body = item.kind === 'transfer' && item.targetScreen === 'transfer'
-                  ? 'Mở để xem phiếu và trạng thái hiện tại.'
-                  : item.body;
                 return (
                   <Pressable
                     key={item.id}
@@ -716,9 +527,9 @@ export default function Notifications() {
                         padding: 13,
                         ...(unread
                           ? {
-                              borderColor: item.category === 'gps' ? theme.danger : theme.primary,
+                              borderColor: theme.primary,
                               borderWidth: 1.25,
-                              backgroundColor: item.category === 'gps' ? theme.dangerBackground : theme.surface,
+                              backgroundColor: theme.surface,
                             }
                           : {}),
                       }}
@@ -728,13 +539,13 @@ export default function Notifications() {
                           width: 38,
                           height: 38,
                           borderRadius: 10,
-                          backgroundColor: bg,
+                          backgroundColor: theme.infoBackground,
                           alignItems: 'center',
                           justifyContent: 'center',
                           marginTop: 2,
                         }}
                       >
-                        <Icon size={19} color={color} />
+                        <CalendarClock size={19} color={theme.info} />
                       </View>
                       <View style={{ flex: 1, gap: 4 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -744,7 +555,7 @@ export default function Notifications() {
                                 width: 8,
                                 height: 8,
                                 borderRadius: 4,
-                                backgroundColor: item.category === 'gps' ? theme.danger : theme.primary,
+                                backgroundColor: theme.primary,
                               }}
                             />
                           )}
@@ -789,27 +600,11 @@ export default function Notifications() {
           ) : (
             <StateView
               title="Chưa có thông báo mới"
-              message="Khi có lịch ca làm, điều chuyển xe, hợp đồng đến hạn hoặc hoàn cọc, chi tiết sẽ hiển thị ngay tại đây."
+              message="Lịch làm việc và lời nhắc ca của bạn sẽ hiển thị tại đây."
             />
           )}
         </View>
 
-        {/* Recent Activity Shortcut */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Mở sự kiện gần đây"
-          onPress={() => router.push('/notification-activity')}
-        >
-          <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '700' }}>Sự kiện gần đây</Text>
-              <Text style={{ color: theme.muted, fontSize: 13 }}>
-                Lịch sử hợp đồng, thu tiền và điều chuyển trong 7 ngày qua
-              </Text>
-            </View>
-            <ChevronRight size={18} color={theme.muted} />
-          </Card>
-        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );

@@ -24,7 +24,7 @@ export function WorkspaceLinks() {
     ...(permissions.includes("vehicles.read") ? [
       { key: "gps", title: "Định vị GPS", description: "Trạng thái di chuyển, dừng đỗ và lịch sử tín hiệu GPS đội xe", icon: MapPin, open: () => router.push("/gps") },
     ] : []),
-    { key: 'notifications', title: 'Thông báo công việc', description: 'Điều chuyển cần nhận, hợp đồng đến hạn và việc chờ duyệt', icon: CalendarDays, open: () => router.push('/notifications') },
+    { key: 'notifications', title: 'Thông báo ca làm', description: 'Lịch làm việc, nhắc chấm công và báo cáo hết ca', icon: CalendarDays, open: () => router.push('/notifications') },
     { key: 'attendance', title: 'Chấm công & Lịch sử chấm công', description: 'Vào ca, ra ca, đăng ký ca trong tuần và xem bảng công', icon: CalendarDays, open: () => router.push('/attendance') },
     ...(permissions.includes("hr.read") ? [
       { key: "shift-registrations", title: "Đăng ký ca", description: "Bảng đăng ký ca làm theo tháng của toàn bộ cơ sở", icon: CalendarDays, open: () => router.push("/shift-registrations") },

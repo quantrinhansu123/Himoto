@@ -1,4 +1,5 @@
 import 'server-only';
+import { isShiftNotification, type MobilePushEventKind } from '../../../shared/mobile-notifications';
 import { after } from 'next/server';
 import type { PoolClient } from 'pg';
 import { ownerDatabase } from './himoto-database';
@@ -13,7 +14,9 @@ import { VEHICLE_TRANSFER_JOIN_SQL } from './vehicle-transfers';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
-function scheduleBackground(task: () => Promise<unknown>) {
+function scheduleBackground(kind: MobilePushEventKind, task: () => Promise<unknown>) {
+  // Decide before registering an after() task or loading any recipients.
+  if (!isShiftNotification(kind)) return;
   try {
     after(() => task().then(() => undefined).catch(() => console.error('Mobile notification event dispatch failed.')));
   } catch {
@@ -119,7 +122,7 @@ export function notifyShiftRegistrationUpdated(params: {
   revision: string;
   actorId: number;
 }) {
-  scheduleBackground(async () => {
+  scheduleBackground('shift_schedule', async () => {
     const row = (await ownerDatabase.query(
       `SELECT p.user_id, s.store_name
        FROM himoto.staff_profiles p
@@ -168,7 +171,7 @@ export function notifyDutyScheduleChanged(params: {
   actorId: number;
 }) {
   if (!params.staffId) return;
-  scheduleBackground(async () => {
+  scheduleBackground('shift_schedule', async () => {
     const row = (await ownerDatabase.query(
       `SELECT p.user_id, s.store_name
        FROM himoto.staff_profiles p
@@ -220,7 +223,7 @@ export function notifyVehicleTransferCreated(params: {
   fromStoreId?: number | null;
   actorId: number;
 }) {
-  scheduleBackground(async () => {
+  scheduleBackground('transfer', async () => {
     const info = (await ownerDatabase.query(
       `SELECT v.license, v.name,
               fs.store_name AS from_store_name,
@@ -262,7 +265,7 @@ export function notifyReturnPendingDepositRefund(params: {
   orderId: number;
   itemId: number;
 }) {
-  scheduleBackground(async () => {
+  scheduleBackground('deposit_refund', async () => {
     const row = (await ownerDatabase.query(
       `SELECT o.store_id, s.store_name
        FROM himoto.orders o
@@ -305,7 +308,7 @@ export function notifyDepositRefundCompleted(params: {
   amount: number;
   actorId: number;
 }) {
-  scheduleBackground(async () => {
+  scheduleBackground('deposit_refund', async () => {
     const row = (await ownerDatabase.query(
       `SELECT o.store_id, s.store_name FROM himoto.orders o LEFT JOIN himoto.stores s ON s.id = o.store_id WHERE o.id = $1::bigint`,
       [params.orderId],
@@ -341,7 +344,7 @@ export function notifyOwnershipApproved(params: {
   approverName: string;
   actorId: number;
 }) {
-  scheduleBackground(async () => {
+  scheduleBackground('approval_result', async () => {
     const row = (await ownerDatabase.query(
       'SELECT store_id, created_by FROM himoto.orders WHERE id = $1::bigint',
       [params.orderId],
@@ -374,7 +377,7 @@ export function notifyOwnershipApprovalNeededIfPending(params: {
   orderId: number;
   actorId: number;
 }) {
-  scheduleBackground(async () => {
+  scheduleBackground('approval', async () => {
     const row = (await ownerDatabase.query(
       `SELECT o.id, o.store_id, o.contract_number, o.draft_reference, o.order_status,
               s.kind AS store_kind, s.store_name, ${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type,
