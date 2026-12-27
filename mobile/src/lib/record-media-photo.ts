@@ -27,7 +27,7 @@ export async function selectRecordMediaPhotos(camera: boolean, signal: AbortSign
       try { return await prepareRecordMediaAsset(assets[index], signal, config?.budget); }
       catch (error) {
         // A detailed photo may not fit the soft target. Keep the normal hard limit.
-        if (signal.aborted || config?.budget !== 512 * 1024) throw error;
+        if (signal.aborted || !config?.budget || config.budget >= 1024 * 1024) throw error;
         return await prepareRecordMediaAsset(assets[index], signal);
       }
     }

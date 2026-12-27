@@ -13,6 +13,7 @@ import { renewalLocalTime, reviewRenewal } from "@/lib/renewal-form";
 import { addRentalDuration } from "../../../shared/rental-time";
 import { DEFAULT_RENEWAL_HOURLY_RATE,renewalDurationUnits,renewalRateSuggestion } from "../../../shared/renewal-duration";
 import { useRenewalWrite } from "@/hooks/use-renewal-write";
+import { activeWork } from "@/lib/active-work";
 import { useSession } from "@/providers/session";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { formatMoneyDigits } from "@/lib/write-error";
@@ -51,6 +52,10 @@ function RenewalForm({ id,backfill }: { id: string;backfill:boolean }) {
   const [resolving, setResolving] = useState(false);
   const dirty = mediaBusy || photosPending || !!itemId || customReturnAt !== null || customAmount !== null || !!outsideAmount || outsideName !== "Phí thu thêm" || !!extraAmount || extraName!=="Phí VAT" || !!note || !collected || customMethod !== null || !!account || paidAt !== initialPaidAt || customOccurredAt !== null || unit!=="day" || count!=="1" || customRate!==null || !!sourceChoice;
   const action = useRenewalWrite(id, dirty), scroll = useRef<ScrollViewInstance>(null);
+  useEffect(() => {
+    if (!dirty && !action.busy) return;
+    return activeWork.enterDirtyForm();
+  }, [dirty, action.busy]);
   const query = useQuery({
     queryKey: ["renewal-preparation", session?.user.id, session?.user.storeId, session?.user.allStores, id, "editor", backfill],
     queryFn: async ({ signal }) => {

@@ -6,6 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { MobileSwapInput, MobileSwapVehicle } from "../../../shared/mobile-swaps";
 import { formatDateTime } from "../../../shared/vietnam-format-date";
 import { useSession } from "@/providers/session";
+import { activeWork } from "@/lib/active-work";
 import { useSwapWrite } from "@/hooks/use-swap-write";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { money, useTheme } from "@/theme";
@@ -36,6 +37,10 @@ function SwapForm({ id }: { id: string }) {
   const blur = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const request = useRef<AbortController | null>(null);
   const action = useSwapWrite(id, Boolean(vehicle || itemId), submitting);
+  useEffect(() => {
+    if (!vehicle && !itemId && !submitting) return;
+    return activeWork.enterDirtyForm();
+  }, [vehicle, itemId, submitting]);
   const term = useDebouncedValue(search.trim(), 250);
   const scope = [api?.origin, session?.user.id, session?.user.storeId, session?.user.allStores, id];
 

@@ -42,6 +42,7 @@ import { toast } from "./toast";
 import { CollapsibleList } from "./collapsible-list";
 
 import { offlineScopeKey } from '@/lib/offline-policy';
+import { offlineStatus } from '@/lib/offline-status';
 import { activeWork } from '@/lib/active-work';
 import { openTransactionPhotos, verifiedReturnPhoto, type ReturnPhotoStore } from '@/lib/return-photo-store';
 import { PhotoProgress } from './photo-progress';
@@ -676,6 +677,22 @@ export function InlineRecordMedia({
       }
     }
   }
+
+  const saveTransactionRef = useRef(saveTransaction);
+  useEffect(() => {
+    saveTransactionRef.current = saveTransaction;
+  });
+  useEffect(() => {
+    let wasConnected = offlineStatus.get().connected;
+    return offlineStatus.subscribe(() => {
+      const nowConnected = offlineStatus.get().connected;
+      const reconnected = !wasConnected && nowConnected;
+      wasConnected = nowConnected;
+      if (reconnected && !running.current && !disabled && canWrite && queueRef.current.some(item => item.attempted)) {
+        void saveTransactionRef.current();
+      }
+    });
+  }, [disabled, canWrite]);
 
   async function confirmDeleteSaved() {
     if (!api || !deleteTarget || deleting) return;

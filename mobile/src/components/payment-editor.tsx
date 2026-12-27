@@ -31,6 +31,7 @@ import {
 } from "@/lib/payment-renewal-form";
 import { PaymentRenewalFields } from "./payment-renewal-fields";
 import { useSession } from "@/providers/session";
+import { activeWork } from "@/lib/active-work";
 import { haptics } from "@/lib/haptics";
 import { toast } from "./toast";
 import { usePaymentWrite } from "@/hooks/use-payment-write";
@@ -186,6 +187,10 @@ function PaymentForm({
     !!Object.keys(renewalPicks || {}).length;
 
   const action = usePaymentWrite(id, dirty,swapId!==undefined);
+  useEffect(() => {
+    if (!dirty && !action.busy) return;
+    return activeWork.enterDirtyForm();
+  }, [dirty, action.busy]);
   const form = useRef<ScrollViewInstance>(null),
     reducedMotion = useReducedMotion();
 

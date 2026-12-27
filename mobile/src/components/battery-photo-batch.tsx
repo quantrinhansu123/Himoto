@@ -4,10 +4,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Camera, ImagePlus } from "lucide-react-native";
 import { useSession } from "@/providers/session";
+import { activeWork } from "@/lib/active-work";
 import { haptics } from "@/lib/haptics";
+import { offlineStatus } from "@/lib/offline-status";
 import { openPhotoBatchStore } from "@/lib/photo-batch-store";
 import { photoBatchScopeKey, type BatchPhoto } from "@/lib/photo-batch";
 import { selectRecordMediaPhotos } from "@/lib/record-media-photo";
+import { slowUplink } from "../../../shared/photo-transfer";
 import { useTheme } from "@/theme";
 import { BillPhoto, PhotoGrid, PhotoGridCell } from "./bill-photo";
 import { Button, Card, InfoBanner, InlineError } from "./ui";
@@ -78,6 +81,11 @@ export function BatteryPhotoBatch({
     onPendingChange?.(hasPending);
   }, [hasPending, onPendingChange]);
 
+  useEffect(() => {
+    if (!uploading) return;
+    return activeWork.enterUpload();
+  }, [uploading]);
+
   async function flushStagedQueue() {
     if (!api || !scope || !queueId || !allowSave || running.current) return;
     running.current = true;
@@ -132,6 +140,18 @@ export function BatteryPhotoBatch({
   });
 
   useEffect(() => {
+    let wasConnected = offlineStatus.get().connected;
+    return offlineStatus.subscribe(() => {
+      const nowConnected = offlineStatus.get().connected;
+      const reconnected = !wasConnected && nowConnected;
+      wasConnected = nowConnected;
+      if (reconnected && allowSave && queueId && !running.current) {
+        void flushRef.current();
+      }
+    });
+  }, [allowSave, queueId]);
+
+  useEffect(() => {
     if (!queueId || !scope) return;
     let cancelled = false;
     void openPhotoBatchStore(photoBatchScopeKey(scope, queueId))
@@ -160,20 +180,31 @@ export function BatteryPhotoBatch({
     pickerAbort.current = controller;
     let uploaded = 0;
     try {
-      await selectRecordMediaPhotos(camera, controller.signal, async (photo) => {
-        if (!alive.current || controller.signal.aborted) {
-          photo.dispose();
-          return;
-        }
-        try {
-          setStatusText(`Đang tải ảnh #${uploaded + 1}…`);
-          const bytes = await photo.bytes();
-          await api.saveBatteryMedia(id, eventKey, uuid.v4().toLowerCase(), bytes, uuid.v4().toLowerCase());
-          uploaded += 1;
-        } finally {
-          photo.dispose();
-        }
-      });
+      await selectRecordMediaPhotos(
+        camera,
+        controller.signal,
+        async (photo) => {
+          if (!alive.current || controller.signal.aborted) {
+            photo.dispose();
+            return;
+          }
+          try {
+            setStatusText(`Đang tải ảnh #${uploaded + 1}…`);
+            const bytes = await photo.bytes();
+            await api.saveBatteryMedia(id, eventKey, uuid.v4().toLowerCase(), bytes, uuid.v4().toLowerCase());
+            uploaded += 1;
+          } finally {
+            photo.dispose();
+          }
+        },
+        {
+          limit: 50,
+          budget: (slowUplink() ? 280 : 400) * 1024,
+          preparing: (index, total) => {
+            if (alive.current) setStatusText(`Đang nén ảnh ${index + 1}/${total}…`);
+          },
+        },
+      );
       if (alive.current && uploaded > 0) {
         haptics.success();
         toast.success(uploaded === 1 ? "Đã tải ảnh lên hồ sơ pin." : `Đã tải ${uploaded} ảnh lên hồ sơ pin.`);
