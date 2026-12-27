@@ -20,7 +20,7 @@ import { STORE_SELECT_SQL } from './store-management';
 import { applyInstallmentBilling } from '@/lib/management/contract-billing';
 import { OWNERSHIP_HOLD_FIELDS_SQL } from './ownership-hold-fields';
 import { OVERDUE_BUCKETS,withContractMonitoring,type OverdueBucket } from '@/lib/management/contract-overdue';
-import {contractStatisticsSql,mapContractStatistics,fastContractStatistics} from './contract-table-stats';
+import {contractMonitoringSql,contractStatisticsSql,mapContractStatistics,fastContractStatistics} from './contract-table-stats';
 import { legacyOwnershipFeeReader } from './legacy-ownership-overdue';
 import {contractWarehouseJoinSql,contractWarehouseStoreSql} from './contract-warehouses';
 import {usesScopedDatabase} from './access-context';
@@ -552,9 +552,7 @@ function mapManagementRows(kind:TableKind,rows:unknown[]) {
 /** Notification membership needs billing/dates, never documents or every vehicle label. */
 export async function readContractAttentionRows(client:Pick<PoolClient,'query'>,now=Date.now()){
   const demoFilter=excludeDemoStores()?` AND ${nonDemoStoreAliasSql('s')}`:'';
-  const sql=contractStatisticsSql(` AND o.order_status IN('renting','overdue','wait_payment','bad_debt')${demoFilter}`,false,true);
-  const result=await client.query(`SELECT listing.*,(SELECT COALESCE(json_agg(json_build_object('return_at',d.return_at) ORDER BY d.id),'[]'::json)
-    FROM himoto.order_vehicle_details d WHERE d.order_id=listing.id AND d.deleted_at IS NULL AND d.completed_at IS NULL) AS overdue_items FROM (${sql}) listing`);
+  const result=await client.query(contractMonitoringSql(demoFilter,true));
   return result.rows.map(mapContractStatistics).map(row=>withContractMonitoring(applyInstallmentBilling(row,now),now));
 }
 export async function readManagementTable(client:Pick<PoolClient,'query'>,kind:TableKind,params:URLSearchParams) {

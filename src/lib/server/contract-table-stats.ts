@@ -11,11 +11,11 @@ import {depositReceiptSql,rentalPaidSql} from './contract-deposits';
 
 /** Counts and balances need dates and numeric fields, not every vehicle,
  * customer document or form field from 26,000 historical contracts. */
-export function contractStatisticsSql(scopeClause:string,company:boolean,attention=false){
- const needsPaid=attention?`(o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL)`:`(o.order_status IN('renting','overdue','wait_payment','reserved','bad_debt') OR o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL OR (${BAD_DEBT_CLOSED_AT_SQL}) IS NOT NULL)`;
+export function contractStatisticsSql(scopeClause:string,company:boolean){
+ const needsPaid=`(o.order_status IN('renting','overdue','wait_payment','reserved','bad_debt') OR o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL OR (${BAD_DEBT_CLOSED_AT_SQL}) IS NOT NULL)`;
  return `SELECT o.id,COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text) AS code,
    CASE WHEN o.order_status='renting' AND COALESCE(o.return_at,dates.end_date)<now() THEN 'overdue' ELSE o.order_status END AS status,
-   o.customer_id,c.status AS customer_status,o.store_id,s.kind AS store_kind,${attention ? 's.store_name,' : ''}
+   o.customer_id,c.status AS customer_status,o.store_id,s.kind AS store_kind,
    ${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type,
    o.draft_payload #>> '{management_composer,draft,contract_type_id}' AS contract_type_id,
    COALESCE(o.rent_at,dates.start_date) AS start_date,COALESCE(o.return_at,dates.end_date) AS end_date,
@@ -40,6 +40,39 @@ export function contractStatisticsSql(scopeClause:string,company:boolean,attenti
    ${company?`LEFT JOIN LATERAL (SELECT count(*)::int AS payment_count FROM himoto.transactions t WHERE t.order_id=o.id
      AND t.status='approved' AND t.type IN('in','addon') AND t.bank_owner_type='company') company ON true`:''}
    WHERE o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}${scopeClause}`;
+}
+
+/**
+ * The dashboard and notification badges use only contract status and due dates.
+ * Keep their existing distinction: notifications also consider each open vehicle.
+ * The store predicate is server-generated. A chosen store is always a bind parameter.
+ */
+export function contractMonitoringSql(storePredicate:string, includeVehicles:boolean) {
+  return `WITH monitored AS MATERIALIZED (
+    SELECT o.id, o.store_id, s.kind AS store_kind, s.store_name,
+      ${includeVehicles?"COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text) AS code,":''}
+      o.order_status, o.total AS total_amount, o.pid,
+      COALESCE(o.return_at,(SELECT max(d.return_at) FROM himoto.order_vehicle_details d
+        WHERE d.order_id=o.id AND d.deleted_at IS NULL)) AS end_date,
+      o.draft_payload #> '{management_composer,installment_plan}' AS installment_plan,
+      ${EFFECTIVE_RENTAL_TYPE_SQL} AS rental_type,
+      ${BAD_DEBT_CUTOFF_SQL} AS bad_debt_at
+    FROM himoto.orders o LEFT JOIN himoto.stores s ON s.id=o.store_id
+    WHERE o.deleted_at IS NULL AND o.order_status IN ('renting','overdue','wait_payment','bad_debt')
+      ${storePredicate} AND ${VEHICLE_ORDER_SQL}
+  )
+  SELECT o.id, o.store_id, o.store_kind, o.store_name, o.end_date, o.rental_type, o.bad_debt_at,
+    ${includeVehicles?`o.code,(SELECT COALESCE(json_agg(json_build_object('return_at',d.return_at) ORDER BY d.id),'[]'::json)
+      FROM himoto.order_vehicle_details d WHERE d.order_id=o.id AND d.deleted_at IS NULL AND d.completed_at IS NULL) AS overdue_items,`:''}
+    CASE WHEN o.order_status='renting' AND o.end_date<now() THEN 'overdue' ELSE o.order_status END AS status,
+    o.installment_plan, o.total_amount,
+    CASE WHEN o.installment_plan IS NOT NULL THEN ${rentalPaidSql()} END AS paid_amount
+  FROM monitored o
+  LEFT JOIN LATERAL (
+    SELECT COALESCE(sum(t.value),0) AS paid FROM himoto.transactions t
+    WHERE o.installment_plan IS NOT NULL AND t.order_id=o.id AND t.status='approved'
+      AND t.type IN ('in','addon') AND ${depositReceiptSql()}
+  ) dep ON true`;
 }
 
 /** Keep unknown money as undefined, exactly as the ordinary row mapper does.

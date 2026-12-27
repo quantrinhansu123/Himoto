@@ -8,19 +8,21 @@ import { rentalSalesValueSql } from './rental-sales-value';
 import { PAYMENT_CLOSURE_TOTAL_SQL,BAD_DEBT_CLOSED_AT_SQL,BAD_DEBT_CUTOFF_SQL } from './contract-bad-debt';
 import { applyInstallmentBilling } from '@/lib/management/contract-billing';
 import { withContractMonitoring } from '@/lib/management/contract-overdue';
-import { contractStatisticsSql, mapContractStatistics } from './contract-table-stats';
+import { contractMonitoringSql, mapContractStatistics } from './contract-table-stats';
 import { excludeDemoStores, nonDemoStoreAliasSql, nonDemoStoreIdSql } from './demo-store';
 
 export class PageSummaryError extends Error {}
-export async function readOperationsSummary(client:Pick<PoolClient,'query'>, explicitStore?: string | null) {
+export async function readOperationsSummary(client:Pick<PoolClient,'query'>, explicitStore?: string | null, includeStoreName=false) {
   // Use the list's numeric projection and installment rules. Header deadlines
   // alone omit bad debt and miscount paid or not-yet-due ownership schedules.
   const demoFilter = excludeDemoStores(explicitStore) ? ` AND ${nonDemoStoreAliasSql('s', explicitStore)}` : '';
-  const now=Date.now(),result=await client.query(contractStatisticsSql(` AND o.order_status IN ('renting','overdue','wait_payment','bad_debt')${demoFilter}`,false));
-  const stores=new Map<number|null,{store_id:number|null;active:number;overdue:number}>();
+  const store = explicitStore && explicitStore!=='all' ? explicitStore : null;
+  const sql=contractMonitoringSql(demoFilter+(store?' AND o.store_id=$1::bigint':''),false);
+  const now=Date.now(),result=await client.query(sql,store?[store]:[]);
+  const stores=new Map<number|null,{store_id:number|null;store_name?:string;active:number;overdue:number}>();
   for(const raw of result.rows){
     const row=withContractMonitoring(applyInstallmentBilling(mapContractStatistics(raw),now),now),id=row.store_id==null?null:Number(row.store_id);
-    const entry=stores.get(id)??{store_id:id,active:0,overdue:0};
+    const entry=stores.get(id)??{store_id:id,...(includeStoreName?{store_name:raw.store_name}:{}),active:0,overdue:0};
     if(['renting','overdue','wait_payment'].includes(row.status))entry.active++;
     if(row.status==='overdue'||row.status==='bad_debt'||row.collection_overdue===1)entry.overdue++;
     stores.set(id,entry);
