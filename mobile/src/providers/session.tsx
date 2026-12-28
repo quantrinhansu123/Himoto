@@ -104,7 +104,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     void Image.clearMemoryCache().catch(() => {});
     await restoreLookupQueries(queryClient, local, scope, () => active() && lookupScope.current === scope);
     if (active() && lookupScope.current === scope)
-      stopPersistence.current = persistLookupQueries(queryClient, local, scope, () => lookupScope.current === scope);
+      stopPersistence.current = persistLookupQueries(queryClient, local, scope, () => lookupScope.current === scope, () => Platform.OS === 'web' || AppState.currentState === 'active');
   }, [origin.value, queryClient]);
   useEffect(() => () => { stopPersistence.current?.(); }, []);
   const expire = useCallback(
@@ -169,8 +169,24 @@ export function SessionProvider({ children }: PropsWithChildren) {
           offlineStatus.update({ verifying: true });
         }
         if (bootstrap && !offlineStatus.get().connected) {
-          offlineStatus.update({ cachedAt: stored.verifiedAt!, verifying: false });
-          return;
+          let osConnected = false;
+          if (Platform.OS !== 'web') {
+            try {
+              const net = await Network.getNetworkStateAsync();
+              osConnected = Boolean(net.isConnected && net.isInternetReachable !== false);
+            } catch {
+              osConnected = true;
+            }
+          } else {
+            osConnected = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+          }
+          if (current !== generation.current) return;
+          if (!osConnected) {
+            offlineStatus.update({ cachedAt: stored.verifiedAt!, verifying: false });
+            return;
+          }
+          // OS reports live connectivity; do not stay trapped offline — probe /session to confirm.
+          onlineManager.setOnline(true);
         }
         const credentials = await freshSession(origin.value, sessionFamily(stored));
         const branch=currentSession.current?.user.allowedStores?currentSession.current.user.storeId:undefined;
@@ -201,16 +217,13 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setSession(previous => JSON.stringify(previous) === JSON.stringify(restored) ? previous : restored);
         setRestoreError('');
         const recovering = !offlineStatus.get().connected || offlineStatus.get().cachedAt !== null;
-        offlineStatus.update({ connected: true, verifying: false });
+        offlineStatus.update({ connected: true, verifying: false, cachedAt: null, error: '' });
         if (recovering) {
-          const cacheEpoch = offlineStatus.get().cacheEpoch;
           // Prioritize active uploads/forms before revalidating stale background queries.
           const delayMs = activeWork.isBusy() ? 2500 : 400;
           setTimeout(() => {
-            if (cacheEpoch !== offlineStatus.get().cacheEpoch || !offlineStatus.get().connected) return;
-            void queryClient.refetchQueries({type:'active',stale:true}, {cancelRefetch:false}).then(() => {
-              if (cacheEpoch === offlineStatus.get().cacheEpoch && offlineStatus.get().connected) offlineStatus.update({ cachedAt: null });
-            });
+            if (!offlineStatus.get().connected) return;
+            void queryClient.refetchQueries({type:'active',stale:true}, {cancelRefetch:false});
           }, delayMs);
         }
       } catch (error) {
@@ -252,8 +265,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
       const connected = state.isConnected && state.isInternetReachable !== false;
       onlineManager.setOnline(connected);
       setReturnNetwork(connected ? String(state.type).toLowerCase() : 'offline');
-      if (last === connected) return;
-      const reconnect = last === false || !offlineStatus.get().connected;
+      const statusOffline = !offlineStatus.get().connected;
+      if (last === connected && !(connected && statusOffline)) return;
+      const reconnect = last === false || statusOffline;
       last = connected;
       clearTimeout(timer);
       if (!connected) { offlineStatus.update({connected:false}); return; }
@@ -271,13 +285,22 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, []);
   useEffect(() => {
     if (Platform.OS === "web") return;
+    let resumeTimer: ReturnType<typeof setTimeout> | undefined;
     const subscription = AppState.addEventListener("change", (state) => {
       focusManager.setFocused(state === "active");
-      // Avoid hammering /session on quick camera/Zalo app switches; verify only if offline or >5 minutes elapsed.
-      if (state === "active" && currentSession.current && (!offlineStatus.get().connected || Date.now() - lastVerified.current >= 5 * 60_000))
-        void restoreRef.current(true);
+      clearTimeout(resumeTimer);
+      // Avoid hammering /session on quick camera/Zalo app switches; verify if offline, showing cached banner, or >5 minutes elapsed.
+      const status = offlineStatus.get();
+      if (state === "active" && currentSession.current && (!status.connected || status.cachedAt !== null || Date.now() - lastVerified.current >= 5 * 60_000)) {
+        // Brief settle delay so iOS/Android network stack finishes waking up before probing /session.
+        resumeTimer = setTimeout(() => {
+          if (AppState.currentState === "active" && currentSession.current) {
+            void restoreRef.current(true);
+          }
+        }, 350);
+      }
     });
-    return () => subscription.remove();
+    return () => { clearTimeout(resumeTimer); subscription.remove(); };
   }, []);
   useEffect(() => {
     if (!session) return;
@@ -290,7 +313,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     if (!session) return null;
     const scope = offlineScopeKey({ origin: origin.value, user: session.user });
     const active = offlineAccessGuard(origin.value, session);
-    return createApi(origin.value, session.token, undefined, offlineStore ? createOfflineTransport(offlineStore, scope, active) : undefined, sessionAccess(origin.value, session));
+    return createApi(origin.value, session.token, undefined, offlineStore ? createOfflineTransport(offlineStore, scope, active, () => Platform.OS === 'web' || AppState.currentState === 'active') : undefined, sessionAccess(origin.value, session));
   }, [origin.value, session, offlineStore]);
   useEffect(() => {
     if (!session || !offlineStore) return;

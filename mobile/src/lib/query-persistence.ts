@@ -89,7 +89,7 @@ export async function restoreLookupQueries(client: QueryClient, store: OfflineSt
     }
   }
 }
-export function persistLookupQueries(client: QueryClient, store: OfflineStore, scope: string, active: () => boolean) {
+export function persistLookupQueries(client: QueryClient, store: OfflineStore, scope: string, active: () => boolean, isForeground: () => boolean = () => true) {
   let alive = true;
   let writes: Promise<unknown> = Promise.resolve();
   const unsubscribe = client.getQueryCache().subscribe(event => {
@@ -103,8 +103,10 @@ export function persistLookupQueries(client: QueryClient, store: OfflineStore, s
         (query.queryKey[0]!=='gps-devices'||isMobileGpsWorkspace(data)&&Date.now()-Date.parse(data.observedAt)<GPS_CACHE_TTL) &&
         error instanceof ApiError && !['INVALID_RESPONSE','CONFIGURATION','SESSION_CHANGED'].includes(error.code) &&
         (error.status === 0 || error.status >= 500 || error.status === 429)) {
-        if (error.status === 0) offlineStatus.update({ connected: false });
-        offlineStatus.servedCache(dataUpdatedAt);
+        if (isForeground()) {
+          if (error.status === 0) offlineStatus.update({ connected: false });
+          offlineStatus.servedCache(dataUpdatedAt);
+        }
         // Keep a loaded lookup visible when its background refresh fails. Its
         // original timestamp stays stale; reconnect/focus still revalidates it.
         client.setQueryData(query.queryKey, data, { updatedAt: dataUpdatedAt });

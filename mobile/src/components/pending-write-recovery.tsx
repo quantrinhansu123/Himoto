@@ -3,7 +3,7 @@ import {MOBILE_BULK_LABELS,type MobileBulkKind} from '../../../shared/mobile-bul
 import { isContractTypeOperation,type MobileContractTypeResolution } from '../../../shared/mobile-contract-types';
 import { isVehicleImportOperation, type MobileVehicleImportResolution } from '../../../shared/mobile-vehicle-import';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { MobileWriteResolution } from "../../../shared/mobile-write-recovery";
@@ -13,6 +13,7 @@ import {findDraftWorkRequest} from "@/lib/draft-work-links";
 import {draftWorkDestination} from "@/lib/draft-work-access";
 import {settleContractWorkIntent} from "@/lib/contract-work-intent";
 import { pendingWrites } from "@/lib/pending-writes";
+import { openOfflineStore } from "@/lib/offline-native";
 import { useTheme } from "@/theme";
 import { Button, Card, InlineError } from "./ui";
 import { ConfirmEdit } from "./editor-sheet";
@@ -144,7 +145,18 @@ export function PendingWriteRecovery() {
     setError("");
     try {
       const pending = await pendingWrites.list(scope,true);
-      if (alive.current) setEntries(pending);
+      let merged = [...pending];
+      if (Platform.OS !== "web") {
+        const outbox = await openOfflineStore()
+          .then(store => store.listActor(scope.origin, scope.userId))
+          .catch(() => []);
+        for (const row of outbox) {
+          if (row.state === "conflict" && !merged.some(item => item.key === row.key)) {
+            merged.push({ key: row.key, operation: row.operation });
+          }
+        }
+      }
+      if (alive.current) setEntries(merged);
     } catch (cause) {
       if (alive.current) setError((cause as Error).message);
     } finally {
@@ -169,6 +181,9 @@ export function PendingWriteRecovery() {
         const linked=await findDraftWorkRequest(scope,entry.operation,entry.key);
         if(linked)await settleContractWorkIntent(linked.store,linked.head.work.id,scope,{type:'cancelled',key:entry.key},pendingWrites);
         else await pendingWrites.complete(scope, entry.operation, entry.key);
+        if (Platform.OS !== "web") {
+          await openOfflineStore().then(store => store.resolvedForActor(scope.origin, scope.userId, entry.key)).catch(() => {});
+        }
         if (!alive.current) return;
         setEntries((previous) => previous.filter((row) => row.key !== entry.key));
         setNotice("Đã xác nhận thao tác chưa được ghi và khóa mã cũ. Có thể mở lại hồ sơ để tiếp tục.");
