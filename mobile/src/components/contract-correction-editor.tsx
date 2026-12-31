@@ -16,15 +16,27 @@ import { ChoiceField, FormField } from './form-fields';
 import { RentalDateTime } from './rental-date-time';
 import { ConfirmEdit } from './editor-sheet';
 
-export function ContractCorrectionEditor({ id, kind }: { id: string; kind: MobileCorrectionKind }) {
-  const write = useContractCorrectionWrite(id, kind), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
+export function ContractCorrectionEditor({
+  id,
+  kind,
+  eventKey,
+  receiptIds,
+  returnTo,
+}: {
+  id: string;
+  kind: MobileCorrectionKind;
+  eventKey?: string;
+  receiptIds?: number[];
+  returnTo?: 'telegram';
+}) {
+  const write = useContractCorrectionWrite(id, kind, { returnTo, eventKey }), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
   const [confirm, setConfirm] = useState<MobileReceiptCorrectionInput | MobileReceiptReclassificationInput | MobileRenewalCorrectionInput | null>(null), [dirty, setDirty] = useState(false), [exit, setExit] = useState<(() => void) | null>(null), [reload, setReload] = useState(false), [formVersion, setFormVersion] = useState(0);
   const [submittedReclassify, setSubmittedReclassify] = useState(false);
   const disablePrevention = usePreventRemove(write.busy || dirty && !write.proof, ({ repeat }) => setExit(() => repeat));
   useEffect(() => { if (write.key || write.error) { scroll.current?.scrollTo({ y: 0, animated: false }); AccessibilityInfo.announceForAccessibility(write.error || 'Kiểm tra kết quả sửa khoản thu.'); } }, [write.key, write.error]);
   const disabled = write.busy || !!write.key || write.query.isError, context = write.query.data?.context;
   const text = { color: theme.text, fontSize: 16, lineHeight: 24 }, muted = { color: theme.muted, fontSize: 14, lineHeight: 22 };
-  const title = kind === 'receipts' ? 'Sửa cọc / khoản đã thu' : 'Sửa ngày / tiền thực thu gia hạn';
+  const title = kind === 'receipts' ? 'Sửa cọc / khoản đã thu' : 'Sửa kỳ gia hạn & thanh toán';
   const isReclassifyConfirm = !!(confirm && 'operation' in confirm);
   let reviewDetails = '';
   if (confirm && 'operation' in confirm) {
@@ -64,17 +76,17 @@ export function ContractCorrectionEditor({ id, kind }: { id: string; kind: Mobil
             <Text style={text}>Hợp đồng #{write.proof.receipt.id} · phiên bản ghi nhận {write.proof.receipt.revision}.</Text>
             <Text style={muted}>{submittedReclassify ? 'Đã giữ nguyên số tiền, ngày thu và tài khoản nhận; hệ thống đã tính lại cọc còn giữ, tiền thuê đã thu, công nợ và trạng thái hợp đồng.' : 'Mở hợp đồng để xem số liệu hiện tại. Kết quả này xác nhận lần sửa gốc.'}</Text>
             <Button label="Đã kiểm tra, mở hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention)} />
-            <Button secondary label="Gửi Telegram hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention, () => router.replace({ pathname: '/contract-telegram/[id]', params: { id } }))} />
+            <Button secondary label="Gửi Telegram hợp đồng" loading={write.busy} onPress={() => void write.acknowledge(disablePrevention, () => router.replace({ pathname: '/contract-telegram/[id]', params: { id, ...(eventKey ? { event: eventKey } : {}) } }))} />
           </> : <><Text style={text}>Đối chiếu để mở kết quả đã ghi hoặc khóa mã chưa được ghi trước khi lưu lại.</Text><Button label="Đối chiếu lần sửa khoản thu" loading={write.busy} onPress={() => void write.resolve()} /></>}
         </Card>}
-        {context && kind === 'receipts' && <ReceiptCorrectionForm key={formVersion} initial={context as MobileReceiptCorrections} disabled={disabled} onDirty={() => setDirty(true)} onReview={input => { setSubmittedReclassify('operation' in input && input.operation === 'reclassify'); void write.save(input); }} />}
-        {context && kind === 'renewal' && <RenewalCorrectionForm key={formVersion} initial={context as MobileRenewalCorrections} disabled={disabled} onDirty={() => setDirty(true)} onReview={input => { setSubmittedReclassify(false); void write.save(input); }} />}
+        {context && kind === 'receipts' && <ReceiptCorrectionForm key={formVersion} initial={context as MobileReceiptCorrections} disabled={disabled} onDirty={() => setDirty(true)} onReview={input => { setSubmittedReclassify('operation' in input && input.operation === 'reclassify'); void write.save(input, disablePrevention); }} />}
+        {context && kind === 'renewal' && <RenewalCorrectionForm key={formVersion} initial={context as MobileRenewalCorrections} eventKey={eventKey} receiptIds={receiptIds} disabled={disabled} onDirty={() => setDirty(true)} onReview={input => { setSubmittedReclassify(false); void write.save(input, disablePrevention); }} />}
         {context && !write.key && <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Button size="sm" equalWidth secondary label="Gửi Telegram hợp đồng" disabled={disabled} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id } })} />
+          <Button size="sm" equalWidth secondary label="Gửi Telegram hợp đồng" disabled={disabled} onPress={() => router.push({ pathname: '/contract-telegram/[id]', params: { id, ...(eventKey ? { event: eventKey } : {}) } })} />
           <Button size="sm" equalWidth secondary label="Tải lại phiếu mới nhất" disabled={disabled || write.query.isFetching} onPress={() => { void write.query.refetch().then(result => { if (result.data?.context) { setDirty(false); setFormVersion(v => v + 1); } }); }} />
         </View>}
       </KeyboardFormScrollView>
-    {confirm && <ConfirmEdit title={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu thu?' : 'Xác nhận sửa phiếu đã ghi?'} message={`${context?.code || `Hợp đồng #${id}`}\n${reviewDetails}\nLý do: ${confirm.reason}\n\n${isReclassifyConfirm ? 'Giữ nguyên số tiền, thời điểm thu và tài khoản nhận. Hệ thống sẽ tính lại cọc còn giữ, tiền thuê đã thu, công nợ và trạng thái hợp đồng.' : kind === 'receipts' ? 'Cọc và các khoản chia sẽ thay thế số liệu thực nhận của phiếu đang sửa. Ngày thu, loại phiếu và cơ sở cũ được giữ.' : 'Đối chiếu ngày thực hiện và số tiền thực tế đã thu riêng với phí và khoảng gia hạn. Tiền hợp đồng, tổng đã thu và hạn trả cập nhật theo các trường thay đổi.'}\n\nLịch sử trước–sau và người sửa được giữ. Tin Telegram đã gửi được giữ để đối chiếu.`} confirmLabel={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu' : 'Xác nhận sửa khoản thu'} busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setSubmittedReclassify('operation' in input && input.operation === 'reclassify'); setConfirm(null); void write.save(input); }} />}
+    {confirm && <ConfirmEdit title={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu thu?' : 'Xác nhận sửa phiếu đã ghi?'} message={`${context?.code || `Hợp đồng #${id}`}\n${reviewDetails}\nLý do: ${confirm.reason}\n\n${isReclassifyConfirm ? 'Giữ nguyên số tiền, thời điểm thu và tài khoản nhận. Hệ thống sẽ tính lại cọc còn giữ, tiền thuê đã thu, công nợ và trạng thái hợp đồng.' : kind === 'receipts' ? 'Cọc và các khoản chia sẽ thay thế số liệu thực nhận của phiếu đang sửa. Ngày thu, loại phiếu và cơ sở cũ được giữ.' : 'Đối chiếu ngày thực hiện và số tiền thực tế đã thu riêng với phí và khoảng gia hạn. Tiền hợp đồng, tổng đã thu và hạn trả cập nhật theo các trường thay đổi.'}\n\nLịch sử trước–sau và người sửa được giữ. Tin Telegram đã gửi được giữ để đối chiếu.`} confirmLabel={isReclassifyConfirm ? 'Xác nhận đổi loại phiếu' : 'Xác nhận sửa khoản thu'} busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setSubmittedReclassify('operation' in input && input.operation === 'reclassify'); setConfirm(null); void write.save(input, disablePrevention); }} />}
     {exit && <ConfirmEdit title={write.busy ? 'Đang sửa khoản thu' : 'Rời màn sửa khoản thu?'} message={write.busy ? 'Chờ máy chủ xác nhận trước khi rời.' : 'Nội dung chưa gửi sẽ mất. Mã đã gửi được giữ để đối chiếu trong Tài khoản.'} confirmLabel="Rời màn sửa khoản thu" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) exit(); }} />}
     {reload && <ConfirmEdit title="Tải lại phiếu thu mới nhất?" message="Nội dung đang sửa sẽ thay bằng số liệu mới nhất trên máy chủ. Mã chưa đối chiếu phải được xử lý trước khi tải lại." confirmLabel="Tải lại phiếu thu" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void write.query.refetch().then(result => { if (result.data?.context) { setDirty(false); setFormVersion(v => v + 1); } }); }} />}
   </SafeAreaView>;
@@ -176,16 +188,49 @@ function ReceiptCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
 }
 const localTime = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(0, 16) : '';
 const nowLocalTime = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
-function RenewalCorrectionForm({ initial, disabled, onDirty, onReview }: { initial: MobileRenewalCorrections; disabled: boolean; onDirty: () => void; onReview: (input: MobileRenewalCorrectionInput) => void }) {
+function RenewalCorrectionForm({
+  initial,
+  eventKey,
+  receiptIds,
+  disabled,
+  onDirty,
+  onReview,
+}: {
+  initial: MobileRenewalCorrections;
+  eventKey?: string;
+  receiptIds?: number[];
+  disabled: boolean;
+  onDirty: () => void;
+  onReview: (input: MobileRenewalCorrectionInput) => void;
+}) {
   const theme = useTheme();
   const periods = initial.renewals || [];
-  const defaultTarget = initial.receipts.find(r => r.status === 'approved')
-    ? `receipt:${initial.receipts.find(r => r.status === 'approved')!.id}`
-    : periods[0]
-      ? `version:${periods[0].version}`
-      : initial.receipts[0]
-        ? `receipt:${initial.receipts[0].id}`
-        : '';
+  const directReceiptMatch = eventKey?.match(/^renewal-receipt:[1-9]\d*:([1-9]\d*)$/);
+  const directReceiptId = directReceiptMatch ? Number(directReceiptMatch[1]) : undefined;
+  const versionMatch = eventKey?.match(/^renewal:[1-9]\d*:([1-9]\d*)$/);
+  const targetVersion = versionMatch ? Number(versionMatch[1]) : undefined;
+  const matchedReceipts = directReceiptId !== undefined
+    ? initial.receipts.filter(r => r.id === directReceiptId)
+    : receiptIds?.length
+      ? initial.receipts.filter(r => receiptIds.includes(r.id))
+      : targetVersion !== undefined
+        ? initial.receipts.filter(r => r.version === targetVersion)
+        : [];
+  const preferredReceipt = matchedReceipts.find(r => r.status === 'approved') || matchedReceipts[0];
+  const preferredPeriod = !preferredReceipt && targetVersion !== undefined
+    ? periods.find(p => p.version === targetVersion)
+    : undefined;
+  const defaultTarget = preferredReceipt
+    ? `receipt:${preferredReceipt.id}`
+    : preferredPeriod
+      ? `version:${preferredPeriod.version}`
+      : initial.receipts.find(r => r.status === 'approved')
+        ? `receipt:${initial.receipts.find(r => r.status === 'approved')!.id}`
+        : periods[0]
+          ? `version:${periods[0].version}`
+          : initial.receipts[0]
+            ? `receipt:${initial.receipts[0].id}`
+            : '';
   const [selected, setSelected] = useState(defaultTarget);
   const [calcUnit, setCalcUnit] = useState<'day' | 'hour'>('day');
   const [calcRate, setCalcRate] = useState('');
@@ -322,7 +367,7 @@ function RenewalCorrectionForm({ initial, disabled, onDirty, onReview }: { initi
       </Card>
       <FormField label="Lý do sửa gia hạn / khoản thu" value={form.reason} multiline maxLength={500} editable={!disabled} onChangeText={reason => change({ ...form, reason })} />
       {!!error && <InlineError message={error} />}
-      <Button label={renewal ? (collecting ? 'Kiểm tra lưu kỳ gia hạn và lập phiếu thu' : 'Kiểm tra sửa kỳ gia hạn') : 'Kiểm tra sửa ngày / tiền thực thu gia hạn'} disabled={disabled} onPress={review} />
+      <Button label={renewal ? (collecting ? 'Lưu kỳ gia hạn và lập phiếu thu' : 'Lưu sửa kỳ gia hạn') : 'Lưu sửa kỳ gia hạn & thanh toán'} disabled={disabled} onPress={review} />
     </>}
   </>;
 }

@@ -9,7 +9,11 @@ import { pendingWrites } from '@/lib/pending-writes';
 import { releasePendingOnRejection } from '@/lib/write-error';
 import { toast } from '@/components/toast';
 
-export function useContractCorrectionWrite(id: string, kind: MobileCorrectionKind) {
+export function useContractCorrectionWrite(
+  id: string,
+  kind: MobileCorrectionKind,
+  options?: { returnTo?: 'telegram'; eventKey?: string },
+) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `correction.${kind}:${id}`;
   const scope = useMemo(() => api && session ? { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores } : null, [api, session]);
   const epoch = useRef({ generation: 0 }), running = useRef(false);
@@ -32,8 +36,14 @@ export function useContractCorrectionWrite(id: string, kind: MobileCorrectionKin
     }
   });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['dashboard'], ['deposit-refund'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
-  async function save(input: MobileReceiptCorrectionInput | MobileReceiptReclassificationInput | MobileRenewalCorrectionInput) {
+  function invalidate() {
+    cache.removeQueries({ queryKey: ['telegram', 'contract'] });
+    for (const queryKey of [['telegram'], ['record'], ['catalogue'], ['overview'], ['dashboard'], ['deposit-refund'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history'], ['renewal-periods']]) void cache.invalidateQueries({ queryKey });
+  }
+  async function save(
+    input: MobileReceiptCorrectionInput | MobileReceiptReclassificationInput | MobileRenewalCorrectionInput,
+    beforeNavigate?: () => void,
+  ) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.context) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     let reservedKey: string | null = null;
@@ -50,7 +60,13 @@ export function useContractCorrectionWrite(id: string, kind: MobileCorrectionKin
         invalidate();
         haptics.success();
         toast.success('Đã lưu thay đổi phiếu thu/gia hạn.');
-        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+        beforeNavigate?.();
+        if (options?.returnTo === 'telegram') {
+          if (router.canGoBack()) router.back();
+          else router.replace({ pathname: '/contract-telegram/[id]', params: { id, ...(options.eventKey ? { event: options.eventKey } : {}) } });
+        } else {
+          router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+        }
       }
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {

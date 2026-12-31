@@ -78,7 +78,7 @@ function Periods({ id }: { id: string }) {
         <View style={{ flexDirection: "row", gap: 8 }}>
           {(session?.user.permissions.includes("contracts.renew") || session?.user.permissions.includes("finance.write")) && (
             <Button size="sm" equalWidth secondary label="Sửa kỳ / phí"
-              onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "renewal", id } })} />
+              onPress={() => router.push({ pathname: "/contract-correction/[kind]/[id]", params: { kind: "renewal", id, eventKey: `renewal:${id}:${item.version}` } })} />
           )}
           <Button size="sm" equalWidth secondary label={`Gửi Telegram #${item.version}`}
             onPress={() => router.push({ pathname: "/contract-telegram/[id]", params: { id, event: `renewal:${id}:${item.version}`, onlyEvent: "1" } })} />
