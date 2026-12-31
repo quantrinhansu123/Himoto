@@ -1,6 +1,6 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import { contractVehicleLabelSource } from './contract-vehicle-reads';
+import { contractVehicleDetailsSql, contractVehicleLabelSource } from './contract-vehicle-reads';
 import { VEHICLE_ORDER_SQL, EFFECTIVE_RENTAL_TYPE_SQL } from './contract-classification';
 import type { PoolClient } from 'pg';
 import type { BadDebtRecoveryInput, BadDebtRecoveryResult, ReturnableContractItem, ReturnInput, ReturnResult } from '@/lib/management/contract-returns';
@@ -103,7 +103,7 @@ export async function searchReturnableItems(client: Database, query: string): Pr
   const pattern = `%${text.replace(/[\\%_]/g, '\\$&')}%`;
   const digits = text.replace(/\D/g, '');
   const plate = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const result = await client.query(`${returnableSql()}
+  const result = await client.query(contractVehicleDetailsSql(`${returnableSql()}
     AND (COALESCE(NULLIF(o.contract_number,''),NULLIF(o.draft_reference,''),'#'||o.id::text) ILIKE $1 ESCAPE '\\'
       OR ${foldedSql('COALESCE(c.name,o.customer_name)')} LIKE ${foldedSql('$1')}
       OR ($2 <> '' AND regexp_replace(COALESCE(c.id_card::text,o.customer_idnumber::text,''),'\\D','','g')=$2)
@@ -114,7 +114,7 @@ export async function searchReturnableItems(client: Database, query: string): Pr
         WHERE matched.deleted_at IS NULL
           AND (matched_vehicle.license ILIKE $1 ESCAPE '\\'
             OR ($3 <> '' AND regexp_replace(upper(COALESCE(matched_vehicle.license,'')),'[^A-Z0-9]','','g') LIKE '%'||$3||'%'))))
-    ORDER BY (d.completed_at IS NULL) DESC,d.rent_at DESC NULLS LAST,d.id DESC LIMIT 100`, [pattern, digits, plate]);
+    ORDER BY (d.completed_at IS NULL) DESC,d.rent_at DESC NULLS LAST,d.id DESC LIMIT 100`), [pattern, digits, plate]);
   return mapReturnableRows(result.rows);
 }
 
@@ -322,9 +322,9 @@ export async function replaceContractVehicle(client: Database, actorId: number, 
   const duplicate = await client.query(`SELECT 1 FROM himoto.order_vehicle_details
     WHERE order_id=$1 AND vehicle_id=$2 AND id<>$3 AND deleted_at IS NULL AND completed_at IS NULL LIMIT 1`, [item.order_id,input.vehicle_id,input.item_id]);
   if (duplicate.rowCount) throw new ContractReturnError('Xe mới đã nằm trong hợp đồng này.', 409);
-  const oldVehicle = await client.query(usesScopedDatabase()
-    ? 'SELECT license FROM '+contractVehicleLabelSource()+' WHERE id=$1'
-    : 'SELECT license FROM himoto.vehicles WHERE id=$1 FOR UPDATE', [item.vehicle_id]);
+  const oldVehicle = usesScopedDatabase()
+    ? await client.query('SELECT license FROM '+contractVehicleLabelSource('ARRAY[$2::bigint]')+' WHERE id=$1', [item.vehicle_id, item.order_id])
+    : await client.query('SELECT license FROM himoto.vehicles WHERE id=$1 FOR UPDATE', [item.vehicle_id]);
   await client.query('UPDATE himoto.order_vehicle_details SET vehicle_id=$2,updated_at=now() WHERE id=$1', [input.item_id,input.vehicle_id]);
   const swap = await client.query(`INSERT INTO himoto.management_contract_vehicle_swaps(order_id,order_item_id,from_vehicle_id,to_vehicle_id,actor_id)
     VALUES ($1,$2,$3,$4,$5) RETURNING id`, [item.order_id,input.item_id,item.vehicle_id,input.vehicle_id,actorId]);

@@ -1,6 +1,6 @@
 import 'server-only';
 import {createHash} from 'node:crypto';
-import type {NextRequest} from 'next/server';
+import {NextResponse,type NextRequest} from 'next/server';
 import {hasPermission} from '@/lib/management/permissions';
 import type {SessionUser} from './management-session';
 import {himotoPool} from './himoto-database';
@@ -12,7 +12,7 @@ import {readBatteryWorkflow} from './battery-workflow';
 import {BatteryContractError} from './battery-contracts';
 import {readPhotoBody} from './photo-body';
 import {RecordPhotoError} from './record-photos';
-import {cloudflyPhotosEnabled,storeObjectPhoto,readObjectMedia} from './object-media';
+import {cloudflyPhotosEnabled,storeObjectPhoto,objectMediaUrl,readObjectMedia} from './object-media';
 import type {BatteryMedia} from '../../../shared/battery-media';
 type Target={id:string;eventKey:string;fileId?:string};
 export async function batteryMedia(user:SessionUser,target:Target,request:NextRequest):Promise<BatteryMedia|{id:number;revision:string;replayed:boolean}|Response>{
@@ -66,8 +66,11 @@ export async function batteryMedia(user:SessionUser,target:Target,request:NextRe
         });await db.query('COMMIT');return receipt;
       }
     }catch(error){await db.query('ROLLBACK').catch(()=>{});if(error instanceof RecordPhotoError||error instanceof BatteryContractError)throw new MobileError(error.message,error.status);throw error;}finally{db.release();}
-    // Stream S3 body only after the DB connection has been released back to the pool.
+    // Redirect web reads directly to CloudFly signed URL; stream mobile reads after DB release.
+    if(!request.nextUrl.pathname.startsWith('/api/mobile/')){
+      return NextResponse.redirect(await objectMediaUrl(remoteFile!,remoteFile!.mime_type),{status:307,headers:{'Cache-Control':'private, max-age=300','CDN-Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+    }
     const remote=await readObjectMedia(remoteFile!,remoteFile!.mime_type);
-    return new Response(remote.body,{headers:{...MOBILE_HEADERS,'Content-Type':remoteFile!.mime_type}});
+    return new Response(remote.body,{headers:{...MOBILE_HEADERS,'Cache-Control':'private, max-age=86400, immutable','CDN-Cache-Control':'no-store','Content-Type':remoteFile!.mime_type}});
   });
 }

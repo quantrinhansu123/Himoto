@@ -5,6 +5,7 @@ import { dataAccess } from '@/lib/server/access-context';
 import { CollectionFollowupError,patchCollectionFollowup } from '@/lib/server/collection-followups';
 import { queueCollectionReport,readCollectionReportView } from '@/lib/server/collection-report';
 import { deliverReportTelegram } from '@/lib/server/report-telegram';
+import { TELEGRAM_DISPATCH_BUDGET_MS } from '@/lib/server/telegram-delivery';
 import { failureResponse } from '@/lib/server/public-failure';
 import type {PoolClient} from 'pg';
 
@@ -21,12 +22,13 @@ export const GET=withAccessRequest(async(request:NextRequest)=>{
 });
 export const PATCH=withAccessRequest(patchCollectionFollowup);
 export const POST=withAccessRequest(async(request:NextRequest)=>{
+  const deadline=Date.now()+TELEGRAM_DISPATCH_BUDGET_MS;
   let client:PoolClient|undefined;
   try{const body=await request.json();if(!Number.isSafeInteger(body.store_id)||body.store_id<1||typeof body.hash!=='string'||!/^[a-f0-9]{64}$/.test(body.hash))return NextResponse.json({message:'Chọn PGD và xem trước báo cáo.'},{status:400});
     const actor=dataAccess.getStore()!;if(!actor.scope_all&&body.store_id!==actor.store_id)return NextResponse.json({message:'PGD ngoài phạm vi được phân công.'},{status:403});
     client=await himotoPool.connect();await client.query('BEGIN');
     const keys=await queueCollectionReport(client,body.store_id,body.hash);
-    await client.query('COMMIT');after(async()=>{for(const key of keys)await deliverReportTelegram(key);});
+    await client.query('COMMIT');after(async()=>{for(const key of keys)await deliverReportTelegram(key,undefined,undefined,deadline);});
     return NextResponse.json({data:{queued:keys.length}});
   }catch(e){
     await client?.query('ROLLBACK').catch(()=>{});

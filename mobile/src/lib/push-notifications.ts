@@ -1,7 +1,10 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
+import * as SecureStore from 'expo-secure-store';
 import type { MobileApi } from './api';
+
+const LAST_PUSH_KEY = 'himoto.mobile.push-token.v1';
 
 export const nativePushConfigured =
   (Platform.OS === 'android' && Constants.expoConfig?.extra?.androidPushConfigured === true) ||
@@ -103,7 +106,14 @@ export async function enableNativePush(api: MobileApi, requestPermission: boolea
     if (typeof expoToken.data !== 'string' || !EXPO_PUSH_TOKEN_RE.test(expoToken.data)) {
       throw new Error('Chưa đăng ký được thiết bị iOS. Vui lòng thử lại.');
     }
-    return api.enablePush(expoToken.data);
+    const sig = `${api.origin}:${expoToken.data}`;
+    if (!requestPermission) {
+      const saved = await SecureStore.getItemAsync(LAST_PUSH_KEY).catch(() => null);
+      if (saved === sig) return null;
+    }
+    const res = await api.enablePush(expoToken.data);
+    await SecureStore.setItemAsync(LAST_PUSH_KEY, sig).catch(() => {});
+    return res;
   }
 
   let token: Awaited<ReturnType<typeof n.getDevicePushTokenAsync>>;
@@ -115,5 +125,12 @@ export async function enableNativePush(api: MobileApi, requestPermission: boolea
   if (token.type !== 'android' || typeof token.data !== 'string') {
     throw new Error('Chưa đăng ký được thiết bị. Vui lòng thử lại.');
   }
-  return api.enablePush(token.data);
+  const sig = `${api.origin}:${token.data}`;
+  if (!requestPermission) {
+    const saved = await SecureStore.getItemAsync(LAST_PUSH_KEY).catch(() => null);
+    if (saved === sig) return null;
+  }
+  const res = await api.enablePush(token.data);
+  await SecureStore.setItemAsync(LAST_PUSH_KEY, sig).catch(() => {});
+  return res;
 }

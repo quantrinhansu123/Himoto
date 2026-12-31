@@ -500,13 +500,15 @@ export function InlineRecordMedia({
     setError("");
     const controller = new AbortController();
     abortRef.current = controller;
-    const timeout = setTimeout(() => controller.abort(), 240_000);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     let video = null as Awaited<ReturnType<typeof selectRecordVideo>>;
     try {
       video = await selectRecordVideo(camera, controller.signal, 60, (percent) => {
         if (alive.current) setStatusText(`Đang xử lý video (${percent}%)…`);
       });
       if (!video || !alive.current) return;
+      // Start the 240s upload timeout only AFTER picking/recording/encoding completes.
+      timeout = setTimeout(() => controller.abort(), 240_000);
       const key = uuid.v4().toLowerCase();
       if (deferred) {
         const previous = queueRef.current.find(item => item.slot === videoSlot.slot);
@@ -1351,6 +1353,7 @@ export function InlineRenewalBill({
     setBusy(true);
     setError("");
     setNotice("");
+    const leaveUpload = activeWork.enterUpload();
     let prepared: Awaited<ReturnType<typeof preparePhoto>> | null = null;
     try {
       if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
@@ -1360,7 +1363,7 @@ export function InlineRenewalBill({
         ? ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.9, exif: false })
         : ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9, exif: false }));
       if (res.canceled || !res.assets?.[0]?.uri) return;
-      prepared = await preparePhoto(res.assets[0].uri);
+      prepared = await preparePhoto(res.assets[0].uri, undefined, (slowUplink() ? 280 : 400) * 1024);
       if (!alive.current) return;
       const bytes = await new File(prepared.uri).arrayBuffer();
       if (!alive.current) return;
@@ -1395,6 +1398,7 @@ export function InlineRenewalBill({
     } catch (cause) {
       if (alive.current) setError((cause as Error).message || "Chưa lưu được ảnh bill.");
     } finally {
+      leaveUpload();
       prepared?.dispose();
       if (alive.current) setBusy(false);
     }

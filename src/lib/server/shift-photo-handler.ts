@@ -6,7 +6,7 @@ import { dataAccess } from '@/lib/server/access-context';
 import { hasPermission } from '@/lib/management/permissions';
 import { ShiftRequestError, shiftRequestId, shiftRequestHash, readShiftReceipt, writeShiftReceipt } from '@/lib/server/shift-report-requests';
 import { failureResponse } from '@/lib/server/public-failure';
-import {cloudflyPhotosEnabled,storeObjectPhoto,readObjectMedia} from './object-media';
+import {cloudflyPhotosEnabled,storeObjectPhoto,objectMediaUrl,readObjectMedia} from './object-media';
 
 type Context = { params: Promise<{ id: string; slot: string }> };
 export async function handleShiftPhoto(request: NextRequest, context: Context) {
@@ -22,7 +22,12 @@ export async function handleShiftPhoto(request: NextRequest, context: Context) {
         JOIN himoto.management_shift_reports r ON r.id=p.report_id AND r.store_id=p.store_id
         WHERE r.id=$1 AND p.slot=$2`, [id,slot])).rows[0];
       if (!photo) return NextResponse.json({ message: 'Chưa có ảnh.' }, { status: 404 });
-      if(photo.object_key){const remote=await readObjectMedia(photo,photo.mime_type);return new Response(remote.body,{headers:{'Content-Type':photo.mime_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
+      if(photo.object_key){
+        if(!request.nextUrl.pathname.startsWith('/api/mobile/')){
+          return NextResponse.redirect(await objectMediaUrl(photo,photo.mime_type),{status:307,headers:{'Cache-Control':'private, max-age=300','CDN-Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+        }
+        const remote=await readObjectMedia(photo,photo.mime_type);return new Response(remote.body,{headers:{'Content-Type':photo.mime_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+      }
       return new Response(new Uint8Array(photo.data), { headers: { 'Content-Type': photo.mime_type, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
     }
     let bytes: Buffer | undefined;

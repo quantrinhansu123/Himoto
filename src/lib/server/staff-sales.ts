@@ -9,15 +9,27 @@ export class StaffSalesError extends Error {
 }
 const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00Z`)) && new Date(`${value}T00:00Z`).toISOString().slice(0, 10) === value;
 
-// Rank complete rental history before branch/date filters. Allocate known
-// initial fees first when collecting combined rent/fee receipts, as billing does.
-const SALES_CTE = `WITH ranked AS MATERIALIZED (
-  SELECT o.id,row_number() OVER(PARTITION BY o.customer_id ORDER BY COALESCE(o.rent_at,o.created_at),o.id) AS rental_number
-  FROM himoto.orders o WHERE o.customer_id IS NOT NULL AND o.order_status NOT IN ('draft','pending','deposit_contract','cancelled','cancel_pending_settlement')
-), relevant AS MATERIALIZED (
+// Rank complete rental history for customers active in the requested period before
+// branch/date filters. Allocate known initial fees first when collecting combined
+// rent/fee receipts, as billing does.
+const SALES_CTE = `WITH relevant AS MATERIALIZED (
   SELECT DISTINCT t.order_id FROM himoto.transactions t WHERE t.status='approved' AND t.type IN('in','addon')
     AND t.created_at>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
     AND t.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+), target_customers AS MATERIALIZED (
+  SELECT DISTINCT o.customer_id
+  FROM himoto.orders o
+  WHERE o.customer_id IS NOT NULL
+    AND o.order_status NOT IN ('draft','pending','deposit_contract','cancelled','cancel_pending_settlement')
+    AND ($3::bigint IS NULL OR o.store_id=$3)
+    AND (o.id IN(SELECT order_id FROM relevant)
+      OR (COALESCE(o.rent_at,o.created_at)>=($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+        AND COALESCE(o.rent_at,o.created_at)<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')))
+), ranked AS MATERIALIZED (
+  SELECT o.id,row_number() OVER(PARTITION BY o.customer_id ORDER BY COALESCE(o.rent_at,o.created_at),o.id) AS rental_number
+  FROM himoto.orders o
+  WHERE o.customer_id IN (SELECT customer_id FROM target_customers)
+    AND o.order_status NOT IN ('draft','pending','deposit_contract','cancelled','cancel_pending_settlement')
 ), eligible AS (
   SELECT o.id,o.customer_id,o.store_id,o.rent_at,o.created_at,o.draft_payload,o.customer_source,
     ranked.rental_number,

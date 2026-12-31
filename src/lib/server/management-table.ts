@@ -113,19 +113,21 @@ function contractPageStatusClause(status:string) {
 /** Only the overdue list needs per-line dates/prices. Reuse the return screen's price source. */
 function overdueDetailsSql(sql:string) {
   return `SELECT listing.*, (SELECT COALESCE(json_agg(json_build_object(
-    'return_at',d.return_at,'daily_price',${dailyPriceSql()},'vehicle_type',v.type,'price_type',d.type,
+    'return_at',d.return_at,'daily_price',${dailyPriceSql('d','o','ctx.jp','ctx.line_count')},'vehicle_type',v.type,'price_type',d.type,
     'has_explicit_daily_price',(
-      (o.draft_payload::jsonb #> '{management_composer,ownership_terms}' ? 'daily_amount')
-      OR (o.draft_payload::jsonb #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
+      (ctx.jp #> '{management_composer,ownership_terms}' ? 'daily_amount')
+      OR (ctx.jp #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
     ),
     'reviewed_late_daily_price',CASE
-      WHEN (o.draft_payload::jsonb #> '{management_composer,ownership_terms}' ? 'daily_amount')
-        OR (o.draft_payload::jsonb #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
+      WHEN (ctx.jp #> '{management_composer,ownership_terms}' ? 'daily_amount')
+        OR (ctx.jp #>> ARRAY['management_composer','renewal_daily_rates',d.id::text]) ~ '^[1-9][0-9]{0,12}$'
         THEN NULL
-      ELSE o.draft_payload::jsonb #>> ARRAY['overdue_daily_rate_review',d.id::text,'amount']
+      ELSE ctx.jp #>> ARRAY['overdue_daily_rate_review',d.id::text,'amount']
     END,
     'substitute_unit_price',d.substitute_unit_price,'handler_price',d.handler_price ) ORDER BY d.id),'[]'::json)
     FROM himoto.order_vehicle_details d JOIN himoto.orders o ON o.id=d.order_id
+    CROSS JOIN LATERAL (SELECT o.draft_payload::jsonb AS jp,
+      (SELECT count(*) FROM himoto.order_vehicle_details x WHERE x.order_id=o.id AND x.deleted_at IS NULL) AS line_count) ctx
     LEFT JOIN ${contractVehicleLabelSource()} v ON v.id=d.vehicle_id
     WHERE d.order_id=listing.id AND d.deleted_at IS NULL AND d.completed_at IS NULL) AS overdue_items
     FROM (${sql}) listing`;
@@ -149,7 +151,7 @@ export async function readCallDueIndex(client:Pick<PoolClient,'query'>,storeId:n
           AND due_line.completed_at IS NULL AND due_line.return_at<=now()+interval '2 days')
         OR o.draft_payload #> '{management_composer,installment_plan}' IS NOT NULL
       ))`,false);
-  const result = await client.query(`SELECT b.*, f.contact_status, f.handling_status, f.customer_condition,
+  const result = await client.query(contractVehicleDetailsSql(`SELECT b.*, f.contact_status, f.handling_status, f.customer_condition,
     f.revision AS followup_revision, f.updated_at AS followup_updated_at,
     l.assigned_staff_id, l.locked_by, l.locked_until, l.next_call_at, l.last_outcome,
     l.last_called_at, l.attempt_count,
@@ -168,7 +170,7 @@ export async function readCallDueIndex(client:Pick<PoolClient,'query'>,storeId:n
     ) active_line ON true
     CROSS JOIN LATERAL (SELECT o.order_status IN ('renting','wait_payment')
       AND COALESCE(o.return_at,active_line.end_date) BETWEEN now()-interval '1 day' AND now()+interval '2 days' AS eligible) soon
-    WHERE COALESCE(f.handling_status,'branch')<>'resolved'`,[storeId,actorId,assignedOnly]);
+    WHERE COALESCE(f.handling_status,'branch')<>'resolved'`),[storeId,actorId,assignedOnly]);
   const financial = await legacyOwnershipFeeReader(client,true)(result.rows.map(mapContractStatistics));
   return financial.flatMap((row,index)=>{
     const meta=result.rows[index];
@@ -581,7 +583,7 @@ export async function readManagementTable(client:Pick<PoolClient,'query'>,kind:T
       stats=await fastContractStatistics(client,statisticsInput,statsClause,now);
       if(!stats){
       const base=`${contractStatisticsSql(statsClause,input.scope==='vat')}${search.sql.replaceAll('$3','$1')}`;
-      const result=await client.query(monitoring||input.query.overdueDays?overdueDetailsSql(base):base,search.value?[search.value]:[]);
+      const result=await client.query(monitoring||input.query.overdueDays?contractVehicleDetailsSql(overdueDetailsSql(base)):base,search.value?[search.value]:[]);
       const index=(await legacyFees(result.rows.map(mapContractStatistics))).map(row=>['renting','overdue','wait_payment','bad_debt'].includes(row.status)||row.billing_plan_json||statisticsInput.query.overdueDays?withContractMonitoring(applyInstallmentBilling(row,now),now):row);
       // Search is already bound/applied in SQL, including customer and plate
       // matches. Those labels need not travel back for a second search.
@@ -617,10 +619,10 @@ export async function readManagementTable(client:Pick<PoolClient,'query'>,kind:T
     if(catalogue)scopeCount=catalogue.scopeCount;
     let total=catalogue?.total??0;
     const separateTotal=kind==='contracts'&&!filterBeforePaging;
+    const contractIndexFrom=`FROM himoto.orders o WHERE o.deleted_at IS NULL AND ${VEHICLE_ORDER_SQL}${clause}`;
     if(separateTotal){
-      // Count narrow index entries; a window count carries every historical
-      // row (including toasted JSON) through the page's projection and sort.
-      const counted=await client.query(`SELECT count(*)::int AS total FROM (${contractPageSql(clause)}${search.sql.replaceAll('$3','$1')}) counted`,search.value?[search.value]:[]);
+      // Count narrow index entries directly without joining stores or detoasting draft_payload.
+      const counted=await client.query(`SELECT count(*)::int AS total ${contractIndexFrom}${search.sql.replaceAll('$3','$1')}`,search.value?[search.value]:[]);
       total=Number(counted.rows[0]?.total);
       if(!Number.isSafeInteger(total)||total<0)throw new Error('Không đọc được tổng số hợp đồng. Vui lòng thử lại.');
     }
@@ -628,7 +630,7 @@ export async function readManagementTable(client:Pick<PoolClient,'query'>,kind:T
     const offset=(page-1)*input.size;
     // Count only this tab's matching orders, before LIMIT. Do not hydrate history
     // or query the other tabs merely to obtain a real page count.
-    const pageSql=kind==='contracts'?`SELECT indexed.id FROM (${contractPageSql(clause)}${search.sql}) indexed ORDER BY indexed.id DESC LIMIT $1 OFFSET $2`
+    const pageSql=kind==='contracts'?`SELECT indexed.id FROM (SELECT o.id ${contractIndexFrom}${search.sql}) indexed ORDER BY indexed.id DESC LIMIT $1 OFFSET $2`
       :kind==='customers'?customerListPageSql(input)
       :kind==='vehicles'?`${vehiclePageSql(vehiclePageClause(input.store,input.query.status,input.query.filters))}${vehicleDerivedClause(input.query)}${search.sql} ORDER BY ${catalogueOrder(input)} LIMIT $1 OFFSET $2`
       :kind==='staff'?`${staffPageSql(staffPageClause(input.store,input.query.status,input.query.filters))}${search.sql} ORDER BY ${catalogueOrder(input)} LIMIT $1 OFFSET $2`

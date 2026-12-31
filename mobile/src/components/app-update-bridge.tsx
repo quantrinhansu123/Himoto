@@ -122,7 +122,8 @@ export function AppUpdateBridge() {
 
     const startupTimer = setTimeout(() => {
       if (!alive) return;
-      void checkOta();
+      // app.json already checks OTA automatically ON_LOAD; avoid a duplicate startup checkForUpdateAsync().
+      lastOtaCheck.current = Date.now();
       void checkVersionPolicy();
     }, 2500);
 

@@ -5,7 +5,8 @@ import { hasPermission } from '@/lib/management/permissions';
 import { SHIFT_PHOTOS } from '@/lib/management/shift-reports';
 import { RecordPhotoError,validatePhotoBytes } from '@/lib/server/record-photos';
 import { verifyPhotoReceipt,shiftCloudAsset,readCloudinaryPhoto,cleanupConvertedVideo } from '@/lib/server/cloudinary-photos';
-import { objectVideoUrl } from '@/lib/server/cloudfly-videos';
+import { isSavedVideo, objectVideoUrl } from '@/lib/server/cloudfly-videos';
+import { scheduleTelegramVideo } from '@/lib/server/telegram-video-prepare';
 import { isBrowserVideoReceipt, verifyBrowserVideoReceipt, readyBrowserVideo } from '@/lib/server/browser-videos';
 import type { BrowserVideoReceipt } from '@/lib/management/video-media';
 import { ShiftRequestError,shiftRequestId,shiftRequestHash,readShiftReceipt,writeShiftReceipt } from '@/lib/server/shift-report-requests';
@@ -25,7 +26,7 @@ export async function handleShiftMedia(request:NextRequest,context:Context,mobil
     const revision=Number(request.headers.get('x-report-revision')),key=writing?shiftRequestId(request.headers):null;
     if(writing&&(!key||!Number.isSafeInteger(revision)||revision<1||!['pgd','audit'].includes(stage||'')||!SHIFT_PHOTOS.some(([slot])=>slot===category)))throw new RecordPhotoError('Kiểm tra mục minh chứng và phiên bản báo cáo.');
     if(writing&&!(stage==='audit'?hasPermission(actor,'shift.review'):hasPermission(actor,'contracts.draft')||hasPermission(actor,'finance.write')))throw new RecordPhotoError('Không có quyền thay đổi minh chứng.',403);
-    let bytes:Buffer|undefined,cloud:ReturnType<typeof verifyPhotoReceipt>|BrowserVideoReceipt|undefined,asset:Awaited<ReturnType<typeof shiftCloudAsset>>|undefined;
+    let bytes:Buffer|undefined,cloud:ReturnType<typeof verifyPhotoReceipt>|BrowserVideoReceipt|undefined,asset:(Awaited<ReturnType<typeof shiftCloudAsset>>&{bytes?:number;duration?:number})|undefined;
     let mime=request.headers.get('content-type')||'',filename=(request.headers.get('x-file-name')||'minh-chung').slice(0,2048);
     try{filename=decodeURIComponent(filename).slice(0,255);}catch{throw new RecordPhotoError('Tên tệp không hợp lệ.');}
     if(request.method==='PUT'){
@@ -115,6 +116,6 @@ export async function handleShiftMedia(request:NextRequest,context:Context,mobil
       }
     }
     if(mobile)await finishShiftMobileReceipt(client,actor.id,key!,Number(id),updated.revision);
-    await writeShiftReceipt(client,key,actor.id,Number(report.store_id),hash,updated);await client.query('COMMIT');client.release();client=undefined;if(mediaGpsAlert)scheduleAdminGpsPush();if(cloud&&!isBrowserVideoReceipt(cloud))await cleanupConvertedVideo(cloud);return NextResponse.json({data:updated});
+    await writeShiftReceipt(client,key,actor.id,Number(report.store_id),hash,updated);await client.query('COMMIT');client.release();client=undefined;if(asset&&typeof asset.bytes==='number'&&typeof asset.duration==='number'){const saved={...asset,bytes:asset.bytes,duration:asset.duration};if(isSavedVideo(saved))scheduleTelegramVideo(saved);}if(mediaGpsAlert)scheduleAdminGpsPush();if(cloud&&!isBrowserVideoReceipt(cloud))await cleanupConvertedVideo(cloud);return NextResponse.json({data:updated});
   }catch(error){if(client)await client.query('ROLLBACK').catch(()=>{});if(mobile&&error instanceof MobileError)throw error;const known=error instanceof RecordPhotoError||error instanceof ShiftRequestError;return known?NextResponse.json({message:error.message},{status:error.status}):failureResponse('Không xử lý được minh chứng. Giữ tệp và thử lại.',error);}finally{client?.release();}
 }

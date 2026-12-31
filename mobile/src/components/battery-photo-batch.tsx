@@ -109,7 +109,7 @@ export function BatteryPhotoBatch({
         } finally {
           photo.dispose();
         }
-        await store.update({ ...row, state: "saved", error: "" });
+        await store.remove(row.id).catch(() => store.update({ ...row, state: "saved", error: "" }));
         uploaded += 1;
         const nextRows = await store.list();
         if (alive.current) setStagedRows(nextRows);
@@ -179,6 +179,8 @@ export function BatteryPhotoBatch({
     const controller = new AbortController();
     pickerAbort.current = controller;
     let uploaded = 0;
+    let failedCount = 0;
+    let lastError = "";
     try {
       await selectRecordMediaPhotos(
         camera,
@@ -193,6 +195,9 @@ export function BatteryPhotoBatch({
             const bytes = await photo.bytes();
             await api.saveBatteryMedia(id, eventKey, uuid.v4().toLowerCase(), bytes, uuid.v4().toLowerCase());
             uploaded += 1;
+          } catch (photoError) {
+            failedCount += 1;
+            lastError = (photoError as Error).message || "Chưa tải được ảnh này.";
           } finally {
             photo.dispose();
           }
@@ -207,9 +212,16 @@ export function BatteryPhotoBatch({
       );
       if (alive.current && uploaded > 0) {
         haptics.success();
-        toast.success(uploaded === 1 ? "Đã tải ảnh lên hồ sơ pin." : `Đã tải ${uploaded} ảnh lên hồ sơ pin.`);
+        toast.success(
+          failedCount > 0
+            ? `Đã tải ${uploaded} ảnh lên hồ sơ pin (${failedCount} ảnh lỗi, vui lòng thử lại).`
+            : uploaded === 1 ? "Đã tải ảnh lên hồ sơ pin." : `Đã tải ${uploaded} ảnh lên hồ sơ pin.`,
+        );
         void query.refetch();
         void cache.invalidateQueries({ queryKey: ["battery-telegram"] });
+      }
+      if (alive.current && failedCount > 0) {
+        setError(`Chưa tải được ${failedCount} ảnh pin: ${lastError}`);
       }
     } catch (cause) {
       if (alive.current && !controller.signal.aborted) {

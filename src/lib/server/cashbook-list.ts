@@ -119,8 +119,27 @@ export async function listCashbook(params: URLSearchParams, database: Pick<Pool,
   };
   const incomeSql = pageSql('income', income), expenseSql = pageSql('expense', expense);
   const actorStore = store && store !== 'all' ? ` AND t.store_id=${bind(Number(store))}` : excludeDemoStores(store) ? ` AND ${nonDemoStoreIdSql('t.store_id', store)}` : '';
+  const needsJoinedFilter = Boolean(search || actor.startsWith('name:'));
+  const directMatchedSql = `SELECT t.id, t.type, t.value AS amount,
+      CASE WHEN t.type='out' THEN CASE
+          WHEN t.name='order:rental_refund' THEN 'rental_refund_expense'
+          WHEN t.name='order:deposit_refund' OR t.name='order:deposit_offset' OR t.name LIKE 'order:complete:%' OR t.name='battery:deposit_refund' THEN 'deposit_refund_expense'
+          ELSE 'other_expense' END
+        WHEN ${depositReceiptSql('t')} OR t.name='battery:deposit' THEN 'deposit_income'
+        WHEN ${renewalReceiptSql()} OR t.name='battery:renewal' THEN 'renewal_income'
+        WHEN t.name='order:payment' OR t.name LIKE 'order:rental_fees%' OR t.name='battery:rental' THEN 'rental_income'
+        WHEN t.name='order:return_late' THEN 'late_fee_income'
+        WHEN t.name='order:return_repair' THEN 'repair_income'
+        WHEN t.name='order:extra' OR t.name='order:outside' THEN 'extra_income'
+        ELSE 'other_income' END AS amount_category,
+      (t.type='out' AND t.name='order:outside_expense') AS is_outside_expense
+    FROM himoto.transactions t
+    WHERE t.status='approved' AND ${condition.replaceAll('v.', 't.')}`;
+  const matchedSql = needsJoinedFilter
+    ? `SELECT v.id,v.type,v.amount,v.amount_category,v.is_outside_expense FROM vouchers v WHERE ${condition}`
+    : directMatchedSql;
   const result = await database.query(`WITH vouchers AS NOT MATERIALIZED (${CASHBOOK_LIST_SQL}),
-    matched AS MATERIALIZED (SELECT v.id,v.type,v.amount,v.amount_category,v.is_outside_expense FROM vouchers v WHERE ${condition}),
+    matched AS MATERIALIZED (${matchedSql}),
     summary AS (${summarySql}), income_page AS (${incomeSql}), expense_page AS (${expenseSql}),
     actors AS (SELECT DISTINCT t.user_id AS id,u.name FROM himoto.transactions t JOIN himoto.users u ON u.id=t.user_id
       WHERE t.status='approved' AND t.type IN ('in','addon','out') AND NULLIF(u.name,'') IS NOT NULL${actorStore} ORDER BY u.name,t.user_id)

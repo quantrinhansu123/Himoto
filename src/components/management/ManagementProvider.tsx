@@ -58,7 +58,7 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
   const { dataset, resources } = useSyncExternalStore(loader.subscribe, loader.getSnapshot, loader.getSnapshot);
   const pathname = usePathname();
   const requiredKinds = managementKindsForPath(pathname);
-  const pagedKind=pathname==='/customers'?'customers':pathname.startsWith('/contracts')&&!pathname.startsWith('/contracts/battery')&&!pathname.startsWith('/contracts/types')?'contracts':null;
+  const pagedKind=pathname==='/customers'?'customers':pathname==='/vehicles'?'vehicles':pathname==='/stores'?'stores':pathname.startsWith('/contracts')&&!pathname.startsWith('/contracts/battery')&&!pathname.startsWith('/contracts/types')?'contracts':null;
   const loading = requiredKinds.some(kind => !resources[kind].loaded && !resources[kind].error);
   const refreshing = requiredKinds.some(kind => resources[kind].loaded && resources[kind].loading);
   const resourceError = requiredKinds.map(kind => resources[kind].error).filter(Boolean).join(' ');
@@ -97,14 +97,22 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
   const [notification, notify] = useState('');
 
   const ensureData = useCallback((kinds: readonly ManagementKind[], force = false) => {
-    if(force&&pagedKind&&kinds.includes(pagedKind)){loader.invalidate([pagedKind]);return loader.ensure(kinds.filter(kind=>kind!==pagedKind),force);}
-    return loader.ensure(kinds, force);
-  }, [loader,pagedKind]);
+    const pagedSet = new Set<ManagementKind>(['contracts', 'customers', 'vehicles', 'stores']);
+    if(force&&pagedKind&&kinds.some(kind=>pagedSet.has(kind))){
+      const toInvalidate = kinds.filter(kind => kind === pagedKind || (pagedSet.has(kind) && kind !== 'stores'));
+      if (toInvalidate.length) loader.invalidate(toInvalidate);
+      const rest = kinds.filter(kind => !toInvalidate.includes(kind) && !(directoryPage && kind === 'stores'));
+      return rest.length ? loader.ensure(rest, force) : Promise.resolve();
+    }
+    const filtered = directoryPage ? kinds.filter(kind => kind !== 'stores') : kinds;
+    return filtered.length ? loader.ensure(filtered, force) : Promise.resolve();
+  }, [loader,pagedKind,directoryPage]);
   const invalidateData = useCallback((kinds: readonly ManagementKind[]) => loader.invalidate(kinds), [loader]);
   const reload = useCallback(async (kinds?: readonly ManagementKind[]) => {
     if(directoryPage)setFleetStoresVersion(value=>value+1);
     if(pagedKind&&(!kinds||kinds.includes(pagedKind)))loader.invalidate([pagedKind]);
-    const targets = (kinds || requiredKinds.filter(kind => kind !== 'stores' || requiredKinds.length === 1 || !loader.getSnapshot().resources.stores.loaded || loader.getSnapshot().resources.stores.error)).filter(kind=>kind!==pagedKind);
+    const targets = (kinds || requiredKinds.filter(kind => kind !== 'stores' || requiredKinds.length === 1 || !loader.getSnapshot().resources.stores.loaded || loader.getSnapshot().resources.stores.error)).filter(kind=>kind!==pagedKind && !(directoryPage && kind === 'stores'));
+    if (!targets.length) return;
     try { await loader.ensure(targets, true); } catch { /* Each failed resource exposes its own error and retry. */ }
   }, [loader, requiredKinds,pagedKind,directoryPage]);
   useEffect(() => {

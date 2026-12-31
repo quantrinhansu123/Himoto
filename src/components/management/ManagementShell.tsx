@@ -10,7 +10,6 @@ import { lockBodyScroll, trapFocusWithin } from './Dialog';
 import { canRecordContractPayment,canWorkCallQueue,hasPermission,hasWebRevenueAccess,isAdminAccount,isRestrictedCallRole,type AccessPermission } from '@/lib/management/permissions';
 import { ContractTypesProvider } from '@/components/contracts/ContractTypesProvider';
 import type { SessionUser } from '@/lib/server/management-session';
-import { GpsSyncPulse } from './GpsSyncPulse';
 import { TableScrollDock } from './TableScrollDock';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 
@@ -212,7 +211,6 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
   };
 
   return <div className={`mg-app ${collapsed ? 'mg-is-collapsed' : ''}`}>
-    <GpsSyncPulse/>
     <TableScrollDock/>
     <a href="#management-main" className="mg-skip">Đến nội dung chính</a>
     <aside className="mg-sidebar">{navContent('desktop')}</aside>
@@ -224,7 +222,7 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
         <div className="mg-breadcrumb"><button type="button" className="mg-icon-button mg-desktop-toggle" aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'} onClick={() => setCollapsed(!collapsed)}><PanelLeftClose size={19} /></button>
           <button type="button" className="mg-icon-button mg-mobile-toggle" aria-label="Mở menu" onClick={() => setMobileOpen(true)}><Menu size={21} /></button>
           <span>Quản lý</span><ChevronRight size={14} />{activeGroup && activeGroup.label !== active.label && <><span>{activeGroup.label}</span><ChevronRight size={14} /></>}<strong>{active.label}</strong></div>
-        <div className="mg-topbar-right"><ReloadButton name="Làm mới dữ liệu" busy={refreshing} onClick={() => { requestReload(); void reload(); router.refresh(); }} />
+        <div className="mg-topbar-right"><ReloadButton name="Làm mới dữ liệu" busy={refreshing} onClick={() => { requestReload(); void reload(); }} />
           <label className="mg-branch-select"><Building2 size={16} /><span className="mg-sr-only">Cơ sở đang xem</span><select aria-label="Cơ sở đang xem" value={selectedStore} disabled={switchingStore} onChange={event => void chooseStore(event.target.value)}>
           {(allStoreRevenuePage||!user?.branch_scoped&&(user?.scope_all||user?.scope_all_read||user?.scope_all_contracts_read&&pathname.startsWith('/contracts')&&!pathname.startsWith('/contracts/battery')&&!pathname.startsWith('/contracts/types')||active.kind==='customers'||active.kind==='vehicles'||active.kind==='vehicle-transfers'||active.kind==='gps'))&&<option value="all">Tất cả cơ sở</option>}{(allStoreRevenuePage?dataset?.stores:user?.allowed_stores||dataset?.stores)?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           <span className={`mg-source-badge ${source === 'api' ? 'is-api' : ''}`}>{callQueuePage?'Gọi & lưu kết quả':gpsPage?'Tự đồng bộ':integrationPage?'Cấu hình tích hợp':writableDrafts ? 'Lưu nháp' : writableVehicles ? 'Đồng bộ xe' : writableCustomers || writableStores || writableDuties || writableBattery || writableRegistrations || writableShifts ? 'Có thể sửa' : 'Chỉ đọc'}</span>
@@ -241,7 +239,7 @@ function Shell({ children, user }: { children: ReactNode; user: SessionUser | nu
       <nav className="mg-mobile-bottom-nav" aria-label="Thao tác chính trên điện thoại">
         <button type="button" aria-label="Back — Quay lại" onClick={()=>{if(window.history.length>1)router.back();else router.push(homeHref);}}><ArrowLeft size={20}/><span>Back</span></button>
         <Link href={homeHref} aria-label="Home — Trang chủ" aria-current={pathname===homeHref?'page':undefined}><House size={20}/><span>Home</span></Link>
-        <button type="button" aria-label="Load — Tải lại dữ liệu" disabled={refreshing} onClick={()=>{requestReload();void reload();router.refresh();}}><RotateCcw size={20} className={refreshing?'mg-spin':undefined}/><span>{refreshing?'Đang tải…':'Load'}</span></button>
+        <button type="button" aria-label="Load — Tải lại dữ liệu" disabled={refreshing} onClick={()=>{requestReload();void reload();}}><RotateCcw size={20} className={refreshing?'mg-spin':undefined}/><span>{refreshing?'Đang tải…':'Load'}</span></button>
       </nav>
       {changingPassword&&<ChangePasswordDialog onClose={()=>setChangingPassword(false)} onChanged={()=>{setChangingPassword(false);notify('Đã đổi mật khẩu.');window.dispatchEvent(new Event('himoto-account-password-changed'));router.refresh();}}/>}
     </div>

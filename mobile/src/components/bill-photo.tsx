@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Image, type ImageSource } from "expo-image";
 import { X } from "lucide-react-native";
 import { useSession } from "@/providers/session";
 import { offlineScopeKey } from "@/lib/offline-policy";
+import { getAccessVersion, subscribeAccessVersion } from "@/lib/session-refresh";
 import { useTheme } from "@/theme";
 import { Button, InlineError } from "./ui";
 
@@ -46,7 +47,9 @@ export function BillPhoto({
   context?: string;
 }) {
   const theme = useTheme(), window = useWindowDimensions(), { api, session } = useSession();
-  const [expanded, setExpanded] = useState(false), [zoom, setZoom] = useState(1), [error, setError] = useState(false), [loading, setLoading] = useState(true);
+  const accessGen = useSyncExternalStore(subscribeAccessVersion, getAccessVersion, getAccessVersion);
+  const [expanded, setExpanded] = useState(false), [zoom, setZoom] = useState(1), [errorGen, setErrorGen] = useState<number | null>(null), [loading, setLoading] = useState(true);
+  const error = errorGen === accessGen;
   const [aspect, setAspect] = useState(1);
   const imageWidth = window.width * zoom, imageHeight = imageWidth / aspect;
   const bindSource = (item: ImageSource) => {
@@ -92,6 +95,7 @@ export function BillPhoto({
             style={{ width: "100%", aspectRatio: 1, backgroundColor: theme.background, justifyContent: "center", alignItems: "center" }}
           >
             <Image
+              key={`bill-compact-${accessGen}`}
               source={cardImage.source}
               accessibilityLabel={label}
               cachePolicy={cardImage.cachePolicy}
@@ -101,13 +105,13 @@ export function BillPhoto({
               onLoadStart={() => { setLoading(true); }}
               onLoad={event => {
                 setLoading(false);
-                setError(false);
+                setErrorGen(null);
                 if (event.source.width > 0 && event.source.height > 0) {
                   setAspect(Math.max(0.1, Math.min(10, event.source.width / event.source.height)));
                 }
                 onReady?.(true);
               }}
-              onError={() => { setLoading(false); setError(true); onReady?.(false); }}
+              onError={() => { setLoading(false); setErrorGen(accessGen); onReady?.(false); }}
             />
             {loading && !error && (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: theme.background }]}>
@@ -159,10 +163,10 @@ export function BillPhoto({
       <Pressable accessibilityRole="button" accessibilityLabel={`Xem lớn ${label}`} onPress={() => { setZoom(1); setExpanded(true); }}
         style={{ borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
         <View style={{ width: "100%", height: 210, backgroundColor: theme.background, justifyContent: "center", alignItems: "center" }}>
-          <Image source={cardImage.source} accessibilityLabel={label} cachePolicy={cardImage.cachePolicy} contentFit="contain" transition={140} style={{ width: "100%", height: 210, backgroundColor: theme.background }}
+          <Image key={`bill-full-${accessGen}`} source={cardImage.source} accessibilityLabel={label} cachePolicy={cardImage.cachePolicy} contentFit="contain" transition={140} style={{ width: "100%", height: 210, backgroundColor: theme.background }}
             onLoadStart={() => { setLoading(true); }}
-            onLoad={event => { setLoading(false); setError(false); if (event.source.width > 0 && event.source.height > 0) setAspect(Math.max(0.1, Math.min(10, event.source.width / event.source.height))); onReady?.(true); }}
-            onError={() => { setLoading(false); setError(true); onReady?.(false); }} />
+            onLoad={event => { setLoading(false); setErrorGen(null); if (event.source.width > 0 && event.source.height > 0) setAspect(Math.max(0.1, Math.min(10, event.source.width / event.source.height))); onReady?.(true); }}
+            onError={() => { setLoading(false); setErrorGen(accessGen); onReady?.(false); }} />
           {loading && !error && (
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: theme.background }]}>
               <ActivityIndicator size="small" color={theme.primary} />

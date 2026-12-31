@@ -104,11 +104,19 @@ export async function readBatteryTelegram(db: Database, batteryId: number, reque
   return { state, payload, store_id: Number(contract.store_id), allowed, ownership, kind, key,root };
 }
 
-export async function saveBatteryTelegram(db: Database, batteryId: number, requestId: string, user: User) {
+export async function saveBatteryTelegram(db: Database, batteryId: number, requestId: string, user: User, options?: { confirmUnknown?: boolean }) {
   await db.query('SELECT id FROM himoto.battery_contracts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [batteryId]);
   const read = await readBatteryTelegram(db, batteryId, requestId, user);
   if (!read.allowed) throw new BatteryTelegramError('Không có quyền gửi Telegram cho giao dịch pin / sạc này.', 403);
   if (!read.state.eligible) throw new BatteryTelegramError('Không xác định được cơ sở của hợp đồng pin.');
+  if (read.state.status === 'unknown' && options?.confirmUnknown) {
+    const review = JSON.stringify([{ outcome: 'operator_confirmed_absent', at: new Date().toISOString(), actor: user.name || '' }]);
+    await db.query(`UPDATE himoto.management_contract_notifications SET status='pending',
+      error_code=CASE WHEN COALESCE(jsonb_array_length(message_ids),0)>0 THEN 'DELIVERY_CONTINUE' ELSE NULL END,
+      delivery_review=COALESCE(delivery_review,'[]'::jsonb)||$3::jsonb
+      WHERE battery_contract_id=$1 AND (event_key=$2 OR root_event_key=$2) AND status='unknown'`, [batteryId, read.root, review]);
+    return (await readBatteryTelegram(db, batteryId, requestId, user)).state;
+  }
   if (!read.state.can_send) {
     if (['sent', 'pending', 'sending'].includes(read.state.status || '')) return read.state;
     throw new BatteryTelegramError('Không gửi lại được lượt chưa rõ kết quả. Kiểm tra nhóm Telegram trước.', 409);

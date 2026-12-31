@@ -21,7 +21,7 @@ export function ContractCollectionNotesProvider({rows,enabled,children}:{rows:Ma
     void loadCollectionFollowups(ids.split(',').map(Number),controller.signal).then(result=>{if(!controller.signal.aborted)setState({ids,rows:new Map(result.map(row=>[row.id,row.followup]))});})
       .catch(cause=>{if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được ghi chú.');});
     return()=>controller.abort();
-  },[ids,rows,version]);
+  },[ids,version]);
   useEffect(()=>{
     const update=(event:Event)=>{const detail=(event as CustomEvent<{id:number;followup:CollectionFollowup}>).detail;if(detail)saved(detail.id,detail.followup);};
     const unload=(event:BeforeUnloadEvent)=>{if(drafts.current.size){event.preventDefault();event.returnValue='';}};

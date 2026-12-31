@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Check, FileText, LoaderCircle, RotateCcw, TriangleAlert } from 'lucide-react';
 import { ManagementRow } from '@/lib/management/types';
 import { optionLabel, MANAGEMENT_CONFIG, VEHICLE_STATUSES } from '@/lib/management/config';
-import { applyVehicleAction, loadSessionUserName, VehicleActionResult } from '@/lib/management/vehicle-repository';
+import { applyVehicleAction, VehicleActionResult } from '@/lib/management/vehicle-repository';
 import { vehicleTransferPhotoSlots } from '@/lib/management/record-photos';
 import { formatDateTime } from '@/lib/formatters';
 import { Dialog } from './Dialog';
@@ -34,7 +34,7 @@ export function VehicleActionDialog({ mode, vehicle, onClose }: { mode: VehicleA
   const reloadVehicles = () => { setError(''); void ensureData(['vehicles'], true).catch(() => setError('Không tải lại được danh sách xe.')); };
   const router = useRouter();
   const stores = dataset?.stores || [];
-  const [destinations,setDestinations]=useState<{id:number;name:string}[]>([]);
+  const [destinations,setDestinations]=useState<{id:number;name:string}[]>(()=>(dataset?.stores||[]).map(s=>({id:Number(s.id),name:String(s.name||'')})));
   const [inventory,setInventory]=useState<ManagementRow[]>([]);
   const vehicles = useMemo(() => {
     const byId = new Map((dataset?.vehicles || []).map(row => [row.id, row]));
@@ -50,7 +50,7 @@ export function VehicleActionDialog({ mode, vehicle, onClose }: { mode: VehicleA
       const body=await response.json();if(response.ok&&body.status==='success'&&!controller.signal.aborted)setInventory(body.data.map((row:Record<string,unknown>)=>mapApiRow('vehicles',row)));
     }).catch(()=>{});return()=>controller.abort();
   },[mode]);
-  useEffect(()=>{if(mode!=='transfer')return;const controller=new AbortController();void fetch('/api/auth/store-directory',{signal:controller.signal,cache:'no-store'}).then(async response=>{const body=await response.json();if(!response.ok||body.status!=='success')throw Error(body.message||'Không tải được cơ sở chuyển đến.');setDestinations(body.data.map((row:{id:string|number;store_name:string})=>({id:Number(row.id),name:row.store_name})));}).catch(cause=>{if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được cơ sở chuyển đến.');});return()=>controller.abort();},[mode]);
+  useEffect(()=>{if(mode!=='transfer'||(dataset?.stores&&dataset.stores.length>0))return;const controller=new AbortController();void fetch('/api/auth/store-directory',{signal:controller.signal,cache:'no-store'}).then(async response=>{const body=await response.json();if(!response.ok||body.status!=='success')throw Error(body.message||'Không tải được cơ sở chuyển đến.');setDestinations(body.data.map((row:{id:string|number;store_name:string})=>({id:Number(row.id),name:row.store_name})));}).catch(cause=>{if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Không tải được cơ sở chuyển đến.');});return()=>controller.abort();},[mode,dataset?.stores]);
   const [picked, setPicked] = useState(vehicle ? vehicleOption(vehicle) : '');
   const selected = vehicle || resolveVehicle(vehicles,picked);
   const otherStock=!selected?resolveVehicle(inventory,picked):null;
@@ -63,14 +63,13 @@ export function VehicleActionDialog({ mode, vehicle, onClose }: { mode: VehicleA
   const [status, setStatus] = useState(() => defaults(vehicle).status);
   const [storeId, setStoreId] = useState(() => defaults(vehicle).storeId);
   const [note, setNote] = useState('');
-  const [actor, setActor] = useState('');
+  const actor = accessUser?.name || '';
   const [openedAt] = useState(() => new Date().toISOString());
   const [error, setError] = useState('');
   const [result, setResult] = useState<(VehicleActionResult & { mode: VehicleActionMode }) | null>(null);
   const [saving, setSaving] = useState(false);
   const [photosPending, setPhotosPending] = useState(false);
   const busy = useRef(false);
-  useEffect(() => { void loadSessionUserName().then(setActor).catch(() => {}); }, []);
   function pick(value: string) {
     setPicked(value);
     const next = resolveVehicle(vehicles,value);

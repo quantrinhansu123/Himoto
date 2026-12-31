@@ -555,7 +555,6 @@ export default function RecordDetail() {
         )
         : undefined,
     staleTime: 30_000,
-    refetchOnMount: "always",
     gcTime: 300_000,
     enabled: !!api && !!allowed && params.kind !== "vehicles",
   });

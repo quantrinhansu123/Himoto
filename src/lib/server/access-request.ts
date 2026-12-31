@@ -2,7 +2,7 @@ import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { canLockShiftRegistration, canManageShiftRegistration, hasPermission, hasWebRevenueAccess, canViewAllRevenueOnWeb, canSettleContract, isRestrictedCallRole, type AccessPermission } from '@/lib/management/permissions';
 import { dataAccess, withCrossStoreOperation } from './access-context';
-import { SESSION_COOKIE, sameOrigin, userFromSession, readSessionUser, type SessionUser } from './management-session';
+import { SESSION_COOKIE, sameOrigin, userFromSession, readSessionUser, withVerifiedRequestSession, type SessionUser } from './management-session';
 import { failureResponse } from './public-failure';
 import { isSupplementalPhotoSlot,photoBaseSlot } from '@/lib/management/photo-slot-groups';
 import { canWriteCrossStoreCollectionFollowup } from '@/lib/management/collection-report';
@@ -83,9 +83,9 @@ export function withAccessRequest<C>(handler:(request:NextRequest,context:C)=>Pr
 export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:SessionUser)=>Promise<Response>|Response) {
   return async(request:NextRequest,context:C):Promise<Response>=>{
     if(request.method!=='GET'&&!sameOrigin(request))return NextResponse.json({status:'error',message:'Yêu cầu không hợp lệ.'},{status:403});
+    const token=request.cookies.get(SESSION_COOKIE)?.value;
     let user;
     try {
-      const token=request.cookies.get(SESSION_COOKIE)?.value;
       try { user=await (request.method==='GET'?readSessionUser:userFromSession)(token); }
       catch(error) {
         if(request.method!=='GET')throw error;
@@ -141,8 +141,9 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
           !/\/(?:refresh|backups|import|telegram)(?:\/|$)/.test(request.nextUrl.pathname));
       const crossStoreNote = request.method === 'PATCH' && request.nextUrl.pathname === '/api/auth/order/car-rental/followups' && canWriteCrossStoreCollectionFollowup(user);
       if(crossStoreNote)operation='collection_note';
-      return await dataAccess.run({...user,store_id:allDutyStores?null:user.store_id??null,scope_all:allDutyStores||user.scope_all===true||crossStoreRead||crossStoreNote,cross_store_read:crossStoreRead,operation:(dutyRoster||registrations)?'duty_roster':operation,transfer_vehicle_id},()=>
-        withCrossStoreOperation(crossStoreOperation(request.nextUrl.pathname,request.method),()=>handler(request,context,user)));
+      return await withVerifiedRequestSession(token, user, () =>
+        dataAccess.run({...user,store_id:allDutyStores?null:user.store_id??null,scope_all:allDutyStores||user.scope_all===true||crossStoreRead||crossStoreNote,cross_store_read:crossStoreRead,operation:(dutyRoster||registrations)?'duty_roster':operation,transfer_vehicle_id},()=>
+          withCrossStoreOperation(crossStoreOperation(request.nextUrl.pathname,request.method),()=>handler(request,context,user))));
     } catch (error) {
       return failureResponse('Không thực hiện được thao tác.', error);
     }

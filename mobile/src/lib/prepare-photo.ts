@@ -47,7 +47,7 @@ export async function preparePhoto(source: string, signal?: AbortSignal, budget 
       generated.add(output);
       cancelled(signal);
       const size = new File(output).size;
-      if (typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_BYTES && (size <= budget || (compress===0.52 && (budget===400*1024 || budget===280*1024)))) {
+      if (typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_BYTES && (size <= budget || (compress===0.52 && budget < MAX_BYTES))) {
         accepted = output;
         return { uri: output, width: image.width, height: image.height, size, mimeType: "image/jpeg", dispose: () => { for (const uri of generated) remove(uri); } };
       }

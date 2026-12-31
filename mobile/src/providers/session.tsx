@@ -16,6 +16,7 @@ import {
 } from "react";
 import { AppState, Platform } from "react-native";
 import * as Device from "expo-device";
+import Constants from "expo-constants";
 import * as Network from 'expo-network';
 import { uuid } from 'expo';
 import * as Updates from 'expo-updates';
@@ -190,10 +191,17 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
         const credentials = await freshSession(origin.value, sessionFamily(stored));
         const branch=currentSession.current?.user.allowedStores?currentSession.current.user.storeId:undefined;
-        const fresh = await createApi(origin.value,credentials.token,undefined,undefined,sessionAccess(origin.value,credentials,branch??undefined)).session()
+        const versionHeaders: Record<string, string> = {};
+        const appVer = Constants.expoConfig?.version || Updates.runtimeVersion || '';
+        const runtimeVer = Updates.runtimeVersion || '';
+        const otaId = Updates.updateId ? Updates.updateId.slice(0, 12) : 'embedded';
+        if (appVer) versionHeaders['X-Himoto-App-Version'] = appVer;
+        if (runtimeVer) versionHeaders['X-Himoto-Runtime-Version'] = runtimeVer;
+        if (otaId) versionHeaders['X-Himoto-Ota-Id'] = otaId;
+        const fresh = await createApi(origin.value,credentials.token,undefined,undefined,sessionAccess(origin.value,credentials,branch??undefined)).session(versionHeaders)
           .catch(error=>{
             if(!(error instanceof ApiError)||error.code!=='STORE_FORBIDDEN')throw error;
-            return createApi(origin.value,credentials.token,undefined,undefined,sessionAccess(origin.value,{...credentials,user:undefined})).session();
+            return createApi(origin.value,credentials.token,undefined,undefined,sessionAccess(origin.value,{...credentials,user:undefined})).session(versionHeaders);
           });
         if (current !== generation.current) return;
         if (

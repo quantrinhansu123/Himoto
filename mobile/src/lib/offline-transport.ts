@@ -59,6 +59,8 @@ export function createOfflineTransport(store: OfflineStore, scope: string, activ
         if (error instanceof ApiError && error.status === 0 && foreground) {
           lastFailedAt = Date.now();
           offlineStatus.update({ connected: false });
+        } else if (network && !offlineStatus.get().connected) {
+          lastFailedAt = Date.now();
         }
         if (network && readable) {
           const cached = await store.read(scope, path).catch(() => null);

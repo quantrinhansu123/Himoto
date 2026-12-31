@@ -634,8 +634,8 @@ export function createApi(
         body: JSON.stringify({ email, password, platform, deviceName, sessionVersion: 2 }),
       }),
     refreshSession: (refreshToken: string, rotationId: string) => request<MobileSession>('/session/refresh', isRefreshSession, { method: 'POST', body: JSON.stringify({ refreshToken, rotationId }) }),
-    session: () =>
-      request<{ user: MobileUser; expiresAt: string }>("/session", isSession),
+    session: (extraHeaders?: Record<string, string>) =>
+      request<{ user: MobileUser; expiresAt: string }>("/session", isSession, extraHeaders ? { headers: extraHeaders } : {}),
     logout: () =>
       request<{ success: true }>("/session", isLogout, { method: "DELETE" }),
     notifications: (signal?: AbortSignal) => request('/notifications', isMobileNotifications, {signal}),

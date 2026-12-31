@@ -1,21 +1,22 @@
 'use client';
 
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronRight, FileSearch, LoaderCircle, RotateCcw, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileSearch, LoaderCircle, RotateCcw, Search, X } from 'lucide-react';
 import { Dialog } from './Dialog';
 import { Cell } from './DataTable';
 import { FilteredExcelButton } from './FilteredExcelButton';
 import { managementExportRows } from '@/lib/management/management-export';
 import { useManagement } from './ManagementProvider';
+import { useManagementTable } from './useManagementTable';
 import { CashbookAccounts } from './CashbookAccounts';
 import { CashbookTable } from './CashbookTable';
 import { ContractSectionTabs } from '@/components/contracts/ContractSectionTabs';
 import { MANAGEMENT_CONFIG, optionLabel, statusTone } from '@/lib/management/config';
-import { EMPTY_QUERY, filterRows, formatValue } from '@/lib/management/table-utils';
-import { CASHBOOK_COLUMNS, cashbookCell, CashbookFilters, CashbookRow, EMPTY_CASHBOOK_FILTERS, filterCashbookRows } from '@/lib/management/cashbook';
-import { CashbookAccount, createApiCashbookRepository, loadCashbookAccounts, loadCashbookExport } from '@/lib/management/cashbook-repository';
+import { EMPTY_QUERY, formatValue } from '@/lib/management/table-utils';
+import { CASHBOOK_COLUMNS, cashbookCell, CashbookFilters, EMPTY_CASHBOOK_FILTERS } from '@/lib/management/cashbook';
+import { CashbookAccount, CashbookListResult, CashbookPagination, DEFAULT_CASHBOOK_PAGINATION, loadCashbookAccounts, loadCashbookExport, loadCashbookPage } from '@/lib/management/cashbook-repository';
 import { ManagementRow } from '@/lib/management/types';
 import { formatMoney } from '@/lib/formatters';
 import { MobileDetailsCard } from './MobileDetailsCard';
@@ -37,41 +38,53 @@ const LIST_PATHS: Record<ListSection | 'cashbook', string> = { staff: '/staff', 
 const CASHBOOK_SECTIONS = [{ id: 'accounts', label: 'TK' }, { id: 'vouchers', label: 'Thu chi' }] as const;
 type CashbookSection = (typeof CASHBOOK_SECTIONS)[number]['id'];
 const EMPTY_ROWS: ManagementRow[] = [];
-const amount = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? 0 : Number(value);
 
 function StoreRelatedList({ kind, storeId, onOpenList, onClose }: { kind: ListSection; storeId: number; onOpenList: () => void; onClose: () => void }) {
-  const { dataset, resources, ensureData } = useManagement();
+  const { dataset, resources } = useManagement();
   const config = MANAGEMENT_CONFIG[kind];
-  const resource = resources[kind];
-  const loading = !resource.loaded && !resource.error;
   const [search, setSearch] = useState('');
-  useEffect(() => { void ensureData([kind]).catch(() => {}); }, [ensureData, kind]);
-  const allRows = dataset?.[kind] || EMPTY_ROWS;
-  const rows = useMemo(() => allRows.filter(row => Number(row.store_id) === storeId && (kind !== 'contracts' || row.status !== 'draft')), [allRows, kind, storeId]);
-  const visible = useMemo(() => filterRows(rows, { ...EMPTY_QUERY, search }, 'all'), [rows, search]);
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+  const ownershipStores = useMemo(
+    () => (dataset?.stores || []).filter(s => s.store_kind === 'ownership').map(s => Number(s.id)),
+    [dataset?.stores],
+  );
+  const tableRevision = useMemo(() => ({ revision: resources[kind].revision }), [resources, kind]);
+  const tableInput = useMemo(() => ({
+    kind,
+    page,
+    size: pageSize,
+    sort: kind === 'contracts' ? 'id' : 'code',
+    direction: 'desc' as const,
+    scope: kind === 'contracts' ? 'backfill' : '',
+    store: String(storeId),
+    query: { ...EMPTY_QUERY, search },
+  }), [kind, page, storeId, search]);
+  const table = useManagementTable(tableInput, true, tableRevision, ownershipStores);
+  const loading = table.loading;
+  const visible = table.data?.rows || EMPTY_ROWS;
+  const total = table.data?.total ?? 0;
+  const pages = Math.max(1, table.data?.pages ?? Math.ceil(total / pageSize));
   const columns = config.columns.filter(column => !column.hidden && column.key !== 'store_name');
-  const statusCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const row of rows) counts.set(row.status, (counts.get(row.status) || 0) + 1);
-    return [...counts];
-  }, [rows]);
-  const contractTotal = kind === 'contracts' ? rows.reduce((sum, row) => sum + amount(row.total_amount), 0) : 0;
-  const contractPaid = kind === 'contracts' ? rows.reduce((sum, row) => sum + amount(row.paid_amount), 0) : 0;
-  const contractDebt = kind === 'contracts' ? rows.reduce((sum, row) => sum + Math.max(amount(row.total_amount) - amount(row.paid_amount), 0), 0) : 0;
+  const statusCounts = useMemo(
+    () => (table.data?.statusCounts || []).filter(([, count]) => count > 0),
+    [table.data?.statusCounts],
+  );
+  const summary = table.data?.summary;
 
   return <>
     <div className="mg-contract-history-toolbar">
-      <p>{loading || resource.error ? `${config.title} của cơ sở đang xem.` : <><strong>{rows.length}</strong> {config.singular}{statusCounts.length > 0 && ' · '}{statusCounts.map(([status, count]) => `${optionLabel(config, 'status', status)} ${count}`).join(' · ')}</>}</p>
-      <div><FilteredExcelButton filename={`himoto-${kind}-co-so-${storeId}`} disabled={loading || Boolean(resource.error) || !visible.length} headers={columns.map(column=>column.label)} getRows={()=>managementExportRows(config,columns,visible)}/><button type="button" className="mg-button" disabled={resource.loading} onClick={() => void ensureData([kind], true).catch(() => {})}>
-        {resource.loading ? <LoaderCircle size={15} className="mg-spin" /> : <RotateCcw size={15} />}Làm mới</button></div>
+      <p>{loading || table.error ? `${config.title} của cơ sở đang xem.` : <><strong>{total}</strong> {config.singular}{statusCounts.length > 0 && ' · '}{statusCounts.map(([status, count]) => `${optionLabel(config, 'status', status)} ${count}`).join(' · ')}</>}</p>
+      <div><FilteredExcelButton filename={`himoto-${kind}-co-so-${storeId}`} disabled={loading || Boolean(table.error) || !total} headers={columns.map(column=>column.label)} getRows={async()=>managementExportRows(config,columns,(await table.exportAll()).rows)}/><button type="button" className="mg-button" disabled={table.refreshing} onClick={() => table.refresh()}>
+        {table.refreshing ? <LoaderCircle size={15} className="mg-spin" /> : <RotateCcw size={15} />}Làm mới</button></div>
     </div>
-    {kind === 'contracts' && !loading && !resource.error && <dl className="mg-payment-totals"><div><dt>Số hợp đồng</dt><dd>{rows.length}</dd></div><div><dt>Tổng tiền hợp đồng / Đã thu</dt><dd>{formatMoney(contractTotal)} / {formatMoney(contractPaid)}</dd></div><div><dt>Còn nợ</dt><dd>{formatMoney(contractDebt)}</dd></div></dl>}
+    {kind === 'contracts' && !loading && !table.error && !table.statisticsLoading && summary && <dl className="mg-payment-totals"><div><dt>Số hợp đồng</dt><dd>{summary.contractCount}</dd></div><div><dt>Tổng tiền hợp đồng</dt><dd>{summary.totalAmount === null ? '—' : formatMoney(summary.totalAmount)}</dd></div><div><dt>Còn phải thu{summary.badDebtAmount ? ' / Nợ xấu' : ''}</dt><dd>{summary.receivableAmount === null ? '—' : formatMoney(summary.receivableAmount)}{summary.badDebtAmount ? ` / ${formatMoney(summary.badDebtAmount)}` : ''}</dd></div></dl>}
     <label className="mg-search mg-store-detail-search"><Search size={17} /><span className="mg-sr-only">Tìm {config.title.toLowerCase()} của cơ sở</span>
-      <input type="search" placeholder={config.searchPlaceholder} value={search} onChange={event => setSearch(event.target.value)} />
-      {search && <button type="button" aria-label="Xóa từ khóa" onClick={() => setSearch('')}><X size={15} /></button>}</label>
+      <input type="search" placeholder={config.searchPlaceholder} value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} />
+      {search && <button type="button" aria-label="Xóa từ khóa" onClick={() => { setSearch(''); setPage(1); }}><X size={15} /></button>}</label>
     <div className="mg-mobile-records" aria-busy={loading}>
       {loading ? <p className="mg-contract-history-state" role="status">Đang tải {config.title.toLowerCase()}…</p>
-        : resource.error ? <div className="mg-table-state mg-table-error" role="alert"><p>{resource.error}</p><button type="button" className="mg-button" onClick={() => void ensureData([kind], true).catch(() => {})}>Thử lại</button></div>
+        : table.error ? <div className="mg-table-state mg-table-error" role="alert"><p>{table.error}</p><button type="button" className="mg-button" onClick={() => table.refresh()}>Thử lại</button></div>
         : !visible.length ? <p>{search ? 'Không tìm thấy kết quả' : `Cơ sở chưa có ${config.singular}`}</p>
         : <ul className="mg-mobile-card-list">{visible.map(row => <MobileDetailsCard key={row.id} title={String(kind === 'contracts' ? row.customer_name || row.code : row.name)}
           summary={<><span>{String(row.license || row.phone || row.code || '—')}</span><span>{optionLabel(config, 'status', row.status)}</span></>}
@@ -81,19 +94,23 @@ function StoreRelatedList({ kind, storeId, onOpenList, onClose }: { kind: ListSe
       <table className={`mg-table mg-table-${kind}`} aria-busy={loading}><caption className="mg-sr-only">{config.title} của cơ sở</caption>
         <thead><tr><th scope="col" className="mg-index">STT</th>{columns.map(column => <th key={column.key} scope="col" data-column={column.key} data-format={column.format} className={column.align === 'right' ? 'mg-align-right' : ''}>{column.label}</th>)}</tr></thead>
         <tbody>{loading ? <tr><td colSpan={columns.length + 1}><div className="mg-table-state" role="status"><LoaderCircle size={25} className="mg-spin" /><strong>Đang tải {config.title.toLowerCase()}…</strong></div></td></tr>
-          : resource.error ? <tr><td colSpan={columns.length + 1}><div className="mg-table-state mg-table-error" role="alert"><FileSearch size={28} /><strong>Không tải được {config.title.toLowerCase()}</strong><p>{resource.error}</p><button type="button" className="mg-button" onClick={() => void ensureData([kind], true).catch(() => {})}><RotateCcw size={15} />Thử lại</button></div></td></tr>
+          : table.error ? <tr><td colSpan={columns.length + 1}><div className="mg-table-state mg-table-error" role="alert"><FileSearch size={28} /><strong>Không tải được {config.title.toLowerCase()}</strong><p>{table.error}</p><button type="button" className="mg-button" onClick={() => table.refresh()}><RotateCcw size={15} />Thử lại</button></div></td></tr>
           : !visible.length ? <tr><td colSpan={columns.length + 1}><div className="mg-table-state"><FileSearch size={28} /><strong>{search ? 'Không tìm thấy kết quả' : `Cơ sở chưa có ${config.singular}`}</strong></div></td></tr>
-          : visible.map((row, index) => <tr key={row.id}><td className="mg-index">{index + 1}</td>{columns.map(column => <td key={column.key} data-column={column.key} data-format={column.format} className={column.align === 'right' ? 'mg-align-right' : ''}>
+          : visible.map((row, index) => <tr key={row.id}><td className="mg-index">{(page - 1) * pageSize + index + 1}</td>{columns.map(column => <td key={column.key} data-column={column.key} data-format={column.format} className={column.align === 'right' ? 'mg-align-right' : ''}>
             {kind === 'contracts' && column.key === 'code' ? <Link className="mg-cashbook-contract-link" href={`/contracts?contract_id=${row.id}`} onClick={onClose}>{row.code || '—'}</Link> : <Cell row={row} column={column} config={config} />}</td>)}</tr>)}</tbody>
       </table>
     </div>
+    {pages > 1 && <div className="mg-pagination">
+      <button type="button" className="mg-button" disabled={page <= 1 || table.refreshing} onClick={() => setPage(p => Math.max(1, p - 1))}><ChevronLeft size={15} />Trước</button>
+      <span>Trang {page} / {pages}</span>
+      <button type="button" className="mg-button" disabled={page >= pages || table.refreshing} onClick={() => setPage(p => Math.min(pages, p + 1))}>Sau<ChevronRight size={15} /></button>
+    </div>}
     <button type="button" className="mg-button mg-related-link" onClick={onOpenList}>Mở {config.title.toLowerCase()} của cơ sở <ChevronRight size={15} /></button>
   </>;
 }
 
 function StoreCashbook({ storeId, onOpenCashbook }: { storeId: number; onOpenCashbook: () => void }) {
   const [section, setSection] = useState<CashbookSection>('accounts');
-  const repository = useMemo(() => createApiCashbookRepository('/api'), []);
   const [accounts, setAccounts] = useState<CashbookAccount[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [accountsError, setAccountsError] = useState('');
@@ -108,29 +125,38 @@ function StoreCashbook({ storeId, onOpenCashbook }: { storeId: number; onOpenCas
   }, [accountsRetry]);
   const storeAccounts = useMemo(() => accounts.filter(account => account.store_id === String(storeId)), [accounts, storeId]);
 
-  const [records, setRecords] = useState<CashbookRow[]>([]);
-  const [recordsLoading, setRecordsLoading] = useState(true);
+  const [query, setQuery] = useState<CashbookFilters>(EMPTY_CASHBOOK_FILTERS);
+  const [incomePaging, setIncomePaging] = useState<CashbookPagination>(DEFAULT_CASHBOOK_PAGINATION);
+  const [expensePaging, setExpensePaging] = useState<CashbookPagination>(DEFAULT_CASHBOOK_PAGINATION);
+  const [list, setList] = useState<CashbookListResult | null>(null);
+  const [recordsLoading, setRecordsLoading] = useState(false);
   const [recordsError, setRecordsError] = useState('');
   const [recordsRetry, setRecordsRetry] = useState(0);
-  const loadedRetry = useRef(-1);
-  useEffect(() => {
-    if (section !== 'vouchers' || loadedRetry.current === recordsRetry) return;
-    const controller = new AbortController(); let current = true;
-    setRecordsLoading(true); setRecordsError('');
-    void repository.load(controller.signal).then(rows => { if (current) { setRecords(rows); loadedRetry.current = recordsRetry; } }).catch(cause => {
-      if (current) setRecordsError(cause instanceof Error ? cause.message : 'Không tải được phiếu thu chi.');
-    }).finally(() => { if (current) setRecordsLoading(false); });
-    return () => { current = false; controller.abort(); };
-  }, [section, repository, recordsRetry]);
-  const [query, setQuery] = useState<CashbookFilters>(EMPTY_CASHBOOK_FILTERS);
-  const update = (next: Partial<CashbookFilters>) => setQuery(current => ({ ...current, ...next }));
+  const update = (next: Partial<CashbookFilters>) => {
+    setQuery(current => ({ ...current, ...next }));
+    setIncomePaging(p => ({ ...p, page: 1 }));
+    setExpensePaging(p => ({ ...p, page: 1 }));
+  };
   const invalidDate = Boolean(query.startDate && query.endDate && query.startDate > query.endDate);
   const isFiltered = Boolean(query.search || query.startDate || query.endDate);
-  const filtered = useMemo(() => filterCashbookRows(records, query, String(storeId)), [records, query, storeId]);
-  const income = useMemo(() => filtered.filter(row => row.type === 'income'), [filtered]);
-  const expense = useMemo(() => filtered.filter(row => row.type === 'expense'), [filtered]);
-  const incomeTotal = income.reduce((sum, row) => sum + (row.amount || 0), 0);
-  const expenseTotal = expense.reduce((sum, row) => sum + (row.amount || 0), 0);
+  useEffect(() => {
+    if (section !== 'vouchers' || invalidDate) return;
+    const controller = new AbortController(); let current = true;
+    const timer = setTimeout(() => {
+      setRecordsLoading(true); setRecordsError('');
+      void loadCashbookPage(query, String(storeId), incomePaging, expensePaging, controller.signal)
+        .then(result => { if (current) setList(result); })
+        .catch(cause => { if (current && !controller.signal.aborted) setRecordsError(cause instanceof Error ? cause.message : 'Không tải được phiếu thu chi.'); })
+        .finally(() => { if (current && !controller.signal.aborted) setRecordsLoading(false); });
+    }, query.search ? 250 : 0);
+    return () => { current = false; clearTimeout(timer); controller.abort(); };
+  }, [section, invalidDate, query, storeId, incomePaging, expensePaging, recordsRetry]);
+  const income = list?.income.rows || [];
+  const expense = list?.expense.rows || [];
+  const incomeCount = list?.income.total ?? 0;
+  const expenseCount = list?.expense.total ?? 0;
+  const incomeTotal = list?.income.amount ?? 0;
+  const expenseTotal = list?.expense.amount ?? 0;
 
   return <>
     <ContractSectionTabs prefix="store-cashbook" label="Sổ két" sections={CASHBOOK_SECTIONS} active={section} onChange={setSection} />
@@ -149,11 +175,11 @@ function StoreCashbook({ storeId, onOpenCashbook }: { storeId: number; onOpenCas
           <button type="button" className="mg-button" disabled={recordsLoading} onClick={() => setRecordsRetry(value => value + 1)}>{recordsLoading ? <LoaderCircle size={15} className="mg-spin" /> : <RotateCcw size={15} />}Tải lại</button></div></div>
       <div className="mg-date-filters"><span>Ngày phát sinh</span><label htmlFor="store-cashbook-start">Từ ngày <input id="store-cashbook-start" type="date" value={query.startDate} aria-invalid={invalidDate} onChange={event => update({ startDate: event.target.value })} /></label>
         <label htmlFor="store-cashbook-end">Đến ngày <input id="store-cashbook-end" type="date" value={query.endDate} aria-invalid={invalidDate} onChange={event => update({ endDate: event.target.value })} /></label>
-        {invalidDate && <span className="mg-field-error" role="alert">Đến ngày phải bằng hoặc sau Từ ngày.</span>}{isFiltered && <button type="button" className="mg-button" onClick={() => setQuery(EMPTY_CASHBOOK_FILTERS)}><RotateCcw size={14} />Xóa bộ lọc</button>}</div>
-      {!recordsLoading && !recordsError && <dl className="mg-payment-totals"><div><dt>Tổng thu ({income.length} phiếu)</dt><dd>{formatMoney(incomeTotal)}</dd></div><div><dt>Tổng chi ({expense.length} phiếu)</dt><dd>{formatMoney(expenseTotal)}</dd></div><div><dt>Chênh lệch</dt><dd>{formatMoney(incomeTotal - expenseTotal)}</dd></div></dl>}
+        {invalidDate && <span className="mg-field-error" role="alert">Đến ngày phải bằng hoặc sau Từ ngày.</span>}{isFiltered && <button type="button" className="mg-button" onClick={() => update(EMPTY_CASHBOOK_FILTERS)}><RotateCcw size={14} />Xóa bộ lọc</button>}</div>
+      {!recordsLoading && !recordsError && list && <dl className="mg-payment-totals"><div><dt>Tổng thu ({incomeCount} phiếu)</dt><dd>{formatMoney(incomeTotal)}</dd></div><div><dt>Tổng chi ({expenseCount} phiếu)</dt><dd>{formatMoney(expenseTotal)}</dd></div><div><dt>Chênh lệch</dt><dd>{formatMoney(incomeTotal - expenseTotal)}</dd></div></dl>}
       <div className="mg-cashbook-tables">
-        <CashbookTable type="income" rows={income} loading={recordsLoading} error={recordsError} filtered={isFiltered} onReset={() => setQuery(EMPTY_CASHBOOK_FILTERS)} onRetry={() => setRecordsRetry(value => value + 1)} />
-        <CashbookTable type="expense" rows={expense} loading={recordsLoading} error={recordsError} filtered={isFiltered} onReset={() => setQuery(EMPTY_CASHBOOK_FILTERS)} onRetry={() => setRecordsRetry(value => value + 1)} />
+        <CashbookTable type="income" rows={income} total={incomeCount} amount={incomeTotal} pagination={incomePaging} onPaginationChange={setIncomePaging} loading={recordsLoading && !list} error={recordsError} filtered={isFiltered} onReset={() => update(EMPTY_CASHBOOK_FILTERS)} onRetry={() => setRecordsRetry(value => value + 1)} />
+        <CashbookTable type="expense" rows={expense} total={expenseCount} amount={expenseTotal} pagination={expensePaging} onPaginationChange={setExpensePaging} loading={recordsLoading && !list} error={recordsError} filtered={isFiltered} onReset={() => update(EMPTY_CASHBOOK_FILTERS)} onRetry={() => setRecordsRetry(value => value + 1)} />
       </div>
     </section>
     <button type="button" className="mg-button mg-related-link" onClick={onOpenCashbook}>Mở Sổ quỹ / Sổ két của cơ sở <ChevronRight size={15} /></button>

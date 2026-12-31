@@ -17,7 +17,7 @@ export async function syncGpsEventHistory(limit=2,budgetMs=8000,database=ownerDa
   const claimed=await database.query(`UPDATE himoto.management_gps_event_worker SET lease_token=$1,lease_until=now()+interval '45 seconds'
     WHERE singleton=true AND (lease_until IS NULL OR lease_until<now()) RETURNING singleton`,[lease]);
   if(!claimed.rowCount)return {attempted:0,succeeded:0,busy:true};
-  const deadline=Date.now()+Math.min(Math.max(budgetMs,1000),25000);let attempted=0,succeeded=0,inserted=0;
+  const deadline=Date.now()+Math.min(Math.max(budgetMs,1000),35000);let attempted=0,succeeded=0,inserted=0;
   const boundedFetch=gpsBudgetFetch(send,deadline-Date.now(),'HISTORY_BUDGET',8000);
   try {
     await processWaitingGpsWebhooks(database);
@@ -28,6 +28,10 @@ export async function syncGpsEventHistory(limit=2,budgetMs=8000,database=ownerDa
       WHERE (x.stream='motion' AND c.motion_enabled OR x.stream='alarms' AND c.alarms_enabled)
         AND (a.provider<>'protrack' OR d.provider_device_id IS NOT NULL)
         AND d.provider_status IS DISTINCT FROM 'not_visible_in_account'
+        AND NOT EXISTS (
+          SELECT 1 FROM himoto.management_gps_history_cursors cur
+          WHERE cur.gps_device_id=d.id AND cur.stream=x.stream AND cur.account_id=a.id
+        )
       ON CONFLICT(gps_device_id,stream) DO UPDATE SET account_id=EXCLUDED.account_id
         WHERE cursor.account_id IS DISTINCT FROM EXCLUDED.account_id`);
     while(attempted<Math.min(Math.max(limit,1),30)&&Date.now()<deadline-500) {
@@ -38,11 +42,12 @@ export async function syncGpsEventHistory(limit=2,budgetMs=8000,database=ownerDa
           AND d.provider_status IS DISTINCT FROM 'not_visible_in_account'
         JOIN himoto.management_gps_event_channels s ON s.account_id=a.id
         WHERE c.next_attempt_at<=now() AND a.session_cipher IS NOT NULL AND a.session_expires_at>now()+interval '10 seconds'
-          AND a.last_success_at>now()-interval '5 minutes'
+          AND a.last_success_at>now()-interval '15 minutes'
+          AND (a.sync_lease_until IS NULL OR a.sync_lease_until<=clock_timestamp())
           AND (s.history_pause_until IS NULL OR s.history_pause_until<=now())
           AND (s.history_next_request_at IS NULL OR s.history_next_request_at<=clock_timestamp())
-          -- Reserve the time around the next live poll for fresh device state.
-          AND (a.last_attempt_at IS NULL OR a.last_attempt_at BETWEEN now()-interval '45 seconds' AND now()-interval '15 seconds')
+          -- Avoid colliding with an imminent live poll while allowing overnight 5-minute cadence.
+          AND (a.last_attempt_at IS NULL OR a.last_attempt_at<=now()-interval '15 seconds')
           AND NOT EXISTS(SELECT 1 FROM himoto.management_gps_history_cursors recent
             WHERE recent.account_id=c.account_id AND recent.last_attempt_at>now()-interval '5 seconds')
           AND (c.stream='motion' AND s.motion_enabled OR c.stream='alarms' AND s.alarms_enabled)
@@ -57,7 +62,7 @@ export async function syncGpsEventHistory(limit=2,budgetMs=8000,database=ownerDa
       const start=Math.max(new Date(row.coverage_started_at).getTime(),covered-120000);
       const windowMinutes=Math.min(1438,Math.max(5,Number(row.window_minutes)||58));
       const end=Math.min(covered+windowMinutes*60_000,Date.now()-30000);
-      if(end<=start){await database.query("UPDATE himoto.management_gps_history_cursors SET next_attempt_at=now()+interval '60 seconds' WHERE gps_device_id=$1 AND stream=$2",[deviceId,row.stream]);continue;}
+      if(end<=start){await database.query("UPDATE himoto.management_gps_history_cursors SET next_attempt_at=now()+CASE WHEN EXTRACT(HOUR FROM (now() AT TIME ZONE 'Asia/Ho_Chi_Minh'))<6 OR EXTRACT(HOUR FROM (now() AT TIME ZONE 'Asia/Ho_Chi_Minh'))>=23 THEN interval '60 minutes' ELSE interval '15 minutes' END WHERE gps_device_id=$1 AND stream=$2",[deviceId,row.stream]);continue;}
       try {
         const session=openIntegrationSecret<GpsSession>(row.session_cipher),provider=row.provider as GpsProvider;
         // Shared per-account reservation also covers pagination, other streams,
@@ -78,7 +83,9 @@ export async function syncGpsEventHistory(limit=2,budgetMs=8000,database=ownerDa
           const added=row.stream==='motion'?await persistGpsMotionHistory(client,deviceId,values as Awaited<ReturnType<typeof readGpsMotionHistory>>,new Date(start).toISOString()):await persistGpsProviderEvents(client,deviceId,values as Awaited<ReturnType<typeof readGpsAlarmHistory>>,'history');
           await client.query(`UPDATE himoto.management_gps_history_cursors SET covered_until=GREATEST(covered_until,$3),last_success_at=now(),last_error=NULL,
             window_minutes=CASE WHEN $4<500 THEN LEAST(1438,window_minutes*2) ELSE window_minutes END,
-            records_received=records_received+$4,next_attempt_at=CASE WHEN $3::timestamptz<now()-interval '2 minutes' THEN now() ELSE now()+interval '60 seconds' END
+            records_received=records_received+$4,next_attempt_at=CASE WHEN $3::timestamptz<now()-interval '2 minutes' THEN now()
+              WHEN EXTRACT(HOUR FROM (now() AT TIME ZONE 'Asia/Ho_Chi_Minh'))<6 OR EXTRACT(HOUR FROM (now() AT TIME ZONE 'Asia/Ho_Chi_Minh'))>=23 THEN now()+interval '60 minutes'
+              ELSE now()+interval '15 minutes' END
             WHERE gps_device_id=$1 AND stream=$2`,[deviceId,row.stream,new Date(end).toISOString(),values.length]);
           await client.query("UPDATE himoto.management_gps_event_channels SET last_error=NULL,history_pause_until=NULL,history_failures=0 WHERE account_id=$1",[row.account_id]);
           await client.query('COMMIT');succeeded++;inserted+=added;

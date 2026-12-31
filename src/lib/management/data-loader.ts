@@ -1,7 +1,7 @@
 import type { ManagementDataset, ManagementKind, ManagementRepository, ManagementRow } from './types';
 
 export const MANAGEMENT_KINDS: readonly ManagementKind[] = ['staff', 'customers', 'contracts', 'stores', 'vehicles'];
-export const CONTRACT_DATA_KINDS: readonly ManagementKind[] = ['stores', 'vehicles'];
+export const CONTRACT_DATA_KINDS: readonly ManagementKind[] = ['stores'];
 export const VEHICLE_DATA_KINDS: readonly ManagementKind[] = ['vehicles'];
 const STORE_KINDS: readonly ManagementKind[] = ['stores'];
 const PAGE_KINDS: Record<string, readonly ManagementKind[]> = {

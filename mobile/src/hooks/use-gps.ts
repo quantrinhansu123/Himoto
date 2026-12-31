@@ -41,5 +41,5 @@ export function useGpsEventOptions(store:string,enabled:boolean) {
 }
 export function useGpsSyncState(enabled:boolean) {
   const {api}=useSession();
-  return useGpsRead('gps-sync-state','',signal=>api!.gpsSyncState(signal),enabled,2000,0);
+  return useGpsRead('gps-sync-state','',signal=>api!.gpsSyncState(signal),enabled,4000,0);
 }

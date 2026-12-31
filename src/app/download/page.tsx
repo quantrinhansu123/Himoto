@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { generateQrCode } from '@/lib/qr-svg';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 3600;
 
 export const metadata: Metadata = {
   title: 'Tải ứng dụng Himoto Nội bộ',

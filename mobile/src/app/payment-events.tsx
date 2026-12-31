@@ -1,13 +1,11 @@
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Volume2, VolumeX } from 'lucide-react-native';
-import { readSePaySound, setSePaySound } from '@/lib/sepay-notification-sound';
+import { useQuery } from '@tanstack/react-query';
 import { useSession } from '@/providers/session';
 import { usePullToRefresh } from '@/hooks/use-pull-to-refresh';
 import { dateTime, money, useTheme } from '@/theme';
-import { Button, Card, InlineError, KeyValueRow, SkeletonList, StateView, StatusBadge } from '@/components/ui';
+import { Button, Card, KeyValueRow, SkeletonList, StateView, StatusBadge } from '@/components/ui';
 
 export default function Route() {
   const { api, session } = useSession(), theme = useTheme();
@@ -25,7 +23,6 @@ export default function Route() {
         refreshControl={<RefreshControl {...pullRefresh} tintColor={theme.primary} />}
       >
         <Text style={{ color: theme.muted, fontSize: 13 }}>Biến động giao dịch chuyển khoản tự động đối chiếu hợp đồng</Text>
-        {session && <SoundSetting key={session.user.id} userId={session.user.id} />}
         {query.isPending ? (
           <SkeletonList count={4} lines={2} />
         ) : query.isError ? (
@@ -49,35 +46,5 @@ export default function Route() {
         )}
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-function SoundSetting({ userId }: { userId: number }) {
-  const theme = useTheme();
-  const cache = useQueryClient(), key = ['sepay-sound', userId];
-  const sound = useQuery({ queryKey: key, queryFn: () => readSePaySound(userId), retry: false });
-  const setSound = useMutation({
-    mutationFn: (enabled: boolean) => setSePaySound(userId, enabled),
-    onSuccess: (_, enabled) => { cache.setQueryData(key, enabled); },
-  });
-  return (
-    <Card style={{ gap: 8, padding: 13 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: '700' }}>Âm báo tiền về SePay</Text>
-          <Text style={{ color: theme.muted, fontSize: 12.5 }}>{sound.data ? 'Đang bật âm thông báo khi có tiền vào' : 'Đang tắt âm báo trên máy này'}</Text>
-        </View>
-        <Button
-          size="sm"
-          secondary
-          icon={sound.data ? <VolumeX size={14} color={theme.text} /> : <Volume2 size={14} color={theme.text} />}
-          label={sound.data ? 'Tắt âm' : 'Bật âm'}
-          disabled={sound.isPending}
-          loading={setSound.isPending}
-          onPress={() => setSound.mutate(!sound.data)}
-        />
-      </View>
-      {!!setSound.error && <InlineError message={setSound.error.message} />}
-    </Card>
   );
 }

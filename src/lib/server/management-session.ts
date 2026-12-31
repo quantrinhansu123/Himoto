@@ -1,4 +1,5 @@
 import 'server-only';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { compare } from 'bcryptjs';
 import { cookies } from 'next/headers';
@@ -143,7 +144,17 @@ export function checkLoginLimit(email: string, now = Date.now()) {
 }
 export function clearLoginLimit(email: string) { globalSession.managementLoginAttempts?.delete(email.toLowerCase()); }
 
+const requestSessionStore = new AsyncLocalStorage<{ token: string; user: SessionUser }>();
+
+export function withVerifiedRequestSession<T>(token: string | undefined, user: SessionUser, fn: () => T): T {
+  return token ? requestSessionStore.run({ token, user }, fn) : fn();
+}
+
 export async function userFromSession(token: string | undefined, database: Database = ownerDatabase): Promise<SessionUser | null> {
+  if (database === ownerDatabase && token) {
+    const cached = requestSessionStore.getStore();
+    if (cached && cached.token === token) return cached.user;
+  }
   const id = verifySession(token);
   if (id === null) return null;
   const payload=sessionPayload(token!);
@@ -175,6 +186,10 @@ export async function sessionUserById(id: number, passwordVersion: number, datab
 // the next request still observes account disabling and permission changes.
 const pendingSessionReads = new Map<string, Promise<SessionUser | null>>();
 export function readSessionUser(token: string | undefined, database: Database = ownerDatabase): Promise<SessionUser | null> {
+  if (database === ownerDatabase && token) {
+    const cached = requestSessionStore.getStore();
+    if (cached && cached.token === token) return Promise.resolve(cached.user);
+  }
   if (!token || verifySession(token) === null) return Promise.resolve(null);
   const pending = pendingSessionReads.get(token);
   if (pending) return pending;

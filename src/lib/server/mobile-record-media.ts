@@ -21,7 +21,7 @@ type Params={entity:string;id:string;kind:string;referenceId:string};
 const text=(v:unknown)=>v==null?'':String(v).slice(0,4000);
 // Inventory labels cover a draft before issued order lines exist; historical
 // contract labels retain stock which has since moved outside the caller's store.
-const plateLabels=()=>'(SELECT DISTINCT ON(id) id,name,license FROM (SELECT id,name,license,0 AS priority FROM himoto.vehicle_inventory() UNION ALL SELECT id,name,license,1 AS priority FROM '+contractVehicleLabelSource()+') labels ORDER BY id,priority)';
+const plateLabels=(orderIdsSql?:string)=>'(SELECT DISTINCT ON(id) id,name,license FROM (SELECT id,name,license,0 AS priority FROM himoto.vehicle_inventory() UNION ALL SELECT id,name,license,1 AS priority FROM '+contractVehicleLabelSource(orderIdsSql)+') labels ORDER BY id,priority)';
 export function parseMobileMediaTarget(raw:Params):MobileMediaIdentity {
   const target={entity:raw.entity,id:Number(raw.id),kind:raw.kind,referenceId:Number(raw.referenceId)};
   if(!/^[1-9]\d{0,14}$/.test(raw.id)||!/^[1-9]\d{0,14}$/.test(raw.referenceId)||!isMobileMediaIdentity(target))
@@ -79,9 +79,9 @@ export async function readMobileMediaTargets(user:SessionUser,raw:{entity:string
     }
     const parent=(await db.query('SELECT id,xmin::text AS revision'+(context.entity==='vehicles'?',name,license':'')+' FROM himoto.'+(context.entity==='contracts'?'orders':'vehicles')+' WHERE id=$1 AND deleted_at IS NULL',[context.id])).rows[0];
     if(!parent)throw missing();
-    const labels=contractVehicleLabelSource();
+    const labels=contractVehicleLabelSource('ARRAY[$1::bigint]');
     const sql=context.entity==='contracts'?"SELECT 'rental' AS kind,o.id AS reference_id,o.xmin::text AS reference_revision,'' AS name,'' AS license,NULL::text AS to_license,-2 AS sequence FROM himoto.orders o WHERE o.id=$1 "+
-      "UNION ALL SELECT 'plate' AS kind,v.id AS reference_id,o.xmin::text AS reference_revision,v.name,v.license,NULL::text AS to_license,-1 AS sequence FROM "+plateLabels()+" v CROSS JOIN himoto.orders o WHERE o.id=$1 AND v.id IN ("+
+      "UNION ALL SELECT 'plate' AS kind,v.id AS reference_id,o.xmin::text AS reference_revision,v.name,v.license,NULL::text AS to_license,-1 AS sequence FROM "+plateLabels('ARRAY[$1::bigint]')+" v CROSS JOIN himoto.orders o WHERE o.id=$1 AND v.id IN ("+
       "SELECT d.vehicle_id FROM himoto.order_vehicle_details d WHERE d.order_id=$1 AND d.deleted_at IS NULL UNION SELECT (x->>'id')::bigint FROM himoto.orders o CROSS JOIN LATERAL "+draftVehicleRows+" x WHERE o.id=$1 AND x->>'id' ~ '^[1-9][0-9]{0,14}$') "+
       "UNION ALL SELECT 'return' AS kind,d.id AS reference_id,d.xmin::text AS reference_revision,v.name,v.license,NULL::text AS to_license,0 AS sequence "+
       'FROM himoto.order_vehicle_details d LEFT JOIN '+labels+' v ON v.id=d.vehicle_id WHERE d.order_id=$1 AND d.deleted_at IS NULL '+
@@ -121,10 +121,10 @@ export async function readMediaTarget(db:Database,target:MobileMediaIdentity,loc
       return targetSnapshot(target,String(parent.revision),String(reference.revision),historyMediaLabel(target.kind,target.referenceId));
     }
     if(target.kind==='plate'){
-      const vehicle=(await db.query('SELECT v.id,v.name,v.license FROM '+plateLabels()+' v WHERE v.id=$2 AND (EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=$1 AND d.vehicle_id=v.id AND d.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM himoto.orders o CROSS JOIN LATERAL '+draftVehicleRows+' x WHERE o.id=$1 AND x->>\'id\'=v.id::text))',[target.id,target.referenceId])).rows[0];
+      const vehicle=(await db.query('SELECT v.id,v.name,v.license FROM '+plateLabels('ARRAY[$1::bigint]')+' v WHERE v.id=$2 AND (EXISTS(SELECT 1 FROM himoto.order_vehicle_details d WHERE d.order_id=$1 AND d.vehicle_id=v.id AND d.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM himoto.orders o CROSS JOIN LATERAL '+draftVehicleRows+' x WHERE o.id=$1 AND x->>\'id\'=v.id::text))',[target.id,target.referenceId])).rows[0];
       if(!vehicle)throw missing();return targetSnapshot(target,String(parent.revision),String(parent.revision),'Biển số · '+(text(vehicle.license)||text(vehicle.name)||'#'+target.referenceId));
     }
-    const labels=contractVehicleLabelSource();
+    const labels=contractVehicleLabelSource('ARRAY[$1::bigint]');
     if(target.kind==='return'){
       reference=(await db.query('SELECT d.id,d.xmin::text AS revision,v.name,v.license FROM himoto.order_vehicle_details d LEFT JOIN '+labels+
         ' v ON v.id=d.vehicle_id WHERE d.order_id=$1 AND d.id=$2 AND d.deleted_at IS NULL'+(lock?' FOR SHARE OF d':''),[target.id,target.referenceId])).rows[0];

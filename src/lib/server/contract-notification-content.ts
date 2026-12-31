@@ -268,8 +268,8 @@ export async function vehicleSwapFees(db:Database,orderId:number,swapId:number) 
 export async function notificationPayload(db:Database,orderId:number,kind:ContractEventType,actorId:number,phases:string[],renewal?:RenewalNotice,cache?:NotificationReadCache):Promise<NotificationPayload&{store_id:number}> {
   const returnIds=kind==='return'?phases.map(phase=>phase.match(/^return-([1-9]\d*)$/)?.[1]).filter(Boolean):[];
   const swapId=kind==='battery_swap'?phases[0]?.match(/^battery-swap-([1-9]\d*)$/)?.[1]:undefined;
-  const labels=contractVehicleLabelSource(),fleet=contractVehicleReadSource();
-  const swap=swapId?(await db.query(`SELECT s.*,v.license,v.name AS vehicle_name FROM himoto.management_contract_battery_swaps s JOIN ${labels} v ON v.id=s.vehicle_id WHERE s.id=$1 AND s.order_id=$2 AND s.status='confirmed'`,[swapId,orderId])).rows[0]:undefined;
+  const swapLabels=contractVehicleLabelSource('ARRAY[$2::bigint]'),labels=contractVehicleLabelSource('ARRAY[$1::bigint]'),fleet=contractVehicleReadSource();
+  const swap=swapId?(await db.query(`SELECT s.*,v.license,v.name AS vehicle_name FROM himoto.management_contract_battery_swaps s JOIN ${swapLabels} v ON v.id=s.vehicle_id WHERE s.id=$1 AND s.order_id=$2 AND s.status='confirmed'`,[swapId,orderId])).rows[0]:undefined;
   if(kind==='battery_swap'&&!swap)throw Error('Không tìm thấy lượt đổi pin đã xác nhận.');
   const loadOrder=async(ids:string[]|null)=>(await db.query(`SELECT o.store_id,COALESCE(NULLIF(o.contract_number,''),o.draft_reference,'#'||o.id::text) AS code,
     COALESCE(NULLIF(trim(o.customer_name),''),NULLIF(trim(c.name),''),'') AS customer,COALESCE(NULLIF(trim(o.customer_phone),''),NULLIF(trim(c.phone),''),'') AS phone,

@@ -13,6 +13,8 @@ export async function openPhotoDatabase(){
     if(!await db.getFirstAsync('PRAGMA cipher_version')){await db.closeAsync();throw Error('Cần cài APK mới để giữ bộ ảnh an toàn.');}
     await db.execAsync(`PRAGMA key='${key}';PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS photos(scope TEXT NOT NULL,id TEXT NOT NULL,metadata TEXT NOT NULL,bytes BLOB NOT NULL,sequence INTEGER NOT NULL,PRIMARY KEY(scope,id));`);
+    // Prune stale/orphaned batch blobs older than 48h so encrypted SQLite never grows unbounded.
+    await db.runAsync('DELETE FROM photos WHERE sequence < ?', Date.now() - 48 * 60 * 60 * 1000).catch(() => {});
     return db;
   })().catch(error=>{opening=undefined;throw error;});return opening;
 }

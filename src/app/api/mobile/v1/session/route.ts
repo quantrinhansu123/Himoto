@@ -11,6 +11,12 @@ import {
 } from "@/lib/server/mobile-session";
 import { mobileJson, mobileFailure } from "@/lib/server/mobile-response";
 import { createRotatingMobileSession } from '@/lib/server/mobile-refresh';
+import { ownerDatabase } from '@/lib/server/himoto-database';
+
+const cleanHeaderToken = (raw: string | null, maxLen = 32) => {
+  const value = (raw || '').trim();
+  return value && /^[a-zA-Z0-9._-]{1,32}$/.test(value) ? value.slice(0, maxLen) : null;
+};
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -72,6 +78,25 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   try {
     const session = await requireMobileSession(request);
+    const appVersion = cleanHeaderToken(request.headers.get('x-himoto-app-version'));
+    const runtimeVersion = cleanHeaderToken(request.headers.get('x-himoto-runtime-version'));
+    const otaUpdateId = cleanHeaderToken(request.headers.get('x-himoto-ota-id'));
+    if (appVersion || runtimeVersion || otaUpdateId) {
+      await ownerDatabase.query(
+        `UPDATE himoto.management_mobile_sessions
+         SET app_version=COALESCE($2,app_version),
+             runtime_version=COALESCE($3,runtime_version),
+             ota_update_id=COALESCE($4,ota_update_id),
+             last_seen_at=now()
+         WHERE id=$1
+           AND (app_version IS DISTINCT FROM COALESCE($2,app_version)
+             OR runtime_version IS DISTINCT FROM COALESCE($3,runtime_version)
+             OR ota_update_id IS DISTINCT FROM COALESCE($4,ota_update_id)
+             OR last_seen_at IS NULL
+             OR last_seen_at < now() - interval '15 minutes')`,
+        [session.sessionId, appVersion, runtimeVersion, otaUpdateId],
+      ).catch(() => {});
+    }
     return mobileJson({
       user: mobileUser(session.user),
       expiresAt: session.expiresAt,

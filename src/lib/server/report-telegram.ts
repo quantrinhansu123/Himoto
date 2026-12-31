@@ -55,7 +55,7 @@ export async function deliverReportTelegram(
   sleep:(ms:number)=>Promise<void>=defaultSleep,
 ) {
   await db.query(`UPDATE himoto.management_report_deliveries SET status='unknown',error_code='INTERRUPTED',updated_at=now()
-    WHERE delivery_key=$1 AND suppressed_at IS NULL AND status='sending' AND updated_at<now()-interval '3 minutes'`,[key]);
+    WHERE delivery_key=$1 AND suppressed_at IS NULL AND status='sending' AND updated_at<now()-interval '5 minutes'`,[key]);
   const row=(await db.query(`UPDATE himoto.management_report_deliveries SET status='sending',updated_at=now(),error_code=NULL,telegram_retry_at=NULL
     WHERE delivery_key=$1 AND suppressed_at IS NULL AND status IN ('pending','failed','awaiting_config')
       AND (telegram_retry_at IS NULL OR telegram_retry_at<=now()) RETURNING *`,[key])).rows[0];
@@ -185,8 +185,18 @@ export async function deliverReportTelegram(
       return;
     }
     const definite=!attempted||error instanceof TelegramDeliveryError&&error.definiteFailure;
-    await db.query('UPDATE himoto.management_report_deliveries SET status=$2,error_code=$3,updated_at=now() WHERE delivery_key=$1',
-      [key,definite?'failed':'unknown',error instanceof TelegramDeliveryError?error.message:'DELIVERY_FAILED']);
+    const code=error instanceof TelegramDeliveryError?error.message:'DELIVERY_FAILED';
+    const reviewEntry=JSON.stringify([{
+      outcome:'delivery_failed',
+      at:new Date().toISOString(),
+      error_code:code,
+      ...(error instanceof TelegramDeliveryError&&error.method?{method:error.method}:{}),
+      ...(error instanceof TelegramDeliveryError&&error.durationMs!==undefined?{duration_ms:error.durationMs}:{}),
+      ...(error instanceof TelegramDeliveryError&&error.description?{description:error.description}:{}),
+    }]);
+    await db.query(`UPDATE himoto.management_report_deliveries SET status=$2,error_code=$3,
+      delivery_review=COALESCE(delivery_review,'[]'::jsonb)||$4::jsonb,updated_at=now() WHERE delivery_key=$1`,
+      [key,definite?'failed':'unknown',code,reviewEntry]);
   }
 }
 
@@ -199,7 +209,7 @@ export async function dispatchPendingReportTelegram(
   sleep:(ms:number)=>Promise<void>=defaultSleep,
 ) {
   await db.query(`UPDATE himoto.management_report_deliveries SET status='unknown',error_code='INTERRUPTED',updated_at=now()
-    WHERE suppressed_at IS NULL AND status='sending' AND updated_at<now()-interval '3 minutes'`);
+    WHERE suppressed_at IS NULL AND status='sending' AND updated_at<now()-interval '5 minutes'`);
   if(Date.now()+TELEGRAM_TEXT_TIMEOUT_MS+15_000>deadline)return {attempted:0};
   const rows=(await db.query<{delivery_key:string}>(`SELECT delivery_key FROM himoto.management_report_deliveries
     WHERE suppressed_at IS NULL AND status='pending'

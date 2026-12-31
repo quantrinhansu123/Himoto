@@ -55,21 +55,38 @@ export async function storeObjectPhoto(bytes: Buffer, mime: string, actor: numbe
   return { object_bucket: config.bucket, object_key: key, object_etag: stored,
     storage_sha256: sha256, storage_bytes: bytes.length, mime_type: mime };
 }
-/** Conditional PUT plus a complete GET/hash check makes retries immutable. */
+/** Conditional PUT with atomic ContentMD5 + ETag verification makes retries immutable without re-downloading uploaded bytes. */
 export async function putVerifiedObject(key: string, bytes: Buffer, mime: string, sha256 = createHash('sha256').update(bytes).digest('hex'), timing?: import('./return-timing').ReturnTiming) {
   const config = cloudflyVideoSettings(), client = cloudflyVideoClient();
   if ((!PHOTO_KEY.test(key) && !LEGACY_KEY.test(key) && !PREVIEW_KEY.test(key)) || !extensions[mime] || !bytes.length || bytes.length > maximum(mime)) throw new RecordPhotoError('Tệp kho ảnh không hợp lệ.');
+  const md5 = createHash('md5').update(bytes);
+  const md5Hex = md5.copy().digest('hex');
+  const md5Base64 = md5.digest('base64');
+  let putEtag: string | undefined;
+  let existed = false;
   try {
-    await client.send(new PutObjectCommand({ Bucket: config.bucket, Key: key, Body: bytes, ContentLength: bytes.length,
-      ContentType: mime, ACL: 'private', IfNoneMatch: '*', ContentMD5: createHash('md5').update(bytes).digest('base64'), Metadata: { sha256 } }),
+    const put = await client.send(new PutObjectCommand({ Bucket: config.bucket, Key: key, Body: bytes, ContentLength: bytes.length,
+      ContentType: mime, ACL: 'private', IfNoneMatch: '*', ContentMD5: md5Base64, Metadata: { sha256 } }),
     { abortSignal: AbortSignal.timeout(30_000) });
+    putEtag = put?.ETag;
   } catch (error) {
     if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412) throw error;
+    existed = true;
   }
   timing?.mark('put');
+  // Real S3/CloudFly validates ContentMD5 atomically and returns matching MD5 ETag on fresh PUT.
+  // Skip redundant HeadObject + full GetObject read-back when the atomic ETag matches our MD5.
+  if (!existed && putEtag && putEtag.replace(/^"|"$/g, '').toLowerCase() === md5Hex) {
+    timing?.mark('verify');
+    return putEtag;
+  }
   const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }), { abortSignal: AbortSignal.timeout(10_000) });
   if (!head.ETag || head.ContentType !== mime || head.ContentLength !== bytes.length || head.Metadata?.sha256 !== sha256) throw new RecordPhotoError('Tệp trên kho chưa khớp nội dung đã chọn. Giữ tệp để đối chiếu.', 409);
   timing?.mark('head');
+  if (existed && head.ETag.replace(/^"|"$/g, '').toLowerCase() === md5Hex) {
+    timing?.mark('verify');
+    return head.ETag;
+  }
   const remote = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: key, IfMatch: head.ETag }), { abortSignal: AbortSignal.timeout(30_000) });
   if (!remote.Body) throw new RecordPhotoError('Chưa xác minh được ảnh đã tải.', 502);
   const verified = await boundedObjectBytes(remote.Body.transformToWebStream() as ReadableStream<Uint8Array>, maximum(mime));

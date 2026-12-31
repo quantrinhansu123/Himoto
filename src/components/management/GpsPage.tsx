@@ -32,12 +32,6 @@ export function GpsPage() {
   const [mapping,setMapping]=useState<GpsVehicle|null>(null),[vehicle,setVehicle]=useState(''),[plateFilter,setPlateFilter]=useState(''),[saving,setSaving]=useState(false),[formError,setFormError]=useState('');
   useEffect(()=>{
     const controller=new AbortController();
-    void integrationRequest('/api/auth/gps/refresh',{method:'POST',signal:controller.signal})
-      .then(()=>{if(!controller.signal.aborted)setVersion(value=>value+1);}).catch(()=>{});
-    return()=>controller.abort();
-  },[]);
-  useEffect(()=>{
-    const controller=new AbortController();
     let reading=false,lastReadAt=0;
     const read=async(force=false)=>{
       if(document.visibilityState!=='visible')return;
@@ -60,7 +54,7 @@ export function GpsPage() {
     // The timer and visibility handler only read the cached devices from Himoto.
     void read(true);
     const onVisible=()=>void read(false);
-    const timer=window.setInterval(()=>void read(true),GPS_POLL_INTERVAL_MS);
+    const timer=window.setInterval(()=>void read(true),Math.max(GPS_POLL_INTERVAL_MS,180_000));
     document.addEventListener('visibilitychange',onVisible);
     return()=>{
       controller.abort();

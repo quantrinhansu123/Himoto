@@ -99,7 +99,9 @@ async function handle(request: NextRequest, { params }: Params, writing: boolean
       response.headers.set('Server-Timing', `video_attach;dur=${attachMs}`);
     }
     if (receipt) await cleanupConvertedVideo(receipt);
-    response.headers.set('Cache-Control', 'private, no-store');
+    const hasRevisionQuery = !writing && Boolean(request.nextUrl.searchParams.get('v'));
+    response.headers.set('Cache-Control', hasRevisionQuery ? 'private, max-age=300' : 'private, no-store');
+    response.headers.set('CDN-Cache-Control', 'no-store');
     return response;
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => {});

@@ -6,8 +6,10 @@
   "headers": [
     {"source": "/api/:path*", "headers": [
       {"key": "x-vercel-enable-rewrite-caching", "value": "0"},
-      {"key": "Cache-Control", "value": "private, no-store"},
       {"key": "CDN-Cache-Control", "value": "no-store"}
+    ]},
+    {"source": "/api/((?!auth/record-photos/|auth/shift-reports/[^/]+/photos/|auth/battery-contracts/[^/]+/media/|mobile/v1/record-media/|mobile/v1/vehicles/[^/]+/thumbnail).*)", "headers": [
+      {"key": "Cache-Control", "value": "private, no-store"}
     ]}
   ]
 }

@@ -13,7 +13,7 @@ export const TELEGRAM_MEDIA_TIMEOUT_MS = 120_000;
 export const TELEGRAM_VIDEO_TIMEOUT_MS = 180_000;
 export const TELEGRAM_TEXT_TIMEOUT_MS = 30_000;
 export const TELEGRAM_DISPATCH_BUDGET_MS = 240_000;
-export const TELEGRAM_ALBUM_BYTES = 8 * 1024 * 1024;
+export const TELEGRAM_ALBUM_BYTES = 4 * 1024 * 1024;
 export const TELEGRAM_PHOTO_PASSTHROUGH_BYTES = 512 * 1024;
 /** Telegram downloads URL media itself; non-photo URL payloads cap at 20 MB. */
 export const TELEGRAM_URL_VIDEO_BYTES = 20 * 1024 * 1024;
@@ -91,16 +91,15 @@ export async function telegramCall(token: string, method: string, body: FormData
 export interface TelegramAttachment extends Attachment {telegram_file_id?:string;telegram_cache_key?:string;shift_category?:string|null}
 export interface Media { data?: Buffer; url?: string; file_id?:string; cache_key?:string; type: string; source_bytes?:number; url_bytes?:number; compact_video?:boolean }
 const mediaBytes = (file: Media) => file.data?.length || 0;
-async function videoByUrl(photo: Attachment, contract: boolean): Promise<Media | null> {
+async function videoByUrl(photo: Attachment): Promise<Media | null> {
   try {
     if (photo.object_key && photo.object_bucket && photo.object_etag) {
       const ref = { object_bucket: photo.object_bucket, object_key: photo.object_key, object_etag: photo.object_etag };
       const size = await objectVideoByteLength(ref);
-      // Validate the original and its ETag before using a temporary derivative.
-      if (contract) {
-        const copy = await preparedVideoUrl(ref, size).catch(() => null);
-        if (copy) return {url:copy.url,type:'video/mp4',url_bytes:copy.size,source_bytes:size,compact_video:true};
-      }
+      // Validate the original and its ETag before using a prepared compact derivative
+      // (benefits both contracts and shift reports so >20 MB videos send via URL instead of 45 MB multipart).
+      const copy = await preparedVideoUrl(ref, size).catch(() => null);
+      if (copy) return {url:copy.url,type:'video/mp4',url_bytes:copy.size,source_bytes:size,compact_video:true};
       if (size > TELEGRAM_URL_VIDEO_BYTES) return null;
       return { url: await objectVideoUrl(ref), type: 'video/mp4', url_bytes:size, source_bytes:size };
     }
@@ -123,7 +122,7 @@ async function loadMedia(photo: TelegramAttachment, upload: boolean, lighter = f
   // New photos use bounded multipart uploads. Telegram no longer has to fetch
   // private photo URLs; acknowledged file IDs still avoid reading the source.
   if (!upload && photo.mime_type === 'video/mp4') {
-    const remote = await videoByUrl(photo,lighter);
+    const remote = await videoByUrl(photo);
     if (remote) return remote;
   }
   let data: Buffer | undefined;

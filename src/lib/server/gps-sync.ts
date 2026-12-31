@@ -81,6 +81,22 @@ export async function persistGpsObservations(client:Database,provider:GpsProvide
         WHERE himoto.gps_positions.normalized_status IS DISTINCT FROM EXCLUDED.normalized_status`,[provider,JSON.stringify(rows),accountId]);
   if(accountId)await client.query(`INSERT INTO himoto.management_gps_account_devices(account_id,gps_device_id)
     SELECT $1,id FROM himoto.gps_devices WHERE provider=$2 AND external_device_id=ANY($3::text[]) ON CONFLICT DO NOTHING`,[accountId,provider,rows.map(row=>row.external_id)]);
+  if(accountId&&rows.length)await client.query(`INSERT INTO himoto.management_gps_history_cursors AS cursor(gps_device_id,stream,account_id,coverage_started_at,covered_until)
+    SELECT d.id,x.stream,a.id,now()-interval '1 hour',now()-interval '1 hour'
+    FROM himoto.gps_devices d
+    JOIN himoto.management_gps_accounts a ON a.id=$1::uuid AND a.enabled
+    JOIN himoto.management_gps_event_channels c ON c.account_id=a.id
+    CROSS JOIN (VALUES('motion'),('alarms')) x(stream)
+    WHERE d.provider=$2 AND d.external_device_id=ANY($3::text[])
+      AND (x.stream='motion' AND c.motion_enabled OR x.stream='alarms' AND c.alarms_enabled)
+      AND (a.provider<>'protrack' OR d.provider_device_id IS NOT NULL)
+      AND d.provider_status IS DISTINCT FROM 'not_visible_in_account'
+      AND NOT EXISTS (
+        SELECT 1 FROM himoto.management_gps_history_cursors cur
+        WHERE cur.gps_device_id=d.id AND cur.stream=x.stream AND cur.account_id=a.id
+      )
+    ON CONFLICT(gps_device_id,stream) DO UPDATE SET account_id=EXCLUDED.account_id
+      WHERE cursor.account_id IS DISTINCT FROM EXCLUDED.account_id`,[accountId,provider,rows.map(row=>row.external_id)]);
   // A missing device is an access change, not an OFF/movement transition. Keep its journal and mapping.
   // Only a complete successful provider list reaches this function.
   if(accountId)await client.query(`UPDATE himoto.gps_devices SET provider_status='not_visible_in_account',stopped_since=NULL,provider_stopped_since=NULL,updated_at=now() AT TIME ZONE 'UTC'
@@ -120,32 +136,42 @@ export async function syncGpsAccounts() {
   return worker.busy?{attempted:0,succeeded:0,busy:true}:worker.result;
 }
 async function runGpsAccounts() {
-  const lease=randomUUID(),accounts=await claimGpsAccounts(ownerDatabase,lease);
-  const send=gpsBudgetFetch(fetch,35_000,'LIVE_BUDGET');
-  const results=await Promise.all(accounts.map(async account=>{
-    try {
-      let session:GpsSession|undefined=account.session_cipher&&new Date(account.session_expires_at).getTime()>Date.now()?openIntegrationSecret<GpsSession>(account.session_cipher):undefined;
-      const credentials=openIntegrationSecret<{password:string}>(account.secret_cipher);
-      const remember=()=>ownerDatabase.query("UPDATE himoto.management_gps_accounts SET session_cipher=$2,session_expires_at=now()+interval '60 minutes' WHERE id=$1 AND sync_lease_token=$3",[account.id,sealIntegrationSecret(session),lease]);
-      if(!session){session=await loginGps(account.provider,account.username,credentials.password,send);await remember();}
-      let observations:GpsObservation[];
-      try {observations=await readGpsDevices(account.provider,session,send);}
-      catch(error){
-        if(!shouldRefreshGpsSession(error))throw error;
-        session=await loginGps(account.provider,account.username,credentials.password,send);
-        await remember();
-        observations=await readGpsDevices(account.provider,session,send);
-      }
-      const client=await ownerDatabase.connect();let summary;
-      try {await client.query('BEGIN');await client.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='20s'");
-        if(!(await client.query('SELECT id FROM himoto.management_gps_accounts WHERE id=$1 AND sync_lease_token=$2 FOR UPDATE',[account.id,lease])).rowCount)throw new Error('SYNC_CANCELLED');
-        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`gps-provider:${account.provider}`]);summary=await persistGpsObservations(client,account.provider,observations,account.id);await client.query('COMMIT');}
-      catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
-      await finishGpsAccount(ownerDatabase,account.id,lease,observations.length);
-      await ownerDatabase.query(`UPDATE himoto.management_gps_event_channels SET
-        history_next_request_at=GREATEST(history_next_request_at,clock_timestamp()+interval '15 seconds') WHERE account_id=$1`,[account.id]);
-      return {id:account.id,ok:true,...summary};
-    }catch(error){const code=error instanceof GpsProviderError?error.code:'SYNC_FAILED';await finishGpsAccount(ownerDatabase,account.id,lease,0,code);return {id:account.id,ok:false};}
-  }));
-  return {attempted:accounts.length,succeeded:results.filter(result=>result.ok).length};
+  const deadline=Date.now()+70_000;
+  let totalAttempted=0,totalSucceeded=0;
+  // Drain all due provider pairs within a single Vercel invocation instead of
+  // spawning one serverless call per account while preserving 1-per-provider pacing.
+  for(let round=0;round<6&&Date.now()<deadline;round++) {
+    const lease=randomUUID(),accounts=await claimGpsAccounts(ownerDatabase,lease);
+    if(!accounts.length)break;
+    const send=gpsBudgetFetch(fetch,Math.min(35_000,Math.max(10_000,deadline-Date.now())),'LIVE_BUDGET');
+    const results=await Promise.all(accounts.map(async account=>{
+      try {
+        let session:GpsSession|undefined=account.session_cipher&&new Date(account.session_expires_at).getTime()>Date.now()?openIntegrationSecret<GpsSession>(account.session_cipher):undefined;
+        const credentials=openIntegrationSecret<{password:string}>(account.secret_cipher);
+        const remember=()=>ownerDatabase.query("UPDATE himoto.management_gps_accounts SET session_cipher=$2,session_expires_at=now()+interval '60 minutes' WHERE id=$1 AND sync_lease_token=$3",[account.id,sealIntegrationSecret(session),lease]);
+        if(!session){session=await loginGps(account.provider,account.username,credentials.password,send);await remember();}
+        let observations:GpsObservation[];
+        try {observations=await readGpsDevices(account.provider,session,send);}
+        catch(error){
+          if(!shouldRefreshGpsSession(error))throw error;
+          session=await loginGps(account.provider,account.username,credentials.password,send);
+          await remember();
+          observations=await readGpsDevices(account.provider,session,send);
+        }
+        const client=await ownerDatabase.connect();let summary;
+        try {await client.query('BEGIN');await client.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='20s'");
+          if(!(await client.query('SELECT id FROM himoto.management_gps_accounts WHERE id=$1 AND sync_lease_token=$2 FOR UPDATE',[account.id,lease])).rowCount)throw new Error('SYNC_CANCELLED');
+          await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`gps-provider:${account.provider}`]);summary=await persistGpsObservations(client,account.provider,observations,account.id);await client.query('COMMIT');}
+        catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+        await finishGpsAccount(ownerDatabase,account.id,lease,observations.length);
+        await ownerDatabase.query(`UPDATE himoto.management_gps_event_channels SET
+          history_next_request_at=GREATEST(history_next_request_at,clock_timestamp()+interval '15 seconds') WHERE account_id=$1`,[account.id]);
+        return {id:account.id,ok:true,...summary};
+      }catch(error){const code=error instanceof GpsProviderError?error.code:'SYNC_FAILED';await finishGpsAccount(ownerDatabase,account.id,lease,0,code);return {id:account.id,ok:false};}
+    }));
+    totalAttempted+=accounts.length;
+    totalSucceeded+=results.filter(result=>result.ok).length;
+    if(accounts.length<2)break;
+  }
+  return {attempted:totalAttempted,succeeded:totalSucceeded};
 }

@@ -46,9 +46,9 @@ export function notifyTabPress(tab: string) {
 }
 export function refreshTabLookups(client: QueryClient, tab: string) {
   const families: Record<string, readonly string[]> = {
-    index: ['overview', 'workspace', 'operations', 'operations-overview'],
-    vehicles: ['catalogue', 'workspace'], contracts: ['catalogue', 'workspace'],
-    customers: ['catalogue', 'workspace'], account: ['workspace'],
+    index: ['overview', 'operations', 'operations-overview'],
+    vehicles: ['catalogue'], contracts: ['catalogue'],
+    customers: ['catalogue'], account: ['workspace'],
   };
   return client.invalidateQueries({ refetchType: 'active', predicate: query => {
     const family = String(query.queryKey[0]);
