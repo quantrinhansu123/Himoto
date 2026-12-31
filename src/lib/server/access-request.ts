@@ -82,7 +82,7 @@ export function withAccessRequest<C>(handler:(request:NextRequest,context:C)=>Pr
 }
 export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:SessionUser)=>Promise<Response>|Response) {
   return async(request:NextRequest,context:C):Promise<Response>=>{
-    if(request.method!=='GET'&&!sameOrigin(request))return NextResponse.json({status:'error',message:'Yêu cầu không hợp lệ.'},{status:403});
+    if(request.method!=='GET'&&!sameOrigin(request))return NextResponse.json({status:'error',message:'Yêu cầu không hợp lệ.'},{status:403,headers:{'Cache-Control':'private, no-store'}});
     const token=request.cookies.get(SESSION_COOKIE)?.value;
     let user;
     try {
@@ -94,7 +94,7 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
     }catch(error) {
       return failureResponse('Không xác thực được phiên đăng nhập do lỗi kết nối DB. Vui lòng thử lại.',error,503);
     }
-    if(!user)return NextResponse.json({status:'error',message:'Phiên đăng nhập đã hết hạn.'},{status:401});
+    if(!user)return NextResponse.json({status:'error',message:'Phiên đăng nhập đã hết hạn.'},{status:401,headers:{'Cache-Control':'private, no-store'}});
     if (isRestrictedCallRole(user) && !/^\/api\/auth\/call-queue(?:\/|$)/.test(request.nextUrl.pathname) &&
         request.nextUrl.pathname !== '/api/auth/password' &&
         !['/api/auth/attendance/shift-registration', '/api/auth/attendance/shift-change-requests'].includes(request.nextUrl.pathname) &&
@@ -121,7 +121,7 @@ export function withAccessUser<C>(handler:(request:NextRequest,context:C,user:Se
     const lifecycleSettlement=request.method==='POST'&&operation==='settle'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/lifecycle$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
     const renewalPaymentCorrection=request.method==='PATCH'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/renewal-payments$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
     const receiptCorrection=request.method==='PATCH'&&/^\/api\/auth\/order\/car-rental\/[1-9]\d{0,14}\/receipt-corrections$/.test(request.nextUrl.pathname)&&hasPermission(user,'contracts.read')&&hasPermission(user,'finance.write');
-    if(!branchOptions&&!composerStaff&&!lifecycleSettlement&&!renewalPaymentCorrection&&!receiptCorrection&&permission&&!(revenueRead?hasWebRevenueAccess(user):hasPermission(user,permission)))return NextResponse.json({status:'error',message:'Tài khoản không có quyền thực hiện thao tác này.'},{status:403});
+    if(!branchOptions&&!composerStaff&&!lifecycleSettlement&&!renewalPaymentCorrection&&!receiptCorrection&&permission&&!(revenueRead?hasWebRevenueAccess(user):hasPermission(user,permission)))return NextResponse.json({status:'error',message:'Tài khoản không có quyền thực hiện thao tác này.'},{status:403,headers:{'Cache-Control':'private, no-store'}});
     if(revenueRead&&!canViewAllRevenueOnWeb(user)){
       const store=request.nextUrl.searchParams.get('store_id');
       if(store&&store!=='all'&&store!==String(user.store_id))return NextResponse.json({status:'error',message:'Cơ sở nằm ngoài phạm vi xem doanh thu.'},{status:403});

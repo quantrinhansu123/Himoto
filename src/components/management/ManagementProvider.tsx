@@ -59,9 +59,6 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
   const pathname = usePathname();
   const requiredKinds = managementKindsForPath(pathname);
   const pagedKind=pathname==='/customers'?'customers':pathname==='/vehicles'?'vehicles':pathname==='/stores'?'stores':pathname.startsWith('/contracts')&&!pathname.startsWith('/contracts/battery')&&!pathname.startsWith('/contracts/types')?'contracts':null;
-  const loading = requiredKinds.some(kind => !resources[kind].loaded && !resources[kind].error);
-  const refreshing = requiredKinds.some(kind => resources[kind].loaded && resources[kind].loading);
-  const resourceError = requiredKinds.map(kind => resources[kind].error).filter(Boolean).join(' ');
   const contractAutofill = useMemo(() => createApiAutofillRepository('/api'), []);
   const fleetPage=pathname==='/vehicles'||pathname.startsWith('/vehicles/transfers')||pathname==='/gps';
   const customerPage=pathname==='/customers';
@@ -77,7 +74,24 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
   const [fleetStoresError,setFleetStoresError]=useState('');
   const [fleetStoresVersion,setFleetStoresVersion]=useState(0);
   const [fleetStoresLoadedVersion,setFleetStoresLoadedVersion]=useState(-1);
-  const error=[resourceError,directoryPage?fleetStoresError:''].filter(Boolean).join(' ');
+  const effectiveResources = useMemo<Record<ManagementKind, ResourceState>>(() => (
+    directoryPage
+      ? {
+          ...resources,
+          stores: {
+            loaded: Boolean(fleetStores),
+            loading: !fleetStores && !fleetStoresError,
+            error: fleetStoresError,
+            updatedAt: fleetStores ? 1 : 0,
+            revision: Math.max(0, fleetStoresLoadedVersion),
+          },
+        }
+      : resources
+  ), [directoryPage, resources, fleetStores, fleetStoresError, fleetStoresLoadedVersion]);
+  const loading = requiredKinds.some(kind => !effectiveResources[kind].loaded && !effectiveResources[kind].error);
+  const refreshing = requiredKinds.some(kind => effectiveResources[kind].loaded && effectiveResources[kind].loading);
+  const resourceError = requiredKinds.map(kind => effectiveResources[kind].error).filter(Boolean).join(' ');
+  const error=[resourceError,directoryPage&&!requiredKinds.includes('stores')?fleetStoresError:''].filter(Boolean).join(' ');
   const selectedStore=allStoreRevenuePage?revenueStore:user?.branch_scoped?String(user.store_id):customerPage?customerStore:fleetPage?fleetStore:leaderContractsPage?leaderContractStore:branchStore;
   const selectStore=useCallback((id:string)=>{
     if(allStoreRevenuePage)setRevenueStore(id);
@@ -206,7 +220,7 @@ export function ManagementProvider({ children, canPayContracts = false,user=null
       end_date: context.end_date ?? undefined,
       company_paid_amount: context.company_paid_amount, company_payment_count: context.company_payment_count } : row));
   };
-  return <ManagementContext.Provider value={{ dataset:visibleDataset, resources, loading, refreshing, error, source: 'api', canSaveContractDrafts: Boolean(repository.supportsContractDrafts)&&can('contracts.draft'), canPayContracts,canFinalizeContracts:can('contracts.finalize'),can,accessUser:user, selectedStore, selectStore, reload, ensureData, invalidateData, save, notify, contractAutofill, createCustomer, updateCustomer, deleteCustomer, setCustomerBlacklist, acceptImportedCustomers, updateStore, createStore, deleteStore, cloneContract, saveContract, saveContractDraft, acceptContractPayment }}>
+  return <ManagementContext.Provider value={{ dataset:visibleDataset, resources:effectiveResources, loading, refreshing, error, source: 'api', canSaveContractDrafts: Boolean(repository.supportsContractDrafts)&&can('contracts.draft'), canPayContracts,canFinalizeContracts:can('contracts.finalize'),can,accessUser:user, selectedStore, selectStore, reload, ensureData, invalidateData, save, notify, contractAutofill, createCustomer, updateCustomer, deleteCustomer, setCustomerBlacklist, acceptImportedCustomers, updateStore, createStore, deleteStore, cloneContract, saveContract, saveContractDraft, acceptContractPayment }}>
     {children}
     {notification && <div className="mg-toast" role="status"><span>{notification}</span><button type="button" onClick={() => notify('')} aria-label="Đóng thông báo">×</button></div>}
   </ManagementContext.Provider>;

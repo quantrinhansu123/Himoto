@@ -10,6 +10,7 @@ import { haptics } from "@/lib/haptics";
 import { toast } from "@/components/toast";
 import { useTheme } from "@/theme";
 import { Button,Card,InlineError } from "./ui";
+import { ConfirmEdit } from "./editor-sheet";
 const labels:Record<string,string>={pending:'Chờ gửi',sending:'Đang gửi',sent:'Đã gửi',failed:'Gửi thất bại',unknown:'Chưa rõ kết quả',awaiting_config:'Chưa cấu hình nhóm / bot'};
 export function BatteryTelegramStatus({
   id,
@@ -26,6 +27,7 @@ export function BatteryTelegramStatus({
     theme = useTheme(),
     cache = useQueryClient(),
     [busy, setBusy] = useState(false),
+    [confirmingUnknown, setConfirmingUnknown] = useState(false),
     [error, setError] = useState(""),
     alive = useRef(true);
   useEffect(() => {
@@ -44,17 +46,20 @@ export function BatteryTelegramStatus({
     refetchInterval: q => screenActive && !busy && ["pending", "sending"].includes(q.state.data?.status || "") ? pendingDelay(q.state) : false,
     refetchIntervalInBackground: false,
   });
-  async function send() {
+  async function send(confirmUnknown = false) {
     if (!api || busy || disabled) return;
     setBusy(true);
     setError("");
     try {
-      const updated = await api.sendBatteryTelegram(id, requestKey);
+      const updated = await api.sendBatteryTelegram(id, requestKey, confirmUnknown);
       if (alive.current) {
         cache.setQueryData(queryKey, updated);
         if (updated.status === "sent") {
           haptics.success();
           toast.success("Đã gửi tin Telegram.");
+        } else if (confirmUnknown) {
+          haptics.success();
+          toast.success("Đã xếp gửi lại Telegram.");
         }
       }
     } catch (cause) {
@@ -122,7 +127,29 @@ export function BatteryTelegramStatus({
               và kết quả đã có.
             </Text>
           )}
+          {query.data.eligible && query.data.status === "unknown" && (
+            <Button
+              secondary
+              label="Xác nhận chưa có trên nhóm & gửi lại"
+              loading={busy}
+              disabled={disabled}
+              onPress={() => setConfirmingUnknown(true)}
+            />
+          )}
         </>
+      )}
+      {confirmingUnknown && (
+        <ConfirmEdit
+          title="Xác nhận gửi lại Telegram?"
+          message="Chỉ bấm xác nhận sau khi đã kiểm tra nhóm Telegram và chắc chắn chưa có tin giao dịch pin này."
+          confirmLabel="Đã kiểm tra & gửi lại"
+          busy={busy}
+          onCancel={() => setConfirmingUnknown(false)}
+          onConfirm={() => {
+            setConfirmingUnknown(false);
+            void send(true);
+          }}
+        />
       )}
       {(error || query.error?.message) && (
         <InlineError message={error || query.error!.message} />

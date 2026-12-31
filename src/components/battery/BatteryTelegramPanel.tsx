@@ -9,6 +9,7 @@ export function BatteryTelegramPanel({ batteryId, requestId, onEdit }: { battery
   const [data, setData] = useState<BatteryTelegramState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmedAbsent, setConfirmedAbsent] = useState(false);
   const [photosPending,setPhotosPending]=useState(false);
   const sending = useRef(false);
   const pollCount = useRef(0);
@@ -54,15 +55,24 @@ export function BatteryTelegramPanel({ batteryId, requestId, onEdit }: { battery
       <p><strong>Nơi nhận: {data.destination_label}</strong></p>
       <pre className="mg-telegram-preview">{data.text}</pre>
       <p role="status">{data.status ? NOTICE_STATUS_LABELS[data.status] : 'Chưa gửi'}</p>
-      {data.status === 'unknown' && <p role="alert">Chưa rõ Telegram đã nhận hay chưa. Kiểm tra nhóm trước khi xử lý; hệ thống không tự gửi lại.</p>}
       <p>{data.photo_count??0} ảnh sẽ gửi. {photosPending?'Lưu hết bộ ảnh đang chọn trước khi gửi.':''}</p>
-      <button type="button" className="mg-button mg-button-primary" disabled={busy || photosPending || !data.can_send} onClick={async () => {
+      {data.status === 'unknown' ? <div className="mg-billing-reminder mg-telegram-recovery" role="alert">
+        <p>Chưa rõ Telegram đã nhận hay chưa. Kiểm tra nhóm trước khi xử lý; hệ thống không tự gửi lại.</p>
+        <label className="mg-checkbox"><input type="checkbox" checked={confirmedAbsent} onChange={e => setConfirmedAbsent(e.target.checked)} />Đã kiểm tra nhóm, chưa có tin giao dịch pin này</label>
+        <button type="button" className="mg-button mg-button-primary" disabled={busy || photosPending || !confirmedAbsent} onClick={async () => {
+          if (sending.current) return;
+          sending.current = true; setBusy(true); setError('');
+          try { setData(await batteryTelegramRequest(batteryId, requestId, true, undefined, 'confirm_unknown')); setConfirmedAbsent(false); }
+          catch (cause) { setError(cause instanceof Error ? cause.message : 'Không gửi lại được thông báo.'); }
+          finally { sending.current = false; setBusy(false); }
+        }}>{busy ? 'Đang xử lý…' : 'Gửi lại Telegram sau đối chiếu'}</button>
+      </div> : <button type="button" className="mg-button mg-button-primary" disabled={busy || photosPending || !data.can_send} onClick={async () => {
         if (sending.current) return;
         sending.current = true; setBusy(true); setError('');
         try { setData(await batteryTelegramRequest(batteryId, requestId, true)); }
         catch (cause) { setError(cause instanceof Error ? cause.message : 'Không gửi được thông báo.'); }
         finally { sending.current = false; setBusy(false); }
-      }}>{busy ? 'Đang xử lý…' : data.status === 'sent' && data.can_send ? 'Gửi ảnh bổ sung Telegram' : data.status === 'sent' ? 'Đã gửi Telegram' : ['pending', 'sending'].includes(data.status || '') ? 'Đang gửi Telegram' : 'Gửi toàn bộ ảnh và thông tin Telegram'}</button>
+      }}>{busy ? 'Đang xử lý…' : data.status === 'sent' && data.can_send ? 'Gửi ảnh bổ sung Telegram' : data.status === 'sent' ? 'Đã gửi Telegram' : ['pending', 'sending'].includes(data.status || '') ? 'Đang gửi Telegram' : 'Gửi toàn bộ ảnh và thông tin Telegram'}</button>}
     </>}
   </section>;
 }

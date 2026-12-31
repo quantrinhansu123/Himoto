@@ -53,7 +53,8 @@ export async function writeMobileContractTelegram(user:SessionUser,rawId:string,
 }
 export async function writeMobileTransferTelegram(user:SessionUser,rawId:string,rawEvent:string,request:NextRequest){
   permission(user,true);const vehicleId=id(rawId),eventId=id(rawEvent),key=mobileRequestKey(request.headers.get('idempotency-key')),body=await mobileBody(request,1024);
-  if(request.nextUrl.search||Object.keys(body).some(k=>!['action','review'].includes(k))||body.action!=='send'||typeof body.review!=='string'||!/^[a-f0-9]{64}$/.test(body.review))throw new MobileError('Rà soát đúng lượt chuyển/nhận trước khi gửi.');
+  if(request.nextUrl.search||Object.keys(body).some(k=>!['action','review'].includes(k))||!['send','confirm_unknown'].includes(String(body.action))||typeof body.review!=='string'||!/^[a-f0-9]{64}$/.test(body.review))throw new MobileError('Rà soát đúng lượt chuyển/nhận trước khi gửi.');
+  const confirmUnknown=body.action==='confirm_unknown';
   return transaction(user,true,true,async db=>{
     let updatedTransfer:MobileTransferTelegram|null=null;
     const operation=`telegram.transfer:${eventId}`,receipt=await idempotentMobileWrite(db,user.id,key,operation,{vehicleId,eventId,...body},async()=>{
@@ -61,7 +62,7 @@ export async function writeMobileTransferTelegram(user:SessionUser,rawId:string,
       const read=await readVehicleTransferTelegram(db,vehicleId,eventId,user);
       const review=digest({payload:read.payload,destinations:read.destinations});
       if(review!==body.review)throw new MobileError('Nội dung, ảnh hoặc nơi nhận đã đổi. Tải lại trước khi gửi.',409,'TELEGRAM_REVIEW_REQUIRED');
-      const nextState=await saveVehicleTransferTelegram(db,vehicleId,eventId,user,read);
+      const nextState=await saveVehicleTransferTelegram(db,vehicleId,eventId,user,read,{confirmUnknown});
       const candidate={...nextState,kind:read.kind==='vehicle_receive'?'receive' as const:'transfer' as const,review};
       if(isMobileTransferTelegram(candidate))updatedTransfer=candidate;
       return{id:eventId,revision:'1'};
