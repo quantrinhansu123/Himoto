@@ -12,7 +12,8 @@ const transactions=[row(101,'order:rental_fees',10000),row(102,'order:rental_fee
   row(108,'order:rental_refund',20000,company,{type:'out',order_item_id:1}),row(110,'order:return_late',7),row(111,'order:payment',13,company),row(112,'order:battery_swap',100000),
   row(113,'order:payment',99000000,company,{status:'pending',renewal_payload:{version:2}}),row(114,'order:payment',99000000,company,{status:'cancelled',renewal_payload:{version:2}}),
   row(115,'order:payment',300000,company,{renewal_payload:{version:3}}),
-  row(116,'order:payment',99000000,company,{renewal_payload:{version:2,before_return_at:'2026-10-28T00:00:00Z',return_at:'2026-11-28T00:00:00Z'}})];
+  row(116,'order:payment',99000000,company,{renewal_payload:{version:2,before_return_at:'2026-10-28T00:00:00Z',return_at:'2026-11-28T00:00:00Z'}}),
+  row(117,'order:deposit',60000,personal),row(118,'order:deposit',80000,cash,{status:'pending'})];
 let notices=[],queryLog=[];
 function db(){return{query:async(sql,values)=>{
   queryLog.push(sql);assert.match(sql,/^(?:SELECT|WITH)\b/,'Preview and duplicate-send checks must read');
@@ -35,16 +36,16 @@ async function main(){
   assert.throws(()=>content.notificationPaymentAmounts([{method:cash,value:Number.MAX_SAFE_INTEGER},{method:cash,value:1}]));
   checks.push('Method grouping sums exact receipt values deterministically, supports multiple receipts per method, and never invents a split for old mixed or malformed vouchers');
   const rental=await content.notificationPayload(db(),1,'rental',143,['rental']);
-  assert.deepEqual(rental.payment_amounts.rental,split);assert.deepEqual(rental.payment_amounts.deposit,[{method:cash,amount:200000},{method:company,amount:300000}]);
+  assert.deepEqual(rental.payment_amounts.rental,split);assert.deepEqual(rental.payment_amounts.deposit,[{method:cash,amount:200000},{method:personal,amount:60000},{method:company,amount:300000}]);
   const text=content.contractNotificationText('rental',rental);
   assert.match(text,/^Nguồn khách: Cửa hàng$/m);
   assert.doesNotMatch(text,/^Người có nguồn khách:/m);
   assert.match(content.contractNotificationText('rental',{...rental,customer_source:'TLS',source_staff:'Nhân viên TLS QA'}),/^Nguồn khách: TLS\nNgười có nguồn khách: Nhân viên TLS QA$/m);
   assert(text.includes('Đã thu tiền thuê / phí: Tiền mặt: 10.000 đ · CK TK cá nhân: 130.000 đ'));
-  assert(text.includes('Đã thu tiền cọc: Tiền mặt: 200.000 đ · CK TK công ty: 300.000 đ'));
+  assert(text.includes('Đã thu tiền cọc: Tiền mặt: 200.000 đ · CK TK cá nhân: 60.000 đ · CK TK công ty: 300.000 đ'));
   assert(!text.includes('1.200.000'));assert(text.split('\n').at(-1).startsWith('Thời gian:'));
   assert(text.split('\n').at(-2).startsWith('Nhân viên xuất tin Telegram:'));
-  checks.push('Rental payment text shows 10k cash and 130k personal transfer separately from 500k deposit; issue receipt IDs exclude later renewals and settlement collections');
+  checks.push('Rental payment text shows original rental receipts and all approved deposits, including the 60k collected after issue, excluding pending deposits, renewals and settlement collections');
   const reservation=await content.notificationPayload(db(),1,'reservation',143,['rental']);
   assert(content.contractNotificationText('reservation',reservation).includes('Đã thu cọc giữ xe: Tiền mặt: 10.000 đ · CK TK cá nhân: 130.000 đ'));
   assert.deepEqual((await content.notificationPayload(db(),1,'handover',143,['handover'])).payment_amounts,rental.payment_amounts);

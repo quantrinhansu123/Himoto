@@ -382,16 +382,15 @@ export async function notificationPayload(db:Database,orderId:number,kind:Contra
   // Rental/handover: cọc + thuê. Reservation (cọc giữ xe) records advance as order:rental_fees, not order:deposit.
   const selected=kind==='battery_swap'?tx.filter(t=>Number(t.id)===Number(swap?.transaction_id)):kind==='return'?[...eventRefunds,...eventRentalRefunds]:kind==='renewal'?renewalTx
     :kind==='reservation'?rental:[...depositTx,...rental];
-  // Native issue snapshots retain exact original receipt IDs. Later renewals
-  // must not change the amount split shown on the original rental event.
+  // Keep the rental split scoped to the original issue so later renewals
+  // do not change it. Approved deposit receipts can be collected after issue.
   const originalIds=Array.isArray(composer?.finalized?.transaction_ids)?new Set(composer.finalized.transaction_ids.map(Number)):null;
   const originalRental=originalIds?rental.filter(t=>originalIds.has(Number(t.id))):rental;
-  const originalDeposit=originalIds?depositTx.filter(t=>originalIds.has(Number(t.id))):depositTx;
   const paymentAmounts:NotificationPaymentAmounts=kind==='return'?{
     deposit_refund:notificationPaymentAmounts(eventRefunds),rental_refund:notificationPaymentAmounts(eventRentalRefunds),return_fees:notificationPaymentAmounts(feeReceipts)}
     :kind==='renewal'?{renewal:notificationPaymentAmounts(renewalTx)}
     :kind==='battery_swap'?{battery_swap:notificationPaymentAmounts(selected)}
-    :{rental:notificationPaymentAmounts(originalRental),deposit:notificationPaymentAmounts(originalDeposit)};
+    :{rental:notificationPaymentAmounts(originalRental),deposit:notificationPaymentAmounts(depositTx)};
   const methods=(rows:typeof tx)=>[...new Set(rows.map(t=>String(t.method)).filter(method=>method&&method!=='Chưa xác định'))].sort().join(', ');
   const fee=o.total_rental_fees==null?null:Number(o.total_rental_fees);
   const deposit=o.first_deposit_amount==null&&o.additional_deposit_amount==null?null:Number(o.first_deposit_amount||0)+Number(o.additional_deposit_amount||0);
