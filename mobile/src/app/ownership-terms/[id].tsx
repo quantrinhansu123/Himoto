@@ -29,7 +29,7 @@ function OwnershipTermsEditor({ id }: { id: string }) {
   function check() {
     Keyboard.dismiss(); if (!value) return;
     if (value.daily_amount !== null && !/^[1-9]\d{0,12}$/.test(value.daily_amount)) { setError('Mức đóng phải là số nguyên VND lớn hơn 0; để trống nếu chưa xác định.'); return; }
-    setError(''); void write.save(value);
+    setError(''); void write.save(value, disablePrevention);
   }
   const term = (v: string) => ownershipTermChoices.find(t => t.value === v)?.label || v;
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: theme.background }}><Stack.Screen options={{ title: 'Thời hạn / mức đóng sở hữu' }} />
@@ -76,8 +76,8 @@ function OwnershipTermsEditor({ id }: { id: string }) {
         )}
       </>}
     </KeyboardFormScrollView>
-    {review && p && value && <ConfirmEdit title="Lưu thời hạn / mức đóng sở hữu?" message={`${p.code}\nThời hạn: ${term(p.term_months)} → ${term(value.term_months)}\nTổng mức đóng/ngày: ${money(p.daily_amount)} → ${value.daily_amount === null ? 'Chưa xác định' : money(Number(value.daily_amount))}\n\nGiữ nguyên tiền/phiếu và lịch đóng đã lập; lưu người sửa và dữ liệu trước–sau.`} confirmLabel="Xác nhận lưu thời hạn sở hữu" busy={write.busy} onCancel={() => setReview(false)} onConfirm={() => { setReview(false); void write.save(value); }} />}
+    {review && p && value && <ConfirmEdit title="Lưu thời hạn / mức đóng sở hữu?" message={`${p.code}\nThời hạn: ${term(p.term_months)} → ${term(value.term_months)}\nTổng mức đóng/ngày: ${money(p.daily_amount)} → ${value.daily_amount === null ? 'Chưa xác định' : money(Number(value.daily_amount))}\n\nGiữ nguyên tiền/phiếu và lịch đóng đã lập; lưu người sửa và dữ liệu trước–sau.`} confirmLabel="Xác nhận lưu thời hạn sở hữu" busy={write.busy} onCancel={() => setReview(false)} onConfirm={() => { setReview(false); void write.save(value, disablePrevention); }} />}
     {reload && <ConfirmEdit title="Tải lại thời hạn sở hữu?" message="Nội dung chưa gửi sẽ thay bằng hồ sơ mới nhất." confirmLabel="Tải lại thời hạn sở hữu" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void write.query.refetch().then(r => { if (r.data?.profile) setInput(null); }); }} />}
-    {exit && <ConfirmEdit title="Rời màn thời hạn sở hữu?" message="Nội dung chưa gửi sẽ mất. Mã lần sửa đã gửi được giữ trong Tài khoản để đối chiếu." confirmLabel="Rời màn thời hạn sở hữu" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) exit(); }} />}
+    {exit && <ConfirmEdit title="Rời màn thời hạn sở hữu?" message="Nội dung chưa gửi sẽ mất. Mã lần sửa đã gửi được giữ trong Tài khoản để đối chiếu." confirmLabel="Rời màn thời hạn sở hữu" busy={write.busy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy) { setExit(null); disablePrevention(); exit(); } }} />}
   </SafeAreaView>;
 }

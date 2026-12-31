@@ -30,8 +30,12 @@ export function useOwnershipTermsWrite(id: string) {
       return { key: null, result: null, profile, options };
     } });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
-  async function save(input: MobileOwnershipTermsInput) {
+  function invalidate() {
+    cache.removeQueries({ queryKey: ['telegram', 'contract'] });
+    cache.removeQueries({ queryKey: ['telegram', 'inline'] });
+    for (const queryKey of [['record'], ['contract-detail'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['contract-history'], ['telegram']]) void cache.invalidateQueries({ queryKey });
+  }
+  async function save(input: MobileOwnershipTermsInput, beforeNavigate?: () => void) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.profile) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     let reservedKey: string | null = null;
@@ -48,6 +52,7 @@ export function useOwnershipTermsWrite(id: string) {
         invalidate();
         haptics.success();
         toast.success('Đã lưu thời hạn & mức đóng sở hữu.');
+        beforeNavigate?.();
         router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
       }
     } catch (cause) {

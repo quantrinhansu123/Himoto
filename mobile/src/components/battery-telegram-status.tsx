@@ -86,12 +86,12 @@ export function BatteryTelegramStatus({
         <Text style={{ color: theme.text, fontSize: 20, fontWeight: "800", flex: 1 }}>
           {heading}
         </Text>
-        {query.data && session!.user.permissions.includes("contracts.draft") && (
+        {query.data && requestKey === "rental" && session!.user.permissions.includes("contracts.draft") && (
           <Button
             size="sm"
             secondary
             icon={<Pencil size={14} color={theme.text} />}
-            label="Sửa"
+            label="Sửa HĐ pin"
             onPress={() => router.push({ pathname: "/battery-editor/[id]", params: { id } })}
           />
         )}

@@ -167,10 +167,13 @@ export function ContractEditEditor({ id, initialMode = 'full' }: { id: string; i
         ...(profileOnly ? { contract_number: dr.contract_number, notes: current.notes, status: current.status } : {}),
         profile: savedFields,
       });
+      cache.removeQueries({ queryKey: ['telegram', 'contract'] });
+      cache.removeQueries({ queryKey: ['telegram', 'inline'] });
       await Promise.all([
         cache.invalidateQueries({ queryKey: ['record'] }),
         cache.invalidateQueries({ queryKey: ['contract-detail'] }),
         cache.invalidateQueries({ queryKey: ['catalogue'] }),
+        cache.invalidateQueries({ queryKey: ['telegram'] }),
       ]);
       setProfileRevision(saved.revision);
       if (printing) {

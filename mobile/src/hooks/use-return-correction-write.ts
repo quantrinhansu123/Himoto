@@ -10,7 +10,11 @@ import { pendingWrites } from '@/lib/pending-writes';
 import { releasePendingOnRejection } from '@/lib/write-error';
 import { toast } from '@/components/toast';
 
-export function useReturnCorrectionWrite(id: string, page: number) {
+export function useReturnCorrectionWrite(
+  id: string,
+  page: number,
+  options?: { returnTo?: 'telegram'; eventKey?: string },
+) {
   const { api, session } = useSession(), cache = useQueryClient(), operation = `return.correct:${id}`;
   const scope = useMemo(() => api && session ? { origin: api.origin, userId: session.user.id, storeId: session.user.allStores ? null : session.user.storeId, allStores: session.user.allStores } : null, [api, session]);
   const epoch = useRef({ generation: 0 }), running = useRef(false);
@@ -31,8 +35,12 @@ export function useReturnCorrectionWrite(id: string, page: number) {
       return { key: null, result: null, options };
     } });
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history'], ['contract-photos-tab'], ['telegram']]) void cache.invalidateQueries({ queryKey }); }
-  async function save(input: MobileReturnCorrectionInput) {
+  function invalidate() {
+    cache.removeQueries({ queryKey: ['telegram', 'contract'] });
+    cache.removeQueries({ queryKey: ['telegram', 'inline'] });
+    for (const queryKey of [['record'], ['contract-detail'], ['catalogue'], ['overview'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history'], ['contract-photos-tab'], ['telegram']]) void cache.invalidateQueries({ queryKey });
+  }
+  async function save(input: MobileReturnCorrectionInput, beforeNavigate?: () => void) {
     if (!api || !scope || query.isError || key || running.current || !query.data?.options) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     let reservedKey: string | null = null;
@@ -51,7 +59,13 @@ export function useReturnCorrectionWrite(id: string, page: number) {
         invalidate();
         haptics.success();
         toast.success('Đã lưu thay đổi quyết toán lượt trả xe.');
-        router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+        beforeNavigate?.();
+        if (options?.returnTo === 'telegram') {
+          if (router.canGoBack()) router.back();
+          else router.replace({ pathname: '/contract-telegram/[id]', params: { id, eventKind: 'return', ...(options.eventKey ? { event: options.eventKey } : {}) } });
+        } else {
+          router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
+        }
       }
     } catch (cause) {
       if (reservedKey && await releasePendingOnRejection(scope, operation, reservedKey, cause)) {

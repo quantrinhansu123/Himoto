@@ -77,7 +77,7 @@ export function BatteryActionForm({ context, mode, initialRenewalId }: { context
       if (!alive.current) return;
       if (!photoBatchId || photosUploaded) {
         await pendingWrites.complete(scope, operation, intent.key).catch(() => {});
-        for (const key of [['batteries'], ['battery'], ['battery-media'], ['cashbook'], ['cashbook-accounts'], ['cashbook-account'], ['cashbook-account-transactions']]) void cache.invalidateQueries({ queryKey: key });
+        for (const key of [['batteries'], ['battery'], ['battery-media'], ['battery-telegram'], ['cashbook'], ['cashbook-accounts'], ['cashbook-account'], ['cashbook-account-transactions']]) void cache.invalidateQueries({ queryKey: key });
         setLeaving(true); prevent();
         haptics.success();
         toast.success(mode === 'return' ? 'Đã ghi nhận trả pin / sạc.' : mode === 'collect_renewal' ? 'Đã thu nợ gia hạn pin.' : 'Đã gia hạn pin / sạc.');

@@ -35,6 +35,7 @@ import {
 import type { MobileRecord } from "@himoto/mobile-contract";
 import { NOTICE_STATUS_LABELS } from "../../../shared/contract-telegram";
 import { contractIssuedEditBlockReason } from "../../../shared/access-permissions";
+import { contractTelegramMediaParams, contractTelegramReturnItemId, contractTelegramSwapId } from "@/lib/contract-telegram-actions";
 import { formatDate, formatDateTime } from "../../../shared/vietnam-format-date";
 import { contextualStatusLabel } from "@/lib/catalogue-config";
 import { haptics } from "@/lib/haptics";
@@ -110,7 +111,7 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
   const [sendError, setSendError] = useState("");
 
   const query = useQuery({
-    queryKey: ["telegram-inline", api?.origin, session?.user.id, id],
+    queryKey: ["telegram", "inline", api?.origin, session?.user.id, id],
     queryFn: ({ signal, client, queryKey }) => api!.contractTelegram(id, signal, client.getQueryData(queryKey)),
     enabled: telegramActive && !isDraft && Boolean(api && typeof api.contractTelegram === "function"),
     staleTime: 10_000,
@@ -189,9 +190,6 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <Text style={[styles.cardTitle, { color: theme.text, flex: 1 }]}>Gửi thông tin và ảnh vào nhóm Telegram</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {contractIssuedEditBlockReason(session?.user) === null && (
-            <Button size="sm" secondary label="Sửa" onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })} />
-          )}
           <Button size="sm" secondary label="Làm mới" loading={query.isPending} disabled={query.isFetching} onPress={() => void query.refetch()} />
         </View>
       </View>
@@ -287,6 +285,99 @@ function InlineTelegramTab({ id, status }: { id: string; status: string }) {
                 {activeEvent.text}
               </Text>
             </View>
+          )}
+
+          {activeEvent.kind === "renewal" &&
+            !activeEvent.archived_renewal &&
+            session?.user.permissions.some((p) => p === "finance.write" || p === "contracts.renew") && (
+              <Button
+                size="sm"
+                secondary
+                label="Sửa thời gian, phí / thanh toán gia hạn"
+                disabled={sending}
+                onPress={() =>
+                  router.push({
+                    pathname: "/contract-correction/[kind]/[id]",
+                    params: {
+                      kind: "renewal",
+                      id,
+                      eventKey: activeEvent.key,
+                      ...(activeEvent.renewal_receipt_ids?.length
+                        ? { receiptIds: activeEvent.renewal_receipt_ids.join(",") }
+                        : {}),
+                      returnTo: "telegram",
+                    },
+                  })
+                }
+              />
+            )}
+
+          {activeEvent.kind === "return" && session?.user.permissions.includes("contracts.return") && (() => {
+            const returnItemId = contractTelegramReturnItemId(activeEvent);
+            return (
+              <Button
+                size="sm"
+                secondary
+                label="Sửa hồ sơ trả xe"
+                disabled={sending}
+                onPress={() =>
+                  router.push({
+                    pathname: "/return-correction/[id]",
+                    params: {
+                      id,
+                      ...(returnItemId ? { itemId: returnItemId } : {}),
+                      returnTo: "telegram",
+                      eventKey: activeEvent.key,
+                    },
+                  })
+                }
+              />
+            );
+          })()}
+
+          {activeEvent.kind === "vehicle_swap" && session?.user.permissions.includes("contracts.return") && (() => {
+            const swapId = contractTelegramSwapId(activeEvent);
+            return (
+              !!swapId && (
+                <Button
+                  size="sm"
+                  secondary
+                  label="Thu phí thêm cho lượt đổi xe"
+                  disabled={sending}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/payment/[id]",
+                      params: { id, fromSwap: "1", purpose: "extra", swap: swapId },
+                    })
+                  }
+                />
+              )
+            );
+          })()}
+
+          {!activeEvent.archived_renewal && (
+            <Button
+              size="sm"
+              secondary
+              label={activeEvent.kind === "renewal" ? "Bổ sung ảnh gia hạn" : "Bổ sung ảnh / video"}
+              disabled={sending}
+              onPress={() =>
+                router.push({
+                  pathname: "/record-media/[entity]/[id]",
+                  params: contractTelegramMediaParams(id, activeEvent),
+                })
+              }
+            />
+          )}
+
+          {contractIssuedEditBlockReason(session?.user) === null && (
+            <Button
+              size="sm"
+              secondary
+              label="Sửa hợp đồng"
+              disabled={sending}
+              onPress={() => router.push({ pathname: "/contract-edit/[id]", params: { id } })}
+            />
           )}
 
           {activeEvent.can_update_summary ? (

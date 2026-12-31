@@ -34,8 +34,12 @@ export function useContractLifecycleWrite(id: string) {
     }
   });
   const entry = pending || query.data?.entry || null, proof = receipt || query.data?.result || null;
-  function invalidate() { for (const queryKey of [['record'], ['contract-detail'], ['contract-detail-lifecycle'], ['catalogue'], ['overview'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['vehicle'], ['cashbook'], ['cashbook-accounts'], ['contract-history']]) void cache.invalidateQueries({ queryKey }); }
-  async function save(input: MobileLifecycleInput) {
+  function invalidate() {
+    cache.removeQueries({ queryKey: ['telegram', 'contract'] });
+    cache.removeQueries({ queryKey: ['telegram', 'inline'] });
+    for (const queryKey of [['record'], ['contract-detail'], ['contract-detail-lifecycle'], ['catalogue'], ['overview'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['vehicle'], ['cashbook'], ['cashbook-accounts'], ['contract-history'], ['telegram']]) void cache.invalidateQueries({ queryKey });
+  }
+  async function save(input: MobileLifecycleInput, beforeNavigate?: () => void) {
     if (!api || !scope || query.isError || entry || running.current || !query.data?.context) return;
     const version = epoch.current.generation; running.current = true; setBusy(true); setError('');
     let reservedEntry: { key: string; operation: string } | null = null;
@@ -52,6 +56,7 @@ export function useContractLifecycleWrite(id: string) {
         invalidate();
         haptics.success();
         toast.success('Đã cập nhật tình trạng hợp đồng.');
+        beforeNavigate?.();
         router.dismissTo({ pathname: '/record/[kind]/[id]', params: { kind: 'contracts', id } });
       }
     } catch (cause) {

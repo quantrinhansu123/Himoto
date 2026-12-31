@@ -38,7 +38,8 @@ export function useContractCorrectionWrite(
   const key = pending || query.data?.key || null, proof = receipt || query.data?.result || null;
   function invalidate() {
     cache.removeQueries({ queryKey: ['telegram', 'contract'] });
-    for (const queryKey of [['telegram'], ['record'], ['catalogue'], ['overview'], ['dashboard'], ['deposit-refund'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history'], ['renewal-periods']]) void cache.invalidateQueries({ queryKey });
+    cache.removeQueries({ queryKey: ['telegram', 'inline'] });
+    for (const queryKey of [['telegram'], ['record'], ['contract-detail'], ['catalogue'], ['overview'], ['dashboard'], ['deposit-refund'], ['contract-approval-context'], ['contract-approval'], ['finance'], ['renewal-preparation'], ['return-preparation'], ['cashbook'], ['cashbook-accounts'], ['contract-history'], ['renewal-periods']]) void cache.invalidateQueries({ queryKey });
   }
   async function save(
     input: MobileReceiptCorrectionInput | MobileReceiptReclassificationInput | MobileRenewalCorrectionInput,

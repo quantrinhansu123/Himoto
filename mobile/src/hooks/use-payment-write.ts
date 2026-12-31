@@ -27,7 +27,9 @@ export function usePaymentWrite(id: string, dirty: boolean,swapFee=false) {
   function accept(result: MobilePaymentReceipt) {
     if (result.id !== Number(id)) throw new ApiError("Phiếu thu/chi không khớp hợp đồng. Giữ mã để đối chiếu.", 502, "INVALID_RESPONSE");
     setReceipt(result);
-    for (const queryKey of [["finance"], ["record"], ["catalogue"], ["overview"], ["contract-preparation"], ["cashbook"], ["cashbook-accounts"], ["contract-history"]])
+    cache.removeQueries({ queryKey: ["telegram", "contract"] });
+    cache.removeQueries({ queryKey: ["telegram", "inline"] });
+    for (const queryKey of [["finance"], ["record"], ["contract-detail"], ["catalogue"], ["overview"], ["contract-preparation"], ["cashbook"], ["cashbook-accounts"], ["contract-history"], ["telegram"]])
       void cache.invalidateQueries({ queryKey });
   }
   useEffect(() => {
@@ -75,7 +77,7 @@ export function usePaymentWrite(id: string, dirty: boolean,swapFee=false) {
       if (current(original)) {
         setError((cause as Error).message);
         if (cause instanceof ApiError && (cause.status === 0 || cause.status >= 500))
-          for (const queryKey of [["finance"], ["record"], ["catalogue"], ["overview"], ["cashbook"], ["cashbook-accounts"], ["contract-history"]]) void cache.invalidateQueries({ queryKey });
+          for (const queryKey of [["finance"], ["record"], ["contract-detail"], ["catalogue"], ["overview"], ["cashbook"], ["cashbook-accounts"], ["contract-history"], ["telegram"]]) void cache.invalidateQueries({ queryKey });
       }
     } finally { running.current = false; if (alive.current) setBusy(false); }
   }

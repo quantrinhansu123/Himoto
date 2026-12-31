@@ -18,11 +18,21 @@ import { ConfirmEdit } from './editor-sheet';
 import { InlineRecordMedia } from './inline-record-media';
 
 const local = (stamp: string) => new Date(Date.parse(stamp) + 7 * 3600000).toISOString().slice(0, 16);
-export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initialItem?: string }) {
+export function ReturnCorrectionEditor({
+  id,
+  initialItem,
+  returnTo,
+  eventKey,
+}: {
+  id: string;
+  initialItem?: string;
+  returnTo?: 'telegram';
+  eventKey?: string;
+}) {
   const [page, setPage] = useState(1), [anchor, setAnchor] = useState(initialItem ?? ''), [dirty, setDirty] = useState(false), [version, setVersion] = useState(0);
   const [mediaLineId, setMediaLineId] = useState('');
   const [mediaBusy, setMediaBusy] = useState(false), [mediaPending, setMediaPending] = useState(false);
-  const write = useReturnCorrectionWrite(id, page), { api, session } = useSession(), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
+  const write = useReturnCorrectionWrite(id, page, { returnTo, eventKey }), { api, session } = useSession(), theme = useTheme(), scroll = useRef<ScrollViewInstance>(null);
   const [confirm, setConfirm] = useState<MobileReturnCorrectionInput | null>(null), [exit, setExit] = useState<(() => void) | null>(null), [switchTo, setSwitchTo] = useState(''), [reload, setReload] = useState(false);
   const disablePrevention = usePreventRemove(write.busy || mediaBusy || mediaPending || dirty && !write.proof, ({ repeat }) => setExit(() => repeat));
   useEffect(() => { if (write.key || write.error) { scroll.current?.scrollTo({ y: 0, animated: false }); AccessibilityInfo.announceForAccessibility(write.error || 'Kiểm tra kết quả sửa trả xe.'); } }, [write.key, write.error]);
@@ -60,7 +70,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
       </>}
       {itemId && profile.isPending && !write.key && <StateView title="Đang mở hồ sơ, nhóm xe và phiếu gốc" loading />}
       {profile.isError && !write.key && <><InlineError message={profile.error.message} /><Button secondary label="Tải lại hồ sơ lượt trả" onPress={() => void profile.refetch()} /></>}
-      {data && <ReturnCorrectionForm key={`${data.anchorItemId}:${version}`} initial={data} disabled={disabled || !!data.blockedReason} onDirty={() => { setDirty(true); if (!anchor) setAnchor(itemId); }} onReview={input => { if (!mediaBusy) void write.save(input); }} />}
+      {data && <ReturnCorrectionForm key={`${data.anchorItemId}:${version}`} initial={data} disabled={disabled || !!data.blockedReason} onDirty={() => { setDirty(true); if (!anchor) setAnchor(itemId); }} onReview={input => { if (!mediaBusy) void write.save(input, disablePrevention); }} />}
       {data && !write.key && <Card style={{ gap: 10 }}>
         {data.allReturned !== false && <Button secondary label="Bổ sung hoàn cọc" disabled={disabled || dirty}
           onPress={() => router.push({ pathname: '/deposit-refund/[id]/[itemId]', params: { id, itemId, event: data.eventKey } })} />}
@@ -92,7 +102,7 @@ export function ReturnCorrectionEditor({ id, initialItem }: { id: string; initia
       </Card>}
       {data && !write.key && <Button secondary label="Tải hồ sơ lượt trả mới nhất" disabled={disabled || profile.isFetching} onPress={() => { void profile.refetch().then(result => { if (result.data) { setDirty(false); setVersion(v => v + 1); } }); }} />}
     </KeyboardFormScrollView>
-    {confirm && <ConfirmEdit title="Thay thế quyết toán lượt trả đã ghi?" message={`${data?.code || `Hợp đồng #${id}`}\n${confirm.items.map(i => `Xe / lượt #${i.item_id} · trả ${dateTime(i.returned_at)} · phí trễ ${money(Number(i.fee_override || 0))} · sửa ${money(Number(i.repair_fee || 0))} · giảm sớm ${money(Number(i.early_discount || 0))}`).join('\n')}\nCác khoản thu: ${money(confirm.settlement.receipts.reduce((sum, r) => sum + Number(r.amount), 0))}\nHoàn tiền thuê: ${money(Number(confirm.settlement.rental_refund?.amount || 0))}\n\nHệ thống thay thế các phiếu thu và hoàn tiền thuê thuộc lượt này, đồng thời giữ lịch sử thay đổi.\nLý do: ${confirm.reason || 'Không nhập'}`} confirmLabel="Xác nhận sửa quyết toán lượt trả" busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); if (!mediaBusy) void write.save(input); }} />}
+    {confirm && <ConfirmEdit title="Thay thế quyết toán lượt trả đã ghi?" message={`${data?.code || `Hợp đồng #${id}`}\n${confirm.items.map(i => `Xe / lượt #${i.item_id} · trả ${dateTime(i.returned_at)} · phí trễ ${money(Number(i.fee_override || 0))} · sửa ${money(Number(i.repair_fee || 0))} · giảm sớm ${money(Number(i.early_discount || 0))}`).join('\n')}\nCác khoản thu: ${money(confirm.settlement.receipts.reduce((sum, r) => sum + Number(r.amount), 0))}\nHoàn tiền thuê: ${money(Number(confirm.settlement.rental_refund?.amount || 0))}\n\nHệ thống thay thế các phiếu thu và hoàn tiền thuê thuộc lượt này, đồng thời giữ lịch sử thay đổi.\nLý do: ${confirm.reason || 'Không nhập'}`} confirmLabel="Xác nhận sửa quyết toán lượt trả" busy={write.busy} onCancel={() => setConfirm(null)} onConfirm={() => { const input = confirm; setConfirm(null); if (!mediaBusy) void write.save(input, disablePrevention); }} />}
     {!!switchTo && <ConfirmEdit title="Đổi sang lượt trả khác?" message="Nội dung chưa gửi của lượt đang sửa sẽ mất." confirmLabel="Mở lượt trả đã chọn" onCancel={() => setSwitchTo('')} onConfirm={() => { acceptAnchor(switchTo); setSwitchTo(''); }} />}
     {reload && <ConfirmEdit title="Tải lại hồ sơ trả xe mới nhất?" message="Thay nội dung đang sửa bằng số liệu xe và tiền mới nhất từ máy chủ." confirmLabel="Tải lại hồ sơ trả xe" onCancel={() => setReload(false)} onConfirm={() => { setReload(false); void profile.refetch().then(result => { if (result.data) { setDirty(false); setVersion(v => v + 1); } }); }} />}
     {exit && <ConfirmEdit title={write.busy || mediaBusy ? 'Đang xử lý lượt trả xe' : 'Rời màn sửa hồ sơ trả xe?'} message={write.busy || mediaBusy ? 'Chờ máy chủ xác nhận trước khi rời.' : 'Nội dung chưa gửi sẽ mất. Mã đã gửi được giữ để đối chiếu trong Tài khoản.'} confirmLabel="Rời màn sửa hồ sơ trả xe" busy={write.busy || mediaBusy} onCancel={() => setExit(null)} onConfirm={() => { if (!write.busy && !mediaBusy) {disablePrevention();exit();} }} />}

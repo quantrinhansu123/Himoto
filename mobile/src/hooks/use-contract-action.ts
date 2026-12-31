@@ -106,9 +106,12 @@ export function useContractAction(id: string, dirty: boolean) {
   function open(value: MobileWriteReceipt, after?: () => void) {
     setSaved(true);
     disablePrevention();
+    cache.removeQueries({ queryKey: ["telegram", "contract"] });
+    cache.removeQueries({ queryKey: ["telegram", "inline"] });
     for (const queryKey of [
       ["catalogue"],
       ["record"],
+      ["contract-detail"],
       ["overview"],
       ["draft-edit"],
       ["contract-preparation"],
@@ -116,6 +119,7 @@ export function useContractAction(id: string, dirty: boolean) {
       ["cashbook"],
       ["cashbook-accounts"],
       ["contract-history"],
+      ["telegram"],
     ])
       void cache.invalidateQueries({ queryKey });
     if (after) {
