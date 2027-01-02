@@ -198,6 +198,7 @@ export function DraftPeople<T extends MobileContractFormInput>({
     (row) =>
       !/^tls$/i.test(row.name.trim()) &&
       (commissionStaff.includes(row) ||
+        staffRoles(row.position).includes("PT") ||
         String(row.storeId) === (d.vehicle_store_id ?? d.store_id) ||
         String(row.storeId) === d.store_id),
   );

@@ -34,7 +34,10 @@ def mock(route):
     elif path=='/api/auth/contract-staff':
         if state['directory_fail']:
             route.fulfill(status=503,json={'status':'error','message':'QA directory unavailable'});return
-        data=staff
+        data=staff+[
+            {'id':8,'full_name':'Nhân viên hỗ trợ QA','staff_code':'QA08','position':'PT','status':'active','store_id':37},
+            {'id':9,'full_name':'Nhân viên nghỉ QA','staff_code':'QA09','position':'PT','status':'inactive','store_id':37},
+        ]
     elif path=='/api/auth/order/car-rental':data=[state['record']] if state['record'] else []
     elif path=='/api/auth/gps':data={'devices':[],'events':[]}
     elif path.startswith('/api/auth/'):data=[]
@@ -65,11 +68,16 @@ with sync_playwright() as pw:
                 page.screenshot(path=str(out/f'{engine}-reopen-failure.png'),full_page=True)
                 print(json.dumps({'url':page.url,'body':page.locator('main').inner_text()[:2200],'recordType':state['record'].get('order_type')},ensure_ascii=True),flush=True)
                 raise
-            page.get_by_role('menuitem',name='Duyệt & hoàn tất hợp đồng',exact=True).click()
+            page.get_by_role('menuitem',name='Duyệt hợp đồng',exact=True).click()
             form=page.locator('dialog.mg-contract-composer');expect(form).to_be_visible()
             form.get_by_role('tab',name='Hợp đồng',exact=False).click();return form
         form=open_new()
-        source=form.get_by_label('Nguồn khách',exact=True);sales=form.get_by_label('NVKD ghi nhận doanh số',exact=True)
+        source=form.get_by_label('Nguồn khách',exact=True);sales=form.get_by_label('NVKD / TPKD / TLS ghi nhận doanh số',exact=True)
+        expect(form.locator('#contract-source-staff-options option[value="Nhân viên hỗ trợ QA _PT"]')).to_have_count(1)
+        expect(form.locator('#contract-source-staff-options option[value="Nhân viên nghỉ QA _PT"]')).to_have_count(0)
+        source.fill('Nhân viên hỗ trợ QA _PT')
+        expect(sales).to_have_value('')
+        checks.append(f'{engine}: active PT across branches is a customer source without automatic sales credit')
         source.fill('Người giới thiệu chưa có hồ sơ QA');sales.fill('Nhân viên mới nhập tay QA');source.focus()
         expect(sales).to_have_value('Nhân viên mới nhập tay QA')
         expect(form.get_by_text('Không khớp nhân viên.',exact=False)).to_have_count(0)
@@ -86,7 +94,7 @@ with sync_playwright() as pw:
         expect(page.get_by_role('button',name='Thao tác NHAP-QA-901',exact=True).filter(visible=True)).to_be_visible()
         page.wait_for_load_state('networkidle');page.reload(wait_until='networkidle');form=reopen()
         expect(form.get_by_label('Nguồn khách',exact=True)).to_have_value('Người giới thiệu chưa có hồ sơ QA')
-        sales=form.get_by_label('NVKD ghi nhận doanh số',exact=True);expect(sales).to_have_value('Nhân viên mới nhập tay QA')
+        sales=form.get_by_label('NVKD / TPKD / TLS ghi nhận doanh số',exact=True);expect(sales).to_have_value('Nhân viên mới nhập tay QA')
         form.get_by_label('Nguồn khách',exact=True).fill('Nguồn khác sau khi mở lại QA')
         expect(sales).to_have_value('Nhân viên mới nhập tay QA')
         sales.scroll_into_view_if_needed()
@@ -96,13 +104,13 @@ with sync_playwright() as pw:
         sales.fill('NVKD trong danh sách QA')
         form.get_by_role('button',name='Lưu nháp',exact=True).click();expect(form).not_to_be_visible()
         assert writes[-1]['draft']['sales_staff_id']=='7'
-        form=reopen();sales=form.get_by_label('NVKD ghi nhận doanh số',exact=True)
+        form=reopen();sales=form.get_by_label('NVKD / TPKD / TLS ghi nhận doanh số',exact=True)
         expect(sales).to_have_value('NVKD trong danh sách QA')
         sales.fill('');form.get_by_role('button',name='Lưu nháp',exact=True).click();expect(form).not_to_be_visible()
         assert not writes[-1]['draft'].get('sales_staff_id') and not writes[-1]['draft'].get('sales_staff_name')
         checks.append(f'{engine}: listed employee keeps its ID; clearing removes both name and ID')
         state['directory_fail']=True
-        form=open_new();sales=form.get_by_label('NVKD ghi nhận doanh số',exact=True)
+        form=open_new();sales=form.get_by_label('NVKD / TPKD / TLS ghi nhận doanh số',exact=True)
         expect(form.get_by_text('Chưa tải được gợi ý nhân viên; vẫn có thể nhập thủ công.',exact=True)).to_be_visible()
         expect(sales).to_be_enabled();sales.fill('Nhập khi gợi ý lỗi QA')
         form.get_by_label('Nguồn khách',exact=True).fill('Nguồn nhập khi gợi ý lỗi QA')

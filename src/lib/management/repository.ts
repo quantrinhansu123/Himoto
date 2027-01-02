@@ -224,7 +224,8 @@ export function mapApiRow(kind: ManagementKind, raw: ApiRow): ManagementRow {
 }
 
 export function createApiRepository(baseUrl = '/api', options: { drafts?: boolean; staffDirectory?:boolean } = {}): ManagementRepository {
-  let loaded: ManagementDataset | null = null;
+  // Paged contracts and the store directory can both load outside this repository.
+  let loaded: ManagementDataset = { staff: [], customers: [], contracts: [], stores: [], vehicles: [] };
   async function read(kind: ManagementKind, query = ''): Promise<ManagementRow[]> {
     const records: ManagementRow[] = [];
     for (let page = 1; page <= 1000; page++) {
@@ -257,7 +258,7 @@ export function createApiRepository(baseUrl = '/api', options: { drafts?: boolea
     supportsContractDrafts: Boolean(options.drafts),
     async loadKind(kind, query = '') {
       const rows = await read(kind, query);
-      loaded = { ...(loaded || { staff: [], customers: [], contracts: [], stores: [], vehicles: [] }), [kind]: rows };
+      loaded = { ...loaded, [kind]: rows };
       return rows;
     },
     async load() {
@@ -276,7 +277,6 @@ export function createApiRepository(baseUrl = '/api', options: { drafts?: boolea
     async saveContract() { throw new Error('Chưa tích hợp API lưu chỉnh sửa hợp đồng.'); },
     async saveContractDraft(id, edits) {
       if (!options.drafts) throw new Error('Chưa tích hợp API lưu bản nháp. Thông tin đang nhập chưa được lưu lên hệ thống.');
-      if (!loaded) throw new Error('Tải danh sách hợp đồng trước khi lưu nháp.');
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') || localStorage.getItem('jwt_token') : null;
       const response = await fetch(`${baseUrl.replace(/\/$/, '')}${READ_ENDPOINTS.contracts}${id === null ? '' : `/${id}`}`, {
         method: id === null ? 'POST' : 'PUT', cache: 'no-store', credentials: 'same-origin', body: JSON.stringify(edits),

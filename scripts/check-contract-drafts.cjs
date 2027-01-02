@@ -108,6 +108,20 @@ async function run() {
     await connected.load();
     assert(calls.every(call => call.options.cache === 'no-store'));
     global.fetch = async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200, json: async () => ({ status: 'success', data: raw }) }; };
+    // A direct visit to the ownership page can use the store directory and paged list only.
+    const direct = createApiRepository('/api', { drafts: true });
+    const approval = { ...edits, rental_type: 'ownership', revision: '99' };
+    const beforeApproval = calls.length;
+    const savedDraft = await direct.saveContractDraft(9000, approval);
+    assert.equal(calls.length, beforeApproval + 1);
+    assert.equal(calls.at(-1).options.method, 'PUT');
+    assert.deepEqual(JSON.parse(calls.at(-1).options.body), approval);
+    assert.equal(savedDraft.row.draft_revision, '100');
+    assert.deepEqual(savedDraft.dataset.contracts, [savedDraft.row]);
+    const firstSave = await createApiRepository('/api', { drafts: true }).saveContractDraft(null, edits);
+    assert.equal(calls.at(-1).options.method, 'POST');
+    assert.deepEqual(firstSave.dataset.contracts, [firstSave.row]);
+    checks.push('Draft creation and pre-approval updates work without a preceding repository read');
     const created = await connected.saveContractDraft(null, edits);
     assert.equal(calls.at(-1).options.method, 'POST'); assert.equal(calls.at(-1).url, '/api/auth/order/car-rental');
     assert.equal(created.row.status, 'draft');

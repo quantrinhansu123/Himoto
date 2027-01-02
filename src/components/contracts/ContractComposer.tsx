@@ -647,10 +647,13 @@ export function ContractComposer({ row, mode = 'print', backfill=false, onClose,
     };
     return rank(a) - rank(b) || String(a.name || '').localeCompare(String(b.name || ''), 'vi');
   });
-  const sourceBranchStaff = staffMatchesStore(staff.length ? staff : commissionPool, salesStoreId);
+  const sourceBranchStaff = staffMatchesStore(commissionPool, salesStoreId);
   const sourceStaff = (() => {
     const byId = new Map<number, ManagementRow>();
-    for (const person of [...branchStaff.filter(staffIsAvailable), ...sourceBranchStaff.filter(staffIsAvailable), ...salesStaff]) {
+    // PT staff can cover another branch without receiving NVKD commission.
+    const partTimers = commissionPool.filter(person => staffRoles(person.position).includes('PT'));
+    for (const person of [...branchStaff, ...sourceBranchStaff, ...salesStaff, ...partTimers]) {
+      if (!staffIsAvailable(person) || !person.name.trim() || /^tls$/i.test(person.name.trim())) continue;
       byId.set(person.id, person);
     }
     return [...byId.values()];
